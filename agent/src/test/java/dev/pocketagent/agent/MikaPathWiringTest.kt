@@ -75,6 +75,22 @@ class MikaPathWiringTest {
     }
 
     @Test
+    fun theMikaModelFeedsTheSameAnswerRowTheCardDoesNotOwn() {
+        // C1: the Mika engine's answer streams into the *chat's* row, the same one both engines write, so the wiring
+        // is one callback at the factory. A run without it compiles and looks right while the answer only appears at
+        // the end — the defect this pins. The callback's own contract (a snapshot, not a piece) is proven on the
+        // adapter by `MikaChatModelStreamingTest`; this asserts it is connected at all, and to this send's token.
+        val factory = source.substringAfter("private fun mikaRunFactory(", "")
+        assertTrue(
+            "the Mika model's visible text must reach the session's answer row",
+            "onVisibleText = { snapshot -> publishReplySnapshot(snapshot, replyToken) }" in factory,
+        )
+        // The token is the send's own: a late piece from a stopped run must not grow the next answer's row.
+        val token = factory.indexOf("val replyToken = synchronized(replyGate) { sendToken }")
+        assertTrue("the token is read from the session, not minted here", token in 0..factory.indexOf("MikaChatModel("))
+    }
+
+    @Test
     fun theDisplayRunBranchesOnTheChoiceAndNothingElse() {
         // One branch, at the top of `run`, and no other `EngineChoice` test inside the old loop's body: a second
         // branch deeper down would be the "third path" the plan forbids.

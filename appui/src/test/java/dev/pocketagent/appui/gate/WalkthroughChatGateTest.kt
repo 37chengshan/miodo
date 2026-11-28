@@ -3,6 +3,7 @@ package dev.pocketagent.appui.gate
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -224,8 +225,11 @@ class WalkthroughChatGateTest {
         compose.mainClock.advanceTimeBy(500)
         compose.onNodeWithText("准备好就能开始", useUnmergedTree = true).assertExists()
         s.owner("每天 8 点提醒我看天气")
-        compose.waitForIdle()
-        compose.mainClock.advanceTimeBy(800)
+        // With autoAdvance = false, collectAsState() on MutableStateFlow needs frame ticks to apply and recompose under load.
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.mainClock.advanceTimeByFrame()
+            compose.onAllNodesWithText("准备好就能开始", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+        }
         compose.onNodeWithText("准备好就能开始", useUnmergedTree = true).assertDoesNotExist()
     }
 

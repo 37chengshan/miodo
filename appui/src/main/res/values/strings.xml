@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">喵办</string>
     <string name="service_description">喵办用无障碍服务执行你交代的任务</string>
-    <string name="agent_name">喵办</string>
+    <string name="agent_name">Momo</string>
     <!-- M13a: the cat's little answers. Their ids are also the DelightText enum's resources. -->
     <string name="delight_meow">喵～</string>
     <string name="delight_purr">你听见我呼噜了吗？</string>
@@ -26,11 +26,11 @@
     <string name="hello_afternoon">下午好</string>
     <string name="hello_evening">晚上好</string>
     <string name="hello_late">夜深了</string>
-    <string name="home_ask">需要%1$s做什么？</string>
-    <string name="composer_hint">给%1$s发消息</string>
+    <string name="home_ask">需要 %1$s 做什么？</string>
+    <string name="composer_hint">给 %1$s 发消息</string>
     <string name="cd_conversations">对话</string>
     <string name="new_chat">新对话</string>
-    <string name="cd_mascot">喵办</string>
+    <string name="cd_mascot">Momo</string>
     <string name="needs_you">需要你</string>
     <string name="task_done_in">用时 ⁦%1$s⁩</string>
     <string name="task_failed">%1$s，没完成</string>
@@ -80,8 +80,8 @@
     <string name="shortcut_app">App</string>
     <string name="shortcut_no_app">不指定</string>
     <string name="rename_prefix">把你的名字改成</string>
-    <string name="rename_ok">好呀，以后我就叫%1$s啦 🐱</string>
-    <string name="rename_user_ok">收到，以后叫你%1$s～</string>
+    <string name="rename_ok">好呀，以后我就叫 %1$s 啦 🐱</string>
+    <string name="rename_user_ok">收到，以后叫你 %1$s～</string>
     <string name="rename_empty">想让我叫什么呀？在后面写上名字就行</string>
     <string name="name_edit">编辑名字</string>
     <string name="name_look">更改形象</string>
@@ -98,10 +98,12 @@
     <string name="setup_title">连接与权限</string>
     <string name="setup_all_ok">都准备好了。</string>
     <string name="setup_footer">开好之后回到这里，会自动更新。</string>
+    <string name="setup_item_enabled">已开启</string>
+    <string name="setup_optional_section">可选</string>
     <string name="issue_access">无障碍服务没开，我还不能替你操作手机</string>
     <string name="issue_model">还没填模型密钥，我还听不懂任务</string>
     <string name="issue_unlock">手机没设锁屏，发送前没法确认是你</string>
-    <string name="welcome_1_title">你好，我是%1$s</string>
+    <string name="welcome_1_title">你好，我是 %1$s</string>
     <string name="welcome_1_body">说一句话，我替你在手机上把事办了。</string>
     <string name="welcome_2_title">我会看屏幕、替你点按</string>
     <string name="welcome_2_body">需要打开无障碍服务。只有你交代任务时我才动手。</string>
@@ -115,6 +117,12 @@
     <string name="settings_calls_you">叫你「%1$s」</string>
     <string name="settings_names_hint">名字和称呼</string>
     <string name="settings_ready">准备</string>
+    <string name="settings_section_model">模型</string>
+    <string name="settings_section_capabilities">模型与能力</string>
+    <string name="settings_section_preferences">偏好</string>
+    <string name="settings_section_about">关于</string>
+    <string name="settings_status_fix">去修复</string>
+    <string name="cd_remove_attachment">移除附件</string>
     <string name="settings_all_set">已就绪</string>
     <string name="settings_missing">还差 %1$d 项</string>
     <string name="settings_model">模型与密钥</string>
@@ -144,7 +152,7 @@
     <string name="model_key_hint">粘贴你的 API key</string>
     <string name="model_forget">删除已保存的密钥</string>
     <string name="model_saved">已保存</string>
-    <string name="approval_every_sub">发消息前都会给你看内容，确认后才发</string>
+    <string name="approval_every_sub">发消息前都会给你看内容，用指纹或锁屏密码确认后才发</string>
     <string name="approval_unlock">确认方式</string>
     <string name="approval_unlock_value">指纹或锁屏密码</string>
     <string name="approval_footer">选「完全放手」后，它会直接发出去，不再问你。随时可以切回来。</string>
@@ -178,7 +186,7 @@
     <string name="notif_channel_progress">任务进度</string>
     <string name="notif_channel_result">任务结果</string>
     <string name="notif_channel_attention">需要你</string>
-    <string name="notif_working">正在用%1$s</string>
+    <string name="notif_working">正在用 %1$s</string>
     <string name="notif_approve">等你确认</string>
     <string name="notif_approve_text">发给「%1$s」之前需要你允许</string>
     <string name="notif_approve_action_text">点「%1$s」之前需要你允许</string>
@@ -273,6 +281,7 @@
     <string name="schedules_running">进行中 · %d</string>
     <string name="schedules_paused">已停用 · %d</string>
     <string name="schedules_next">%1$s · 下次 %2$s</string>
+    <string name="schedules_once_at">仅一次 · %1$s</string>
     <string name="schedules_condition">满足「%1$s」时 · %2$s</string>
     <string name="schedules_last">上次 %1$s · %2$s</string>
     <string name="schedules_upcoming">接下来三次</string>
@@ -295,7 +304,7 @@
     <string name="schedules_tomorrow">明天 %s</string>
     <string name="schedules_sep">、</string>
     <string name="schedules_every_day">每天</string>
-    <string name="schedules_once">一次</string>
+    <string name="schedules_once">仅一次</string>
     <string name="schedules_done">已完成</string>
     <string name="schedules_not_met">条件未满足</string>
     <string name="schedules_cooldown">冷却中，跳过</string>
@@ -316,17 +325,17 @@
     <string name="look_avatar">头像大小</string>
     <string name="look_character">形象</string>
     <string name="call_you_said">“%1$s”</string>
-    <string name="character_miodo">桃桃</string>
-    <string name="character_usagi">莓莓</string>
-    <string name="character_kitsu">阿枫</string>
-    <string name="character_kuma">可可</string>
+    <string name="character_miodo">Momo</string>
+    <string name="character_usagi">Berry</string>
+    <string name="character_kitsu">Maple</string>
+    <string name="character_kuma">Cocoa</string>
     <string name="look_avatar_footer">首页和对话页顶部的头像大小。</string>
     <string name="look_avatar_small">小</string>
     <string name="look_avatar_regular">标准</string>
     <string name="look_avatar_large">大</string>
     <string name="look_preview_name">预览</string>
     <string name="look_preview_out">这是一条你说的话</string>
-    <string name="look_preview_in">这是%1$s的回答</string>
+    <string name="look_preview_in">这是 %1$s 的回答</string>
     <string name="agent_open_model_and_key_ui">打开「模型与密钥」</string>
     <string name="memory_undo_action">撤销忘记</string>
     <string name="cross_app_scope_title">允许使用这些应用？</string>
@@ -346,6 +355,7 @@
     <string name="plan_weekly">每周</string>
     <string name="plan_interval">间隔</string>
     <string name="plan_next">接下来：%s</string>
+    <string name="plan_next_header">接下来：</string>
     <string name="plan_save">保存</string>
     <string name="plan_day">日期</string>
     <string name="plan_hour">小时</string>

@@ -597,6 +597,41 @@ What was changed from both, each because this repository needs it:
      15 of 108 rows of `- (not actionable) other: ` and made the "no label, not actionable" rule unreachable. Here a
      view id is an identity for the ref only.
 
+C2: reply Markdown, parsed once for the chat (SMC-C)
+------------------------------------------------------------------------------------------
+
+Portions derived from wangzan101/Mika (Apache-2.0) — C2.
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Source:   app/src/main/java/com/wangzan101/mika/ui/MarkdownModel.kt
+            app/src/main/java/com/wangzan101/mika/ui/StreamingMarkdown.kt
+  Licence:  Apache-2.0 (third_party/mika/LICENSE)
+  Result:   appui/src/main/java/dev/pocketagent/appui/markdown/MarkdownModel.kt
+            appui/src/main/java/dev/pocketagent/appui/markdown/StreamingMarkdownPreview.kt
+
+Taken: the block grammar (paragraph, heading, fenced and indented code, quote, bullet and ordered list, GFM table,
+rule), the inline styles (bold, italic, inline code, link, strikethrough), the 12-level depth budget, the rule that a
+reply which cannot be parsed is one plain paragraph, the plain-text rendering used for copy and quoting, and the
+streaming preview's four rules (do not touch a code fence; show an unfinished link's label; flatten a table row whose
+divider has not arrived; close unclosed emphasis, strikethrough and inline code).
+
+What was changed, both because this module does not depend on Compose:
+
+  1. **inline text is `List<MdSpan>`, not `AnnotatedString`.** Compose span types would make the parser part of the
+     renderer; the UI builds its own text from the runs.
+  2. **table alignment and a per-column width hint are kept.** Mika's model keeps neither, and a table that scrolls
+     horizontally needs the alignment (from the divider row) and an initial width before it has been measured.
+
+The streaming preview is Mika's algorithm, line for line, moved into a plain class so JVM tests can drive it.
+
+Third-party libraries fetched at build time (not included in this repository)
+--------------------------------------------------------------------------
+
+  org.commonmark:commonmark:0.30.1, org.commonmark:commonmark-ext-gfm-tables:0.30.1,
+  org.commonmark:commonmark-ext-gfm-strikethrough:0.30.1
+  Licence:  BSD-2-Clause (https://github.com/commonmark/commonmark-java)
+  Used by:  appui/src/main/java/dev/pocketagent/appui/markdown/ — reply Markdown parsing (C2)
 Model settings data layer (Apache-2.0)
 --------------------------------------
 

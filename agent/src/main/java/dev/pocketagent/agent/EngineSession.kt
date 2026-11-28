@@ -836,6 +836,23 @@ class EngineSession(
     private var liveThought: LiveThought? = null
 
     private class LiveThought(val token: Long, val id: Long, val buffer: ThoughtBuffer)
+
+    /**
+     * C1: the answer row of the send in flight, re-published in place as the model writes.
+     *
+     * One row for one answer, from its first visible word to the finished text: the UI joins by id, so nothing is
+     * re-animated and a selection survives. [token] drops a piece that arrives after Stop or after the next send, and
+     * [text] is what has been shown, which is what Stop keeps and what the ending must not publish twice.
+     */
+    private var liveReply: LiveReply? = null
+
+    private class LiveReply(val token: Long, val id: Long) {
+        /** What the owner has been shown. Written under the session's own lock ([replyGate]). */
+        var text: String = ""
+    }
+
+    /** Guards [liveReply]: a snapshot arrives on the transport's worker thread, Stop and the ending run on Main. */
+    private val replyGate = Any()
     private var seq = 0L
     private var plan: AgentPlan? = null
     private var activeRunId: String? = null
@@ -1535,7 +1552,33 @@ class EngineSession(
     private fun publishAssistant(text: ModelText?) {
         val body = text?.value?.trim().orEmpty()
         if (body.isEmpty()) return
+        // C1: the answer that was streamed into this send's row is that row's finished text, not a second copy of
+        // itself. Dropping the handle first is what makes the replacement happen exactly once: the next line of model
+        // text (the next task's answer) is then an ordinary new row.
+        if (finalizeStreamedReply(body)) return
         mutable.update { it.copy(rows = it.rows + assistantRow(ModelTexts.modelText(body))) }
+    }
+
+    /**
+     * C1: turns the streamed answer row into its finished text.
+     *
+     * True when a streamed row of this send was rewritten — the answer the owner watched arrive — so the caller must
+     * not publish it again. False when nothing was streamed (a provider that sent no pieces, a question the app
+     * asked itself), and the ordinary append happens instead.
+     */
+    private fun finalizeStreamedReply(body: String): Boolean {
+        val streamed = synchronized(replyGate) {
+            val current = liveReply?.takeIf { it.token == sendToken && it.text.isNotBlank() }
+            liveReply = null
+            current
+        } ?: return false
+        mutable.update { ui ->
+            ui.copy(rows = ui.rows.map { row ->
+                if (row.id == streamed.id && row is Row.Assistant) streamedAssistantRow(row.id, ModelTexts.modelText(body))
+                else row
+            })
+        }
+        return true
     }
 
     /**
@@ -1550,6 +1593,42 @@ class EngineSession(
 
     /** A row re-published in place as a reply streams in; its id is the one the UI already holds. */
     private fun streamedAssistantRow(id: Long, text: ModelText): Row.Assistant = Row.Assistant(id, text.value)
+
+    /**
+     * C1: one visible answer snapshot of the send in flight.
+     *
+     * Called on the transport's worker thread. The first snapshot creates the row and remembers its id; every later
+     * one replaces that row's text, so the answer grows in place. A snapshot that arrives after Stop or after the next
+     * send (a token that is no longer current) is dropped rather than appended to somebody else's conversation.
+     *
+     * Returns nothing and never throws into the caller: this is a display convenience on a callback the transport does
+     * not expect to fail.
+     */
+    private fun publishReplySnapshot(piece: String, token: Long) {
+        val text = piece.trim()
+        if (text.isEmpty()) return
+        val row: LiveReply
+        synchronized(replyGate) {
+            if (token != sendToken) return
+            val current = liveReply
+            if (current != null && current.token == token) {
+                if (current.text == text) return
+                current.text = text
+                row = current
+            } else {
+                // The first visible word: the row exists from here, and its id is what every later snapshot keeps.
+                val created = LiveReply(token = token, id = ++seq)
+                created.text = text
+                liveReply = created
+                row = created
+                mutable.update { it.copy(rows = it.rows + streamedAssistantRow(created.id, ModelTexts.modelText(text))) }
+                return
+            }
+        }
+        mutable.update { ui ->
+            ui.copy(rows = ui.rows.map { if (it.id == row.id && it is Row.Assistant) streamedAssistantRow(row.id, ModelTexts.modelText(text)) else it })
+        }
+    }
 
     // ---- what the app itself says (ENGINE-1124 hard rule) ----
 
@@ -1792,6 +1871,10 @@ class EngineSession(
             memoryCommand(text)
             return
         }
+        // C1: this send owns the answer row from here on. A snapshot still in flight for the previous one cannot
+        // reach it (its token is stale), and clearing the handle is what keeps this send's ending from finalising a
+        // row the previous send owns.
+        synchronized(replyGate) { liveReply = null }
         // The thought row exists from the first moment, even before any reasoning arrives: the UI
         // shows "thinking · Ns" from it, and it ends when planning ends (whatever the outcome).
         // Inserted after the user's line, so rows read "you said…" then "thinking…".
@@ -1844,6 +1927,8 @@ class EngineSession(
                 openOnAgentScreen = lingering.state.value?.let { held -> "${held.label} = ${held.pkg}" },
                 attachments = attachments,
                 modelTrace = trace,
+                // C1: the answer appears while it is written, in the one row this send owns.
+                reply = { snapshot -> publishReplySnapshot(snapshot, token) },
                 reasoning = { piece ->
                 // Called on the client's worker thread. The callback may arrive after Stop (it was
                 // already in flight); the token check drops it, and nothing is ever published for an
@@ -2038,12 +2123,11 @@ class EngineSession(
      */
     private fun answerOnly(line: String) {
         // Called only with `AgentPlan.reply` / `AgentPlan.clarify`, i.e. the model's own words.
-        mutable.update {
-            it.copy(
-                thinking = false, mood = Mood.Done, waiting = null,
-                rows = it.rows + assistantRow(ModelTexts.modelText(line)),
-            )
-        }
+        // C1: these words were probably already streamed into this send's row; [publishAssistant] finalises that row
+        // instead of publishing a second copy of the answer. A provider that sent no pieces has no row yet, and this
+        // is then the ordinary case: the whole answer appears at once.
+        mutable.update { it.copy(thinking = false, mood = Mood.Done, waiting = null) }
+        publishAssistant(ModelTexts.modelText(line))
         reportWindowInterrupted()
         drainQueue()
     }
@@ -2603,12 +2687,18 @@ class EngineSession(
             // run (the run needs it), so the coordinates come from one object both sides hold: the run binds it to
             // the loop's own state before the first call, the model asks it for each row.
             val turns = dev.pocketagent.agent.mika.MikaTurnSource(runId = runId)
+            // C1: the answer row this run owns, and the token that ends its life (Stop, the next send, a restored
+            // conversation). The model hands a snapshot of the text it has written so far and the row grows in place;
+            // the run's ending then finalises that row through `publishAssistant`, exactly like the old engine.
+            val replyToken = synchronized(replyGate) { sendToken }
             val model = dev.pocketagent.agent.mika.MikaChatModel(
                 client = dev.pocketagent.llm.ProviderClients.create(pair.settings, pair.key),
                 name = pair.settings.model,
                 caps = dev.pocketagent.agent.mika.MIKA_CAPABILITIES,
                 streams = dev.pocketagent.llm.ProviderClients.supportsStreaming(pair.settings),
                 context = { turns.context() },
+                // The turning model's own words; reasoning has its own channel (the card's reasoning activity).
+                onVisibleText = { snapshot -> publishReplySnapshot(snapshot, replyToken) },
                 onEvent = { event -> activeModelTrace?.mika("call", event) },
             )
             val run = dev.pocketagent.agent.mika.MikaRun(
@@ -5769,6 +5859,30 @@ class EngineSession(
 
     override fun quoteLast(quote: dev.pocketagent.agent.Quote) {
         mutable.update { it.copy(rows = quoteLastUser(it.rows, quote)) }
+    }
+
+    /**
+     * C5 "ask again from this message": send one earlier sentence of the owner's again, keeping the conversation.
+     *
+     * The decision is [RetryFromRules]'s (and tested there); this only carries it out. Two rules matter here:
+     *
+     *  - **it re-enters the ordinary send path**, so queueing, the memory and settings interception, the approval
+     *    guard and the engine choice are the same ones a typed line gets. A second path to a model is how "ask again"
+     *    would become a way around a running task's queue or a settings sentence being treated as a message.
+     *  - **nothing is removed.** The row stays where it is and the sentence is appended as a new one, so the earlier
+     *    answer (and its card) remain readable above the new attempt — which is what makes this different from an
+     *    edit, and why an owner can compare the two answers.
+     *
+     * [RetryFromRules]'s `Running` check is what makes an accidental double tap harmless: the first call starts the
+     * task, and the second one meets the rule.
+     */
+    override fun retryFrom(userRowId: Long): RetryFrom = when (val plan = RetryFromRules.plan(userRowId, state.value)) {
+        is RetryFromPlan.Ask -> {
+            // The row's own text and its attachments: a picture the owner sent is part of what they asked.
+            send(plan.row.text, RunOptions(attachments = plan.row.photos))
+            RetryFrom.Asked
+        }
+        is RetryFromPlan.Refused -> RetryFrom.Refused(plan.reason)
     }
 
     override fun close() {

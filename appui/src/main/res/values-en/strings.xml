@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">Miodo</string>
     <string name="service_description">Miodo uses accessibility to run tasks you ask for</string>
-    <string name="agent_name">Miodo</string>
+    <string name="agent_name">Momo</string>
     <!-- M13a: the cat's little answers. Their ids are also the DelightText enum's resources. -->
     <string name="delight_meow">Meow~</string>
     <string name="delight_purr">Did you hear me purr?</string>
@@ -29,7 +29,7 @@
     <string name="composer_hint">Message %1$s</string>
     <string name="cd_conversations">Conversations</string>
     <string name="new_chat">New conversation</string>
-    <string name="cd_mascot">Miodo</string>
+    <string name="cd_mascot">Momo</string>
     <string name="needs_you">Needs you</string>
     <string name="task_done_in">Done in ⁦%1$s⁩</string>
     <string name="task_failed">%1$s, didn’t finish</string>
@@ -97,6 +97,8 @@
     <string name="setup_title">Access &amp; permissions</string>
     <string name="setup_all_ok">All set.</string>
     <string name="setup_footer">Come back here after turning one on; it updates by itself.</string>
+    <string name="setup_item_enabled">Enabled</string>
+    <string name="setup_optional_section">Optional</string>
     <string name="issue_access">Accessibility is off, so I can’t use the phone yet</string>
     <string name="issue_model">No model key yet, so I can’t understand tasks</string>
     <string name="issue_unlock">No screen lock, so I can’t confirm it’s you before sending</string>
@@ -114,6 +116,12 @@
     <string name="settings_calls_you">Calls you “%1$s”</string>
     <string name="settings_names_hint">Names</string>
     <string name="settings_ready">Setup</string>
+    <string name="settings_section_model">Model</string>
+    <string name="settings_section_capabilities">Model &amp; capabilities</string>
+    <string name="settings_section_preferences">Preferences</string>
+    <string name="settings_section_about">About</string>
+    <string name="settings_status_fix">Fix</string>
+    <string name="cd_remove_attachment">Remove attachment</string>
     <string name="settings_all_set">Ready</string>
     <string name="settings_missing">%1$d to go</string>
     <string name="settings_model">Model &amp; key</string>
@@ -143,7 +151,7 @@
     <string name="model_key_hint">Paste your API key</string>
     <string name="model_forget">Delete saved key</string>
     <string name="model_saved">Saved</string>
-    <string name="approval_every_sub">You see each message and confirm before it is sent</string>
+    <string name="approval_every_sub">You see each message and confirm with fingerprint or screen lock before it is sent</string>
     <string name="approval_unlock">Confirm with</string>
     <string name="approval_unlock_value">Fingerprint or screen lock</string>
     <string name="approval_footer">With Hands-off, it sends straight away without asking you. You can switch back any time.</string>
@@ -272,6 +280,7 @@
     <string name="schedules_running">Active · %d</string>
     <string name="schedules_paused">Paused · %d</string>
     <string name="schedules_next">%1$s · next %2$s</string>
+    <string name="schedules_once_at">Once · %1$s</string>
     <string name="schedules_condition">When “%1$s” · %2$s</string>
     <string name="schedules_last">Last %1$s · %2$s</string>
     <string name="schedules_upcoming">Next three runs</string>
@@ -345,6 +354,7 @@
     <string name="plan_weekly">Weekly</string>
     <string name="plan_interval">Interval</string>
     <string name="plan_next">Next: %s</string>
+    <string name="plan_next_header">Next:</string>
     <string name="plan_save">Save</string>
     <string name="plan_day">Day</string>
     <string name="plan_hour">Hour</string>

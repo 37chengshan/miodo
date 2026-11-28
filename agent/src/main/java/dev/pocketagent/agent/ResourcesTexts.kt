@@ -128,6 +128,9 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.RefusalBlocked -> R.string.agent_refusal_blocked
         TextKey.AutoApproved -> R.string.agent_auto_approved
         TextKey.Busy -> R.string.agent_busy
+        TextKey.RetryWhileBusy -> R.string.agent_retry_while_busy
+        TextKey.RetryNotYours -> R.string.agent_retry_not_yours
+        TextKey.RetryBlank -> R.string.agent_retry_blank
         TextKey.PlannerUnconfigured -> R.string.agent_planner_unconfigured
         TextKey.PlannerNetwork -> R.string.agent_planner_network
         TextKey.PlannerAuth -> R.string.agent_planner_auth

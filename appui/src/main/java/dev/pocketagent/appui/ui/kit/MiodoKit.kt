@@ -1,0 +1,256 @@
+package dev.pocketagent.appui.ui.kit
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.pocketagent.appui.glass.pressableScale
+import dev.pocketagent.appui.ui.Glyph
+import dev.pocketagent.appui.ui.GlyphIcon
+import dev.pocketagent.appui.ui.IosType
+import dev.pocketagent.appui.ui.Radius
+import dev.pocketagent.appui.ui.Space
+import dev.pocketagent.appui.ui.glassCard
+import dev.pocketagent.appui.ui.solidCard
+import dev.pocketagent.appui.ui.tint
+
+/**
+ * F9 P0 UI Kit: unified button, pill, status line, approval record card, and empty state primitives.
+ * Consolidates the ~12 private buttons, 6 pills, and scattered status/empty layouts identified in
+ * UI-POLISH-INVENTORY.md onto one tokenised surface vocabulary ([Space], [Radius], [tint]).
+ */
+enum class MiodoButtonStyle {
+    /** High-emphasis filled action (solid ink in light, white in dark). */
+    Prominent,
+    /** Brand-tinted secondary action (soft blue fill + blue ink). */
+    Tinted,
+    /** Neutral secondary action (tertiary fill + primary label). */
+    Gray,
+    /** Low-emphasis text-only action. */
+    Plain,
+    /** Destructive text/tinted action in semantic red. */
+    Destructive,
+}
+
+@Composable
+fun MiodoButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    style: MiodoButtonStyle = MiodoButtonStyle.Prominent,
+    enabled: Boolean = true,
+    shape: Shape = RoundedCornerShape(Radius.card),
+    groundOverride: Color? = null,
+    inkOverride: Color? = null,
+) {
+    val t = tint
+    val (defaultGround, defaultInk) = when (style) {
+        MiodoButtonStyle.Prominent -> t.solid to t.onSolid
+        MiodoButtonStyle.Tinted -> t.blueSoft to t.blueText
+        MiodoButtonStyle.Gray -> t.tertiaryFill to t.label
+        MiodoButtonStyle.Plain -> Color.Transparent to t.blueText
+        MiodoButtonStyle.Destructive -> Color.Transparent to t.red
+    }
+    val ground = groundOverride ?: defaultGround
+    val ink = inkOverride ?: defaultInk
+    val source = remember { MutableInteractionSource() }
+    val bg = when {
+        ground == Color.Transparent -> Color.Transparent
+        enabled -> ground
+        else -> ground.copy(alpha = 0.4f)
+    }
+    val fg = if (enabled) ink else ink.copy(alpha = 0.55f)
+    Box(
+        modifier
+            .heightIn(min = Space.x4)
+            .pressableScale(source, shape = shape)
+            .clip(shape)
+            .background(bg)
+            .clickable(source, null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = Space.m, vertical = Space.s),
+        contentAlignment = Alignment.Center,
+    ) {
+        BasicText(
+            text = text,
+            style = TextStyle(
+                color = fg,
+                fontSize = IosType.body,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+            ),
+        )
+    }
+}
+
+/**
+ * Compact status or value pill (settings values, task badges, chip indicators).
+ */
+@Composable
+fun MiodoPill(
+    text: String,
+    modifier: Modifier = Modifier,
+    ink: Color = tint.secondaryLabel,
+    ground: Color = tint.tertiaryFill,
+    dotColor: Color? = null,
+) {
+    Row(
+        modifier
+            .heightIn(min = Space.xxl)
+            .clip(CircleShape)
+            .background(ground)
+            .padding(horizontal = Space.m, vertical = Space.xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.xs),
+    ) {
+        if (dotColor != null) {
+            Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
+        }
+        BasicText(
+            text = text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = TextStyle(
+                color = ink,
+                fontSize = IosType.caption,
+                fontWeight = FontWeight.Medium,
+            ),
+        )
+    }
+}
+
+enum class StatusLineKind { Ok, Warning, Failed, Info }
+
+/**
+ * H10: lightweight system status row rendered outside message bubbles so system events
+ * (pairing notices, mute warnings, stop confirmations) never masquerade as assistant chat replies.
+ */
+@Composable
+fun StatusLine(
+    text: String,
+    kind: StatusLineKind = StatusLineKind.Info,
+    modifier: Modifier = Modifier,
+) {
+    val t = tint
+    val (glyph, iconColor, textColor) = when (kind) {
+        StatusLineKind.Ok -> Triple(Glyph.Check, t.green, t.secondaryLabel)
+        StatusLineKind.Warning -> Triple(Glyph.Bolt, t.amber, t.amberInk)
+        StatusLineKind.Failed -> Triple(Glyph.Cross, t.red, t.redInk)
+        StatusLineKind.Info -> Triple(Glyph.Info, t.secondaryLabel, t.secondaryLabel)
+    }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = Space.l, vertical = Space.xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.s),
+    ) {
+        GlyphIcon(glyph, iconColor, size = 14.dp, weight = 2.dp)
+        BasicText(
+            text = text,
+            modifier = Modifier.weight(1f),
+            style = TextStyle(
+                color = textColor,
+                fontSize = IosType.footnote,
+                lineHeight = 17.sp,
+            ),
+        )
+    }
+}
+
+/**
+ * Unified empty state (ContentUnavailableView pattern) for Drawer, Schedules, and Folders pages:
+ * optional leading visual (icon or mascot), centred copy, and optional primary action button.
+ */
+@Composable
+fun MiodoEmptyState(
+    message: String,
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    leading: (@Composable () -> Unit)? = null,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    val t = tint
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = Space.x3),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        if (leading != null) {
+            leading()
+            Spacer(Modifier.height(Space.m))
+        }
+        if (!title.isNullOrBlank()) {
+            BasicText(
+                text = title,
+                style = TextStyle(
+                    color = t.label,
+                    fontSize = IosType.body,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                ),
+            )
+            Spacer(Modifier.height(Space.xs))
+        }
+        BasicText(
+            text = message,
+            style = TextStyle(
+                color = t.secondaryLabel,
+                fontSize = IosType.subheadline,
+                lineHeight = 20.sp,
+                textAlign = TextAlign.Center,
+            ),
+        )
+        if (!actionLabel.isNullOrBlank() && onAction != null) {
+            Spacer(Modifier.height(Space.l))
+            MiodoButton(
+                text = actionLabel,
+                onClick = onAction,
+                style = MiodoButtonStyle.Tinted,
+            )
+        }
+    }
+}
+
+/**
+ * Unified glass floating container for sheets and approval prompts (30dp radius + optional amber ring).
+ */
+@Composable
+fun Modifier.miodoSheetSurface(
+    highlightAmber: Boolean = false,
+): Modifier {
+    val shape = RoundedCornerShape(Radius.sheet)
+    return this
+        .glassCard(shape)
+        .then(if (highlightAmber) Modifier.border(1.dp, tint.amberLine, shape) else Modifier)
+}

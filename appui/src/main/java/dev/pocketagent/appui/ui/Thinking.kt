@@ -2,6 +2,7 @@ package dev.pocketagent.appui.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -25,6 +26,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
@@ -67,10 +70,11 @@ internal object ThinkText {
 }
 
 /**
- * The model thinking, as one quiet line in the conversation (not a bubble).
- * Live: "Thinking · 3s" with a light passing over the word, and the newest sentence of the reasoning under it,
- * changing about once a second. Done: "Thought for 3s ›", which opens to the whole reasoning; with no reasoning
- * (models that do not send it) only the time is shown and nothing opens.
+ * The model thinking (Figma A, tt 11-28: the old one-line ticker is gone).
+ * Live: a soft panel, "✦ Thinking · 3s" with a light passing over the word, and the newest two lines of the
+ * reasoning under it, the older lines fading off the top. Done: one quiet line "✦ Thought for 3s ›" that opens to
+ * the whole reasoning in the same panel; with no reasoning (models that do not send it) only the time is shown and
+ * nothing opens.
  */
 @Composable
 fun ThoughtRow(
@@ -80,11 +84,14 @@ fun ThoughtRow(
     modifier: Modifier = Modifier,
     now: () -> Long = System::currentTimeMillis,
     expandedByDefault: Boolean? = null,
+    /** False when the producer cannot say how long it thought: the line then says nothing about time. */
+    timed: Boolean = true,
 ) {
     val t = tint
     val live = endedAt == null
     val hasText = text.isNotBlank()
     var userExpansion by rememberSaveable(startedAt) { mutableStateOf<Boolean?>(null) }
+    // A thought watched live stays open when it ends, so the text does not vanish under the reader.
     var sawLive by rememberSaveable(startedAt) { mutableStateOf(live) }
     SideEffect { if (live) sawLive = true }
     val open = userExpansion ?: expandedByDefault ?: sawLive
@@ -96,63 +103,68 @@ fun ThoughtRow(
         while (true) { secs = ThinkText.seconds(startedAt, now()); delay(1000 - (now() - startedAt) % 1000) } // clock: the seconds counter
     }
     val canOpen = !live && hasText
+    val panel = live || (canOpen && open)
     val shownLabel = stringResource(R.string.think_open_label)
     val hiddenLabel = stringResource(R.string.think_close_label)
-    Column(modifier.fillMaxWidth()) {
+    val shape = RoundedCornerShape(14.dp)
+    val ground by animateColorAsState(if (panel) t.tertiaryFill else t.tertiaryFill.copy(alpha = 0f), Physics.quick(), label = "think-ground")
+    Column(modifier.fillMaxWidth().clip(shape).background(ground)) {
         Row(
             Modifier
                 .then(if (canOpen) Modifier.clickable(role = Role.Button, onClickLabel = if (open) hiddenLabel else shownLabel) { userExpansion = !open } else Modifier)
                 .semantics { if (canOpen) stateDescription = if (open) shownLabel else hiddenLabel }
-                .heightIn(min = 48.dp).padding(start = 4.dp, end = 8.dp),
+                .fillMaxWidth().heightIn(min = if (canOpen) 48.dp else 36.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val style = TextStyle(color = t.secondaryLabel, fontSize = IosType.subheadline, fontFeatureSettings = "tnum")
+            val style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, fontFeatureSettings = "tnum")
+            GlyphIcon(Glyph.Sparkle, if (live) t.blue else t.tertiaryLabel, Modifier.padding(end = 6.dp), size = 13.dp)
             AnimatedContent(live, transitionSpec = {
                 if (reduced) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
                 else (fadeIn(Physics.quick()) togetherWith fadeOut(Physics.quick())).using(null)
             }, label = "think-head") { l ->
                 if (l) Row(verticalAlignment = Alignment.CenterVertically) {
-                    BasicText(stringResource(R.string.think_live), Modifier.shimmer(t.label), style = style.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
-                    BasicText(" · " + stringResource(R.string.think_secs, secs), style = style.copy(color = t.tertiaryLabel))
-                } else BasicText(stringResource(R.string.think_done, secs), style = style)
+                    BasicText(stringResource(R.string.think_live), Modifier.shimmer(Color.White), style = style.copy(color = t.blue, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold))
+                    if (timed) BasicText(" · " + stringResource(R.string.think_secs, secs), style = style.copy(color = t.tertiaryLabel))
+                } else BasicText(if (timed) stringResource(R.string.think_done, secs) else stringResource(R.string.think_untimed), style = style)
             }
             if (canOpen) {
                 val turn by animateFloatAsState(if (open) 90f else 0f, if (reduced) androidx.compose.animation.core.snap() else spring(0.8f, 500f), label = "chev")
-                GlyphIcon(Glyph.Chevron, t.tertiaryLabel, Modifier.padding(start = 2.dp).graphicsLayer { rotationZ = turn }, size = 14.dp, weight = 1.8.dp)
+                GlyphIcon(Glyph.Chevron, t.tertiaryLabel, Modifier.padding(start = 2.dp).graphicsLayer { rotationZ = turn }, size = 13.dp, weight = 1.8.dp)
             }
         }
+        val body = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 18.sp)
         val reasoning: @Composable () -> Unit = {
-            val scroll = rememberScrollState()
-            LaunchedEffect(live, text) { if (live) scroll.scrollTo(scroll.maxValue) }
-            Quote(Modifier.padding(bottom = 6.dp).then(if (live) Modifier.height(72.dp) else Modifier)) {
+            if (live) {
+                // The newest two lines: a fixed two-line window kept scrolled to the end, older lines fading off the top.
+                val scroll = rememberScrollState()
+                LaunchedEffect(text) { scroll.scrollTo(scroll.maxValue) }
+                val window = with(androidx.compose.ui.platform.LocalDensity.current) { (body.lineHeight * 2).toDp() }
                 BasicText(
                     if (text.isBlank()) stringResource(R.string.think_wait_output) else text.trim(),
-                    modifier = if (live) Modifier.verticalScroll(scroll) else Modifier,
-                    style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 18.sp),
+                    Modifier.padding(start = 31.dp, end = 14.dp, bottom = 12.dp).height(window).fadeTop().verticalScroll(scroll),
+                    style = body,
                 )
+            } else {
+                BasicText(text.trim(), Modifier.padding(start = 31.dp, end = 14.dp, bottom = 12.dp), style = body)
             }
         }
         if (reduced) {
-            if (live || (canOpen && open)) reasoning()
+            if (panel) reasoning()
         } else {
             AnimatedVisibility(
-                visible = live || (canOpen && open),
-                enter = expandVertically(Physics.fold(), expandFrom = Alignment.Top),
-                exit = shrinkVertically(Physics.fold(), shrinkTowards = Alignment.Top),
+                visible = panel,
+                enter = expandVertically(Physics.fold(), expandFrom = Alignment.Top) + fadeIn(Physics.quick()),
+                exit = shrinkVertically(Physics.fold(), shrinkTowards = Alignment.Top) + fadeOut(Physics.quick()),
                 content = { reasoning() },
             )
         }
     }
 }
 
-/** Reasoning text hangs off a thin line on the left, under the header. */
-@Composable
-private fun Quote(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val t = tint
-    Row(modifier.padding(start = 6.dp, end = 24.dp).height(IntrinsicSize.Min)) {
-        Box(Modifier.width(2.dp).fillMaxHeight().background(t.line))
-        Box(Modifier.padding(start = 10.dp, top = 1.dp, bottom = 1.dp)) { content() }
-    }
+/** The top 30 % of the content fades out, so a scrolled window reads as "there is more above". */
+private fun Modifier.fadeTop(): Modifier = this.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithCache {
+    val fade = Brush.verticalGradient(0f to Color.Transparent, 0.45f to Color.Black, startY = 0f, endY = size.height)
+    onDrawWithContent { drawContent(); drawRect(fade, blendMode = BlendMode.DstIn) }
 }
 
 /**

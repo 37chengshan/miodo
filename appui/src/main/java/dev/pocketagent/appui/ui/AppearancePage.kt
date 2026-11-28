@@ -114,8 +114,8 @@ internal fun AppearancePage(onBack: () -> Unit) {
     val delight = remember { dev.pocketagent.appui.mascot.DelightPrefs(dev.pocketagent.secrets.PrefsKeyValueStore(
         ctx.applicationContext.getSharedPreferences(dev.pocketagent.appui.mascot.DelightPrefs.PREFS, Context.MODE_PRIVATE))) }
     var delightOn by remember { mutableStateOf(delight.enabled) }
-    val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
-    val dark = when (mode) { ThemeMode.System -> systemDark; ThemeMode.Light -> false; ThemeMode.Dark -> true }
+    val activeDark = tint.dark
+    val dark = when (mode) { ThemeMode.System -> activeDark; ThemeMode.Light -> false; ThemeMode.Dark -> true }
 
     GroupedPage(stringResource(R.string.call_settings_appearance), onBack) {
         // The preview: a real (tiny) conversation in the chosen theme, not a mock image.
@@ -126,15 +126,15 @@ internal fun AppearancePage(onBack: () -> Unit) {
         val looks = remember { dev.pocketagent.appui.mascot.MascotLook.available(ctx) }
         if (looks.size >= 2) Section(header = stringResource(R.string.look_character)) {
             val chosen = dev.pocketagent.appui.mascot.MascotLook.character
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.m), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                 looks.forEach { c ->
                     val on = c == chosen
                     val name = stringResource(characterName(c))
-                    Column(Modifier.width(68.dp).clickable(role = Role.Button) { dev.pocketagent.appui.mascot.MascotLook.set(ctx, c) }
+                    Column(Modifier.weight(1f).clickable(role = Role.Button) { dev.pocketagent.appui.mascot.MascotLook.set(ctx, c) }
                         .semantics(mergeDescendants = true) { selected = on }, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.size(68.dp).clip(RoundedCornerShape(16.dp)).background(tint.portrait)
-                            .then(if (on) Modifier.border(2.5.dp, tint.blue, RoundedCornerShape(16.dp)) else Modifier)) {
-                            dev.pocketagent.appui.mascot.Mascot(MascotState.Idle, Modifier.fillMaxSize().padding(4.dp),
+                        Box(Modifier.size(68.dp).clip(RoundedCornerShape(Radius.group)).background(tint.portrait)
+                            .then(if (on) Modifier.border(2.5.dp, tint.blue, RoundedCornerShape(Radius.group)) else Modifier)) {
+                            dev.pocketagent.appui.mascot.Mascot(MascotState.Idle, Modifier.fillMaxSize().padding(Space.xs),
                                 description = name, still = true, character = c)
                         }
                         BasicText(name, Modifier.padding(top = 6.dp), maxLines = 1,
@@ -157,7 +157,7 @@ internal fun AppearancePage(onBack: () -> Unit) {
         }
 
         Section(header = stringResource(R.string.look_accent)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.m), horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                 Accent.entries.forEach { a ->
                     val on = a == accent
                     Box(
@@ -202,23 +202,23 @@ private fun AppearancePreview(dark: Boolean, accent: Accent, avatar: AvatarSize)
     val t = Tint(dark)
     val brand = Color(if (dark) accent.dark else accent.light)
     Column(
-        Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(16.dp)).background(t.page)
-            .border(1.dp, t.line, RoundedCornerShape(16.dp)).padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        Modifier.fillMaxWidth().padding(top = Space.l).clip(RoundedCornerShape(Radius.group)).background(t.page)
+            .border(1.dp, t.line, RoundedCornerShape(Radius.group)).padding(Space.m),
+        verticalArrangement = Arrangement.spacedBy(Space.s),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
             PocketPicture(MascotState.Idle, (avatar.dp * 0.4f).dp)
             BasicText(stringResource(R.string.look_preview_name), style = TextStyle(color = t.label, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
         }
         // An outgoing bubble in the chosen accent, and an incoming one in the card colour.
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            BasicText(stringResource(R.string.look_preview_out), Modifier.clip(RoundedCornerShape(14.dp, 14.dp, 5.dp, 14.dp))
-                .background(brand).padding(horizontal = 12.dp, vertical = 8.dp),
+            BasicText(stringResource(R.string.look_preview_out), Modifier.clip(RoundedCornerShape(Radius.row, Radius.row, 5.dp, Radius.row))
+                .background(brand).padding(horizontal = Space.m, vertical = Space.s),
                 style = TextStyle(color = Color.White, fontSize = IosType.footnote))
         }
         Row(Modifier.fillMaxWidth()) {
-            BasicText(stringResource(R.string.look_preview_in, stringResource(characterName(dev.pocketagent.appui.mascot.MascotLook.character))), Modifier.clip(RoundedCornerShape(14.dp, 14.dp, 14.dp, 5.dp))
-                .background(t.card).padding(horizontal = 12.dp, vertical = 8.dp),
+            BasicText(stringResource(R.string.look_preview_in, stringResource(characterName(dev.pocketagent.appui.mascot.MascotLook.character))), Modifier.clip(RoundedCornerShape(Radius.row, Radius.row, Radius.row, 5.dp))
+                .background(t.card).padding(horizontal = Space.m, vertical = Space.s),
                 style = TextStyle(color = t.label, fontSize = IosType.footnote))
         }
     }

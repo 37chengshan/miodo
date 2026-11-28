@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="call_mascot">喵办</string>
+    <string name="call_mascot">%1$s</string>
     <string name="call_listening">在听</string>
     <string name="call_muted">已静音</string>
     <string name="call_thinking">在想</string>
-    <string name="call_speaking">喵办在说</string>
+    <string name="call_speaking">%1$s 在说</string>
     <string name="call_confirm">等你确认</string>
     <string name="call_verifying">请完成系统验证</string>
     <string name="call_done">完成了</string>

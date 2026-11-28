@@ -1,6 +1,9 @@
 <resources>
     <string name="agent_unsupported_pkg">I can only do this in the test app for now; %1$s is not supported yet.</string>
     <string name="agent_busy">I am still working on the previous task. Wait for it or tap stop.</string>
+    <string name="agent_retry_while_busy">This task is still running. Stop it first if you want to send that message again.</string>
+    <string name="agent_retry_not_yours">That is not one of your messages, so there is nothing to send again.</string>
+    <string name="agent_retry_blank">That message has no words to send again.</string>
     <string name="agent_planner_unconfigured">No model is configured yet. Add one in settings and try again.</string>
     <string name="agent_planner_network">I cannot reach the model service. Check the network and try again.</string>
     <string name="agent_planner_auth">The model key is invalid. Save it again.</string>
