@@ -97,7 +97,7 @@
     <string name="ma_phone_connected">手机控制已连接</string>
     <string name="ma_phone_not_connected">手机控制未连接</string>
     <string name="ma_tile_today">今日</string>
-    <string name="ma_tile_runs">%1$d 次任务</string>
+    <string name="ma_tile_runs">%1$d 次请求</string>
     <string name="ma_tile_usage">用量</string>
     <string name="ma_tile_fallbacks">备用</string>
     <string name="ma_tile_models">%1$d 个模型</string>

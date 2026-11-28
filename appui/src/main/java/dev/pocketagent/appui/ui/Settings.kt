@@ -175,6 +175,9 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
             owner.lifecycle.addObserver(watch)
             onDispose { owner.lifecycle.removeObserver(watch) }
         }
+        // Left open in the foreground: a run that finishes meanwhile, or local midnight, still shows (closeout R2).
+        // The book is in memory, so a minute's re-read is cheap.
+        LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(60_000); today = todayNumbers(ctx) } } // clock: refresh cadence
         Spacer(Modifier.height(Space.m))
         StatusCard(
             title = if (requiredMissing.isEmpty()) stringResource(R.string.ma_ready_title, agentName()) else stringResource(R.string.ma_missing_title, agentName(), requiredMissing.size),
