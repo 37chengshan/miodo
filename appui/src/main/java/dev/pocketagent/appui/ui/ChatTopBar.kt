@@ -80,7 +80,7 @@ internal fun RoundGlassButton(
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        GlyphIcon(glyph, t.label.copy(alpha = if (dim) .35f else 1f), size = 20.dp)
+        GlyphIcon(glyph, t.label.copy(alpha = if (dim) .55f else 1f), size = 20.dp)
     }
 }
 
@@ -106,30 +106,13 @@ internal fun TopBar(
     val landed by remember { derivedStateOf { landing.value > 0.01f } }
     Box(
         Modifier.fillMaxWidth()
-            // Soft page-tinted fade veil extending 24dp below the bar so scrolled bubbles dissolve cleanly
-            // underneath instead of colliding with the floating buttons and avatar (light & dark).
-            .drawBehind {
-                val tail = 24.dp.toPx()
-                val total = (size.height + tail).coerceAtLeast(1f)
-                val barEnd = (size.height / total).coerceIn(0.1f, 0.95f)
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0f to t.page,
-                        (barEnd * 0.85f) to t.page.copy(alpha = 0.96f),
-                        barEnd to t.page.copy(alpha = 0.72f),
-                        1f to Color.Transparent,
-                        startY = 0f,
-                        endY = total,
-                    ),
-                    size = Size(size.width, total),
-                )
-            }
+            // No veil: the bar is clear liquid glass and the chat shows through it while scrolling (tt 11-28).
             .statusBarsPadding()
             .padding(start = Space.l, end = Space.l, top = Space.xs, bottom = Space.s)
             .onGloballyPositioned { bottom(it.positionInRoot().y + it.size.height) },
     ) {
         // Side glass buttons sit cleanly at the top edge, separated from the centred mascot anchor.
-        Row(Modifier.fillMaxWidth().padding(top = Space.xs)) {
+        Row(Modifier.fillMaxWidth().padding(top = (HomeMotion.avatar - HomeMotion.button) / 2)) {
             RoundGlassButton(Glyph.Menu, stringResource(R.string.cd_conversations), backdrop) {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onMenu()
@@ -140,11 +123,13 @@ internal fun TopBar(
                 onNew()
             }
         }
-        // Avatar sits in its own centred tier without a redundant permanent name capsule underneath.
+        // The 72 dp character with its glass name capsule underneath, as on the build tt accepted on the phone
+        // (mika-port Chat.kt before d584cd0f); tapping the picture or the name opens the name menu.
         var menu by remember { mutableStateOf(false) }
         Column(
-            Modifier.align(Alignment.TopCenter).padding(top = Space.xs),
+            Modifier.align(Alignment.TopCenter),
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Box(
                 Modifier.size(HomeMotion.avatar)
@@ -169,6 +154,17 @@ internal fun TopBar(
                     visible = menu,
                     onLook = onLook,
                     ctxApp = LocalContext.current.applicationContext,
+                )
+            }
+            Box(Modifier.heightIn(min = 24.dp).graphicsLayer { val k = landing.value; alpha = k; scaleX = 0.9f + 0.1f * k; scaleY = scaleX }) {
+                if (landed) BasicText(
+                    agentName(),
+                    Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.cd_names)) { menu = !menu }
+                        .liquidGlass(backdrop, RoundedCornerShape(50), film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    style = TextStyle(color = t.label, fontSize = IosType.caption, fontWeight = FontWeight.SemiBold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

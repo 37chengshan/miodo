@@ -62,7 +62,7 @@ import kotlin.math.ceil
  * Changed: our character instead of the bear; Android app icons; marquee re-implemented (Compose).
  */
 object HomeMotion {
-    val avatar = 44.dp
+    val avatar = 72.dp
     val homeAvatar = 104.dp
     val button = 44.dp
     /**
