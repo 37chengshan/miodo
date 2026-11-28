@@ -7,6 +7,10 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import dev.pocketagent.appui.R
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -144,6 +148,8 @@ internal fun Bubble(
     onReply: (() -> Unit)? = null,
     onQuoteTap: ((Long) -> Unit)? = null,
     highlighted: Boolean = false,
+    /** The reply is still arriving: its unfinished Markdown tail is closed for drawing only. */
+    streaming: Boolean = false,
 ) {
     val t = tint
     val near = if (joinAbove) JOIN_R else BUBBLE_R
@@ -226,22 +232,22 @@ internal fun Bubble(
                         Spacer(Modifier.height(Space.xs))
                     }
                     Box {
-                        BasicText(
-                            if (outgoing) AnnotatedString(text) else formatAssistantText(text),
-                            Modifier.graphicsLayer { scaleX = sink; scaleY = sink }
-                                .semantics { if (outgoing || onReply != null) customActions = accessibilityActions(actions, { menu = false }) }
-                                .combinedClickable(
-                                    remember { MutableInteractionSource() },
-                                    null,
-                                    onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = true },
-                                    onClick = {},
-                                )
-                                .widthIn(max = if (outgoing) 320.dp else 600.dp)
-                                .then(if (outgoing) Modifier.clip(shape).background(t.blue) else Modifier.solidCard(shape))
-                                .then(if (hl > 0f) Modifier.background(t.blueSoft.copy(alpha = hl * .9f), shape) else Modifier)
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            style = TextStyle(color = if (outgoing) Color.White else t.label, fontSize = IosType.body, lineHeight = IosType.body * 1.3f),
-                        )
+                        val chrome = Modifier.graphicsLayer { scaleX = sink; scaleY = sink }
+                            .semantics { if (outgoing || onReply != null) customActions = accessibilityActions(actions, { menu = false }) }
+                            .combinedClickable(
+                                remember { MutableInteractionSource() },
+                                null,
+                                onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = true },
+                                onClick = {},
+                            )
+                            .widthIn(max = if (outgoing) 320.dp else 600.dp)
+                            .then(if (outgoing) Modifier.clip(shape).background(t.blue) else Modifier.solidCard(shape))
+                            .then(if (hl > 0f) Modifier.background(t.blueSoft.copy(alpha = hl * .9f), shape) else Modifier)
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                        // Figma A (tt 11-28): the agent's reply is Markdown — lists, tables, code, links; yours stays plain.
+                        if (outgoing) BasicText(AnnotatedString(text), chrome,
+                            style = TextStyle(color = Color.White, fontSize = IosType.body, lineHeight = IosType.body * 1.3f))
+                        else MarkdownReply(text, streaming, chrome)
                     }
                 }
             }
@@ -316,3 +322,53 @@ internal fun formatAssistantText(raw: String): AnnotatedString =
             i = close + 2
         }
     }
+
+/**
+ * Under a finished reply (Figma A, tt 11-28): copy, read aloud, share, ask again — small glyphs, no labels; each says
+ * what it does to a screen reader. Copy and share use the raw text; reading aloud speaks it without the Markdown marks.
+ */
+@Composable
+internal fun ReplyActions(text: String, onAskAgain: (() -> Unit)?) {
+    val t = tint
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val clip = LocalClipboardManager.current
+    val haptics = LocalHapticFeedback.current
+    Row(Modifier.padding(start = 2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        @Composable fun act(glyph: Glyph, label: Int, run: () -> Unit) {
+            val cd = stringResource(label)
+            Box(Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = cd, onClick = run)
+                .semantics { contentDescription = cd }, contentAlignment = Alignment.Center) {
+                GlyphIcon(glyph, t.tertiaryLabel, size = 16.dp, weight = 1.7.dp)
+            }
+        }
+        act(Glyph.Copy2, R.string.bubble_copy) { clip.setText(AnnotatedString(text)); haptics.performHapticFeedback(HapticFeedbackType.Confirm) }
+        act(Glyph.Speaker, R.string.reply_read_aloud) { ReadAloud.toggle(ctx, text) }
+        act(Glyph.Share, R.string.bubble_share) {
+            runCatching {
+                ctx.startActivity(android.content.Intent.createChooser(
+                    android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, text), null,
+                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
+        if (onAskAgain != null) act(Glyph.Retry, R.string.reply_ask_again, onAskAgain)
+    }
+}
+
+/** The phone's own text-to-speech, one engine for the app; a second tap on the same reply stops it. */
+internal object ReadAloud {
+    private var tts: android.speech.tts.TextToSpeech? = null
+    private var speaking: String? = null
+
+    fun toggle(ctx: android.content.Context, raw: String) {
+        val engine = tts
+        if (engine != null && engine.isSpeaking && speaking == raw) { engine.stop(); speaking = null; return }
+        val words = dev.pocketagent.appui.markdown.MarkdownModel.toPlainText(raw)
+        speaking = raw
+        if (engine != null) { engine.speak(words, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "reply"); return }
+        var made: android.speech.tts.TextToSpeech? = null
+        made = android.speech.tts.TextToSpeech(ctx.applicationContext) { status ->
+            if (status == android.speech.tts.TextToSpeech.SUCCESS) made?.speak(words, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "reply")
+        }
+        tts = made
+    }
+}

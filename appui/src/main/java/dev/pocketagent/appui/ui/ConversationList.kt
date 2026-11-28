@@ -90,6 +90,8 @@ internal fun Conversation(
     runQuestion: RunQuestion? = null,
     runQuestionEnabled: Boolean = false,
     onRunAnswer: (String) -> Unit = {},
+    /** Ask the owner's sentence with this id again (C5); null hides the action. */
+    onAskAgain: ((Long) -> Unit)? = null,
 ) {
     val list = rememberLazyListState()
     val rows = ui.rows
@@ -213,10 +215,13 @@ internal fun Conversation(
                             }
                         }
                         is Row.Assistant -> Dropping(row.id, fresh = row.id in fresh) {
+                            // The newest reply while the session still works is arriving; every other one is final.
+                            val streaming = (ui.busy || ui.thinking) && row.id == rows.lastOrNull()?.id
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Bubble(
                                     row.text,
                                     outgoing = false,
+                                    streaming = streaming,
                                     joinAbove = joinAbove,
                                     joinBelow = joinBelow,
                                     quote = row.quote,
@@ -232,6 +237,10 @@ internal fun Conversation(
                                     row.text == modelQuestion.detail?.trim()
                                 ) {
                                     ModelAnswerChoices(modelQuestion.choices) { onChoice(modelQuestion.waitKey, it) }
+                                } else if (!streaming && shown.getOrNull(i + 1) !is Row.Assistant) {
+                                    // The last reply of a turn gets the action row; ask again goes back to the sentence it answered.
+                                    val asked = rows.subList(0, rows.indexOfFirst { it.id == row.id }.coerceAtLeast(0)).lastOrNull { it is Row.User }?.id
+                                    ReplyActions(row.text, onAskAgain = if (onAskAgain != null && asked != null) ({ onAskAgain(asked) }) else null)
                                 }
                             }
                         }

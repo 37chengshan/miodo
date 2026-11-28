@@ -471,6 +471,14 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 runQuestionEnabled = projected?.question?.let {
                     runProjection != null && TaskRunProjection.answerable(projected, it.requestId, runNow)
                 } == true,
+                onAskAgain = { id ->
+                    val r = session.retryFrom(id)
+                    if (r is dev.pocketagent.agent.RetryFrom.Refused) pageNotice = ctx.getString(when (r.reason) {
+                        dev.pocketagent.agent.RetryRefusal.Running -> R.string.retry_refused_running
+                        dev.pocketagent.agent.RetryRefusal.NotAnOwnerMessage -> R.string.retry_refused_not_owner
+                        dev.pocketagent.agent.RetryRefusal.Blank -> R.string.retry_refused_blank
+                    })
+                },
                 onRunAnswer = { answer ->
                     val q = projected?.question
                     if (q != null && runProjection != null) {
