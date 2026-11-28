@@ -789,14 +789,17 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
             })
             // Another origin takes the key with it in the same save (closeout P0-1): the store refuses a move
             // without one, so the page asks for it right under the address instead of failing on save.
-            val moving = editAddress?.let { a.needsKey && !Providers.sameOrigin(it.trim(), a.baseUrl) } == true
+            // A local/no-key account that holds a key moves its key the same way (SMC-T 8ecb5240): the store refuses
+            // that move too. For such an account the field may stay empty, which clears the stored key.
+            val moving = editAddress?.let { (a.needsKey || hasKey) && !Providers.sameOrigin(it.trim(), a.baseUrl) } == true
             var movingKey by remember(editAddress == null) { mutableStateOf("") }
             if (editAddress == null) SettingRow(stringResource(R.string.ma_address), value = hostOf(a.baseUrl), valueYields = true, onClick = { editAddress = a.baseUrl })
             else {
                 FieldRow(stringResource(R.string.ma_address), editAddress!!, { editAddress = it }, keyboard = KeyboardType.Uri, last = moving, trailing = {
-                    TextAction(stringResource(R.string.ma_save), null, enabled = !moving || movingKey.isNotBlank()) {
+                    TextAction(stringResource(R.string.ma_save), null, enabled = !moving || movingKey.isNotBlank() || !a.needsKey) {
                         scope.launch {
-                            c.updateAccount(a.id, baseUrl = editAddress, key = movingKey.takeIf { moving && it.isNotBlank() })
+                            val key = when { !moving -> null; movingKey.isNotBlank() -> movingKey; !a.needsKey -> ""; else -> null }
+                            c.updateAccount(a.id, baseUrl = editAddress, key = key)
                                 ?.let { problem = problemText(it) } ?: run { editAddress = null; problem = null }
                         }
                     }
@@ -804,7 +807,7 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
                 if (moving) {
                     BasicText(stringResource(R.string.ma_address_needs_key), Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp),
                         style = TextStyle(color = t.amberInk, fontSize = IosType.caption))
-                    KeyField(movingKey, { movingKey = it }, optional = false)
+                    KeyField(movingKey, { movingKey = it }, optional = !a.needsKey)
                 }
             }
             // While the address moves, its key field above stands in for this row: two "Key" rows read as two keys.
@@ -814,7 +817,8 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
                 valueColor = if (!hasKey && a.needsKey) t.amberInk else null, last = true, onClick = { editKey = "" })
             else KeyField(editKey!!, { editKey = it }, optional = !a.needsKey, stored = hasKey).also {
                 Row(Modifier.fillMaxWidth().padding(end = 8.dp, bottom = 6.dp), horizontalArrangement = Arrangement.End) {
-                    TextAction(stringResource(R.string.ma_save), null, enabled = editKey!!.isNotBlank()) {
+                    // An optional key may be saved empty: that clears it (a key-protected local server that no longer is).
+                    TextAction(stringResource(R.string.ma_save), null, enabled = editKey!!.isNotBlank() || (!a.needsKey && hasKey)) {
                         scope.launch { c.updateAccount(a.id, key = editKey)?.let { problem = problemText(it) } ?: run { editKey = null; probed = null } }
                     }
                 }
