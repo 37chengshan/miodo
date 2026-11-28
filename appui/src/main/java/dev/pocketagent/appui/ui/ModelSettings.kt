@@ -99,7 +99,7 @@ private sealed interface MaPage {
     data object Add : MaPage
     data class AddForm(val providerId: String, val key: String = "") : MaPage
     data class Detail(val accountId: String) : MaPage
-    data class Depth(val role: dev.pocketagent.model.ReasoningRole) : MaPage
+    data class Depth(val role: dev.pocketagent.model.ReasoningRole, val slot: Int = 0) : MaPage
 }
 
 /** The four roles the page sets. */
@@ -124,7 +124,7 @@ fun ModelSettingsPage(onBack: () -> Unit) {
             MaPage.Add -> AddPage(c, pop, go)
             is MaPage.AddForm -> AddFormPage(c, page.providerId, page.key, pop) { replaceTop(MaPage.Detail(it)) }
             is MaPage.Detail -> DetailPage(c, s, page.accountId, pop, go)
-            is MaPage.Depth -> DepthPage(s, page.role, pop)
+            is MaPage.Depth -> DepthPage(s, page.role, page.slot, pop)
         }
     }
 }
@@ -191,28 +191,45 @@ private fun RolesPage(s: ModelSettingsUiState, onBack: () -> Unit, go: (MaPage) 
 @Composable
 private fun DepthSection(s: ModelSettingsUiState, go: (MaPage) -> Unit) {
     val r = rememberReasoning()
-    val rows = remember(s.roles) {
+    // One row per slot: two fallbacks with different models carry their own levels (closeout review P2).
+    val rows = remember(s.roles, s.accounts) {
         buildList {
-            if (s.roles.main != null) add(dev.pocketagent.model.ReasoningRole.Main)
-            if (s.roles.vision is RoleChoice.Model) add(dev.pocketagent.model.ReasoningRole.Vision)
-            if (s.roles.mainFallbacks.isNotEmpty()) add(dev.pocketagent.model.ReasoningRole.Fallback)
-        }.mapNotNull { role -> r.identity(role)?.let { role to it } }
+            if (s.roles.main != null) add(dev.pocketagent.model.ReasoningRole.Main to 0)
+            if (s.roles.vision is RoleChoice.Model) add(dev.pocketagent.model.ReasoningRole.Vision to 0)
+            s.roles.mainFallbacks.indices.forEach { add(dev.pocketagent.model.ReasoningRole.Fallback to it) }
+        }.mapNotNull { (role, slot) -> depthFor(r, s, role, slot)?.let { Triple(role, slot, it) } }
     }
     if (rows.isEmpty()) return
     Section(stringResource(R.string.ma_depth)) {
-        rows.forEachIndexed { i, (role, fm) ->
+        rows.forEachIndexed { i, (role, slot, fm) ->
             SettingRow(
-                roleName(role),
+                slotName(role, slot),
                 value = levelLabel(fm.level(role)),
                 sub = fm.ref.modelId,
                 icon = Glyph.Sparkle,
                 iconTone = IconTone.Gray,
                 last = i == rows.lastIndex,
-                onClick = { go(MaPage.Depth(role)) },
+                onClick = { go(MaPage.Depth(role, slot)) },
             )
         }
     }
 }
+
+/** The model a role (and, for fallbacks, a slot) resolves to, for the depth page. */
+private fun depthFor(
+    r: dev.pocketagent.model.ReasoningSettings,
+    s: ModelSettingsUiState,
+    role: dev.pocketagent.model.ReasoningRole,
+    slot: Int,
+): dev.pocketagent.model.ReasoningForModel? {
+    if (role != dev.pocketagent.model.ReasoningRole.Fallback || slot == 0) return r.identity(role)
+    val ref = s.roles.mainFallbacks.getOrNull(slot) ?: return null
+    return r.of(ref, s.account(ref.accountId)?.providerId ?: dev.pocketagent.model.Providers.spec(ref.accountId).id)
+}
+
+@Composable
+private fun slotName(role: dev.pocketagent.model.ReasoningRole, slot: Int): String =
+    if (role == dev.pocketagent.model.ReasoningRole.Fallback) stringResource(R.string.ma_role_fallback, slot + 1) else roleName(role)
 
 @Composable
 private fun roleName(role: dev.pocketagent.model.ReasoningRole): String = stringResource(when (role) {
@@ -244,12 +261,12 @@ private fun levelLabel(wire: String?): String = when {
  * run's request reads, so a chip pressed here is the field the next request carries.
  */
 @Composable
-private fun DepthPage(s: ModelSettingsUiState, role: dev.pocketagent.model.ReasoningRole, onBack: () -> Unit) {
+private fun DepthPage(s: ModelSettingsUiState, role: dev.pocketagent.model.ReasoningRole, slot: Int, onBack: () -> Unit) {
     val t = tint
     val r = rememberReasoning()
     var version by remember { mutableStateOf(0) }
-    val fm = remember(s.roles, version) { r.identity(role) }
-    GroupedPage(stringResource(R.string.ma_depth_of, roleName(role)), onBack) {
+    val fm = remember(s.roles, s.accounts, version) { depthFor(r, s, role, slot) }
+    GroupedPage(stringResource(R.string.ma_depth_of, slotName(role, slot)), onBack) {
         if (fm == null) { Section { SettingRow(stringResource(R.string.ma_not_chosen), chevron = false, last = true) }; return@GroupedPage }
         val opts = remember(fm, version) { fm.options(role) }
         val chosen = remember(fm, version) { fm.level(role) }

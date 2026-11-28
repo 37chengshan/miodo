@@ -155,6 +155,22 @@ class ModelSettingsGateTest {
         assertEquals(null, reasoningStore.custom(main))
     }
 
+    @Test fun eachFallbackSlotHasItsOwnDepth() {
+        val c = controller(true)
+        val acc = c.state.value.accounts.single()
+        runBlocking { c.setFallback(1, ModelRef(acc.id, "deepseek-r2")) }
+        show(c)
+        // The slot names appear twice: once in the roles, once under 思考深度.
+        assertEquals(2, compose.onAllNodes(androidx.compose.ui.test.hasText("备用 2")).fetchSemanticsNodes().size)
+        compose.onAllNodes(androidx.compose.ui.test.hasText("备用 2"))[1].performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("deepseek-r2").assertExists()
+        compose.onNodeWithText("高").performClick()
+        compose.waitForIdle()
+        assertEquals("high", reasoningStore.level(ModelRef(acc.id, "deepseek-r2"), dev.pocketagent.model.ReasoningRole.Fallback))
+        assertEquals(null, reasoningStore.level(ModelRef(acc.id, "deepseek-v4-flash"), dev.pocketagent.model.ReasoningRole.Fallback))
+    }
+
     @Test fun deletingAProviderGoesBackOnePage() {
         val c = controller(true)
         show(c)
