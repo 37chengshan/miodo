@@ -107,7 +107,7 @@ BUILD SUCCESSFUL，commit `117bc24f`）：
 
 | 套件 | 用例 | 结果 |
 |---|---|---|
-| `agent` `ReasoningLevelsTest` | 12 | 全绿 |
+| `agent` `ReasoningLevelsTest` | 13 | 全绿（含 `CachedModel` 桥） |
 | `agent` `ToolProbeTest` | 10 | 全绿 |
 | `agent` `UsageBookTest` | 11 | 全绿 |
 | `agent` `UsageWiringTest` | 7 | 全绿（含「两个引擎写同一本账」） |
@@ -132,6 +132,25 @@ BUILD SUCCESSFUL，commit `117bc24f`）：
 | `3e5deefe` | merge SMC-M `bed2cba7`（契约 + 服务商目录）；顺带修了它删掉 `ProviderPresets` 后遗留的两处引用 |
 | `4ae63fca` | merge 前的 WIP 检查点（M5/M6 首版，仅供追溯） |
 | 本文件所在提交 | M5 + M6 + M9 全部实现、测试、证据（`git log -1 --format=%h`） |
+| `02036f01` | merge `37chengshan/smc-m` `aa1625d7`（accounts / roles / failover / 模型列表能力提示） |
+
+## 与 SMC-M 的合并（9 处冲突）
+
+SMC-M 是底座，M5/M6/M9 坐在上面。逐处只保留一方的**行为**，不保留双方同名结构：
+
+| 文件 | 解决 |
+|---|---|
+| `agent/settings/Settings.kt` | 两边的 id 都留：`ModelMain/ModelVision/ModelFallback1/2/ModelAutoRefresh` + `ReasoningLevel/UsageSummary` |
+| `llm/ProviderClients.kt` | 取 SMC-M 的 `supportsImages`（`settings.vision ?: catalogue`）：它修的正是 M3 的自定义服务商矛盾，我的是临时补丁 |
+| `vision/VisionAccess.kt` | 同上，取 SMC-M 的 owner 声明优先；两半从此对同一问题给同一答案 |
+| `agent/FixedTexts.kt`、`ResourcesTexts.kt`、`values/`、`values-en/` | 两边的 key 都留 |
+| `EngineSession.kt` | 5 个 `when` 分支合并：settingsWriteLine / settingsReadLine / settingsLabel / settingsValueWord / settingsDefaultWire 各多两到三支 |
+| `appui/settings/AppSettingsPort.kt` | 读和写都保留双方：M-model 走 `ProviderSettingsStore`，M5/M9 走 `ReasoningStore` / `UsageBook` |
+
+顺带加了一处**必要的桥**：SMC-M 的 `ModelProbe.listModelDetails` 已经把模型列表的能力提示放在 `CachedModel`
+里（`reasoningEfforts` / `thinkingTypes`），所以 `ReasoningHints.of(CachedModel)` 现在是唯一的桥，
+`thinkingTypes`（思考**模式**：`adaptive`/`disabled`）不会被当成请求能带的**档位**。空模式列表视为
+「列表说这个模型不能思考」→ `Unsupported`。变异：把 `thinkingTypes` 当档位 → `aModelListEntryReachesTheCatalogueThroughOneBridge` 变红。
 
 ## 推断（未在设备上验证）
 
@@ -142,8 +161,9 @@ BUILD SUCCESSFUL，commit `117bc24f`）：
   追加请求在同一 `ask()` 内继续递增。没有跨 run 复用的计数器。
 - **用量只在 session 存活时写入**：`UsageBook` 是 session 的懒字段。进程被杀前最后 2 秒的记账会丢
   （与 Mika 一致，「最多丢最后几秒」）。
-- **模型列表接口的 hints 接线由主控做**：`ReasoningHints` 的类型和 `detect(hints=)` 已就绪，
-  `ModelProbe.listModels` 现在只回 id 列表，没有 provider 侧解析 `supported_parameters` / `capabilities.thinking`。
+- **模型列表接口的 hints 接线由主控做**：`ReasoningHints.of(CachedModel)` 已就绪（SMC-M 的
+  `ModelProbe.listModelDetails` 会填好 `reasoningEfforts` / `thinkingTypes`），剩下的是在刷新模型列表时
+  把 `detect(hints = …)` 的结果存进页面状态——那是 UI 接线，不在本任务。
 
 ## 不确定
 

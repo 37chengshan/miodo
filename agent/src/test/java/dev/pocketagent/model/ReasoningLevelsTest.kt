@@ -38,6 +38,43 @@ class ReasoningLevelsTest {
     private fun ref(model: String, account: String = Providers.DEEPSEEK) = ModelRef(account, model)
 
     @Test
+    fun aModelListEntryReachesTheCatalogueThroughOneBridge() {
+        // SMC-M's list keeps the vendor's vocabulary on CachedModel; this is the one place it becomes a ladder, so a
+        // caller with a model list never has to decide which field means what.
+        val listed = dev.pocketagent.model.CachedModel(
+            id = "deepseek-reasoner",
+            reasoningEfforts = listOf("low", "high"),
+            thinkingTypes = listOf("enabled"),
+        )
+        val hints = ReasoningHints.of(listed)
+        assertEquals(listOf("low", "high"), hints?.declaredEfforts)
+        assertEquals(
+            ReasoningSource.Api,
+            ReasoningCatalog.detect(Providers.OPENAI, "deepseek-reasoner", hints = hints).source,
+        )
+
+        // A mode list is not a level list: `adaptive` is a thinking *type*, never a `reasoning_effort` value.
+        val modesOnly = ReasoningHints.of(
+            dev.pocketagent.model.CachedModel(id = "m", thinkingTypes = listOf("adaptive", "disabled")),
+        )
+        assertNull("no levels were declared", modesOnly?.declaredEfforts)
+        assertEquals(
+            "the id's family decides, not a mode name",
+            listOf("low", "medium", "high"),
+            ReasoningCatalog.detect(Providers.OPENAI, "o3-mini", hints = modesOnly).levels,
+        )
+
+        // An empty mode list is a declaration that this model cannot think at all.
+        val refuses = ReasoningHints.of(dev.pocketagent.model.CachedModel(id = "plain", thinkingTypes = emptyList()))
+        assertEquals(
+            ReasoningSupport.Unsupported,
+            ReasoningCatalog.detect(Providers.OPENAI, "o3-mini", hints = refuses).support,
+        )
+        // A list entry that says nothing about thinking produces no hints, so nothing outranks the id's family.
+        assertNull(ReasoningHints.of(dev.pocketagent.model.CachedModel(id = "m")))
+    }
+
+    @Test
     fun theOwnersLadderWinsAndSaysSo() {
         val auto = ReasoningCatalog.detect(Providers.DEEPSEEK, "deepseek-chat")
         assertEquals(ReasoningSource.Preset, auto.source)

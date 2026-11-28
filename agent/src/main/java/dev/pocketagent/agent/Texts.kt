@@ -605,6 +605,15 @@ enum class TextKey {
     SettingsLabelKeepAwake,
     SettingsLabelMute,
     SettingsLabelRepair,
+    /** M-model: the model page's own rows, so a sentence reaches the same choices the page shows. */
+    SettingsLabelModelMain,
+    SettingsLabelModelVision,
+    SettingsLabelModelFallback1,
+    SettingsLabelModelFallback2,
+    SettingsLabelModelAutoRefresh,
+    /** The two vision choices that are not a model name. */
+    SettingsModelVisionOff,
+    SettingsModelVisionMain,
 
     /** The words a second-batch value is shown with. */
     SettingsValueOn,

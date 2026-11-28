@@ -239,6 +239,13 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.SettingsLabelKeepAwake -> R.string.agent_settings_label_keep_awake
         TextKey.SettingsLabelMute -> R.string.agent_settings_label_mute
         TextKey.SettingsLabelRepair -> R.string.agent_settings_label_repair
+        TextKey.SettingsLabelModelMain -> R.string.agent_settings_label_model_main
+        TextKey.SettingsLabelModelVision -> R.string.agent_settings_label_model_vision
+        TextKey.SettingsLabelModelFallback1 -> R.string.agent_settings_label_model_fallback1
+        TextKey.SettingsLabelModelFallback2 -> R.string.agent_settings_label_model_fallback2
+        TextKey.SettingsLabelModelAutoRefresh -> R.string.agent_settings_label_model_auto_refresh
+        TextKey.SettingsModelVisionOff -> R.string.agent_settings_model_vision_off
+        TextKey.SettingsModelVisionMain -> R.string.agent_settings_model_vision_main
         TextKey.SettingsLabelReasoning -> R.string.agent_settings_label_reasoning
         TextKey.SettingsReasoningAuto -> R.string.agent_settings_reasoning_auto
         TextKey.SettingsUsageLine -> R.string.agent_settings_usage_line

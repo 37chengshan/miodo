@@ -80,7 +80,8 @@ enum class ReasoningSupport {
  * What a model-list API returned about one model, as far as thinking is concerned.
  *
  * Deliberately a plain data class and not the API's own JSON: the probe and SMC-M's provider store both produce one,
- * and this module must not learn two wire shapes.
+ * and this module must not learn two wire shapes. [of] is the one bridge from the store's [CachedModel], so a caller
+ * that has a model list does not have to re-derive which field means what.
  */
 data class ReasoningHints(
     /** The API listed reasoning support for this model (`supported_parameters: [reasoning]`, a `thinking` object). */
@@ -91,7 +92,31 @@ data class ReasoningHints(
     val budgetRange: IntRange? = null,
     /** The API said this model cannot reason at all, which is a declaration and outranks inference. */
     val apiRefusesReasoning: Boolean = false,
-)
+) {
+    companion object {
+        /**
+         * The hints [model]'s list entry carries, or null when the entry does not exist.
+         *
+         * One bridge rather than each caller reading [CachedModel]'s two fields itself: `reasoningEfforts` is a vendor
+         * vocabulary (DeepSeek's `low/high/max`, OpenRouter's `supported_parameters`) and `thinkingTypes` is a list of
+         * *modes* (`enabled`, `disabled`, `adaptive`), not of levels — folding the second into [declaredEfforts] would
+         * offer "adaptive" as a level a request can carry.
+         */
+        fun of(model: CachedModel?): ReasoningHints? {
+            if (model == null) return null
+            val declared = model.reasoningEfforts?.takeIf { it.isNotEmpty() }
+            // A list that names no levels but says this model cannot think is a declaration too: the store answers
+            // "no" explicitly for such models, and that answer must outrank the model-name inference.
+            val refuses = declared == null && model.thinkingTypes?.isEmpty() == true
+            if (declared == null && !refuses) return null
+            return ReasoningHints(
+                apiSupportsReasoning = declared != null || model.thinkingTypes != null,
+                declaredEfforts = declared,
+                apiRefusesReasoning = refuses,
+            )
+        }
+    }
+}
 
 /**
  * The levels one (provider, model) pair accepts, where that answer came from, and what is known about support.

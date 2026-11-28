@@ -234,6 +234,13 @@ object FixedTexts : Texts {
         TextKey.SettingsLabelKeepAwake -> "keep screen awake"
         TextKey.SettingsLabelMute -> "mute the task app"
         TextKey.SettingsLabelRepair -> "connection repair"
+        TextKey.SettingsLabelModelMain -> "main model"
+        TextKey.SettingsLabelModelVision -> "vision model"
+        TextKey.SettingsLabelModelFallback1 -> "fallback model 1"
+        TextKey.SettingsLabelModelFallback2 -> "fallback model 2"
+        TextKey.SettingsLabelModelAutoRefresh -> "daily model-list check"
+        TextKey.SettingsModelVisionOff -> "off"
+        TextKey.SettingsModelVisionMain -> "same as main"
         TextKey.SettingsLabelReasoning -> "thinking level"
         TextKey.SettingsReasoningAuto -> "provider default"
         TextKey.SettingsUsageLine -> "%s tokens today (%s calls) · %s in the last 7 days%s.".format(

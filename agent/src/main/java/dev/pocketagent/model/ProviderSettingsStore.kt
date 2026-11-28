@@ -191,6 +191,60 @@ class ProviderSettingsStore(
     private fun legacyId(settings: ModelSettings): String =
         "legacy-${settings.provider}-${settings.model}".replace(Regex("[^A-Za-z0-9._-]"), "-")
 
+    // ---------------------------------------------------------------- role and switch writes
+
+    /**
+     * The controller's mutations, as synchronous store operations.
+     *
+     * They live here rather than only on the controller because the settings port answers a sentence *on the
+     * planner's thread* and cannot suspend; both surfaces must apply the same rules, so the rules are the store's and
+     * the controller's suspend methods are thin wrappers that also republish the state.
+     *
+     * Each returns the typed problem, or null when it was written.
+     */
+    fun setMain(accountId: String, modelId: String): ModelSettingsProblem? {
+        val current = read()
+        if (current.account(accountId) == null) return ModelSettingsProblem.UnknownAccount
+        if (modelId.isBlank()) return ModelSettingsProblem.UnknownModel
+        val ref = ModelRef(accountId, modelId)
+        val roles = current.roles.copy(
+            main = ref,
+            // An entry equal to main would retry the provider that just failed.
+            mainFallbacks = current.roles.mainFallbacks.filter { it != ref },
+        )
+        write(current.copy(roles = roles))
+        return null
+    }
+
+    fun setVision(choice: RoleChoice): ModelSettingsProblem? {
+        val current = read()
+        if (choice is RoleChoice.Model) {
+            if (current.account(choice.ref.accountId) == null) return ModelSettingsProblem.UnknownAccount
+            if (choice.ref.modelId.isBlank()) return ModelSettingsProblem.UnknownModel
+        }
+        write(current.copy(roles = current.roles.copy(vision = choice)))
+        return null
+    }
+
+    fun setFallback(slot: Int, ref: ModelRef?): ModelSettingsProblem? {
+        val current = read()
+        if (ref != null) {
+            if (current.account(ref.accountId) == null) return ModelSettingsProblem.UnknownAccount
+            if (ref.modelId.isBlank()) return ModelSettingsProblem.UnknownModel
+        }
+        val roles = current.roles.withFallback(slot, ref) ?: return ModelSettingsProblem.NotSaved
+        if (roles == current.roles) return null
+        write(current.copy(roles = roles))
+        return null
+    }
+
+    /** The daily check switch. Applied to every account, because the settings id has one value. */
+    fun setAutoRefresh(on: Boolean): ModelSettingsProblem? {
+        val current = read()
+        write(current.copy(accounts = current.accounts.map { it.copy(autoRefreshDaily = on) }))
+        return null
+    }
+
     // ---------------------------------------------------------------- keys
 
     /** This account's key, or null when there is none (a local server) or it cannot be read right now. */

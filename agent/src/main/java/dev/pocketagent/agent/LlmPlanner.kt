@@ -13,6 +13,7 @@ import dev.pocketagent.model.ModelConfigStore
 import dev.pocketagent.model.ModelPair
 import dev.pocketagent.model.ModelPairState
 import dev.pocketagent.model.ModelSettings
+import dev.pocketagent.model.resolvedId
 import dev.pocketagent.model.Providers
 import dev.pocketagent.model.ModelStorage
 import dev.pocketagent.secrets.SecretStore
@@ -64,6 +65,14 @@ class LlmPlanner(
      */
     private val providers: dev.pocketagent.model.ProviderListStore? = null,
     /**
+     * M4: the accounts and roles the model page writes, when the host has them.
+     *
+     * [providers] answers "which hand-written chain exists"; this answers "which chain the page currently draws". The
+     * derived one wins, because it is the one the owner can see: a page showing account B while the planner walks
+     * account A is the defect the review's P0 is about.
+     */
+    private val modelState: (() -> dev.pocketagent.model.ModelSettingsState)? = null,
+    /**
      * M10a/M10b: the current local time the planner is told, as an ISO-8601 offset date-time, or null when a
      * caller cannot know one.
      *
@@ -104,6 +113,16 @@ class LlmPlanner(
             ),
             ModelStorage.secrets(context),
         ),
+        // The model settings page's own store: one file for both readers, so the chain a run walks is the one the
+        // page draws. Read per plan, so a change applies to the next message with no restart.
+        modelState = {
+            dev.pocketagent.model.ProviderSettingsStore(
+                dev.pocketagent.secrets.PrefsKeyValueStore(
+                    context.getSharedPreferences("model_providers", Context.MODE_PRIVATE),
+                ),
+                ModelStorage.secrets(context),
+            ).read(ModelStorage.config(context).takeIf { it.hasSaved() }?.let { it.read() })
+        },
         installedCandidates = { installedAppsForPrompt(context) },
         names = names,
     )
@@ -172,7 +191,13 @@ class LlmPlanner(
         // The provider list, when the owner has more than the one this app used to store. Empty means "no list has
         // been configured", which is the single-provider path this method had before W5c — it must keep working
         // exactly as it did, including its own refusal messages.
-        val list = runCatching { providers?.read() }.getOrNull()?.takeIf { it.profiles.isNotEmpty() }
+        val list = runCatching {
+            // The page's own configuration first: it is what the owner is looking at. The hand-written list is the
+            // fallback for a host that never wired the model settings (a test, an older embedder).
+            modelState?.invoke()?.let { dev.pocketagent.model.ProviderListBridge.list(it) }
+                ?.takeIf { it.profiles.isNotEmpty() }
+                ?: providers?.read()
+        }.getOrNull()?.takeIf { it.profiles.isNotEmpty() }
         // Only the OpenAI-compatible adapter streams. Anthropic and Gemini reject stream=true before
         // sending anything, so they plan without live reasoning; the Turn still fills the row at the end.
         val streaming = ProviderClients.supportsStreaming(settings)
@@ -344,8 +369,12 @@ class LlmPlanner(
         if (request.model == settings.model) request else request.copy(model = settings.model)
 
     private fun clientFor(profile: dev.pocketagent.model.ProviderProfile, trace: ModelTrace?): ChatClient? {
-        val store = providers ?: return null
-        val key = runCatching { store.key(profile) }.getOrNull()
+        // A derived profile names its account in the id, and the key lives in that account's own slot; a hand-written
+        // one lives in the legacy list store. Both are reads of the same encrypted store.
+        val key = runCatching {
+            profile.resolvedId()?.let { (account, _) -> secrets.get(dev.pocketagent.model.ProviderCatalog.keySlot(account)) }
+                ?: providers?.key(profile)
+        }.getOrNull()
             ?.let { dev.pocketagent.secrets.PlannerCredential(it) } ?: return null
         trace?.redactCredential(key.value)
         return runCatching { createClient(activeFor(profile) ?: return null, key) }.getOrNull()

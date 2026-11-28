@@ -1,0 +1,83 @@
+# SMC-M · 模型设置的数据层（M1–M4、M8 + P0 快照契约）
+
+分支 `37chengshan/smc-m`，基线 `37chengshan/mika-port` `2365d20f`（已吸收 F5C-B3 对 `MikaChatModel` 与
+`OkHttpChatClient` 的改动）。未 push。
+
+| commit | 内容 |
+| --- | --- |
+| `bed2cba7` | P0 契约类型 + M1 统一服务商目录 |
+| `879b40b1` | M2/M3/M4/M8 数据层 + 控制器 + agent-native 设置键 |
+| （见下） | M1 追加（分类 / 订阅服务商 / 完全自定义）、NOTICE、证据 |
+
+## 交付面
+
+| 需求 | 文件 |
+| --- | --- |
+| P0 模型运行快照 | `agent/.../model/ModelRunSnapshot.kt`（`ModelRef`、`RoleBinding`、`RoleUnavailable`、`ModelRunSnapshot`、`ModelRunSnapshotFactory`） |
+| M1 服务商目录（合并两份表） | `agent/.../model/ProviderCatalog.kt`（`ProviderEntry`、`ProviderCategory`）；`Providers.all` 由它派生；旧 `ProviderPresets` 表删除 |
+| M2 多服务商 + 模型列表 | `agent/.../model/ProviderAccount.kt`（`ProviderAccount`、`CachedModel`、`ModelFetch`、`ProbeFailure`）、`ProviderSettingsStore.kt`、`ModelSettingsController.kt` |
+| M3 模型角色 / 视觉 | `ProviderAccount.kt`（`RoleChoice`、`RoleChoices`）、`ModelRunSnapshot.kt`、`agent/.../vision/VisionAccess.kt`（`VisionRoleAccess`）、`agent/.../llm/ProviderClients.kt`（`supportsImages`） |
+| M4 备用模型 + 两引擎接线 | `agent/.../model/ProviderListBridge.kt`、`agent/.../agent/LlmPlanner.kt`、`agent/.../agent/mika/FailoverChatModel.kt`、`agent/.../agent/mika/MikaFailover.kt` |
+| M8 本地服务免 key | `ModelPair.kt`（`stateOf`）、`ProviderCatalog`（`needsKey`）、`ModelSettingsController.addAccount` |
+| 列表能力提示 | `agent/.../llm/probe/ModelProbe.kt`（`listModelDetails`、`geminiModel`、`openAiModel`） |
+| agent-native 设置键 | `agent/.../agent/settings/Settings.kt`（`ModelMain`、`ModelVision`、`ModelFallback1/2`、`ModelAutoRefresh`、`ModelRefShape`、`RoleChoiceShape`）、`EngineSession.kt`、`Texts.kt`、`ResourcesTexts.kt`、`FixedTexts.kt`、`res/values*/strings.xml`、`appui/.../settings/AppSettingsPort.kt` |
+| 参考出处登记 | `NOTICE`（Mika `settings/ProviderStore.kt`、`ProviderPresets.kt`；`core/model/ModelError.kt`） |
+
+## 测试
+
+命令（全部 offline、`-Pmiodo.unseeded`）：
+
+```sh
+ANDROID_HOME=/Users/cc/Library/Android/sdk ./gradlew :mika-loop-core:test :agent:testDebugUnitTest \
+  :appui:testDebugUnitTest -Pmiodo.unseeded --offline
+```
+
+| 测试类 | 项数 | 锁住的行为 |
+| --- | --- | --- |
+| `ModelRunSnapshotTest` | 9 | 三角色解析到各自的地址与 key 槽；快照里不含任何 key；`SameAsMain` 跟随主模型而不是拷贝；`Off` 不是错误；五种「不可用原因」各自独立；本地端无 key 是 Ready；key 不可读 ≠ 没有 key；`version()` 单调；重启后三个角色按 id 复原 |
+| `ProviderCatalogTest` | 15 | 每个条目可被画出来（id/中英名/logo/品牌色/五类之一）；五个分类都有条目；自足条目地址可 normalize；无地址的条目明确「不能一键添加」；搜索可按中英名 / id / 分类 / 主机名；三家订阅服务商在册；未确认地址标 `needsVerification`；本地服务一律 `needsKey=false`；完全自定义的五个字段；主机匹配取更具体的路径；key 前缀都能指回存在的服务商 |
+| `ProviderListTest`（改） | — | 预设相关三条改成断言 `ProviderCatalog`；`open-design` 无地址但仍需 key；所有本地服务免 key |
+| `ModelSettingsControllerTest` | 19 | 添加后立刻拉列表；拉取状态是「发生了什么」；失败保留旧列表与旧时间戳；列表带上下文/工具/思考提示；手填模型刷新不丢；角色在用的模型保留并标 `missingFromList`；每日检查按账户按新鲜度（关闭开关后 `refreshIfStale` 不拉，显式刷新照拉）；改地址或 key 会作废旧列表并重拉；本地账户无 key 也能拉且不发 `Authorization`；有 key 的账户没 key 时零请求报 `BadKey`；旧配置的迟到回答不能覆盖新状态（删除账户后不复活）；三角色各自地址；备用链 ≤2 且不含主模型；删除账户带走 key、角色退回默认；删主账户后视觉角色不再跟随；粘贴 key 只建议不改动；探测记录回答过的模型 |
+| `VisionRoleAccessTest` | 9 | 声明能看图的 custom 端点变 Ready（M3 的正题）；声明不能看则拒绝；目录说不能看的即使被角色选中也拒绝；关掉角色 ≠ 没配置；视觉角色可指向另一个账户并用它自己的 key；指向已删账户 → `AccountGone`；`SameAsMain` 用主账户的槽；无 key 的本地看图端也 Ready；**每个服务商 × 声明三态**下 `supportsImages` 与 `VisionAccess` 结论一致 |
+| `FailoverChatModelTest` | 8 | 429 切到备用并记下 `a:m-a -> b:m-b rate_limited`（不含 URL）；401 只报告不遍历；402 不重试；5xx 遍历后交出真实失败；全链失败交**第一个**原因；成员无 key 是配置问题、不试别人；每角色思考档位来自快照；工具定义不被重建 |
+
+## Mutation（把改动去掉，测试必须变红）
+
+| # | 改动 | 结果 |
+| --- | --- | --- |
+| 1 | `ModelRunSnapshotFactory` 里 `SameAsMain` 不再解析主模型（返回 `NotChosen`） | `ModelRunSnapshotTest.sameAsMainFollowsMainRatherThanACopyOfIt` 红 → 已还原 |
+| 2 | （追加于下一提交） | |
+
+复现方式：`cp` 原文件 → 改一处 → `./gradlew :agent:testDebugUnitTest --tests <类> -Pmiodo.unseeded --offline` → 还原。
+
+## 事实
+
+- `ModelRef.model` 改名 `modelId`，与审查 P0 的字段名一致；`ResolvedModel.model` → `modelId`。
+- `ProviderSettingsStore.version()` 是 fencing token：每次 `write` +1，与内容是否相等无关。控制器在写入前记下
+  版本、写入时再读一次 —— 迟到的拉取/探测因此不会覆盖新状态（有测试）。
+- `CachedModel` 的全部能力字段可空。`null` = 服务商没说，不是「不支持」。
+- `Providers.all` 完全由 `ProviderCatalog.all` 派生，含 `xai / zhipu / dashscope / kimi / groq / openrouter /
+  siliconflow / command-code / opencode / open-design / ollama / lmstudio / local / custom`。
+- `custom` 条目的 `baseUrl` 是空串（不是 OpenAI 的地址）：否则一个粘贴的 OpenAI 地址会匹配到「自定义」。
+- `LlmPlanner` 现在优先读模型页的账户与角色（`ProviderListBridge`），手写列表退为后备；派生 profile 的 id 是
+  `accountId:modelId`，key 从 `llm.profile.<accountId>` 读，不复制凭据。
+- Mika 引擎的切换判定走 `MikaFailover`，它把 `ModelError` 映射到本仓库 `Failover.kt` 的规则；Mika 自带的
+  `core/agent/Failover.kt` 对 `Auth` 会切换，与本仓库「错 key 处处相同」的规则冲突，故不采用。
+
+## 推断（未设备验证）
+
+- `refreshIfStale` 的调用点（app 启动 / 打开模型页）在 UI 侧，由主控接。本分支只提供方法与「每日检查」开关，
+  **没有任何后台定时器**（按 tt 要求不用 WorkManager）。
+- `setAutoRefresh` 把「每天检查」写成所有账户同一个值：设置 id 只有一个值，无法表达五个账户五个答案。若主控
+  希望按账户分别设置，应改成每账户的 UI 开关直接写 `ProviderAccount.autoRefreshDaily`。
+- 思考档位的存储由 SMC-T 负责；`ModelRunSnapshotFactory` 只接收「这个角色选的档位」参数，不自己读。
+
+## 不确定 / 待主控
+
+- Command Code / OpenCode 的地址：`opencode` 取自 Mika 预设表，`command-code` 无可靠来源 → 二者都标
+  `needsVerification = true`，`command-code` 的 `baseUrl` 为空。**未查官方文档**（要求不读本机 env/key 文件，
+  且本轮不联网取供应商页面）。
+- 模型名默认值可能与当前官方列表不同（如 Gemini 的默认仍为 `gemini-2.0-flash`，`Providers.gemini` 早先是
+  `gemini-2.5-flash`）。默认值只是表单占位，不写进账户。
+- 视觉角色与主模型角色共用同一个 `ModelPair` 类型（都只有「地址 + 凭据」），所以 `VisionAccess` 的构造参数
+  没变；`VisionRoleAccess` 是新增的唯一读口。若主控希望 `VisionAccess` 直接吃 `ModelSettingsState`，改一行即可。

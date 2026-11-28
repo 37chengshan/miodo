@@ -162,8 +162,8 @@ data class ProviderAccount(
      * Such a model is kept (deleting it would silently break a role) and marked, so the page can say "no longer
      * offered" rather than "unknown".
      */
-    fun missingFromList(model: String): Boolean = !savedUntested && models != null && models.none { it.id == model } &&
-        model !in verifiedModels && model !in typedModels
+    fun missingFromList(model: String): Boolean =
+        !savedUntested && models != null && models.none { it.id == model } && model !in verifiedModels
 
     /** Whether [model] is one the owner typed themselves. */
     fun isTyped(model: String): Boolean = model in typedModels

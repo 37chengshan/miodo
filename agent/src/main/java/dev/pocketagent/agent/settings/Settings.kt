@@ -62,6 +62,31 @@ enum class SettingId(val wire: String) {
     /** Whether a lost accessibility service is repaired automatically, or only after asking. */
     AccessibilityRepair("device.accessibilityRepair"),
 
+    // ---- M-model: the model settings page's own choices, so a sentence can reach them too ----
+
+    /**
+     * Which model the main role uses, as `accountId:modelId`.
+     *
+     * The value names a stored account, so the runtime cannot validate it the way it validates a theme: the sentence
+     * is checked against [dev.pocketagent.model.ModelSettingsController] when it is applied, which is the only
+     * component that knows which accounts exist.
+     */
+    ModelMain("model.main"),
+
+    /** The vision role: `off`, `main`, or `accountId:modelId`. A screenshot costs a call, so this defaults to off. */
+    ModelVision("model.vision"),
+
+    /**
+     * The main model's first or second fallback, as `accountId:modelId`; an empty value clears that slot.
+     *
+     * Two ids rather than one list because a settings change is one value by construction (see [SettingChange]).
+     */
+    ModelFallback1("model.fallback1"),
+    ModelFallback2("model.fallback2"),
+
+    /** Whether a provider's model list is refreshed when it is a day old. Per-account, by account id. */
+    ModelAutoRefresh("model.autoRefresh"),
+
     // ---- M5 (tt 11-28): thinking depth, auto-detected and selectable per model ----
     /**
      * The reasoning level for the main model in force: one of [ReasoningCatalog.GENERIC]'s wires, `none`, or
@@ -102,6 +127,16 @@ enum class SettingId(val wire: String) {
         ApprovalMode -> canonical(raw, APPROVAL_MODES) { it == "hands-off" }
         RunMode -> canonical(raw, RUN_MODES) { it == "virtual-only" }
         AccessibilityRepair -> canonical(raw, REPAIR_CONSENTS) { it == "ask-first" }
+        // A model id can contain ':' and '/', so these are validated by shape only here — whether the account and the
+        // model exist is the controller's question, and it answers with its own problem.
+        ModelMain -> ModelRefShape.normalizeMain(raw)
+        ModelVision -> RoleChoiceShape.normalize(raw)
+        ModelFallback1, ModelFallback2 -> if (raw.isBlank()) "" else ModelRefShape.normalizePair(raw)
+        ModelAutoRefresh -> when (raw.trim().lowercase()) {
+            "on", "true" -> "on"
+            "off", "false" -> "off"
+            else -> null
+        }
         // M5: a level is a level here, not a protocol decision — the store validates against the protocol in force, so
         // this only refuses what no protocol can carry at all.
         ReasoningLevel -> reasoningLevel(raw)
@@ -129,6 +164,9 @@ enum class SettingId(val wire: String) {
         val REPAIR_CONSENTS: List<String> = listOf("ask_first", "allowed")
 
         fun ofWire(value: String?): SettingId? = entries.firstOrNull { it.wire == value }
+
+        /** The model-setting ids, so an adapter can route them together rather than by a second list. */
+        val MODEL: List<SettingId> = listOf(ModelMain, ModelVision, ModelFallback1, ModelFallback2, ModelAutoRefresh)
 
         /**
          * One spelling for a closed value set: lowercase, trimmed, with a single stated alias (the hyphenated
@@ -282,3 +320,40 @@ interface SettingsPort {
  * made there would tell them about something they never asked for at that moment.
  */
 enum class OwnerInputOrigin { Owner, Queue, Schedule }
+
+/**
+ * The wire shape of a model choice, validated by *shape* only.
+ *
+ * Deliberately not a store: whether the account and model exist is [dev.pocketagent.model.ModelSettingsController]'s
+ * question, and it answers with a typed problem. What this half must catch is a sentence that could never be meant —
+ * a name with no separator, an empty model, a control character — so the model is never asked to try again for
+ * something no store would accept.
+ */
+object ModelRefShape {
+
+    /** `accountId:modelId`, with a non-empty model that may itself contain ':' or '/'. */
+    fun normalizePair(raw: String): String? {
+        val text = raw.trim()
+        if (text.any { it.isISOControl() }) return null
+        val at = text.indexOf(':')
+        if (at <= 0 || at == text.length - 1) return null
+        val account = text.substring(0, at).trim()
+        val model = text.substring(at + 1).trim()
+        if (account.isEmpty() || model.isEmpty()) return null
+        return "$account:$model"
+    }
+
+    /** The main role's value: a pair. "off" is not a thing a run can be made with. */
+    fun normalizeMain(raw: String): String? = normalizePair(raw)
+}
+
+/** The vision role's three answers, in the words a sentence uses. */
+object RoleChoiceShape {
+
+    /** `off`, `main` / `same`, or a pair. */
+    fun normalize(raw: String): String? = when (raw.trim().lowercase()) {
+        "off", "none", "关", "关闭" -> "off" // i18n-allow: recognised owner inputs
+        "main", "same", "同主模型", "跟主模型一样" -> "main" // i18n-allow: recognised owner inputs
+        else -> ModelRefShape.normalizePair(raw)
+    }
+}
