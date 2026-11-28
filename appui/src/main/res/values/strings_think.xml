@@ -10,6 +10,7 @@
     <string name="process_hide">收起过程</string>
     <string name="process_earlier">前面还有 %1$d 步</string>
     <string name="reply_read_aloud">朗读</string>
+    <string name="reply_read_stop">停止朗读</string>
     <string name="reply_ask_again">从这里重问</string>
     <string name="retry_refused_running">任务还在进行，等它结束再重问</string>
     <string name="retry_refused_not_owner">这一条不能重问</string>

@@ -12,4 +12,8 @@
         <item quantity="one">%1$d fallback</item>
         <item quantity="other">%1$d fallbacks</item>
     </plurals>
+    <plurals name="ma_missing_title">
+        <item quantity="one">%1$s needs %2$d more step</item>
+        <item quantity="other">%1$s needs %2$d more steps</item>
+    </plurals>
 </resources>

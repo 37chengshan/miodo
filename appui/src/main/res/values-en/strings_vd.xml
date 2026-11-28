@@ -63,7 +63,7 @@
     <string name="overlay_toggle">Floating window</string>
     <string name="overlay_sub">Shows what it is doing when you leave Miodo</string>
     <string name="overlay_need">Needs “Display over other apps”</string>
-    <string name="live_view">Live picture</string>
+    <string name="live_view">Live view</string>
     <string name="live_fps">Frame rate</string>
     <string name="live_fps_value">%1$d fps</string>
     <string name="live_fps_footer">Higher is smoother but uses more battery and runs warmer; above the screen’s refresh rate it gets no smoother.</string>

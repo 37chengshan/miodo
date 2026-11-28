@@ -336,18 +336,19 @@ internal fun formatAssistantText(raw: String): AnnotatedString =
 internal fun ReplyActions(text: String, onAskAgain: (() -> Unit)?) {
     val t = tint
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val clip = LocalClipboardManager.current
-    val haptics = LocalHapticFeedback.current
-    Row(Modifier.padding(start = 2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        @Composable fun act(glyph: Glyph, label: Int, run: () -> Unit) {
+    // 48dp targets side by side (Gemini UI P1-8: at 36dp with 2dp between, a thumb on copy started reading aloud).
+    Row {
+        @Composable fun act(glyph: Glyph, label: Int, ink: androidx.compose.ui.graphics.Color = t.secondaryLabel, run: () -> Unit) {
             val cd = stringResource(label)
-            Box(Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = cd, onClick = run)
+            Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = cd, onClick = run)
                 .semantics { contentDescription = cd }, contentAlignment = Alignment.Center) {
-                GlyphIcon(glyph, t.secondaryLabel, size = 18.dp, weight = 1.7.dp)
+                GlyphIcon(glyph, ink, size = 18.dp, weight = 1.7.dp)
             }
         }
-        act(Glyph.Copy2, R.string.bubble_copy) { clip.setText(AnnotatedString(text)); haptics.performHapticFeedback(HapticFeedbackType.Confirm) }
-        act(Glyph.Speaker, R.string.reply_read_aloud) { ReadAloud.toggle(ctx, text) }
+        CopyMark(text, stringResource(R.string.bubble_copy), glyph = 18.dp)
+        // Blue while this reply is being read; the same tap stops it.
+        val reading = ReadAloud.speaking == text
+        act(Glyph.Speaker, if (reading) R.string.reply_read_stop else R.string.reply_read_aloud, if (reading) t.blueText else t.secondaryLabel) { ReadAloud.toggle(ctx, text) }
         act(Glyph.Share, R.string.bubble_share) {
             runCatching {
                 ctx.startActivity(android.content.Intent.createChooser(
@@ -355,16 +356,21 @@ internal fun ReplyActions(text: String, onAskAgain: (() -> Unit)?) {
                 ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
             }
         }
-        if (onAskAgain != null) act(Glyph.Retry, R.string.reply_ask_again, onAskAgain)
+        if (onAskAgain != null) act(Glyph.Retry, R.string.reply_ask_again, run = onAskAgain)
     }
 }
 
 /** The phone's own text-to-speech, one engine for the app; a second tap on the same reply stops it. */
 internal object ReadAloud {
-    private var tts: android.speech.tts.TextToSpeech? = null
-    private var ready = false
+    // The engine's start-up callback runs on a binder thread; the taps on the main thread (Gemini review P2-3).
+    @Volatile private var tts: android.speech.tts.TextToSpeech? = null
+    @Volatile private var ready = false
     /** What the owner last asked to hear; the engine's start-up callback reads this, not what was asked first. */
-    private var wanted: String? = null
+    @Volatile private var wanted: String? = null
+    /** The reply being read now, for its button; null when silent. */
+    var speaking by androidx.compose.runtime.mutableStateOf<String?>(null)
+        private set
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
     fun toggle(ctx: android.content.Context, raw: String) {
         val engine = tts
@@ -374,6 +380,13 @@ internal object ReadAloud {
         var made: android.speech.tts.TextToSpeech? = null
         made = android.speech.tts.TextToSpeech(ctx.applicationContext) { status ->
             ready = status == android.speech.tts.TextToSpeech.SUCCESS
+            // An engine that failed to start is dropped, so the next tap tries again instead of staying silent.
+            if (!ready) { made?.shutdown(); if (tts === made) tts = null; main.post { speaking = null }; return@TextToSpeech }
+            made?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                override fun onStart(id: String?) {}
+                override fun onDone(id: String?) { if (id == lastId) main.post { speaking = null } }
+                @Deprecated("Deprecated in Java") override fun onError(id: String?) { main.post { speaking = null } }
+            })
             // Only the latest request, and only if nothing stopped it while the engine was starting.
             val now = wanted
             if (ready && now != null) made?.let { speak(it, now) }
@@ -384,14 +397,20 @@ internal object ReadAloud {
     /** Silence: leaving the chat, the app going to the background, or a new conversation (closeout review). */
     fun stop() {
         wanted = null
+        speaking = null
         if (ready) tts?.stop()
     }
+
+    @Volatile private var lastId: String? = null
 
     private fun speak(engine: android.speech.tts.TextToSpeech, raw: String) {
         val words = dev.pocketagent.appui.markdown.MarkdownModel.toPlainText(raw)
         // The engine refuses text past its limit; a long reply is queued in pieces cut at sentence ends where it can.
         val max = (android.speech.tts.TextToSpeech.getMaxSpeechInputLength() - 1).coerceAtLeast(200)
-        chunks(words, max).forEachIndexed { i, part ->
+        val parts = chunks(words, max)
+        lastId = "reply-${parts.lastIndex}"
+        main.post { speaking = raw }
+        parts.forEachIndexed { i, part ->
             engine.speak(part, if (i == 0) android.speech.tts.TextToSpeech.QUEUE_FLUSH else android.speech.tts.TextToSpeech.QUEUE_ADD, null, "reply-$i")
         }
     }

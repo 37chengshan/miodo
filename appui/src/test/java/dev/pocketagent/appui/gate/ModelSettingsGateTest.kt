@@ -155,7 +155,7 @@ class ModelSettingsGateTest {
         // A fallback keeps its own level: the main model's choice does not leak into it.
         assertEquals(null, reasoningStore.level(c.state.value.roles.mainFallbacks[0], dev.pocketagent.model.ReasoningRole.Fallback))
         shot("depth")
-        compose.onNodeWithText("手动填写").performClick()
+        compose.onNodeWithText("自己填写").performClick()
         compose.waitForIdle()
         assertTrue(reasoningStore.custom(main) != null)
         compose.onNodeWithText("加一档").performScrollTo()
@@ -164,7 +164,7 @@ class ModelSettingsGateTest {
         compose.waitForIdle()
         assertTrue(reasoningStore.custom(main)!!.contains("medium"))
         shot("depth-manual")
-        compose.onNodeWithText("自动识别").performClick()
+        compose.onNodeWithText("自动匹配").performClick()
         compose.waitForIdle()
         assertEquals(null, reasoningStore.custom(main))
     }
@@ -194,7 +194,7 @@ class ModelSettingsGateTest {
         compose.waitForIdle()
         compose.onNodeWithText("DeepSeek").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("测一次").performClick()
+        compose.onNodeWithText("测试").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("连上了，但它不调用工具，没法执行任务").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("能用", substring = true).assertDoesNotExist()
         assertTrue("prose is not a verified model", c.state.value.accounts.single().verifiedModels.isEmpty())
@@ -228,7 +228,7 @@ class ModelSettingsGateTest {
         val a = c.state.value.accounts.single()
         runBlocking { c.testTools(a.id, "deepseek-v4") }
         show(c)
-        compose.onNodeWithText("DeepSeek · 工具已测通", substring = true).assertExists()
+        compose.onNodeWithText("DeepSeek · 工具调用已测通", substring = true).assertExists()
     }
 
     @Test fun aProseAnswerNeverShowsTheToolTestedMark() {
@@ -241,14 +241,14 @@ class ModelSettingsGateTest {
         runBlocking { c.updateAccount(a.id, name = "DeepSeek") } // any edit republishes the state
         assertEquals(setOf("deepseek-v4"), c.state.value.accounts.single().verifiedModels)
         show(c)
-        compose.onNodeWithText("工具已测通", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("DeepSeek · 已连通 · 工具未测", substring = true).assertExists()
+        compose.onNodeWithText("工具调用已测通", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("DeepSeek · 已连通 · 工具调用未测", substring = true).assertExists()
         // Reopening the detail page shows no green mark either.
         compose.onNodeWithText("服务商").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("DeepSeek").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("工具已测通", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("工具调用已测通", substring = true).assertDoesNotExist()
     }
 
     @Test fun levelChipsAreNamedRadioButtons() {
@@ -269,7 +269,7 @@ class ModelSettingsGateTest {
         compose.waitForIdle()
         compose.onNodeWithText("DeepSeek").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("删除这个服务商").performScrollTo().performClick()
+        compose.onNodeWithText("删除服务商").performScrollTo().performClick()
         compose.onNodeWithText("再点一次确认删除").performClick()
         compose.waitUntil(5_000) { c.state.value.accounts.isEmpty() }
         compose.waitForIdle()
@@ -297,7 +297,7 @@ class ModelSettingsGateTest {
         shot("providers")
         compose.onNodeWithText("DeepSeek").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("测一次").performClick()
+        compose.onNodeWithText("测试").performClick()
         compose.waitUntil(5_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("能用", substring = true)).fetchSemanticsNodes().isNotEmpty() }
         shot("detail")
     }
@@ -355,7 +355,7 @@ class ModelSettingsGateTest {
         compose.onNodeWithText("DeepSeek").performClick()
         compose.waitForIdle()
         assertTrue(shows("缺 key"))
-        compose.onNodeWithText("测一次").performClick()
+        compose.onNodeWithText("测试").performClick()
         compose.waitForIdle()
         field("Key").assertExists()
     }

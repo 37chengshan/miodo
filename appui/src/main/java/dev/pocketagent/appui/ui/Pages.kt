@@ -156,22 +156,29 @@ fun SettingRow(
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).graphicsLayer { alpha = ink }.padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
             if (lead != null) { lead(); Spacer(Modifier.width(Space.m)) }
-            TitleValue(
-                Modifier.weight(1f),
-                valueYields = valueYields,
-                title = {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        BasicText(title, style = TextStyle(color = titleColor ?: t.label, fontSize = IosType.body))
-                        if (sub != null) BasicText(sub, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 16.sp))
-                    }
-                },
-                value = value?.let { v ->
-                    {
-                        BasicText(v, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            style = TextStyle(color = valueColor ?: t.secondaryLabel, fontSize = IosType.body))
-                    }
-                },
-            )
+            // A model name as the value (Gemini UI P0-4): a long status line under the title took the width the name
+            // needed ("deepseek-v4.1-…" at 1x). Such a row reads title and name on one line, the status on its own
+            // line under both — and at large text title → name → status.
+            val subUnder = valueYields && sub != null
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                TitleValue(
+                    Modifier.fillMaxWidth(),
+                    valueYields = valueYields,
+                    title = {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            BasicText(title, style = TextStyle(color = titleColor ?: t.label, fontSize = IosType.body))
+                            if (sub != null && !subUnder) BasicText(sub, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 16.sp))
+                        }
+                    },
+                    value = value?.let { v ->
+                        {
+                            BasicText(v, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(color = valueColor ?: t.secondaryLabel, fontSize = IosType.body))
+                        }
+                    },
+                )
+                if (subUnder) BasicText(sub!!, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 16.sp))
+            }
             trailing?.invoke()
             if (chevron && onClick != null) GlyphIcon(Glyph.Chevron, t.tertiaryLabel, Modifier.padding(start = 4.dp), size = 16.dp, weight = 2.dp)
         }
@@ -235,7 +242,9 @@ private fun TitleValue(modifier: Modifier, title: @Composable () -> Unit, value:
             val cap = (if (valueYields) minOf(180.dp.roundToPx(), room) else room).coerceAtLeast(0)
             // Large text (2x on a phone): beside the title the value would be cut to a few letters ("deepse…"), so it
             // goes under the title at the row's full width instead.
-            if (fontScale >= 1.3f && cap < minOf(valueNat, 140.dp.roundToPx())) null to it.measure(androidx.compose.ui.unit.Constraints(maxWidth = c.maxWidth))
+            // And a title that would wrap beside a value that keeps its place (a model id beside "Main model" broke
+            // mid-word at 2x, Gemini UI P0-5): with large text, wrapping the title is worse than one more line.
+            if (fontScale >= 1.3f && (cap < minOf(valueNat, 140.dp.roundToPx()) || (!valueYields && titleW < titleLine))) null to it.measure(androidx.compose.ui.unit.Constraints(maxWidth = c.maxWidth))
             else it.measure(androidx.compose.ui.unit.Constraints(maxWidth = cap)) to null
         }
         val under = vp?.second

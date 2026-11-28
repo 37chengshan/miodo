@@ -237,6 +237,7 @@
     <string name="shortcuts_rows_value">%1$d rows</string>
     <string name="bubble_reply">Reply</string>
     <string name="bubble_copy">Copy</string>
+    <string name="code_copy">Copy this code</string>
     <string name="bubble_select">Select text</string>
     <string name="bubble_share">Share</string>
     <string name="reply_to">Replying to…</string>

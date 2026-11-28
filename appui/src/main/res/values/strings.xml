@@ -238,6 +238,7 @@
     <string name="shortcuts_rows_value">%1$d 行</string>
     <string name="bubble_reply">回复</string>
     <string name="bubble_copy">复制</string>
+    <string name="code_copy">复制这段代码</string>
     <string name="bubble_select">选择文字</string>
     <string name="bubble_share">分享</string>
     <string name="reply_to">正在回复…</string>

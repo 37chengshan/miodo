@@ -2,6 +2,14 @@ package dev.pocketagent.appui.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import dev.pocketagent.appui.R
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,7 +26,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
@@ -80,12 +90,20 @@ private fun MdBlockView(b: MdBlock, depth: Int) {
         is MdBlock.Code -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(t.fill)
             // A hairline in the text's own colour: in dark the fill alone was the bubble's grey (device walk 11-28).
             .border(0.5.dp, t.label.copy(alpha = .12f), RoundedCornerShape(10.dp))) {
-            if (b.language.isNotEmpty()) BasicText(b.language, Modifier.padding(start = 12.dp, top = 8.dp),
-                style = TextStyle(color = t.tertiaryLabel, fontSize = IosType.caption))
-            // Long lines scroll sideways instead of wrapping: code read wrapped is code read wrong.
-            BasicText(b.code.trimEnd('\n'), Modifier.horizontalScroll(rememberScrollState()).padding(12.dp),
-                style = TextStyle(color = t.label, fontSize = IosType.footnote, lineHeight = IosType.footnote * 1.4f, fontFamily = FontFamily.Monospace),
-                softWrap = false)
+            // The language and a copy for this block alone (Gemini UI P0-6: the reply's copy took the table and the
+            // prose with it). The mark turns into a check for a moment instead of a toast.
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                BasicText(b.language, Modifier.weight(1f), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
+                CopyMark(b.code.trimEnd('\n'), stringResource(R.string.code_copy))
+            }
+            // Long lines scroll sideways instead of wrapping: code read wrapped is code read wrong. The right edge
+            // fades while there is more, so a cut line reads as "scrolls", not as "broken".
+            val sc = rememberScrollState()
+            Box(Modifier.fadeEnd(sc, t.fill)) {
+                BasicText(b.code.trimEnd('\n'), Modifier.horizontalScroll(sc).padding(start = 12.dp, end = 12.dp, bottom = 12.dp, top = 2.dp),
+                    style = TextStyle(color = t.label, fontSize = IosType.footnote, lineHeight = IosType.footnote * 1.4f, fontFamily = FontFamily.Monospace),
+                    softWrap = false)
+            }
         }
         is MdBlock.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
             Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(t.line))
@@ -132,7 +150,9 @@ private fun MdTable(b: MdBlock.Table) {
     // minimum column scrolls sideways.
     val avail = maxWidth
     val widths = remember(widths, avail) { fitColumns(widths, avail) }
-    Box(Modifier.horizontalScroll(rememberScrollState())) {
+    val sc = rememberScrollState()
+    Box(Modifier.fadeEnd(sc, t.card)) {
+    Box(Modifier.horizontalScroll(sc)) {
         Column(Modifier.clip(shape).border(0.5.dp, t.line, shape)) {
             TableRow(b.header, widths, b.align, head, Modifier.background(t.fill))
             b.rows.forEach { r ->
@@ -141,6 +161,39 @@ private fun MdTable(b: MdBlock.Table) {
             }
         }
     }
+    }
+    }
+}
+
+/** A 16dp fade at the end edge while [state] can still scroll that way: "there is more" without a word. */
+private fun Modifier.fadeEnd(state: androidx.compose.foundation.ScrollState, ground: androidx.compose.ui.graphics.Color): Modifier =
+    drawWithContent {
+        drawContent()
+        if (state.canScrollForward) {
+            val w = 16.dp.toPx()
+            drawRect(
+                androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(ground.copy(alpha = 0f), ground), startX = size.width - w, endX = size.width),
+                topLeft = androidx.compose.ui.geometry.Offset(size.width - w, 0f),
+                size = androidx.compose.ui.geometry.Size(w, size.height),
+            )
+        }
+    }
+
+/** Copies [text]; its mark turns into a check for 1.2 s. */
+@Composable
+internal fun CopyMark(text: String, label: String, glyph: Dp = 16.dp) {
+    val t = tint
+    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    var copied by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(copied) { if (copied) { kotlinx.coroutines.delay(1_200); copied = false } } // clock: how long "copied" shows
+    Box(Modifier.size(48.dp).clip(androidx.compose.foundation.shape.CircleShape)
+        .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = label) {
+            clip.setText(AnnotatedString(text)); haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm); copied = true
+        }.semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+        androidx.compose.animation.Crossfade(copied, label = "copied") { done ->
+            if (done) GlyphIcon(Glyph.Check, t.blueText, size = glyph, weight = 2.dp) else GlyphIcon(Glyph.Copy2, t.secondaryLabel, size = glyph, weight = 1.7.dp)
+        }
     }
 }
 
@@ -158,7 +211,9 @@ internal fun fitColumns(natural: List<Dp>, avail: Dp, floor: Dp = 96.dp): List<D
 private fun TableRow(cells: List<List<MdSpan>>, widths: List<Dp>, align: List<MdAlign>, style: TextStyle, modifier: Modifier = Modifier) {
     Row(modifier.height(IntrinsicSize.Min)) {
         cells.forEachIndexed { c, s ->
-            BasicText(spans(s), Modifier.width(widths[c]).padding(horizontal = 12.dp, vertical = 9.dp), style = style.copy(
+            // A hairline between columns: wrapped cells no longer run into the next column's words (Gemini UI P1-7).
+            if (c > 0) Box(Modifier.width(0.5.dp).fillMaxHeight().background(tint.line))
+            BasicText(spans(s), Modifier.width(widths[c] - if (c > 0) 0.5.dp else 0.dp).padding(horizontal = 12.dp, vertical = 9.dp), style = style.copy(
                 textAlign = when (align.getOrNull(c)) { MdAlign.Center -> TextAlign.Center; MdAlign.Right -> TextAlign.End; else -> TextAlign.Start },
             ))
         }

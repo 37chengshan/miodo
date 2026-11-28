@@ -125,7 +125,7 @@ fun ModelSettingsPage(onBack: () -> Unit) {
             MaPage.Roles -> RolesPage(s, pop, go)
             is MaPage.Pick -> PickPage(c, s, page.role, page.onlyAccount, pop, go)
             MaPage.Providers -> ProvidersPage(s, pop, go)
-            MaPage.Add -> AddPage(c, pop, go)
+            MaPage.Add -> AddPage(c, pop, go, replaceTop)
             is MaPage.AddForm -> AddFormPage(c, page.providerId, page.key, pop) { replaceTop(MaPage.Detail(it)) }
             is MaPage.Detail -> DetailPage(c, s, page.accountId, pop, go)
             is MaPage.Depth -> DepthPage(s, page.role, page.slot, pop)
@@ -170,7 +170,7 @@ private fun RolesPage(s: ModelSettingsUiState, onBack: () -> Unit, go: (MaPage) 
                     stringResource(R.string.ma_role_fallback, i + 1),
                     value = ref?.modelId ?: stringResource(R.string.ma_fallback_none),
                     valueYields = ref != null,
-                    leading = { ProviderTile(acc?.providerId, acc?.name, dim = ref == null) },
+                    leading = { if (ref == null) SettingIcon(Glyph.Plus, IconTone.Gray) else ProviderTile(acc?.providerId, acc?.name) },
                     last = i == 1,
                     onClick = { go(MaPage.Pick(role)) },
                 )
@@ -204,6 +204,16 @@ private fun DepthSection(s: ModelSettingsUiState, go: (MaPage) -> Unit) {
         }.mapNotNull { (role, slot) -> depthFor(r, s, role, slot)?.let { Triple(role, slot, it) } }
     }
     if (rows.isEmpty()) return
+    // Only the main model: one row named for what it sets (Gemini UI P1-4: a "思考深度" header over a second "主模型"
+    // row read as the main model listed twice).
+    if (rows.size == 1) {
+        val (role, slot, fm) = rows.single()
+        Section {
+            SettingRow(stringResource(R.string.ma_depth), value = levelLabel(fm.level(role)), sub = fm.ref.modelId,
+                icon = Glyph.Sparkle, iconTone = IconTone.Gray, last = true, onClick = { go(MaPage.Depth(role, slot)) })
+        }
+        return
+    }
     Section(stringResource(R.string.ma_depth)) {
         rows.forEachIndexed { i, (role, slot, fm) ->
             SettingRow(
@@ -226,9 +236,12 @@ private fun depthFor(
     role: dev.pocketagent.model.ReasoningRole,
     slot: Int,
 ): dev.pocketagent.model.ReasoningForModel? {
-    if (role != dev.pocketagent.model.ReasoningRole.Fallback || slot == 0) return r.identity(role)
+    if (role != dev.pocketagent.model.ReasoningRole.Fallback) return r.identity(role)
+    // Gemini review P1-4: slot 0 went through the run snapshot, which drops a fallback with no key, so with fallback 1
+    // keyless both rows edited fallback 2; and a custom Anthropic/Gemini account was read as OpenAI ("custom").
+    // Each slot is the stored ref, in the protocol its account speaks.
     val ref = s.roles.mainFallbacks.getOrNull(slot) ?: return null
-    return r.of(ref, s.account(ref.accountId)?.providerId ?: dev.pocketagent.model.Providers.spec(ref.accountId).id)
+    return r.of(ref, s.account(ref.accountId)?.wireId ?: dev.pocketagent.model.Providers.spec(ref.accountId).id)
 }
 
 @Composable
@@ -270,7 +283,7 @@ private fun DepthPage(s: ModelSettingsUiState, role: dev.pocketagent.model.Reaso
     val r = rememberReasoning()
     var version by remember { mutableStateOf(0) }
     val fm = remember(s.roles, s.accounts, version) { depthFor(r, s, role, slot) }
-    GroupedPage(stringResource(R.string.ma_depth_of, slotName(role, slot)), onBack) {
+    GroupedPage(stringResource(R.string.ma_depth), onBack) {
         if (fm == null) { Section { SettingRow(stringResource(R.string.ma_not_chosen), chevron = false, last = true) }; return@GroupedPage }
         val opts = remember(fm, version) { fm.options(role) }
         val chosen = remember(fm, version) { fm.level(role) }
@@ -279,7 +292,7 @@ private fun DepthPage(s: ModelSettingsUiState, role: dev.pocketagent.model.Reaso
         val account = s.account(fm.ref.accountId)
         Spacer(Modifier.height(Space.m))
         Section {
-            SettingRow(fm.ref.modelId, sub = account?.name, leading = { ProviderTile(account?.providerId ?: fm.providerId, account?.name) }, chevron = false, last = true)
+            SettingRow(fm.ref.modelId, sub = listOfNotNull(slotName(role, slot), account?.name).joinToString(" · "), leading = { ProviderTile(account?.providerId ?: fm.providerId, account?.name) }, chevron = false, last = true)
         }
         if (!opts.selectable) {
             Section(footer = stringResource(R.string.ma_depth_unsupported_sub)) {
@@ -354,7 +367,8 @@ private fun LevelChip(label: String, on: Boolean, onClick: () -> Unit) {
     val t = tint
     Box(Modifier.clip(RoundedCornerShape(16.dp)).background(if (on) t.blue else t.tertiaryFill)
         .clickable(role = Role.RadioButton, onClick = onClick).semantics { selected = on }
-        .padding(horizontal = 14.dp, vertical = 7.dp)) {
+        // At least 40dp tall (Gemini UI P1-5: 34dp was under a thumb's reach).
+        .heightIn(min = 40.dp).padding(horizontal = 16.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
         BasicText(label, style = TextStyle(color = if (on) Color.White else t.label, fontSize = IosType.subheadline,
             fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal))
     }
@@ -395,7 +409,7 @@ private fun reasoningProblemText(): (dev.pocketagent.model.ReasoningProblem) -> 
     } }
 }
 
-/** "DeepSeek · 工具已测通" — which account answers for this role, and how far it was proven to work. */
+/** "DeepSeek · 工具调用已测通" — which account answers for this role, and how far it was proven to work. */
 @Composable
 private fun accountStatus(a: ProviderAccount, model: String, s: ModelSettingsUiState): String {
     val state = when {
@@ -610,7 +624,7 @@ internal fun ProviderTile(providerId: String?, name: String?, dim: Boolean = fal
 // ------------------------------------------------------------------ add
 
 @Composable
-private fun AddPage(c: ModelSettingsController, onBack: () -> Unit, go: (MaPage) -> Unit) {
+private fun AddPage(c: ModelSettingsController, onBack: () -> Unit, go: (MaPage) -> Unit, replaceTop: (MaPage) -> Unit) {
     val t = tint
     var custom by rememberSaveableBool(false)
     var query by remember { mutableStateOf("") }
@@ -619,7 +633,7 @@ private fun AddPage(c: ModelSettingsController, onBack: () -> Unit, go: (MaPage)
     GroupedPage(stringResource(R.string.ma_add_provider), onBack) {
         Spacer(Modifier.height(Space.s))
         Tabs(listOf(stringResource(R.string.ma_tab_pick), stringResource(R.string.ma_tab_custom)), if (custom) 1 else 0) { custom = it == 1 }
-        if (custom) { CustomForm(c, onDone = { go(MaPage.Detail(it)) }); return@GroupedPage }
+        if (custom) { CustomForm(c, onDone = { replaceTop(MaPage.Detail(it)) }); return@GroupedPage }
         SearchBox(query, { query = it }, stringResource(R.string.ma_search_providers))
         Row(Modifier.padding(start = 4.dp, top = 6.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) {
             val key = clip.getText()?.text?.trim().orEmpty()
@@ -808,6 +822,18 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
         }
         problem?.let { ProblemLine(it) }
         // Whether it answers: one real request, timed. Not "the key looks valid".
+        // From 1.5x the action sits under the words, which otherwise narrowed to a column of 3–4 lines.
+        val big = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.5f
+        val testAction: @Composable () -> Unit = {
+        TextAction(stringResource(if (testing) R.string.ma_testing else if (test == null) R.string.ma_test else R.string.ma_test_again), null,
+            enabled = !testing && (testModel.isNotEmpty() || (a.needsKey && !hasKey))) {
+            // No key yet: the test could only fail, so the tap asks for the key instead.
+            if (a.needsKey && !hasKey) editKey = "" else {
+                testing = true
+                scope.launch { probed = c.testTools(a.id, testModel); testing = false }
+            }
+        }
+        }
         Section {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -826,22 +852,18 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
                             null -> (r.result as? TestResult.Ok)?.let { t.green to stringResource(R.string.ma_test_ok, it.latencyMs) } ?: (t.red to testText(r.result))
                         }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
+                    Row {
+                        // On the first line's centre, however many lines the status takes (Gemini UI P0-5).
+                        val firstLine = with(androidx.compose.ui.platform.LocalDensity.current) { ((IosType.subheadline.toPx() * 1.3f - 7.dp.toPx()) / 2).coerceAtLeast(0f).toDp() }
+                        Box(Modifier.padding(top = firstLine).size(7.dp).clip(CircleShape).background(dot))
                         Spacer(Modifier.width(6.dp))
-                        BasicText(line, style = TextStyle(color = t.label, fontSize = IosType.subheadline))
+                        BasicText(line, style = TextStyle(color = t.label, fontSize = IosType.subheadline, lineHeight = IosType.subheadline * 1.3f))
                     }
                     BasicText(stringResource(R.string.ma_test_note, testModel), Modifier.padding(top = 3.dp),
-                        style = TextStyle(color = t.tertiaryLabel, fontSize = IosType.caption))
+                        style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
+                    if (big) Box(Modifier.padding(top = 6.dp)) { testAction() }
                 }
-                TextAction(stringResource(if (testing) R.string.ma_testing else if (test == null) R.string.ma_test else R.string.ma_test_again), null,
-                    enabled = !testing && (testModel.isNotEmpty() || (a.needsKey && !hasKey))) {
-                    // No key yet: the test could only fail, so the tap asks for the key instead.
-                    if (a.needsKey && !hasKey) editKey = "" else {
-                        testing = true
-                        scope.launch { probed = c.testTools(a.id, testModel); testing = false }
-                    }
-                }
+                if (!big) testAction()
             }
         }
         val fetch = s.fetch(a.id)
@@ -866,7 +888,7 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
                     ref in s.roles.mainFallbacks -> stringResource(R.string.ma_role_fallback, s.roles.mainFallbacks.indexOf(ref) + 1)
                     else -> null
                 }
-                SettingRow(m, value = tag, valueColor = t.blueText, chevron = false, onClick = { go(MaPage.Pick(Role4.Main, a.id)) })
+                SettingRow(m, value = tag, valueColor = t.blueText, onClick = { go(MaPage.Pick(Role4.Main, a.id)) })
             }
             SettingRow(stringResource(R.string.ma_see_all, a.knownModels.size), last = true, onClick = { go(MaPage.Pick(Role4.Main, a.id)) })
         }

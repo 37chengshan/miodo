@@ -528,7 +528,7 @@ fun blocking(missing: List<Need>) = missing.filter { it != Need.Notifications &&
 private val vdOnly = setOf(Need.Pairing, Need.Battery, Need.Overlay)
 
 /**
- * The chat's one-line notice: only the most important blocking need, with its fix, amber under the bar.
+ * The chat's one-line notice: only the most important blocking need, with its fix, amber over the field.
  * It slides down when something is missing; when that thing gets fixed it turns green and says so for a
  * moment before it folds away, so the owner sees their trip to system settings worked.
  */
@@ -558,8 +558,9 @@ fun IssueNotice(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = M
     LaunchedEffect(trans.isIdle, trans.currentState) { if (trans.isIdle && !trans.currentState) last = null }
     val content = if (shown != null) shown else last
     androidx.compose.animation.AnimatedVisibility(trans, modifier,
-        enter = androidx.compose.animation.expandVertically(Physics.fold(), expandFrom = androidx.compose.ui.Alignment.Top) + androidx.compose.animation.fadeIn(Physics.quick()),
-        exit = androidx.compose.animation.shrinkVertically(Physics.fold(), shrinkTowards = androidx.compose.ui.Alignment.Top) + androidx.compose.animation.fadeOut(Physics.quick())) {
+        // Over the field now: it grows up from the field and folds back down into it.
+        enter = androidx.compose.animation.expandVertically(Physics.fold(), expandFrom = androidx.compose.ui.Alignment.Bottom) + androidx.compose.animation.fadeIn(Physics.quick()),
+        exit = androidx.compose.animation.shrinkVertically(Physics.fold(), shrinkTowards = androidx.compose.ui.Alignment.Bottom) + androidx.compose.animation.fadeOut(Physics.quick())) {
         val need = content ?: return@AnimatedVisibility
         val fill by androidx.compose.animation.animateColorAsState(if (fixed) t.green.copy(alpha = .16f) else t.amberSoft, Physics.quick(), label = "fill")
         val ink = if (fixed) t.green else t.amberInk

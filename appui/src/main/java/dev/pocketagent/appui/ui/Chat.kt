@@ -534,8 +534,10 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         // status bar for one frame before jumping down. It is still laid out, so its height is known by then.
         val seated = Modifier.graphicsLayer { alpha = if (barBottom > 0f) 1f else 0f }
         if (readyShown) ReadyCard(missing, fix, seated.padding(top = with(density) { barBottom.toDp() } + 4.dp).onGloballyPositioned { noticeH = it.size.height; issueH = it.size.height })
-        else IssueNotice(missing, fix, seated.padding(top = with(density) { barBottom.toDp() } + 4.dp).onGloballyPositioned { noticeH = it.size.height; issueH = it.size.height })
-        if (blocking(missing).isEmpty() && !readyShown && noticeH != 0) noticeH = 0
+        // Gemini UI P0-1: in a conversation the notice hung under the bar as an opaque strip and cut the reply
+        // scrolling behind it (a table sliced in half). It now sits in the bottom stack, over the field, with the
+        // other strips; the list's bottom padding already follows that stack's height.
+        if (!readyShown && (noticeH != 0 || issueH != 0)) { noticeH = 0; issueH = 0 }
 
         // The one picture of the agent: over the greeting at 80, in the bar at 56; one view all the way.
         // Laid out at its largest and scaled while drawing: the flight reads `flight` inside offset{} and
@@ -636,6 +638,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             val undoMemory: (() -> Unit)? = ui.memoryUndoRowId?.takeUnless { ui.busy }?.let { receiptId ->
                 { ownerScope.launch { if (session.undoMemory(receiptId)) playDelight(dev.pocketagent.appui.mascot.DelightTrigger.MemoryUndo) }; Unit }
             }
+            if (!readyShown) IssueNotice(missing, fix, Modifier.padding(bottom = Space.s))
             NoticeStrips(notices + listOfNotNull(pageNotice?.let { dev.pocketagent.agent.SessionNotice(PAGE_NOTICE, dev.pocketagent.agent.SessionNoticeKind.COMMAND_NOT_DELIVERED, it) }),
                 onDismiss = { id -> if (id == PAGE_NOTICE) pageNotice = null else session.dismissNotice(id) },
                 onPair = { fix(Need.Pairing) }, onModel = { fix(Need.Model) }, onUndoMemory = undoMemory)

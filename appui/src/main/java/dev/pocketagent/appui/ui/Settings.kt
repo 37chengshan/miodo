@@ -181,10 +181,13 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
         LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(60_000); today = todayNumbers(ctx) } } // clock: refresh cadence
         Spacer(Modifier.height(Space.m))
         StatusCard(
-            title = if (requiredMissing.isEmpty()) stringResource(R.string.ma_ready_title, agentName()) else stringResource(R.string.ma_missing_title, agentName(), requiredMissing.size),
+            title = if (requiredMissing.isEmpty()) stringResource(R.string.ma_ready_title, agentName()) else pluralStringResource(R.plurals.ma_missing_title, requiredMissing.size, agentName(), requiredMissing.size),
+            // What blocks comes first: at 2x the line was cut after the model name and "phone not connected" never
+            // showed (Gemini UI P1-1).
             sub = listOfNotNull(
+                stringResource(R.string.ma_phone_not_connected).takeUnless { paired },
                 models.roles.main?.modelId?.takeIf { modelReady } ?: stringResource(R.string.settings_no_key),
-                stringResource(if (paired) R.string.ma_phone_connected else R.string.ma_phone_not_connected),
+                stringResource(R.string.ma_phone_connected).takeIf { paired },
             ).joinToString(" · "),
             ready = requiredMissing.isEmpty(),
             tiles = listOf(
@@ -313,7 +316,7 @@ private fun StatusCard(title: String, sub: String, ready: Boolean, tiles: List<P
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 BasicText(title, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = TextStyle(color = t.label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold))
-                BasicText(sub, Modifier.padding(top = 2.dp), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+                BasicText(sub, Modifier.padding(top = 2.dp), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
             }
             if (ready) StatusMark(ok = true)
             else dev.pocketagent.appui.ui.kit.MiodoPill(text = stringResource(R.string.settings_status_fix), ink = t.amberInk, ground = t.amberSoft)

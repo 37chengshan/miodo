@@ -10,6 +10,7 @@
     <string name="process_hide">Hide process</string>
     <string name="process_earlier">%1$d earlier steps</string>
     <string name="reply_read_aloud">Read aloud</string>
+    <string name="reply_read_stop">Stop reading</string>
     <string name="reply_ask_again">Ask again from here</string>
     <string name="retry_refused_running">A task is still running; ask again when it ends</string>
     <string name="retry_refused_not_owner">This message can\'t be asked again</string>

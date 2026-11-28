@@ -362,9 +362,17 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
                                 .padding(horizontal = 10.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            BasicText(c.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                style = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal))
-                            BasicText(clock(c.at), Modifier.padding(start = 8.dp), style = TextStyle(color = t.tertiaryLabel, fontSize = IosType.footnote))
+                            val titleStyle = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+                            val timeStyle = TextStyle(color = t.tertiaryLabel, fontSize = IosType.footnote)
+                            // Large text: the time took ~40 % of the row and every title read "不用操作手机…" (Gemini UI
+                            // P1-9). The title gets the row, the time a line of its own.
+                            if (androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.5f) Column(Modifier.weight(1f)) {
+                                BasicText(c.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = titleStyle)
+                                BasicText(clock(c.at), Modifier.padding(top = 2.dp), style = timeStyle)
+                            } else {
+                                BasicText(c.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = titleStyle)
+                                BasicText(clock(c.at), Modifier.padding(start = 8.dp), style = timeStyle)
+                            }
                         }
                         MenuPopup(
                             visible = menu,

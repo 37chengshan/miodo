@@ -9,4 +9,7 @@
     <plurals name="ma_fallback_count">
         <item quantity="other">备用 %1$d 个</item>
     </plurals>
+    <plurals name="ma_missing_title">
+        <item quantity="other">%1$s 还差 %2$d 项就能开工</item>
+    </plurals>
 </resources>
