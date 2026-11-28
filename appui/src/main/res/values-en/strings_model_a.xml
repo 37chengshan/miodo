@@ -56,7 +56,7 @@
     <string name="ma_key_not_needed">Not needed</string>
     <string name="ma_paste">Paste</string>
     <string name="ma_test_ok">Works · %1$d ms</string>
-    <string name="ma_test_note">Sends one real request to %1$s, not just a key format check</string>
+    <string name="ma_test_note">Sends %1$s one real request and asks it to call a tool</string>
     <string name="ma_test">Test</string>
     <string name="ma_test_again">Test again</string>
     <string name="ma_testing">Testing</string>
@@ -139,4 +139,7 @@
     <string name="ma_rp_many">Too many levels</string>
     <string name="think_state_open">Thinking shown</string>
     <string name="think_state_closed">Thinking hidden</string>
+    <string name="ma_test_no_tools">Connected, but it doesn’t call tools, so it can’t run tasks</string>
+    <string name="ma_test_bad_tools">Connected, but its tool calls are malformed</string>
+    <string name="ma_address_needs_key">A different address needs the key again; the old key is never sent there</string>
 </resources>

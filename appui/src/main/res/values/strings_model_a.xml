@@ -57,7 +57,7 @@
     <string name="ma_key_not_needed">不需要</string>
     <string name="ma_paste">粘贴</string>
     <string name="ma_test_ok">能用 · %1$d ms</string>
-    <string name="ma_test_note">用 %1$s 发一次真实请求测，不只是看 key 格式</string>
+    <string name="ma_test_note">用 %1$s 发一次真实请求，并让它调用一次工具</string>
     <string name="ma_test">测一次</string>
     <string name="ma_test_again">再测一次</string>
     <string name="ma_testing">测试中</string>
@@ -140,4 +140,7 @@
     <string name="ma_rp_many">档位太多了</string>
     <string name="think_state_open">思考过程已展开</string>
     <string name="think_state_closed">思考过程已收起</string>
+    <string name="ma_test_no_tools">连上了，但它不调用工具，没法执行任务</string>
+    <string name="ma_test_bad_tools">连上了，但工具调用的格式不对</string>
+    <string name="ma_address_needs_key">换到别的地址要重新填 Key，旧 Key 不会发过去</string>
 </resources>

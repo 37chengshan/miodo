@@ -1,5 +1,9 @@
 package dev.pocketagent.appui.ui
 
+import dev.pocketagent.model.Providers
+import dev.pocketagent.model.ToolsFailure
+import dev.pocketagent.model.ProbeVerdict
+import dev.pocketagent.model.ModelProbeResult
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -749,13 +753,16 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
     var editKey by remember { mutableStateOf<String?>(null) }
     // A result belongs to the address and key it was taken with: any change drops it (closeout review P1-5), so a
     // green line from the old origin can never read as the new one's.
-    var test by remember(a.baseUrl, s.keyPresent[a.id]) { mutableStateOf<TestResult?>(null) }
+    // configEpoch moves with every address or key save, so it drops the old result even when a key replaces a key.
+    var probed by remember(a.baseUrl, a.configEpoch, s.keyPresent[a.id]) { mutableStateOf<ModelProbeResult?>(null) }
+    // And a result that lands after a save describes the old setup: shown only if it was taken on this one.
+    val test = probed?.takeIf { it.accountId == a.id && it.baseUrl == a.baseUrl && it.modelId == testModelOf(s, a) }
     var testing by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     val problemText = problemTexts()
     val hasKey = s.keyPresent[a.id] == true
-    val testModel = s.roles.main?.takeIf { it.accountId == a.id }?.modelId ?: a.knownModels.firstOrNull().orEmpty()
+    val testModel = testModelOf(s, a)
     GroupedPage(a.name, onBack) {
         Section {
             if (editName == null) SettingRow(stringResource(R.string.ma_name), value = a.name, valueYields = true, onClick = { editName = a.name })
@@ -764,19 +771,33 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
                     scope.launch { c.updateAccount(a.id, name = editName!!.trim())?.let { problem = problemText(it) } ?: run { editName = null } }
                 }
             })
+            // Another origin takes the key with it in the same save (closeout P0-1): the store refuses a move
+            // without one, so the page asks for it right under the address instead of failing on save.
+            val moving = editAddress?.let { a.needsKey && !Providers.sameOrigin(it.trim(), a.baseUrl) } == true
+            var movingKey by remember(editAddress == null) { mutableStateOf("") }
             if (editAddress == null) SettingRow(stringResource(R.string.ma_address), value = hostOf(a.baseUrl), valueYields = true, onClick = { editAddress = a.baseUrl })
-            else FieldRow(stringResource(R.string.ma_address), editAddress!!, { editAddress = it }, keyboard = KeyboardType.Uri, trailing = {
-                TextAction(stringResource(R.string.ma_save), null) {
-                    scope.launch { c.updateAccount(a.id, baseUrl = editAddress)?.let { problem = problemText(it) } ?: run { editAddress = null } }
+            else {
+                FieldRow(stringResource(R.string.ma_address), editAddress!!, { editAddress = it }, keyboard = KeyboardType.Uri, last = moving, trailing = {
+                    TextAction(stringResource(R.string.ma_save), null, enabled = !moving || movingKey.isNotBlank()) {
+                        scope.launch {
+                            c.updateAccount(a.id, baseUrl = editAddress, key = movingKey.takeIf { moving && it.isNotBlank() })
+                                ?.let { problem = problemText(it) } ?: run { editAddress = null; problem = null }
+                        }
+                    }
+                })
+                if (moving) {
+                    BasicText(stringResource(R.string.ma_address_needs_key), Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp),
+                        style = TextStyle(color = t.amberInk, fontSize = IosType.caption))
+                    KeyField(movingKey, { movingKey = it }, optional = false)
                 }
-            })
+            }
             if (editKey == null) SettingRow("Key",
                 value = when { hasKey -> stringResource(R.string.ma_key_stored); !a.needsKey -> stringResource(R.string.ma_key_not_needed); else -> stringResource(R.string.ma_status_no_key) },
                 valueColor = if (!hasKey && a.needsKey) t.amberInk else null, last = true, onClick = { editKey = "" })
             else KeyField(editKey!!, { editKey = it }, optional = !a.needsKey, stored = hasKey).also {
                 Row(Modifier.fillMaxWidth().padding(end = 8.dp, bottom = 6.dp), horizontalArrangement = Arrangement.End) {
                     TextAction(stringResource(R.string.ma_save), null, enabled = editKey!!.isNotBlank()) {
-                        scope.launch { c.updateAccount(a.id, key = editKey)?.let { problem = problemText(it) } ?: run { editKey = null; test = null } }
+                        scope.launch { c.updateAccount(a.id, key = editKey)?.let { problem = problemText(it) } ?: run { editKey = null; probed = null } }
                     }
                 }
             }
@@ -792,8 +813,13 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
                             testModel in a.verifiedModels -> t.green to stringResource(R.string.ma_status_verified)
                             else -> t.tertiaryLabel to stringResource(R.string.ma_status_untested)
                         }
-                        is TestResult.Ok -> t.green to stringResource(R.string.ma_test_ok, r.latencyMs)
-                        else -> t.red to testText(r)
+                        else -> when (val v = r.verdict) {
+                            is ProbeVerdict.Works -> t.green to stringResource(R.string.ma_test_ok, v.latencyMs)
+                            is ProbeVerdict.ToolsFailed -> t.amber to stringResource(
+                                if (v.detail == ToolsFailure.NoToolCall) R.string.ma_test_no_tools else R.string.ma_test_bad_tools)
+                            is ProbeVerdict.Fails -> t.red to testText(v.result)
+                            null -> (r.result as? TestResult.Ok)?.let { t.green to stringResource(R.string.ma_test_ok, it.latencyMs) } ?: (t.red to testText(r.result))
+                        }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
@@ -808,7 +834,7 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
                     // No key yet: the test could only fail, so the tap asks for the key instead.
                     if (a.needsKey && !hasKey) editKey = "" else {
                         testing = true
-                        scope.launch { test = c.testConnection(a.id, testModel).result; testing = false }
+                        scope.launch { probed = c.testTools(a.id, testModel); testing = false }
                     }
                 }
             }
@@ -950,6 +976,10 @@ private fun failureText(f: ProbeFailure): String = stringResource(when (f) {
     ProbeFailure.Stale -> R.string.ma_fail_stale
     is ProbeFailure.Unexpected -> R.string.ma_fail_other
 })
+
+/** The model the detail page tests: the main one when it lives here, else the first this account lists. */
+private fun testModelOf(s: ModelSettingsUiState, a: ProviderAccount): String =
+    s.roles.main?.takeIf { it.accountId == a.id }?.modelId ?: a.knownModels.firstOrNull().orEmpty()
 
 @Composable
 private fun testText(r: TestResult): String = when (r) {

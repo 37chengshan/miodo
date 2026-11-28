@@ -1,5 +1,9 @@
 package dev.pocketagent.appui.gate
 
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.onAllNodesWithText
 import android.graphics.Bitmap
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -66,15 +70,23 @@ class ModelSettingsGateTest {
     }
 
     /** A provider that lists five models and answers every chat request. */
+    /** A model that answers in prose and never calls a tool. */
+    private var proseOnly = false
     private val fake = Interceptor { chain ->
         val path = chain.request().url.encodedPath
         val body = if (path.endsWith("/models")) {
             """{"object":"list","data":[{"id":"deepseek-v4"},{"id":"deepseek-v4-flash"},{"id":"deepseek-r2"},{"id":"deepseek-v3.2"},{"id":"deepseek-coder-v3"}]}"""
+        } else if (chain.request().body?.let { b -> okio.Buffer().also { b.writeTo(it) }.readUtf8() }.orEmpty().contains("get_time")) {
+            if (proseOnly) "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"It is noon.\"},\"finish_reason\":null}]}\n\n" +
+                "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n" else
+            // The tool leg of the connection test: a model that calls the probe's tool.
+"data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"get_time\",\"arguments\":\"{}\"}}]},\"finish_reason\":null}]}\n\n" +
+                "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n"
         } else {
             """{"id":"x","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}"""
         }
         Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-            .body(body.toResponseBody("application/json".toMediaType())).build()
+            .body(body.toResponseBody((if (body.startsWith("data:")) "text/event-stream" else "application/json").toMediaType())).build()
     }
 
     private lateinit var providerStore: ProviderSettingsStore
@@ -88,7 +100,8 @@ class ModelSettingsGateTest {
         secrets = SecretStore(MapStore(), PlainCrypto())
         providerStore = ProviderSettingsStore(MapStore(), secrets)
         val store = providerStore
-        val c = ModelSettingsController(store, probe = ModelProbe(OkHttpClient.Builder().addInterceptor(fake).build()))
+        val client = OkHttpClient.Builder().addInterceptor(fake).build()
+        val c = ModelSettingsController(store, probe = ModelProbe(client), toolProbe = dev.pocketagent.llm.probe.ToolProbe(client))
         if (withAccount) runBlocking {
             val a = c.addAccount("deepseek", key = "sk-test-not-real").getOrThrow()
             c.setMainModel(a.id, "deepseek-v4")
@@ -169,6 +182,44 @@ class ModelSettingsGateTest {
         compose.waitForIdle()
         assertEquals("high", reasoningStore.level(ModelRef(acc.id, "deepseek-r2"), dev.pocketagent.model.ReasoningRole.Fallback))
         assertEquals(null, reasoningStore.level(ModelRef(acc.id, "deepseek-v4-flash"), dev.pocketagent.model.ReasoningRole.Fallback))
+    }
+
+    @Test fun aModelThatAnswersInProseIsConnectedButCannotRunTasks() {
+        // Every chat gets "ok" and no tool call: the probe connects, the tool leg does not pass.
+        proseOnly = true
+        val c = controller(true)
+        show(c)
+        compose.onNodeWithText("服务商").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("DeepSeek").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("测一次").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("连上了，但它不调用工具，没法执行任务").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("能用", substring = true).assertDoesNotExist()
+        assertTrue("prose is not a verified model", c.state.value.accounts.single().verifiedModels.isEmpty())
+    }
+
+    @Test fun movingTheAddressToAnotherOriginAsksForTheKeyInTheSameSave() {
+        val c = controller(true)
+        show(c)
+        compose.onNodeWithText("服务商").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("DeepSeek").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("地址").performClick()
+        compose.waitForIdle()
+        val field = compose.onAllNodes(androidx.compose.ui.test.hasSetTextAction())[0]
+        field.performTextClearance()
+        field.performTextInput("https://other.example.com/v1")
+        compose.waitForIdle()
+        compose.onNodeWithText("换到别的地址要重新填 Key，旧 Key 不会发过去").assertExists()
+        compose.onAllNodesWithText("保存")[0].assertIsNotEnabled()
+        compose.onAllNodes(androidx.compose.ui.test.hasSetTextAction())[1].performTextInput("sk-other-not-real")
+        compose.waitForIdle()
+        compose.onAllNodesWithText("保存")[0].assertIsEnabled().performClick()
+        compose.waitUntil(5_000) { c.state.value.accounts.single().baseUrl.contains("other.example.com") }
+        val moved = c.state.value.accounts.single()
+        assertEquals("the new key went with the new address", "sk-other-not-real", providerStore.key(moved))
     }
 
     @Test fun deletingAProviderGoesBackOnePage() {
