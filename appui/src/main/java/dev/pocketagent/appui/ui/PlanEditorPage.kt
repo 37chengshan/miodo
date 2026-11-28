@@ -80,10 +80,16 @@ internal fun PlanEditorPage(
         // A reminder only says its words, so it has no app to open.
         if (!draft.reminder) Section {
             val pkg = draft.targetPkg
-            val name = PlanApps.labelFor(pkg, apps.orEmpty())
-            SettingRow(name ?: stringResource(R.string.plan_app_any), sub = if (name == null) stringResource(R.string.plan_app_any_sub) else null, last = true,
-                leading = { if (pkg != null && name != null) AppIcon(pkg, name, 0xFF0177FD, 32.dp) else Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(t.blueSoft),
-                    contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Plus, t.blueText, size = 16.dp) } },
+            val known = pkg?.let { p -> knownApps.firstOrNull { it.pkg == p } }
+            val resolved = scheduleAppLabel(pkg, apps.orEmpty())
+            val display = resolved ?: PlanApps.labelFor(pkg, apps.orEmpty())
+            val brand = known?.brand ?: 0xFF0177FDL
+            SettingRow(display ?: stringResource(R.string.plan_app_any), sub = if (display == null) stringResource(R.string.plan_app_any_sub) else null, last = true,
+                leading = {
+                    if (pkg != null && resolved != null) AppIcon(pkg, resolved, brand, 32.dp)
+                    else Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(t.blueSoft),
+                        contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Plus, t.blueText, size = 16.dp) }
+                },
                 onClick = onPickApp)
         }
         Section {
@@ -109,16 +115,26 @@ internal fun PlanEditorPage(
         }
         // What will happen, from the very plan that would be stored; or the one thing still missing.
         val said = problem ?: when (check) {
-            is ScheduleEditor.Check.Ready -> check.preview.takeIf { it.isNotEmpty() }?.let { runs ->
-                stringResource(R.string.plan_next, runs.joinToString(stringResource(R.string.schedules_sep)) { at(ctx, it) }) }
+            is ScheduleEditor.Check.Ready -> formatPlanPreview(ctx, check.preview).ifEmpty { null }
             is ScheduleEditor.Check.Refused -> if (draft.content.isBlank() && check.reason == PlanValidation.MissingContent) null else stringResource(planProblem(check.problem))
         }
         val bad = problem != null || (check is ScheduleEditor.Check.Refused && said != null)
         BasicText(said.orEmpty(), Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 16.dp, end = 16.dp, top = 8.dp),
-            style = TextStyle(color = if (bad) t.redInk else t.secondaryLabel, fontSize = IosType.footnote, lineHeight = androidx.compose.ui.unit.TextUnit(17f, androidx.compose.ui.unit.TextUnitType.Sp), fontFeatureSettings = "tnum"))
+            style = TextStyle(color = if (bad) t.redInk else t.secondaryLabel, fontSize = IosType.footnote, lineHeight = androidx.compose.ui.unit.TextUnit(19f, androidx.compose.ui.unit.TextUnitType.Sp), fontFeatureSettings = "tnum"))
         Spacer(Modifier.height(12.dp))
         MainButton(stringResource(R.string.plan_save), enabled = check is ScheduleEditor.Check.Ready && !saving, onClick = onSave)
     }
+}
+
+/**
+ * Formats upcoming run timestamps for the editor preview. Multiple runs are listed one per line so a time token
+ * like "上午8:30" never splits mid-phrase across line wraps.
+ */
+internal fun formatPlanPreview(ctx: android.content.Context, runs: List<Long>): String {
+    if (runs.isEmpty()) return ""
+    if (runs.size == 1) return ctx.getString(R.string.plan_next, at(ctx, runs.first()))
+    val lines = runs.joinToString("\n") { "· ${at(ctx, it)}" }
+    return "${ctx.getString(R.string.plan_next_header)}\n$lines"
 }
 
 internal fun planProblem(problem: ScheduleEditor.Problem): Int = when (problem) {
@@ -305,8 +321,9 @@ internal fun AppPickerPage(apps: List<PlanApps.App>?, chosen: String?, onPick: (
             itemsIndexed(found, key = { _, a -> a.pkg }) { i, a ->
                 val top = if (i == 0) 16.dp else 0.dp
                 val bottom = if (i == found.lastIndex) 16.dp else 0.dp
+                val brand = knownApps.firstOrNull { it.pkg == a.pkg }?.brand ?: 0xFF0177FDL
                 Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(t.card)) {
-                    SettingRow(a.label, last = i == found.lastIndex, chevron = false, leading = { AppIcon(a.pkg, a.label, 0xFF0177FD, 32.dp) },
+                    SettingRow(a.label, last = i == found.lastIndex, chevron = false, leading = { AppIcon(a.pkg, a.label, brand, 32.dp) },
                         trailing = { if (chosen == a.pkg) GlyphIcon(Glyph.Check, t.blueText, size = 18.dp) }, onClick = { onPick(a.pkg) })
                 }
             }

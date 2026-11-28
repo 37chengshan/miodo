@@ -62,8 +62,8 @@ import kotlin.math.ceil
  * Changed: our character instead of the bear; Android app icons; marquee re-implemented (Compose).
  */
 object HomeMotion {
-    val avatar = 72.dp
-    val homeAvatar = 80.dp
+    val avatar = 44.dp
+    val homeAvatar = 104.dp
     val button = 44.dp
     /**
      * The picture's flight between home and the bar: SwiftUI .smooth(0.35 s), a critically damped spring at 2.86 Hz
@@ -266,7 +266,8 @@ private fun Marquee(speed: Float, start: Dp, running: Boolean, content: @Composa
             last = now
         }
     }
-    val fade = with(density) { 32.dp.toPx() }
+    val fade = with(density) { 44.dp.toPx() }
+    val pageBg = tint.page
     // Copies sit side by side and the position wraps by one copy width, so the row needs ceil(viewport / copy) + 1
     // of them to cover the viewport at every wrap offset — two on a phone, not a fixed three. A copy's width is only
     // known after measuring, so the count starts at two and is corrected from the measure pass (once per width).
@@ -285,7 +286,27 @@ private fun Marquee(speed: Float, start: Dp, running: Boolean, content: @Composa
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .drawWithContent {
                 drawContent()
-                drawRect(Brush.horizontalGradient(0f to Color.Transparent, fade / size.width to Color.Black, 1f - fade / size.width to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
+                val edge = (fade / size.width.coerceAtLeast(1f)).coerceIn(0.01f, 0.25f)
+                drawRect(
+                    Brush.horizontalGradient(
+                        0f to Color.Transparent,
+                        edge * 0.45f to Color.Black.copy(alpha = 0.4f),
+                        edge to Color.Black,
+                        1f - edge to Color.Black,
+                        1f - edge * 0.45f to Color.Black.copy(alpha = 0.4f),
+                        1f to Color.Transparent,
+                    ),
+                    blendMode = BlendMode.DstIn,
+                )
+                // Soft page-tinted edge veil guarantees smooth edge fading in both light and dark modes.
+                drawRect(
+                    Brush.horizontalGradient(
+                        0f to pageBg,
+                        edge * 0.85f to Color.Transparent,
+                        1f - edge * 0.85f to Color.Transparent,
+                        1f to pageBg,
+                    ),
+                )
             },
     ) { measurables, constraints ->
         val ps = measurables.map { it.measure(constraints.copy(minWidth = 0, maxWidth = Int.MAX_VALUE)) }

@@ -64,7 +64,8 @@ fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boo
         "model" -> SettingsPage.Model; "voice" -> SettingsPage.Voice; "pairing" -> SettingsPage.Pairing
         "approval" -> SettingsPage.Approval; "appearance" -> SettingsPage.Appearance; "schedules" -> SettingsPage.Schedules
         "shortcuts" -> SettingsPage.Shortcuts; "live" -> SettingsPage.Live
-        "care" -> SettingsPage.Care; "runmode" -> SettingsPage.RunMode; "folders" -> SettingsPage.Folders; else -> null
+        "care" -> SettingsPage.Care; "runmode" -> SettingsPage.RunMode; "folders" -> SettingsPage.Folders
+        "setup" -> SettingsPage.Setup; else -> null
     }
     val start = asked ?: if (startAtModel) SettingsPage.Model else if (startAtPairing) SettingsPage.Pairing else SettingsPage.Main
     // A real stack (tt 11-23): Setup → Model and back lands on Setup again, not on the main list. Opened straight at a
@@ -110,56 +111,130 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
     val missing = rememberMissing()
     val llm = remember { ModelPrefs(ctx) }
     val voiceMode = remember { VoicePrefs(ctx).settings.mode }
+    val callVoice = remember { CallPrefs(ctx) }.voice.id
+    val shortcutRows = remember { ShortcutPrefs(ctx) }.rows
+    val mode = remember { AppearancePrefs(ctx) }.mode
+    val handsOff = remember { dev.pocketagent.m0c.HandsOffPref.get(ctx) }
+    val runMode = remember { RunModePref.get(ctx) }
+    val link = VdLink.port?.state?.collectAsState()?.value
+    // Guarantee the top readiness card stays strictly honest with the live model & pairing rows shown below it.
+    val requiredMissing = remember(missing, llm.hasKey, link) {
+        buildList {
+            addAll(missing.filter { it in checklist && it !in optionalNeeds })
+            if (!llm.hasKey && Need.Model !in this) add(Need.Model)
+            if (link !is dev.pocketagent.m0c.display.DebugConnectionState.Ready && Need.Pairing !in this) add(Need.Pairing)
+        }.sortedBy { checklist.indexOf(it) }
+    }
+    LaunchedEffect(Unit) { LiveFpsPref.load(ctx) }
+    val fps by LiveFpsPref.current.collectAsState()
+    val folders = remember { dev.pocketagent.appui.folders.FolderHolder.grants }
+    val folderCount = remember(folders) { runCatching { folders?.grants()?.size ?: 0 }.getOrDefault(0) }
+
     GroupedPage(stringResource(R.string.settings), onClose) {
         // Who it is: the picture, its name and what it calls you; tap to change.
         Section {
-            SettingRow(agentName(), sub = if (names.user.isNotBlank()) stringResource(R.string.settings_calls_you, names.user) else stringResource(R.string.settings_names_hint),
-                last = true, leading = { Box(Modifier.size(44.dp).clip(CircleShape).background(t.portrait), contentAlignment = Alignment.Center) { PocketPicture(MascotState.Idle, 44.dp) } },
-                onClick = { go(SettingsPage.Names) })
+            SettingRow(
+                agentName(),
+                sub = if (names.user.isNotBlank()) stringResource(R.string.settings_calls_you, names.user) else stringResource(R.string.settings_names_hint),
+                last = true,
+                leading = { Box(Modifier.size(44.dp).clip(CircleShape).background(t.portrait), contentAlignment = Alignment.Center) { PocketPicture(MascotState.Idle, 44.dp) } },
+                onClick = { go(SettingsPage.Names) },
+            )
         }
-        Section(stringResource(R.string.settings_ready)) {
-            SettingRow(stringResource(R.string.setup_title), icon = Glyph.Shield, iconTone = if (missing.none { it in checklist && it !in optionalNeeds }) IconTone.Blue else IconTone.Amber,
-                value = missing.count { it in checklist && it !in optionalNeeds }.let { n -> if (n == 0) stringResource(R.string.settings_all_set) else stringResource(R.string.settings_missing, n) },
-                valueColor = if (missing.none { it in checklist && it !in optionalNeeds }) t.green else t.amberInk, onClick = { go(SettingsPage.Setup) })
-            SettingRow(stringResource(R.string.settings_model), icon = Glyph.Key, iconTone = if (llm.hasKey) IconTone.Blue else IconTone.Amber, value = if (llm.hasKey) llm.model else stringResource(R.string.settings_no_key),
-                valueColor = if (llm.hasKey) null else t.amberInk, valueYields = llm.hasKey, onClick = { go(SettingsPage.Model) })
-            SettingRow(stringResource(R.string.settings_voice), icon = Glyph.Mic, value = voiceModeName(voiceMode), onClick = { go(SettingsPage.Voice) })
-            // The spoken conversation's own page, right under the voice *input* page: two features, two entries
-            // (tt 2026-11-18). Same section, same row kit, deliberately separate screens.
-            // Values read into plain locals: `remember { CallPrefs(ctx) }` inside a `value =` argument reads the
-            // preferences during composition, and a reused page could render the rows without their summaries.
-            val callVoice = remember { CallPrefs(ctx) }.voice.id
-            val shortcutRows = remember { ShortcutPrefs(ctx) }.rows
-            val mode = remember { AppearancePrefs(ctx) }.mode
-            SettingRow(stringResource(R.string.settings_call), icon = Glyph.Phone, value = stringResource(if (callVoice == CallVoice.Tide.id) R.string.call_voice_tide else R.string.call_voice_stella), onClick = { go(SettingsPage.Call) })
-            SettingRow(stringResource(R.string.settings_shortcuts), icon = Glyph.Pencil, value = stringResource(R.string.shortcuts_rows_value, shortcutRows), onClick = { go(SettingsPage.Shortcuts) })
-            SettingRow(stringResource(R.string.call_settings_appearance), icon = Glyph.Palette, value = stringResource(
-                when (mode) {
-                    ThemeMode.System -> R.string.look_follow_system
-                    ThemeMode.Light -> R.string.look_light
-                    ThemeMode.Dark -> R.string.look_dark
-                }), onClick = { go(SettingsPage.Appearance) })
-            SettingRow(stringResource(R.string.settings_approval), icon = Glyph.Lock, value = stringResource(if (remember { dev.pocketagent.m0c.HandsOffPref.get(ctx) }) R.string.approval_hands_off else R.string.approval_every), last = true, onClick = { go(SettingsPage.Approval) })
-        }
-        // VD mode (tt 2026-11-18): how a task runs, the wireless debugging link, and the live picture.
-        Section(stringResource(R.string.settings_vd)) {
-            val runMode = remember { RunModePref.get(ctx) }
-            val link = VdLink.port?.state?.collectAsState()?.value
-            LaunchedEffect(Unit) { LiveFpsPref.load(ctx) }
-            val fps by LiveFpsPref.current.collectAsState()
-            SettingRow(stringResource(R.string.run_mode), icon = Glyph.Screen, value = stringResource(runModeName(runMode)), onClick = { go(SettingsPage.RunMode) })
-            SettingRow(stringResource(R.string.pair_title), icon = Glyph.Link, iconTone = if (link is dev.pocketagent.m0c.display.DebugConnectionState.Ready) IconTone.Blue else IconTone.Amber, value = pairingStateText(link),
-                valueColor = if (link is dev.pocketagent.m0c.display.DebugConnectionState.Ready) t.green else t.amberInk, onClick = { go(SettingsPage.Pairing) })
-            SettingRow(stringResource(R.string.live_view), icon = Glyph.Photo, value = stringResource(R.string.live_fps_value, fps), onClick = { go(SettingsPage.Live) })
-            SettingRow(stringResource(R.string.care_title), icon = Glyph.Bolt, onClick = { go(SettingsPage.Care) })
-            // F8-FILE: how many folders the agent may read from, and the way to add or revoke one.
-            val folders = remember { dev.pocketagent.appui.folders.FolderHolder.grants }
-            val folderCount = remember(folders) { runCatching { folders?.grants()?.size ?: 0 }.getOrDefault(0) }
-            SettingRow(stringResource(R.string.settings_folders), icon = Glyph.Document,
-                value = if (folderCount == 0) stringResource(R.string.folders_none) else folderCount.toString(),
-                last = true, onClick = { go(SettingsPage.Folders) })
+
+        // Top readiness summary card: green "All set" or amber "N items left" with one-tap jump to fix the first blocker.
+        val firstBlocker = requiredMissing.firstOrNull()
+        val fixFirst: () -> Unit = {
+            when (firstBlocker) {
+                Need.Model -> go(SettingsPage.Model)
+                Need.Pairing -> go(SettingsPage.Pairing)
+                else -> go(SettingsPage.Setup)
+            }
         }
         Section {
+            SettingRow(
+                title = stringResource(R.string.setup_title),
+                sub = if (requiredMissing.isEmpty()) stringResource(R.string.settings_all_set) else stringResource(R.string.settings_missing, requiredMissing.size),
+                leading = { StatusMark(ok = requiredMissing.isEmpty()) },
+                trailing = if (requiredMissing.isNotEmpty()) {
+                    {
+                        dev.pocketagent.appui.ui.kit.MiodoPill(
+                            text = stringResource(R.string.settings_status_fix),
+                            ink = t.amberInk,
+                            ground = t.amberSoft,
+                        )
+                    }
+                } else null,
+                chevron = requiredMissing.isEmpty(),
+                last = true,
+                onClick = if (requiredMissing.isEmpty()) ({ go(SettingsPage.Setup) }) else fixFirst,
+            )
+        }
+
+        // Model & Capabilities: model sits first as the engine behind all device capabilities (eliminates orphan 1-row section).
+        Section(stringResource(R.string.settings_section_capabilities)) {
+            SettingRow(
+                stringResource(R.string.settings_model),
+                icon = Glyph.Key,
+                iconTone = if (llm.hasKey) IconTone.Blue else IconTone.Amber,
+                value = if (llm.hasKey) llm.model else stringResource(R.string.settings_no_key),
+                valueColor = if (llm.hasKey) null else t.amberInk,
+                valueYields = llm.hasKey,
+                onClick = { go(SettingsPage.Model) },
+            )
+            SettingRow(stringResource(R.string.run_mode), icon = Glyph.Screen, value = stringResource(runModeName(runMode)), onClick = { go(SettingsPage.RunMode) })
+            SettingRow(
+                stringResource(R.string.pair_title),
+                icon = Glyph.Link,
+                iconTone = if (link is dev.pocketagent.m0c.display.DebugConnectionState.Ready) IconTone.Blue else IconTone.Amber,
+                value = pairingStateText(link),
+                valueColor = if (link is dev.pocketagent.m0c.display.DebugConnectionState.Ready) t.green else t.amberInk,
+                onClick = { go(SettingsPage.Pairing) },
+            )
+            SettingRow(stringResource(R.string.live_view), icon = Glyph.Photo, value = stringResource(R.string.live_fps_value, fps), onClick = { go(SettingsPage.Live) })
+            SettingRow(stringResource(R.string.care_title), icon = Glyph.Bolt, onClick = { go(SettingsPage.Care) })
+            SettingRow(
+                stringResource(R.string.settings_folders),
+                icon = Glyph.Document,
+                value = if (folderCount == 0) stringResource(R.string.folders_none) else folderCount.toString(),
+                last = true,
+                onClick = { go(SettingsPage.Folders) },
+            )
+        }
+
+        // Preferences: voice input, voice call, shortcuts, appearance, send approval.
+        Section(stringResource(R.string.settings_section_preferences)) {
+            SettingRow(stringResource(R.string.settings_voice), icon = Glyph.Mic, value = voiceModeName(voiceMode), onClick = { go(SettingsPage.Voice) })
+            SettingRow(
+                stringResource(R.string.settings_call),
+                icon = Glyph.Phone,
+                value = stringResource(if (callVoice == CallVoice.Tide.id) R.string.call_voice_tide else R.string.call_voice_stella),
+                onClick = { go(SettingsPage.Call) },
+            )
+            SettingRow(stringResource(R.string.settings_shortcuts), icon = Glyph.Pencil, value = stringResource(R.string.shortcuts_rows_value, shortcutRows), onClick = { go(SettingsPage.Shortcuts) })
+            SettingRow(
+                stringResource(R.string.call_settings_appearance),
+                icon = Glyph.Palette,
+                value = stringResource(
+                    when (mode) {
+                        ThemeMode.System -> R.string.look_follow_system
+                        ThemeMode.Light -> R.string.look_light
+                        ThemeMode.Dark -> R.string.look_dark
+                    }
+                ),
+                onClick = { go(SettingsPage.Appearance) },
+            )
+            SettingRow(
+                stringResource(R.string.settings_approval),
+                icon = Glyph.Lock,
+                value = stringResource(if (handsOff) R.string.approval_hands_off else R.string.approval_every),
+                last = true,
+                onClick = { go(SettingsPage.Approval) },
+            )
+        }
+
+        // About
+        Section(stringResource(R.string.settings_section_about)) {
             SettingRow(stringResource(R.string.settings_welcome_again), icon = Glyph.Retry, iconTone = IconTone.Gray, onClick = onWelcome)
             SettingRow(stringResource(R.string.settings_about), icon = Glyph.Info, iconTone = IconTone.Gray, last = true, onClick = { go(SettingsPage.About) })
         }
@@ -204,7 +279,7 @@ private fun NamesPage(onBack: () -> Unit) {
     var user by remember { mutableStateOf(names.user) }
     GroupedPage(stringResource(R.string.names_title), onBack) {
         Section(footer = stringResource(R.string.names_footer)) {
-            FieldRow(stringResource(R.string.names_agent), agent, { agent = it.take(MAX_NAME) }, hint = stringResource(R.string.agent_name))
+            FieldRow(stringResource(R.string.names_agent), agent, { agent = it.take(MAX_NAME) }, hint = dev.pocketagent.appui.mascot.MascotLook.character.name)
             FieldRow(stringResource(R.string.names_user), user, { user = it.take(MAX_NAME) }, hint = stringResource(R.string.names_user_hint), last = true)
         }
         Spacer(Modifier.height(24.dp))
@@ -224,10 +299,6 @@ private fun ApprovalPage(onBack: () -> Unit) {
                 trailing = { if (!handsOff) GlyphIcon(Glyph.Check, tint.blue, size = 18.dp, weight = 2.2.dp) }, onClick = { pick(false) })
             SettingRow(stringResource(R.string.approval_hands_off), sub = stringResource(R.string.approval_hands_off_sub), chevron = false, last = true,
                 trailing = { if (handsOff) GlyphIcon(Glyph.Check, tint.blue, size = 18.dp, weight = 2.2.dp) }, onClick = { pick(true) })
-        }
-        // How the owner confirms only matters while they are asked to.
-        if (!handsOff) Section {
-            SettingRow(stringResource(R.string.approval_unlock), value = stringResource(R.string.approval_unlock_value), chevron = false, last = true)
         }
     }
 }

@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -41,6 +42,7 @@ import dev.pocketagent.appui.glass.rememberReducedMotion
 import kotlinx.coroutines.CoroutineStart
 import dev.pocketagent.appui.R
 import dev.pocketagent.appui.mascot.MascotState
+import dev.pocketagent.appui.ui.kit.MiodoEmptyState
 import dev.pocketagent.agent.AgentSession
 import dev.pocketagent.agent.Row
 import dev.pocketagent.agent.history.ChatStorage
@@ -184,21 +186,32 @@ class Chats(
 
 /** Drawer progress 0..1 lives in an Animatable so a drag can hold it anywhere and let go into a spring. */
 @Composable
-fun DrawerHost(open: Boolean, onOpen: (Boolean) -> Unit, panel: @Composable () -> Unit, content: @Composable () -> Unit) {
-    val p = remember { Animatable(if (open) 1f else 0f) }
+fun DrawerHost(
+    open: Boolean,
+    onOpen: (Boolean) -> Unit,
+    panel: @Composable () -> Unit,
+    initialProgress: Float? = null,
+    content: @Composable () -> Unit,
+) {
+    val t = tint
+    val p = remember { Animatable(initialProgress ?: if (open) 1f else 0f) }
     val scope = rememberCoroutineScope()
     val reduce = rememberReducedMotion()
     // A flick hands its speed to the spring that finishes it (progress units per second).
     var flingV by remember { mutableFloatStateOf(0f) }
-    val settle = remember { spring<Float>(0.86f, 380f, visibilityThreshold = 0.0005f) }
+    val settle = remember { Physics.drawer(0.0005f) }
+    var seeded by remember { mutableStateOf(initialProgress != null) }
     LaunchedEffect(open, reduce) {
+        if (seeded) { seeded = false; return@LaunchedEffect }
         val velocity = flingV
         flingV = 0f
         val target = if (open) 1f else 0f
         if (reduce) p.snapTo(target) else p.animateTo(target, settle, velocity)
     }
     if (open) BackHandler { onOpen(false) }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    // Paint the full host backdrop with t.page so the 18% strip beside the 82%-wide DrawerPanel
+    // never leaks a brighter window background when the chat card scales and slides right.
+    BoxWithConstraints(Modifier.fillMaxSize().background(t.page)) {
         val reach = constraints.maxWidth * 0.82f
         val tracker = remember { androidx.compose.ui.input.pointer.util.VelocityTracker() }
         var travelled by remember { mutableFloatStateOf(0f) }
@@ -273,17 +286,23 @@ fun DrawerHost(open: Boolean, onOpen: (Boolean) -> Unit, panel: @Composable () -
                     val s = 1f - 0.06f * k; scaleX = s; scaleY = s
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
                     shape = RoundedCornerShape((28 * k.coerceAtLeast(0f)).dp); clip = k > 0f
-                    shadowElevation = 24.dp.toPx() * k.coerceAtLeast(0f)
                 }
                 .then(if (panelOnTop) Modifier.semantics { hideFromAccessibility() } else Modifier)
                 .then(drag),
         ) {
             CompositionLocalProvider(LocalCovered provides (coveredAbove || panelOnTop)) { content() }
             val handle by remember(open, reduce) { derivedStateOf { !reduce && (open || p.value > 0.01f) } }
-            if (handle) Box(
-                Modifier.fillMaxSize()
-                    .clickable(remember { MutableInteractionSource() }, null) { onOpen(false) },
-            )
+            if (handle) {
+                val k = p.value.coerceIn(0f, 1f)
+                val cardShape = RoundedCornerShape((28 * k).dp)
+                Box(
+                    Modifier.fillMaxSize()
+                        .graphicsLayer { alpha = k }
+                        .background(Color.Black.copy(alpha = if (t.dark) 0.20f else 0.08f))
+                        .border(0.5.dp, t.line, cardShape)
+                        .clickable(remember { MutableInteractionSource() }, null) { onOpen(false) },
+                )
+            }
         }
     }
 }
@@ -317,13 +336,12 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
         }
         Box(Modifier.padding(horizontal = 20.dp, vertical = 6.dp).fillMaxWidth().height(0.5.dp).background(t.line))
         if (chats.list.isEmpty()) {
-            // First empty: say it is normal and what makes one appear.
-            Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                PocketPicture(MascotState.Sleep, 88.dp)
-                Spacer(Modifier.height(12.dp))
-                BasicText(stringResource(R.string.drawer_empty), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.subheadline, lineHeight = 20.sp,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center))
-            }
+            // First empty: unified empty state component.
+            MiodoEmptyState(
+                message = stringResource(R.string.drawer_empty),
+                modifier = Modifier.weight(1f),
+                leading = { PocketPicture(MascotState.Sleep, 88.dp) },
+            )
         } else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
             grouped.forEach { (day, items) ->
                 item(key = "h-$day") {

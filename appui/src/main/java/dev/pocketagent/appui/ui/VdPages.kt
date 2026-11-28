@@ -358,14 +358,19 @@ private fun StatusRow(title: String, value: String, valueColor: androidx.compose
     }
 }
 
+/** High-contrast badge colors (background to ink) for numbered pairing steps; both modes exceed WCAG AA 4.5:1. */
+internal fun stepBadgeColors(t: Tint): Pair<androidx.compose.ui.graphics.Color, androidx.compose.ui.graphics.Color> =
+    if (t.dark) androidx.compose.ui.graphics.Color(0xFF1A3A63) to androidx.compose.ui.graphics.Color(0xFFA8D1FF)
+    else t.blueSoft to androidx.compose.ui.graphics.Color(0xFF0052CC)
+
 @Composable
 private fun StepRow(n: Int, title: String, sub: String, last: Boolean = false) {
-    val t = tint
+    val (bg, ink) = stepBadgeColors(tint)
     SettingRow(title, sub = sub, chevron = false, last = last, leading = {
         // Sized in sp so the circle grows with the number it holds: at 2x font a 24dp circle vanished behind its digit.
         val d = with(LocalDensity.current) { 24.sp.toDp() }
-        Box(Modifier.size(d).clip(CircleShape).background(t.blueSoft), contentAlignment = Alignment.Center) {
-            BasicText(n.toString(), style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
+        Box(Modifier.size(d).clip(CircleShape).background(bg), contentAlignment = Alignment.Center) {
+            BasicText(n.toString(), style = TextStyle(color = ink, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
         }
     })
 }

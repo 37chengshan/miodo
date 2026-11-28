@@ -81,9 +81,9 @@ val LocalNames = staticCompositionLocalOf<Names> { error("no Names") }
 @Composable
 fun rememberNames(): Names { val ctx = LocalContext.current; return remember { Names(ctx.applicationContext) } }
 
-/** The agent's name as shown: the owner's choice, or the app's. */
+/** The companion's name as shown: the owner's custom name, or the active character's name (Momo / Berry / Maple / Cocoa). */
 @Composable
-fun agentName(): String = LocalNames.current.agent.ifBlank { stringResource(R.string.agent_name) }
+fun agentName(): String = LocalNames.current.agent.ifBlank { dev.pocketagent.appui.mascot.MascotLook.character.name }
 
 /**
  * The names card: two rows over a dimmed page, Skip/Cancel and Save. The glass of the cards that ask
@@ -110,7 +110,7 @@ fun NamesCard(first: Boolean, backdrop: Backdrop, onClose: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             BasicText(stringResource(if (first) R.string.names_title_first else R.string.names_title), style = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = FontWeight.SemiBold))
-            NameField(stringResource(R.string.names_agent), agent, stringResource(R.string.agent_name)) { agent = it }
+            NameField(stringResource(R.string.names_agent), agent, dev.pocketagent.appui.mascot.MascotLook.character.name) { agent = it }
             NameField(stringResource(R.string.names_user), user, stringResource(R.string.names_user_hint), ImeAction.Done) { user = it }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 CardButton(stringResource(if (first) R.string.names_skip else R.string.cancel), t.fill, t.label, Modifier.weight(1f), dismiss)

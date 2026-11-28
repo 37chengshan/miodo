@@ -177,7 +177,7 @@ fun HomeBackdrop(home: Boolean, working: Boolean, dark: Boolean, modifier: Modif
     val sinkPx = with(LocalDensity.current) { 260.dp.toPx() }
     // tt 2026-11-18: in light mode the page behind the field is plain white, no coloured light.
     // Not pure white (tt: too bright) — a soft grey, so the white buttons, field and cards stand apart from it.
-    if (!dark) { Box(modifier.fillMaxSize().drawBehind { drawRect(Color(0xFFEDEFF3)) }); return }
+    if (!dark) { Box(modifier.fillMaxSize().drawBehind { drawRect(t.page) }); return }
     Box(modifier.fillMaxSize().drawBehind { drawRect(t.page) }) {
         MeshLayer(LightMesh.chat, dark, chatDrift)
         // Sink and fade are read while drawing the layer: the page behind does not recompose while the light moves.

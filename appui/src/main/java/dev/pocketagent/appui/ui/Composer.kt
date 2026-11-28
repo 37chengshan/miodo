@@ -291,15 +291,16 @@ fun Composer(
 @Composable
 private fun AttachmentTile(a: Attachment, remove: () -> Unit) {
     val t = tint
+    val removeCd = stringResource(R.string.cd_remove_attachment)
     Box {
-        val shape = RoundedCornerShape(12.dp)
+        val shape = RoundedCornerShape(Radius.image)
         if (a.thumb != null) Image(a.thumb, a.name, Modifier.height(72.dp).aspectRatio((a.thumb.width.toFloat() / a.thumb.height.coerceAtLeast(1)).coerceIn(.5f, 1.8f)).clip(shape), contentScale = ContentScale.Crop)
         else Column(Modifier.height(64.dp).widthIn(min = 96.dp, max = 160.dp).clip(shape).background(t.fill).padding(10.dp), verticalArrangement = Arrangement.Center) {
             BasicText(a.name, maxLines = 1, style = TextStyle(color = t.label, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
             BasicText(a.kind.name.lowercase(), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
         }
         Box(Modifier.align(Alignment.TopEnd).offset(6.dp, (-6).dp).size(22.dp).clip(CircleShape).background(t.solid.copy(alpha = .75f)).clickable(role = Role.Button, onClick = remove)
-            .semantics { contentDescription = "remove" }, contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, t.onSolid, size = 10.dp, weight = 1.6.dp) }
+            .semantics { contentDescription = removeCd }, contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, t.onSolid, size = 10.dp, weight = 1.6.dp) }
     }
 }
 
@@ -447,11 +448,15 @@ fun Modifier.flowingEdge(shape: androidx.compose.ui.graphics.Shape, dark: Boolea
     val glowState = animateFloatAsState(if (mode == EdgeLight.Glow) 1f else 0f, if (mode == EdgeLight.Glow) Physics.smooth() else Physics.quick(), label = "edgeGlow")
     val run by runState
     val glow by glowState
-    // The ring drifts only while the run really works; a light for typing stands still. An unlit edge asks for no frames.
+    // The ring drifts only while the run really works and the host is visible & foregrounded;
+    // covered (LocalCovered via rememberReducedMotion) or backgrounded (ON_STOP) spends 0 frames.
+    var inForeground by remember { mutableStateOf(true) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { inForeground = true }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { inForeground = false }
     val drifting by remember { androidx.compose.runtime.derivedStateOf { runState.value > 0f } }
     var turn by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    androidx.compose.runtime.LaunchedEffect(drifting, reduce) {
-        if (reduce || !drifting) return@LaunchedEffect
+    androidx.compose.runtime.LaunchedEffect(drifting, reduce, inForeground) {
+        if (reduce || !drifting || !inForeground) return@LaunchedEffect
         var last = 0L
         while (true) withFrameNanos { now -> // ambient: edge light clock
             if (last != 0L) turn = (turn + (now - last) / 1e9f * 36f) % 360f

@@ -40,7 +40,7 @@ enum class MascotCharacter(val id: String, val bustScale: Float, val bustDrop: F
     // Names are the characters' own (喵办 / Miodo is the app); ids are the asset folder names in tt's video kit.
     // Bust framing: every box is registered to one size, but heads are not one size (the fox and the bear have big
     // heads and tall ears), so each look has its own zoom and drop: eyes about two thirds down the circle, ears inside.
-    Momo("miodo", 1.9f, 0.30f), Berry("usagi", 1.75f, 0.32f), Maple("kitsu", 1.55f, 0.28f), Cocoa("kuma", 1.55f, 0.26f);
+    Momo("miodo", 1.68f, 0.24f), Berry("usagi", 1.75f, 0.32f), Maple("kitsu", 1.55f, 0.28f), Cocoa("kuma", 1.55f, 0.26f);
 
     /** Each look's clips: assets/mascot/<id>/<state>.mp4 plus manifest.json (git-ignored; packed by art/tools/pack_mascot.py). */
     val root: String get() = "mascot/${id}"
@@ -130,15 +130,32 @@ internal object MascotClips {
     /** One lock per clip while its first frame decodes: ten pictures of the same still open one decoder, not ten. */
     private val stillLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
 
-    /** The clip's first frame, decoded once. Null when the clip cannot be decoded at all. */
+    /** Pre-extracted real frame-0 PNG (`assets/mascot/<id>/still.png`), used before decoder init or when MediaCodec is unavailable. */
+    fun stillAsset(ctx: Context, root: String): ImageBitmap? {
+        val key = "$root/still.png"
+        synchronized(stills) { stills[key] }?.let { return it }
+        synchronized(stillLocks.computeIfAbsent(key) { Any() }) {
+            synchronized(stills) { stills[key] }?.let { return it }
+            val image = runCatching {
+                ctx.assets.open(key).use { android.graphics.BitmapFactory.decodeStream(it)?.asImageBitmap() }
+            }.getOrNull() ?: return null
+            synchronized(stills) { stills[key] = image }
+            return image
+        }
+    }
+
+    /** The clip's first frame, decoded once. Falls back to the character's pre-extracted frame-0 PNG when MediaCodec is unavailable. */
     fun still(ctx: Context, path: String): ImageBitmap? {
         synchronized(stills) { stills[path] }?.let { return it }
         synchronized(stillLocks.computeIfAbsent(path) { Any() }) {
             synchronized(stills) { stills[path] }?.let { return it }
             val pixels = IntArray(StackedAlpha.SIDE * StackedAlpha.SIDE)
             val ok = booleanArrayOf(false, true).any { software -> runCatching { MascotClip.open(ctx.assets, path, software).use { it.next(pixels) } }.getOrDefault(false) }
-            if (!ok) return null
-            val image = MascotClip.bitmap().apply { copyPixelsFromBuffer(java.nio.IntBuffer.wrap(pixels)) }.asImageBitmap()
+            val image = if (ok) {
+                MascotClip.bitmap().apply { copyPixelsFromBuffer(java.nio.IntBuffer.wrap(pixels)) }.asImageBitmap()
+            } else {
+                stillAsset(ctx, path.substringBeforeLast('/')) ?: return null
+            }
             synchronized(stills) { stills[path] = image }
             return image
         }
@@ -161,7 +178,10 @@ internal object MascotClips {
 @Composable
 fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: String, still: Boolean = false, character: MascotCharacter? = null, onFinished: () -> Unit = {}) {
     val ctx = LocalContext.current
-    var frame by remember { mutableStateOf<ImageBitmap?>(null) }
+    MascotLook.load(ctx)
+    val character = character ?: MascotLook.character
+    // Preload the real frame-0 PNG synchronously so cold starts, reduced motion, and JVM tests always show the real character.
+    var frame by remember(character) { mutableStateOf(MascotClips.stillAsset(ctx, character.root)) }
     val reduceMotion = dev.pocketagent.appui.glass.rememberReducedMotion()
     val finished by rememberUpdatedState(onFinished)
     val covered = dev.pocketagent.appui.glass.LocalCovered.current
@@ -171,8 +191,6 @@ fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: Strin
     var onScreen by remember { mutableStateOf(true) }
     val minPx = with(androidx.compose.ui.platform.LocalDensity.current) { ANIMATE_MIN.roundToPx() }
     var big by remember { mutableStateOf(false) }
-    MascotLook.load(ctx)
-    val character = character ?: MascotLook.character
     LaunchedEffect(state, character, reduceMotion, covered, still, onScreen, big) {
         val c = MascotClips.get(ctx, character, state) ?: return@LaunchedEffect
         withContext(Dispatchers.Default) { MascotClips.still(ctx, c.path) }?.let { frame = it }
@@ -242,7 +260,9 @@ fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: Strin
             if (wanted != big) big = wanted
         }
         .semantics { contentDescription = description }) {
-        frame?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+        frame?.let { current ->
+            Image(current, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        }
     }
 }
 
