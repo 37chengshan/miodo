@@ -286,14 +286,9 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
 /** Today's runs and tokens from the usage book (read-only; the session writes it). */
 internal fun todayNumbers(ctx: Context): Pair<Int, Int> = runCatching {
     val book = dev.pocketagent.agent.usage.UsageBook.shared(java.io.File(ctx.filesDir, "usage/usage.json"))
-    val zone = java.time.ZoneId.systemDefault()
-    val day = java.time.LocalDate.now(zone)
-    val runs = book.all().filter { java.time.Instant.ofEpochMilli(it.atMs).atZone(zone).toLocalDate() == day }
-        // A task run has its id; a direct answer has none, and its attempt id ("no-run/planner/<request>/<try>") names
-        // the request instead, so retries of one request still count once and a chat answered without the phone counts.
-        .map { e -> e.who.runId?.takeIf { it.isNotBlank() } ?: e.who.attemptId.split('/').let { p -> if (p.size >= 3) p[2] else e.who.attemptId } }
-        .filter { it.isNotBlank() }.distinct().size
-    runs to book.summary(days = 1).today.tokens
+    // One user message is one request: its planner retries, failovers and the run that follows all share the id
+    // issued when it was sent (closeout R2; the attempt id changes per try and over-counted a 429-then-ok answer).
+    book.distinctRequests(days = 1) to book.summary(days = 1).today.tokens
 }.getOrDefault(0 to 0)
 
 internal fun compactCount(n: Int): String = when {
