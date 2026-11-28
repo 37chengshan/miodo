@@ -9,6 +9,8 @@ import dev.pocketagent.llm.http.WireRequestSpec
 import dev.pocketagent.llm.http.isTlsFailure
 import dev.pocketagent.llm.http.redactSecret
 import dev.pocketagent.model.ApiFlavor
+import dev.pocketagent.model.CachedModel
+import dev.pocketagent.model.optStringList
 import dev.pocketagent.model.ProviderSpec
 import dev.pocketagent.model.Providers
 import kotlinx.coroutines.CancellationException
@@ -85,13 +87,23 @@ class ModelProbe(http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
      * `GET /v1/models` (OpenAI-compatible and Anthropic) or `GET /v1beta/models` (Gemini). A non-2xx
      * becomes a failed [Result] holding [LlmError.Http]; a bad body, [LlmError.Malformed].
      */
-    suspend fun listModels(provider: String, baseUrl: String, key: String): Result<List<String>> = try {
+    suspend fun listModels(provider: String, baseUrl: String, key: String): Result<List<String>> =
+        listModelDetails(provider, baseUrl, key).map { models -> models.map { it.id } }
+
+    /**
+     * The same request as [listModels], keeping the capability hints each list entry carries: context window,
+     * whether the model accepts a picture or can call tools, and the vendor's own reasoning vocabulary.
+     *
+     * A field the provider does not disclose stays null — "not said" is never the same answer as "unsupported", and
+     * a settings page that guessed would offer a reasoning level the model rejects.
+     */
+    suspend fun listModelDetails(provider: String, baseUrl: String, key: String): Result<List<CachedModel>> = try {
         if (!Providers.isUsable(baseUrl)) throw LlmError.Malformed("the base URL is not a usable http(s) address")
         val spec = Providers.spec(provider)
         val base = Providers.normalize(spec, baseUrl)
         // A probe is a planning-shaped request: it takes the planning credential, never a speech one.
         val protocol = ProviderClients.requestSpec(spec, plannerCredential(key))
-        val ids = LinkedHashSet<String>()
+        val models = LinkedHashMap<String, CachedModel>()
         var token: String? = null
         var pages = 0
         while (true) {
@@ -117,14 +129,14 @@ class ModelProbe(http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
                 throw LlmError.Http(reply.status, redactSecret(reply.body, key).take(4000), 1)
             }
             val page = parseModelPage(spec, reply.body)
-            ids.addAll(page.ids)
+            page.models.forEach { models.putIfAbsent(it.id, it) }
             token = page.nextToken
             pages++
             // Anthropic pages with has_more/last_id, Gemini with nextPageToken; a missing, repeated or
             // endless token stops the loop instead of hammering the provider.
             if (token == null || pages >= MAX_PAGES) break
         }
-        Result.success(ids.toList())
+        Result.success(models.values.toList())
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -142,8 +154,8 @@ class ModelProbe(http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
         else -> IOException("model list network failure")
     }
 
-    /** One page: its ids and the token that asks for the next one (null when this was the last). */
-    private class ModelPage(val ids: List<String>, val nextToken: String?)
+    /** One page: its models and the token that asks for the next one (null when this was the last). */
+    private class ModelPage(val models: List<CachedModel>, val nextToken: String?)
 
     private fun pageUrl(spec: ProviderSpec, base: String, token: String?): HttpUrl {
         val path = when (spec.flavor) {
@@ -262,30 +274,105 @@ class ModelProbe(http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
         } catch (e: Exception) {
             throw LlmError.Malformed("model list is not a JSON object")
         }
-        val ids = ArrayList<String>()
+        val models = ArrayList<CachedModel>()
         val list = root.optJSONArray(if (spec.flavor == ApiFlavor.Gemini) "models" else "data")
         if (list != null) {
             for (index in 0 until list.length()) {
                 val item = list.optJSONObject(index) ?: continue
-                when (spec.flavor) {
-                    ApiFlavor.Gemini -> {
-                        val name = item.optString("name").removePrefix("models/")
-                        if (name.isEmpty()) continue
-                        val methods = item.optJSONArray("supportedGenerationMethods")
-                        val canGenerate = methods == null ||
-                            (0 until methods.length()).any { methods.optString(it) == "generateContent" }
-                        if (canGenerate) ids.add(name)
-                    }
-
-                    else -> {
-                        val id = item.optString("id")
-                        if (id.isNotEmpty()) ids.add(id)
-                    }
+                val model = when (spec.flavor) {
+                    ApiFlavor.Gemini -> geminiModel(item)
+                    else -> openAiModel(item)
                 }
+                if (model != null) models.add(model)
             }
         }
-        return ModelPage(ids, nextToken(spec, root))
+        return ModelPage(models, nextToken(spec, root))
     }
+
+    /**
+     * One Gemini list entry: `name`, `displayName`, `inputTokenLimit`, `supportedGenerationMethods`, and the
+     * thinking flag Gemini reports per model.
+     *
+     * A model that cannot `generateContent` is not offered at all: the comma is the filter, not an optimisation.
+     */
+    private fun geminiModel(item: JSONObject): CachedModel? {
+        val name = item.optString("name").removePrefix("models/")
+        if (name.isEmpty()) return null
+        val methods = item.optJSONArray("supportedGenerationMethods")
+        val canGenerate = methods == null || (0 until methods.length()).any { methods.optString(it) == "generateContent" }
+        if (!canGenerate) return null
+        // Gemini's list has no per-model vision flag; the thinking flag is "thinking" (a boolean).
+        val thinking = if (item.has("thinking")) {
+            if (item.optBoolean("thinking", false)) listOf("thinking") else emptyList()
+        } else {
+            null
+        }
+        return CachedModel(
+            id = name,
+            displayName = item.optString("displayName"),
+            contextWindow = item.optInt("inputTokenLimit", 0).takeIf { it > 0 },
+            toolCalls = null,
+            thinkingTypes = thinking,
+            capabilities = buildList {
+                if (item.optBoolean("thinking", false)) add("thinking")
+                if (item.has("outputTokenLimit")) add("output_token_limit")
+            },
+        )
+    }
+
+    /**
+     * One OpenAI-compatible (or Anthropic) list entry.
+     *
+     * Which hints exist depends on the vendor, and they are read where they are actually documented rather than
+     * guessed: `context_length`/`context_window`/`inputTokenLimit` for the window, `architecture.input_modalities`
+     * (OpenRouter) or a `vision` flag for pictures, `supported_parameters` (OpenRouter) or `capabilities` for tools
+     * and the reasoning vocabulary.
+     */
+    private fun openAiModel(item: JSONObject): CachedModel? {
+        val id = item.optString("id")
+        if (id.isEmpty()) return null
+        val architecture = item.optJSONObject("architecture")
+        val modalities = architecture?.optJSONArray("input_modalities")
+        val vision = when {
+            modalities != null -> (0 until modalities.length()).any { modalities.optString(it).equals("image", true) }
+            item.has("vision") -> item.optBoolean("vision", false)
+            else -> null
+        }
+        val supported = item.optStringList("supported_parameters")
+        val capabilities = item.optStringList("capabilities").orEmpty()
+        val tools: Boolean? = when {
+            supported != null -> supported.any { it.equals("tools", ignoreCase = true) || it.equals("tool_choice", ignoreCase = true) }
+            capabilities.isNotEmpty() ->
+                capabilities.any { it.equals("tool_calls", ignoreCase = true) || it.equals("tools", ignoreCase = true) }
+            item.has("tool_calls") -> item.optBoolean("tool_calls", false)
+            else -> null
+        }
+        val efforts = item.optStringList("reasoning_efforts")
+            ?: supported?.filter { it in REASONING_PARAMETERS }
+            ?: item.optJSONObject("thinking")?.optStringList("levels")
+        val thinking = item.optStringList("thinking_types")
+            ?: item.optJSONObject("thinking")?.optStringList("types")
+            ?: supported?.filter { it in THINKING_PARAMETERS }
+        return CachedModel(
+            id = id,
+            displayName = item.optString("displayName").ifEmpty { item.optString("name") },
+            contextWindow = (item.optInt("context_length", 0).takeIf { it > 0 }
+                ?: item.optInt("context_window", 0).takeIf { it > 0 }
+                ?: item.optInt("inputTokenLimit", 0).takeIf { it > 0 }
+                ?: architecture?.optInt("context_length", 0)?.takeIf { it > 0 }),
+            vision = vision,
+            toolCalls = tools,
+            reasoningEfforts = efforts,
+            thinkingTypes = thinking,
+            capabilities = supported ?: capabilities,
+        )
+    }
+
+    /** The parameter names that mean "this model takes a reasoning level" in an OpenRouter-style `supported_parameters`. */
+    private val REASONING_PARAMETERS = setOf("reasoning", "reasoning_effort", "include_reasoning")
+
+    /** The parameter names that mean "this model has an explicit thinking mode". */
+    private val THINKING_PARAMETERS = setOf("thinking", "thinking_budget", "reasoning_content")
 
     private fun nextToken(spec: ProviderSpec, root: JSONObject): String? = when (spec.flavor) {
         ApiFlavor.Gemini -> root.optString("nextPageToken").takeIf { it.isNotEmpty() }

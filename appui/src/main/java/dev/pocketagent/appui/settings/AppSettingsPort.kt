@@ -22,6 +22,12 @@ import dev.pocketagent.m0c.SendPreviewPref
 import dev.pocketagent.m0c.care.AccessibilityConsentPrefs
 import dev.pocketagent.m0c.care.CareSettings
 import dev.pocketagent.m0c.care.RepairConsent
+import dev.pocketagent.model.ModelRef
+import dev.pocketagent.model.ModelSettingsProblem
+import dev.pocketagent.model.ProviderSettingsStore
+import dev.pocketagent.model.RoleChoice
+import dev.pocketagent.secrets.SecretStore
+import kotlinx.coroutines.runBlocking
 import dev.pocketagent.secrets.PrefsKeyValueStore
 import dev.pocketagent.voice.TtsInput
 import dev.pocketagent.voice.VoiceMode
@@ -70,6 +76,19 @@ class AppSettingsPort(
         PrefsKeyValueStore(app.getSharedPreferences(DelightPrefs.PREFS, Context.MODE_PRIVATE)),
     )
 
+    /**
+     * The model settings the page writes, so a sentence changes the same accounts and roles.
+     *
+     * Lazy: every launch reads settings (the session reads approval mode on each lock), and opening a keystore for the
+     * model accounts on the first `read(approval.mode)` would make the model store a cost of saying anything at all.
+     */
+    private val models by lazy {
+        ProviderSettingsStore(
+            PrefsKeyValueStore(app.getSharedPreferences("model_providers", Context.MODE_PRIVATE)),
+            dev.pocketagent.model.ModelStorage.secrets(app),
+        )
+    }
+
     override fun read(ids: Set<SettingId>): Map<SettingId, String?> = ids.associateWith { id ->
         when (id) {
             // Effective values, not raw ones: an unset agent name is the app's own name on screen, and a query
@@ -106,6 +125,22 @@ class AppSettingsPort(
             SettingId.MuteTaskApp -> CareSettings(app).muteEnabled.toString()
             SettingId.AccessibilityRepair ->
                 if (AccessibilityConsentPrefs(app).consent == RepairConsent.Allowed) "allowed" else "ask_first"
+
+            // ---- M-model: the same accounts and roles the model page writes ----
+            SettingId.ModelMain -> models.read().roles.main?.wire().orEmpty()
+            SettingId.ModelVision -> when (val choice = models.read().roles.vision) {
+                is RoleChoice.Model -> choice.ref.wire()
+                RoleChoice.SameAsMain -> "main"
+                RoleChoice.Off -> "off"
+            }
+            SettingId.ModelFallback1 -> models.read().roles.mainFallbacks.getOrNull(0)?.wire().orEmpty()
+            SettingId.ModelFallback2 -> models.read().roles.mainFallbacks.getOrNull(1)?.wire().orEmpty()
+            SettingId.ModelAutoRefresh -> {
+                // Per account, so a single answer is "on when any account still wants it". A setting with one value
+                // cannot express five answers, and inventing "on" for a store with no accounts is the honest default.
+                val accounts = models.read().accounts
+                if (accounts.isEmpty() || accounts.any { it.autoRefreshDaily }) "on" else "off"
+            }
         }
     }
 
@@ -172,6 +207,39 @@ class AppSettingsPort(
                 AccessibilityConsentPrefs(app).apply {
                     consent = RepairConsent.AskFirst
                     asked = true
+                }
+            }
+
+            // ---- M-model ----
+            SettingId.ModelMain -> {
+                val ref = ModelRef.ofWire(change.value)
+                    ?: return SettingWriteResult.Failed(SettingProblem.InvalidValue)
+                if (models.read().account(ref.accountId) == null) {
+                    return SettingWriteResult.NeedsOwner(page = SettingsPage.Model)
+                }
+                models.setMain(ref.accountId, ref.modelId)
+                    ?: return SettingWriteResult.Failed(SettingProblem.InvalidValue)
+            }
+            SettingId.ModelVision -> {
+                val choice = when (change.value) {
+                    "off" -> RoleChoice.Off
+                    "main" -> RoleChoice.SameAsMain
+                    else -> ModelRef.ofWire(change.value)?.let { RoleChoice.Model(it) }
+                        ?: return SettingWriteResult.Failed(SettingProblem.InvalidValue)
+                }
+                if (models.setVision(choice) != null) return SettingWriteResult.Failed(SettingProblem.InvalidValue)
+            }
+            SettingId.ModelFallback1, SettingId.ModelFallback2 -> {
+                val slot = if (change.id == SettingId.ModelFallback1) 0 else 1
+                val ref = change.value.takeIf { it.isNotBlank() }?.let(ModelRef::ofWire)
+                    ?: if (change.value.isBlank()) null else return SettingWriteResult.Failed(SettingProblem.InvalidValue)
+                if (models.setFallback(slot, ref) != null) {
+                    return SettingWriteResult.Failed(SettingProblem.InvalidValue)
+                }
+            }
+            SettingId.ModelAutoRefresh -> {
+                if (models.setAutoRefresh(change.value == "on") != null) {
+                    return SettingWriteResult.Failed(SettingProblem.InvalidValue)
                 }
             }
         }

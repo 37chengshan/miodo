@@ -7,9 +7,13 @@ import dev.pocketagent.llm.Message
 import dev.pocketagent.llm.Part
 import dev.pocketagent.llm.ProviderClients
 import dev.pocketagent.model.ModelPair
-import dev.pocketagent.model.ProviderPresets
 import dev.pocketagent.model.ModelSettings
+import dev.pocketagent.model.ModelSettingsState
+import dev.pocketagent.model.ThinkingDepth
+import dev.pocketagent.model.ProviderCatalog
 import dev.pocketagent.secrets.PlannerCredential
+import dev.pocketagent.secrets.SecretState
+import dev.pocketagent.secrets.SecretStore
 
 /**
  * M06a: who may be shown a picture, and through which credential.
@@ -19,8 +23,11 @@ import dev.pocketagent.secrets.PlannerCredential
  * authorized with the ASR key is not a wrong answer the owner would notice, it is a bill and a rejected call.
  * The type is the rule: `VisionAccess` cannot accept a `SpeechCredential` because it has no parameter of that type.
  *
- * A provider is only offered when its preset declares `vision = true`; probing with a real picture to discover
- * the answer would cost a screenshot out of the phone before the feature even decides it can run.
+ * A provider is only offered when the **vision role** names it (M3). That is the owner's own answer to "what may
+ * look at a screenshot", so it is never inferred from a capability flag: a screenshot costs a real call, and a
+ * provider that would reject one is not worth finding out about that way. The role may name any account, including
+ * the main one — "same as the main model" is a first-class case — and the account's own vision declaration is what
+ * decides whether that model accepts a picture at all.
  */
 class VisionAccess(
     private val planner: () -> ModelPair?,
@@ -57,9 +64,11 @@ class VisionAccess(
     fun resolve(): Resolution {
         val pair = planner() ?: return Resolution.None(Reason.NO_PROVIDER)
         if (pair.settings.invalid) return Resolution.None(Reason.NO_PROVIDER)
-        val preset = ProviderPresets.byId(pair.settings.spec.id)
-            ?: return Resolution.None(Reason.NO_VISION_PROVIDER)
-        if (!preset.vision) return Resolution.None(Reason.NO_VISION_PROVIDER)
+        // The owner's own declaration is the answer for an endpoint the catalogue cannot know; with none, the
+        // catalogue's flag decides. Both halves agree with [dev.pocketagent.llm.ProviderClients.supportsImages].
+        if (!(pair.settings.vision ?: ProviderCatalog.declaresVision(pair.settings.provider))) {
+            return Resolution.None(Reason.NO_VISION_PROVIDER)
+        }
         val client = runCatching { create(pair.settings, pair.key) }.getOrNull()
             ?: return Resolution.None(Reason.NO_KEY)
         return Resolution.Ready(
@@ -112,4 +121,35 @@ class VisionAsk(
             timeoutMs = timeoutMs,
         )
     }
+}
+
+/**
+ * M3: who may be shown a screenshot, read from the **vision role** rather than from the main model.
+ *
+ * The role is the owner's answer — "off" (the default), "same as the main model", or one named model on one named
+ * account — and each of those resolves to a different pair of (settings, credential slot). This is the one place
+ * that turns the role into the [ModelPair] a [VisionAccess] understands, so the question "may a picture leave the
+ * phone" is answered by one lookup and never by a second opinion about capabilities.
+ */
+object VisionRoleAccess {
+
+    /** The pair the vision role names, or null when the role is off, unset, or points at something that is gone. */
+    fun pair(state: ModelSettingsState, secrets: SecretStore, thinkingDepth: ThinkingDepth = ThinkingDepth.Deep): ModelPair? =
+        synchronized(ModelPair.LOCK) {
+            val resolved = state.vision ?: return null
+            val account = resolved.account
+            if (account.baseUrl.isBlank()) return null
+            when (val secret = runCatching { secrets.state(account.keySlot) }.getOrDefault(SecretState.Absent)) {
+                // A local server legitimately has no key; anything else does not.
+                SecretState.Absent -> if (account.needsKey) null else ModelPair(
+                    resolved.settings(thinkingDepth),
+                    PlannerCredential(""),
+                )
+                SecretState.Unreadable -> null
+                is SecretState.Readable -> ModelPair(
+                    resolved.settings(thinkingDepth),
+                    PlannerCredential(secret.value.ifBlank { "" }),
+                )
+            }
+        }
 }

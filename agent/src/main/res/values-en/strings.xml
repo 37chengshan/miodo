@@ -243,6 +243,13 @@
     <string name="agent_settings_label_keep_awake">keep screen awake</string>
     <string name="agent_settings_label_mute">mute the task app</string>
     <string name="agent_settings_label_repair">connection repair</string>
+    <string name="agent_settings_label_model_main">main model</string>
+    <string name="agent_settings_label_model_vision">vision model</string>
+    <string name="agent_settings_label_model_fallback1">fallback model 1</string>
+    <string name="agent_settings_label_model_fallback2">fallback model 2</string>
+    <string name="agent_settings_label_model_auto_refresh">daily model-list check</string>
+    <string name="agent_settings_model_vision_off">off</string>
+    <string name="agent_settings_model_vision_main">same as main</string>
     <string name="agent_settings_value_on">on</string>
     <string name="agent_settings_value_off">off</string>
     <string name="agent_settings_asr_auto">automatic</string>

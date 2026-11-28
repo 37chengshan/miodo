@@ -2194,7 +2194,10 @@ class EngineSession(
             else texts.text(TextKey.SettingsSetLine, texts.text(settingsLabel(change.id)), settingsValueWord(change.id, value))
         // M04b: the remaining second-batch ids use the generic sentence, with label and value word from resources.
         SettingId.TtsSystemFallback, SettingId.ApprovalMode,
-        SettingId.ApprovalSendPreview, SettingId.LiveOverlay ->
+        SettingId.ApprovalSendPreview, SettingId.LiveOverlay,
+        // M-model: a written model choice reads back the same way as any other second-batch value.
+        SettingId.ModelMain, SettingId.ModelVision, SettingId.ModelFallback1, SettingId.ModelFallback2,
+        SettingId.ModelAutoRefresh ->
             texts.text(TextKey.SettingsSetLine, texts.text(settingsLabel(change.id)), settingsValueWord(change.id, value))
     }
 
@@ -2216,7 +2219,9 @@ class EngineSession(
                 // M04b: the generic line; a missing answer falls back to the id's default, never an empty word.
                 SettingId.AsrMode, SettingId.TtsVoice, SettingId.TtsSystemFallback, SettingId.ApprovalMode,
                 SettingId.ApprovalSendPreview, SettingId.RunMode, SettingId.LiveOverlay, SettingId.KeepAwake,
-                SettingId.MuteTaskApp, SettingId.AccessibilityRepair ->
+                SettingId.MuteTaskApp, SettingId.AccessibilityRepair,
+                SettingId.ModelMain, SettingId.ModelVision, SettingId.ModelFallback1, SettingId.ModelFallback2,
+                SettingId.ModelAutoRefresh ->
                     texts.text(
                         TextKey.SettingsGetLine,
                         texts.text(settingsLabel(id)),
@@ -2237,6 +2242,11 @@ class EngineSession(
         SettingId.KeepAwake -> TextKey.SettingsLabelKeepAwake
         SettingId.MuteTaskApp -> TextKey.SettingsLabelMute
         SettingId.AccessibilityRepair -> TextKey.SettingsLabelRepair
+        SettingId.ModelMain -> TextKey.SettingsLabelModelMain
+        SettingId.ModelVision -> TextKey.SettingsLabelModelVision
+        SettingId.ModelFallback1 -> TextKey.SettingsLabelModelFallback1
+        SettingId.ModelFallback2 -> TextKey.SettingsLabelModelFallback2
+        SettingId.ModelAutoRefresh -> TextKey.SettingsLabelModelAutoRefresh
         // The first batch has its own sentences and never reaches the generic line.
         SettingId.AgentName, SettingId.OwnerName, SettingId.Theme, SettingId.LiveFps, SettingId.DelightEnabled -> TextKey.SettingsFailed
     }
@@ -2266,6 +2276,17 @@ class EngineSession(
             texts.text(if (value == "allowed") TextKey.SettingsRepairAllowed else TextKey.SettingsRepairAskFirst)
         // A proper noun: the provider spells its voices, so the runtime does not translate them.
         SettingId.TtsVoice -> value.replaceFirstChar { it.uppercaseChar() }
+        SettingId.ModelVision -> when (value) {
+            "off" -> texts.text(TextKey.SettingsModelVisionOff)
+            "main" -> texts.text(TextKey.SettingsModelVisionMain)
+            // A model choice is two proper nouns; there is nothing to translate in `acc-1:deepseek-chat`.
+            else -> value
+        }
+        SettingId.ModelMain, SettingId.ModelFallback1, SettingId.ModelFallback2 -> value.ifBlank {
+            texts.text(TextKey.SettingsValueOff)
+        }
+        SettingId.ModelAutoRefresh ->
+            texts.text(if (value == "on") TextKey.SettingsValueOn else TextKey.SettingsValueOff)
         else -> value
     }
 
@@ -2274,6 +2295,9 @@ class EngineSession(
         SettingId.AsrMode, SettingId.RunMode -> "auto"
         SettingId.TtsVoice -> "stella"
         SettingId.AccessibilityRepair -> "ask_first"
+        SettingId.ModelMain, SettingId.ModelFallback1, SettingId.ModelFallback2 -> ""
+        SettingId.ModelVision -> "off"
+        SettingId.ModelAutoRefresh -> "on"
         else -> "true"
     }
 

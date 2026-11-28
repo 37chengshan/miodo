@@ -243,6 +243,13 @@
     <string name="agent_settings_label_keep_awake">屏幕常亮</string>
     <string name="agent_settings_label_mute">任务应用静音</string>
     <string name="agent_settings_label_repair">连接修复</string>
+    <string name="agent_settings_label_model_main">主模型</string>
+    <string name="agent_settings_label_model_vision">看图模型</string>
+    <string name="agent_settings_label_model_fallback1">备用模型 1</string>
+    <string name="agent_settings_label_model_fallback2">备用模型 2</string>
+    <string name="agent_settings_label_model_auto_refresh">每天检查模型列表</string>
+    <string name="agent_settings_model_vision_off">不用</string>
+    <string name="agent_settings_model_vision_main">同主模型</string>
     <string name="agent_settings_value_on">开</string>
     <string name="agent_settings_value_off">关</string>
     <string name="agent_settings_asr_auto">自动</string>
