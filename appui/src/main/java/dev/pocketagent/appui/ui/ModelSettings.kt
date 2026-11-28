@@ -756,7 +756,7 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
     // configEpoch moves with every address or key save, so it drops the old result even when a key replaces a key.
     var probed by remember(a.baseUrl, a.configEpoch, s.keyPresent[a.id]) { mutableStateOf<ModelProbeResult?>(null) }
     // And a result that lands after a save describes the old setup: shown only if it was taken on this one.
-    val test = probed?.takeIf { it.accountId == a.id && it.baseUrl == a.baseUrl && it.modelId == testModelOf(s, a) }
+    val test = probed?.takeIf { it.accountId == a.id && it.configEpoch == a.configEpoch && it.baseUrl == a.baseUrl && it.modelId == testModelOf(s, a) }
     var testing by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
