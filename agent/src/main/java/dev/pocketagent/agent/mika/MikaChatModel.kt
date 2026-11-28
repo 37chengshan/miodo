@@ -101,8 +101,13 @@ class MikaChatModel(
             tools = tools.map { WireToolSpec(it.name, it.description, it.parametersJsonSchema) },
             stream = streams,
             timeoutMs = timeoutMs,
-            // Every step of the screen loop is supposed to be an action; a prose turn spends the step.
-            requireToolUse = tools.isNotEmpty(),
+            // F5C: NOT required. `tool_choice: "required"` makes a plain-text final reply impossible, and Mika's loop
+            // finishes on exactly that — `AgentLoop.conclude` ends the task when a reply carries text and no call.
+            // Forcing the choice left the model with no legal way to hand off: on VD01 20261128-152547 it reasoned
+            // "Done. Report." at turn 4 and then called a tool anyway, eleven times, until the step budget ran out.
+            // The prompt already says "while the task needs another step, call exactly one tool", which is the
+            // instruction this flag was standing in for; the transport must not override the loop's own ending.
+            requireToolUse = false,
             // F5C-B3: Mika validates a call's arguments in its tool layer (`invalid_arguments`, which the model reads
             // and corrects next turn). Refusing the whole reply here turned a recoverable mistake into a dead run.
             lenientToolArguments = true,

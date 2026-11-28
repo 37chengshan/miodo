@@ -54,3 +54,12 @@ M10: MikaRun.MIKA_BASE_PROMPT -> the old one-liner ("Call exactly one tool").
      RED: MikaEndingContractTest.thePromptSaysATextReplyFinishesTheTask, thePromptSaysEndNotDoneIsNotForAFinishedTask.
 M11: GateScreenPort.swipe -> `refused("point_not_addressable")` again (shared with tapXY).
      RED: Safe01GatePortTest.aSwipeSaysAGestureWasNotAddressedNotThatAPointWasNot.
+
+## F5C (main-mode VD01 20261128-152547)
+M12: MikaChatModel: `requireToolUse = false` -> `tools.isNotEmpty()` (restores tool_choice "required").
+     RED: MikaToolChoiceTest.aRequestWithToolsDoesNotRequireAToolCall, aTextReplyIsStillWhatEndsTheLoop.
+M13: LeakedToolMarkup.hasMarkup: drop the KEY_THEN_ANGLE / PARAMETER_TAG arms (only a full DSML wrapper counts).
+     RED: MikaLeakedMarkupArgsTest.aCallWrittenAsMarkupSaysSoInsteadOfNotValidJson.
+M14: GateScreenPort.afterTask -> null (the state before this commit).
+     COMPILE ERROR in MikaAfterTaskTest, which dereferences the table: the tool needs it to exist. Stronger than a
+     red test, and recorded as such.
