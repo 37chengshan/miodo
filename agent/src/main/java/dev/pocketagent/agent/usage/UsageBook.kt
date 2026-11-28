@@ -37,6 +37,12 @@ import java.util.concurrent.atomic.AtomicLong
 data class UsageWho(
     /** The run this call was made for, or null for a call that belongs to no run (a probe, a model-list fetch). */
     val runId: String? = null,
+    /**
+     * The **user message** this call belongs to, issued once before the first planner request and carried through
+     * the task that follows it. Distinct requests today count these, not attempts or runs: one message is one
+     * request even when it failed over twice, and a chat answer without a task still counts.
+     */
+    val requestId: String? = null,
     /** The account, as a store id (not a provider display name): two accounts of one vendor are two accounts. */
     val accountId: String = "",
     /** The provider id whose wire format was used, when the account is gone. */
@@ -258,6 +264,26 @@ class UsageBook(
         )
     }
 
+    /**
+     * How many distinct user messages were sent in the last [days] local days, including today.
+     *
+     * The settings page's "today N requests" reads this: a plan that failed over twice is one message, and a task
+     * that follows its plan shares the planner's request id, so the run's rows do not add a second one. Entries with
+     * no request id (a probe, a model-list fetch, a caller that passed none) are not requests and are not counted.
+     */
+    fun distinctRequests(days: Int = 1): Int = synchronized(lock) {
+        if (entries.isEmpty()) return 0
+        val z = zone()
+        val today = Instant.ofEpochMilli(now()).atZone(z).toLocalDate()
+        val firstDay = today.minusDays((days.coerceAtLeast(1) - 1).toLong())
+        val start = firstDay.atStartOfDay(z).toInstant().toEpochMilli()
+        entries.asSequence()
+            .filter { it.atMs >= start }
+            .mapNotNull { it.who.requestId?.takeIf { id -> id.isNotBlank() } }
+            .distinct()
+            .count()
+    }
+
     /** Every entry loaded, oldest first; a page that wants detail asks for this rather than a summary. */
     fun all(): List<UsageEntry> = synchronized(lock) { entries.toList() }
 
@@ -295,6 +321,7 @@ class UsageBook(
                 JSONObject().apply {
                     put("at", entry.atMs)
                     put("run", entry.who.runId.orEmpty())
+                    put("request", entry.who.requestId.orEmpty())
                     put("account", entry.who.accountId)
                     put("provider", entry.who.providerId)
                     put("model", entry.who.model)
@@ -326,6 +353,7 @@ class UsageBook(
                     atMs = at,
                     who = UsageWho(
                         runId = o.optString("run").takeIf { it.isNotEmpty() },
+                        requestId = o.optString("request").takeIf { it.isNotEmpty() },
                         accountId = o.optString("account"),
                         providerId = o.optString("provider"),
                         model = o.optString("model"),
@@ -456,6 +484,29 @@ class UsageAttempts(
     /** The process's own instance; a test that wants a *second* process builds its own. */
     companion object {
         val current = UsageAttempts()
+    }
+}
+
+/**
+ * The id of one **user message**, issued once before its first model request.
+ *
+ * Different from [UsageAttempts]: that mints a fresh id per attempt for de-duplication, while the request id is the
+ * same across a plan's failover attempts and the task that follows the plan. The settings page counts distinct
+ * request ids today; two attempts of one message must therefore share one id, and the next message gets a new one.
+ *
+ * The boot tag keeps two process lifetimes from colliding in a persisted book, exactly as [UsageAttempts] does.
+ */
+class UsageRequestIds(
+    private val boot: String = java.util.UUID.randomUUID().toString().take(8),
+) {
+    private val next = java.util.concurrent.atomic.AtomicLong(0)
+
+    /** A fresh request id: `req-<boot>-<n>`. Never empty, so it survives a round trip through the book file. */
+    fun next(): String = "req-$boot-${next.incrementAndGet()}"
+
+    companion object {
+        /** The app's issuer; the session asks it once per user message. */
+        val current = UsageRequestIds()
     }
 }
 

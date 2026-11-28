@@ -11,6 +11,8 @@ import dev.pocketagent.llm.Part
 import dev.pocketagent.llm.ToolSpec
 import dev.pocketagent.llm.PendingTurn
 import dev.pocketagent.llm.Turn
+import dev.pocketagent.model.ModelSettings
+import dev.pocketagent.model.RoleBinding
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -50,6 +52,17 @@ internal class ModelDisplayPlanner(
      * account is reported, never walked, for the same reason the planner does not walk it.
      */
     private val failover: dev.pocketagent.agent.display.PlannerFailover? = null,
+    /**
+     * The frozen main binding this planner's client was built from, or null for a test/replay with a bare client.
+     *
+     * It is what the usage row and a verified mark name, so a screen step is attributed to the account that actually
+     * received it (review P1, "Old screen 账单"). The fallback bindings live in [failover].
+     */
+    private val binding: RoleBinding.Ready? = null,
+    /** The settings (address, model, level) the main client was built from; null for a bare test client. */
+    private val settings: ModelSettings? = null,
+    /** The user message this run belongs to, carried from the send that started it. */
+    private val requestId: String? = null,
     /**
      * The bundled guide for the app this task drives, or null when there is none.
      *
@@ -116,6 +129,14 @@ internal class ModelDisplayPlanner(
         val attempt: Int,
         val turn: dev.pocketagent.llm.Turn?,
         val phase: String = "screen",
+        /** The account that actually made the call; empty only for a test/replay with no binding. */
+        val accountId: String = "",
+        /** The wire format that actually made the call. */
+        val providerId: String = "",
+        /** `main` or `fallback`, as the chain names it. */
+        val role: String = "main",
+        /** The user message this call counts toward, for "requests today". */
+        val requestId: String? = null,
     )
 
     interface ScreenThought {
@@ -408,7 +429,10 @@ internal class ModelDisplayPlanner(
                 }
             }
         }
-        val send = { asked: ChatRequest ->
+        // The caller's own first client is the chain's main entry. A test/replay passes no binding; production's
+        // `from` always does, so its rows name the account and level that were dispatched.
+        val primary = BoundDisplayModel(binding, settings, client, "main")
+        val send = { asked: ChatRequest, bound: BoundDisplayModel ->
             val attempt = trace?.begin("screen", asked)
             val thought = observeThought?.invoke()
             var reasoningSeen = false
@@ -424,27 +448,45 @@ internal class ModelDisplayPlanner(
             // M9: which logical attempt this send is. `askTwice` may send the same step twice, and a retry is a
             // second request that cost a second token block — the book counts attempts, not steps.
             val attemptNo = attempts.incrementAndGet()
+            val sample: (dev.pocketagent.llm.Turn?) -> UsageSample = { turn ->
+                UsageSample(
+                    model = bound.settings?.model ?: model,
+                    step = step,
+                    attempt = attemptNo,
+                    turn = turn,
+                    phase = phase,
+                    accountId = bound.binding?.accountId.orEmpty(),
+                    providerId = bound.binding?.providerId.orEmpty(),
+                    role = bound.role,
+                    requestId = requestId,
+                )
+            }
             try {
-                client.start(asked, listener).let { pending ->
+                bound.client.start(asked, listener).let { pending ->
                     inFlight.set(pending)
                     if (gone.get()) pending.cancel()
                     pending.await()
                 }.also { turn ->
                     if (!reasoningSeen) turn.reasoning?.let { thought?.append(it) }
                     attempt?.finish(turn)
-                    onUsage?.invoke(UsageSample(model = model, step = step, attempt = attemptNo, turn = turn, phase = phase))
+                    onUsage?.invoke(sample(turn))
                 }
             } catch (failure: Throwable) {
                 attempt?.finish(null, failure)
                 // A failed request still happened: recorded with no token block, so the count of real calls is true.
-                onUsage?.invoke(UsageSample(model = model, step = step, attempt = attemptNo, turn = null, phase = phase))
+                onUsage?.invoke(sample(null))
                 throw failure
             } finally {
                 thought?.finish()
             }
         }
+        // One member's logical call: `askTwice` owns the retry rule, and the failover hands each member its own
+        // retargeted request and client.
+        val call = { bound: BoundDisplayModel, asked: ChatRequest ->
+            askTwice(asked, run, gone) { next -> send(next, bound) }
+        }
         try {
-            return failover?.send(request) { askTwice(request, run, gone, send) } ?: askTwice(request, run, gone, send)
+            return failover?.send(request, primary, call) ?: call(primary, request)
         } catch (e: LlmError) {
             if (gone.get()) throw DisplayGoneWhileWaiting()
             throw e
@@ -858,19 +900,56 @@ internal class ModelDisplayPlanner(
             files: dev.pocketagent.agent.files.FileTools? = null,
             /** M9: where each call's cost goes, when the host keeps a usage book. Null records nothing. */
             onUsage: ((UsageSample) -> Unit)? = null,
+            /**
+             * P0-1a: the reader and the snapshot the session froze when this run started.
+             *
+             * Null is "resolve now", which a preview and an old caller keep; the session always passes its own so the
+             * loop walks the chain it approved, not one rebuilt at the first screen step. The credential itself is
+             * still read at dispatch through [dev.pocketagent.model.ModelSnapshots.credentialOf], which refuses a
+             * binding whose account moved since the snapshot.
+             */
+            models: dev.pocketagent.model.ModelSnapshots? = null,
+            snapshot: dev.pocketagent.model.ModelRunSnapshot? = null,
+            /** The user message this run belongs to, for "requests today". */
+            requestId: String? = null,
         ): ModelDisplayPlanner {
-            val snapshots = dev.pocketagent.model.ModelSnapshots.forApp(context)
-            val snapshot = snapshots.snapshot()
-            val main = snapshot.main as? dev.pocketagent.model.RoleBinding.Ready
-                ?: throw IllegalStateException("model settings are not usable: ${snapshot.blockedBy}")
+            val snapshots = models ?: dev.pocketagent.model.ModelSnapshots.forApp(context)
+            val snap = snapshot ?: snapshots.snapshot()
+            val main = snap.main as? dev.pocketagent.model.RoleBinding.Ready
+                ?: throw IllegalStateException("model settings are not usable: ${snap.blockedBy}")
             val pair = snapshots.pairOf(main)
                 ?: throw IllegalStateException("model settings are not usable")
             trace?.redactCredential(pair.key.value)
+            // P1: the snapshot's fallback slots, each attached at dispatch through its own origin-verified read. A
+            // run whose main 429s now moves to the backup instead of asking the same main client again.
+            val rest = snap.chain.drop(1)
+            val failover = if (rest.isEmpty()) {
+                null
+            } else {
+                PlannerFailover(
+                    rest = rest,
+                    attach = { binding ->
+                        snapshots.pairOf(binding)?.let { fallback ->
+                            trace?.redactCredential(fallback.key.value)
+                            BoundDisplayModel(
+                                binding = binding,
+                                settings = fallback.settings,
+                                client = dev.pocketagent.llm.ProviderClients.create(fallback.settings, fallback.key),
+                                role = "fallback",
+                            )
+                        }
+                    },
+                )
+            }
             return ModelDisplayPlanner(
                 trace = trace,
                 observeThought = observeThought,
                 client = dev.pocketagent.llm.ProviderClients.create(pair.settings, pair.key),
                 model = pair.settings.model,
+                binding = main,
+                settings = pair.settings,
+                requestId = requestId,
+                failover = failover,
                 attachments = attachments.filter { !it.isImage || dev.pocketagent.llm.ProviderClients.supportsImages(pair.settings) },
                 streams = dev.pocketagent.llm.ProviderClients.supportsStreaming(pair.settings),
                 language = dev.pocketagent.agent.ModelPrompts.reasoningLanguage(

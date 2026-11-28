@@ -7,13 +7,12 @@ import dev.pocketagent.llm.Message
 import dev.pocketagent.llm.Part
 import dev.pocketagent.llm.ProviderClients
 import dev.pocketagent.model.ModelPair
+import dev.pocketagent.model.ModelRunSnapshot
 import dev.pocketagent.model.ModelSettings
-import dev.pocketagent.model.ModelSettingsState
-import dev.pocketagent.model.ThinkingDepth
+import dev.pocketagent.model.ModelSnapshots
 import dev.pocketagent.model.ProviderCatalog
+import dev.pocketagent.model.RoleBinding
 import dev.pocketagent.secrets.PlannerCredential
-import dev.pocketagent.secrets.SecretState
-import dev.pocketagent.secrets.SecretStore
 
 /**
  * M06a: who may be shown a picture, and through which credential.
@@ -124,32 +123,25 @@ class VisionAsk(
 }
 
 /**
- * M3: who may be shown a screenshot, read from the **vision role** rather than from the main model.
+ * P0-1a/P1: the vision access one run may use, built from the snapshot frozen when the run started.
  *
- * The role is the owner's answer — "off" (the default), "same as the main model", or one named model on one named
- * account — and each of those resolves to a different pair of (settings, credential slot). This is the one place
- * that turns the role into the [ModelPair] a [VisionAccess] understands, so the question "may a picture leave the
- * phone" is answered by one lookup and never by a second opinion about capabilities.
+ * The binding is the snapshot's vision role, not a fresh account-table read. Every [VisionAccess.resolve] asks
+ * [ModelSnapshots.pairOf] for that binding's credential, which checks under the store's own lock that the account still
+ * has the address and wire format the binding froze before it reads the key: an A→B edit between the role choice and
+ * the slot read yields no pair and therefore no request. The settings are the binding's own, so the vision role's
+ * named reasoning level (and its depth) reach the wire instead of a hardcoded [dev.pocketagent.model.ThinkingDepth.Deep].
  */
-object VisionRoleAccess {
-
-    /** The pair the vision role names, or null when the role is off, unset, or points at something that is gone. */
-    fun pair(state: ModelSettingsState, secrets: SecretStore, thinkingDepth: ThinkingDepth = ThinkingDepth.Deep): ModelPair? =
-        synchronized(ModelPair.LOCK) {
-            val resolved = state.vision ?: return null
-            val account = resolved.account
-            if (account.baseUrl.isBlank()) return null
-            when (val secret = runCatching { secrets.state(account.keySlot) }.getOrDefault(SecretState.Absent)) {
-                // A local server legitimately has no key; anything else does not.
-                SecretState.Absent -> if (account.needsKey) null else ModelPair(
-                    resolved.settings(thinkingDepth),
-                    PlannerCredential(""),
-                )
-                SecretState.Unreadable -> null
-                is SecretState.Readable -> ModelPair(
-                    resolved.settings(thinkingDepth),
-                    PlannerCredential(secret.value.ifBlank { "" }),
-                )
-            }
-        }
+internal fun visionAccessFor(
+    snapshots: ModelSnapshots,
+    snapshot: ModelRunSnapshot,
+    /** A test replaces this to capture the settings/credential; production is ProviderClients. */
+    create: ((ModelSettings, PlannerCredential) -> ChatClient)? = null,
+): VisionAccess {
+    val binding = snapshot.vision as? RoleBinding.Ready
+    return VisionAccess(
+        planner = { binding?.let { resolved -> runCatching { snapshots.pairOf(resolved) }.getOrNull() } },
+        create = create ?: { settings, credential ->
+            ProviderClients.create(settings, credential, VisionAsk.MAX_TOKENS)
+        },
+    )
 }

@@ -105,8 +105,8 @@ class PlannerChainTest {
 
     private fun planner(
         book: UsageBook = UsageBook(file = java.io.File.createTempFile("chain", ".json")),
-        /** True when the snapshot carries the levels, as production's does; false leaves `activeFor` to fill them. */
-        levelsInSnapshot: Boolean = false,
+        /** True when the snapshot carries the levels, as production's does; false leaves the old store read to fill them. */
+        levelsInSnapshot: Boolean = true,
         /** Counts / wraps client construction, to observe whether the main entry was rebuilt or reused. */
         create: ((ModelSettings, PlannerCredential) -> ChatClient)? = null,
     ) = LlmPlanner(

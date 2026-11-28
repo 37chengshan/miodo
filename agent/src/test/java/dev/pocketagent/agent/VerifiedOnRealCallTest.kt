@@ -7,6 +7,7 @@ import dev.pocketagent.model.ModelSettings
 import dev.pocketagent.model.ProviderAccount
 import dev.pocketagent.model.ProviderSettingsStore
 import dev.pocketagent.model.Providers
+import dev.pocketagent.model.RoleBinding
 import dev.pocketagent.model.CachedModel
 import dev.pocketagent.secrets.AesGcmCrypto
 import dev.pocketagent.secrets.MemoryKeyValueStore
@@ -169,12 +170,23 @@ class VerifiedOnRealCallTest {
         val f = fixture(answers = 0)
         try {
             val recorder = dev.pocketagent.model.VerifiedModelRecorder(f.store)
-            assertTrue("a success writes", recorder.note("acc", "worked-model"))
+            val account = f.store.read().accounts.single()
+            val binding = RoleBinding.Ready(
+                accountId = account.id,
+                modelId = "worked-model",
+                keySlot = account.keySlot,
+                providerId = account.wireId,
+                baseUrl = account.baseUrl,
+                vision = null,
+                thinkingDepth = null,
+                configEpoch = account.configEpoch,
+            )
+            assertTrue("a success writes", recorder.note(binding))
             assertTrue(
                 "and the page sees it in the field it already had",
                 f.store.read().accounts.single().verifiedModels.contains("worked-model"),
             )
-            assertFalse("a second one in the same process writes nothing", recorder.note("acc", "worked-model"))
+            assertFalse("a second one in the same process writes nothing", recorder.note(binding))
         } finally {
             f.close()
         }

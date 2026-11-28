@@ -90,6 +90,14 @@ data class ProviderAccount(
     val fetchedAtMs: Long? = null,
     /** Models this account answered with in a probe: for a service that lists nothing, this is the only proof. */
     val verifiedModels: Set<String> = emptySet(),
+    /**
+     * Models a **tool** probe proved can drive a task, distinct from [verifiedModels].
+     *
+     * A normal run's text answer proves the endpoint answers; it does not prove the model emits a call, which is
+     * what every screen step needs. Keeping the two sets apart lets the page say which proof it has (review P1,
+     * "a plain text answer must not set the same persistent tool-verified mark the probe sets").
+     */
+    val toolVerifiedModels: Set<String> = emptySet(),
     /** Models the owner typed themselves; a refresh must never drop them. */
     val typedModels: Set<String> = emptySet(),
     /**
@@ -221,6 +229,7 @@ data class ProviderAccount(
         fetchedAtMs?.let { put("fetchedAt", it) }
         if (staleModels.isNotEmpty()) put("staleModels", JSONArray(staleModels.toList().sorted()))
         if (verifiedModels.isNotEmpty()) put("verifiedModels", JSONArray(verifiedModels.toList().sorted()))
+        if (toolVerifiedModels.isNotEmpty()) put("toolVerifiedModels", JSONArray(toolVerifiedModels.toList().sorted()))
         if (typedModels.isNotEmpty()) put("typedModels", JSONArray(typedModels.toList().sorted()))
         if (configEpoch > 0L) put("configEpoch", configEpoch)
         models?.let { list -> put("models", JSONArray().also { array -> list.forEach { array.put(it.encode()) } }) }
@@ -244,6 +253,7 @@ data class ProviderAccount(
                 models = models,
                 fetchedAtMs = json.optLong("fetchedAt", 0L).takeIf { it > 0L },
                 verifiedModels = json.optStringList("verifiedModels")?.toSet().orEmpty(),
+                toolVerifiedModels = json.optStringList("toolVerifiedModels")?.toSet().orEmpty(),
                 typedModels = json.optStringList("typedModels")?.toSet().orEmpty(),
                 visionDeclared = json.optBooleanOrNull("vision"),
                 autoRefreshDaily = json.optBoolean("autoRefresh", true),

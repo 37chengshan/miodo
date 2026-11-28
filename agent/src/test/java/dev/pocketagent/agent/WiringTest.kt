@@ -1,5 +1,6 @@
 package dev.pocketagent.agent
 
+import dev.pocketagent.agent.display.BoundDisplayModel
 import dev.pocketagent.agent.display.LoopObserver
 import dev.pocketagent.agent.display.PlannerFailover
 import dev.pocketagent.agent.display.RunObserver
@@ -10,9 +11,10 @@ import dev.pocketagent.llm.ChatClient
 import dev.pocketagent.llm.ChatRequest
 import dev.pocketagent.llm.LlmError
 import dev.pocketagent.llm.Turn
-import dev.pocketagent.model.ApiFlavor
-import dev.pocketagent.model.ProviderList
-import dev.pocketagent.model.ProviderProfile
+import dev.pocketagent.model.ModelSettings
+import dev.pocketagent.model.Providers
+import dev.pocketagent.model.RoleBinding
+import dev.pocketagent.model.ThinkingDepth
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -86,10 +88,29 @@ class WiringTest {
         }
     }
 
-    private fun profile(id: String) = ProviderProfile(
-        id = id, name = id, flavor = ApiFlavor.Anthropic,
-        baseUrl = "https://$id.example", model = "m-$id",
+    private fun binding(id: String, model: String) = RoleBinding.Ready(
+        accountId = id,
+        modelId = model,
+        keySlot = "llm.profile.$id",
+        providerId = Providers.CUSTOM,
+        baseUrl = "https://$id.example",
+        vision = null,
+        thinkingDepth = ThinkingDepth.Deep,
     )
+
+    private fun attached(binding: RoleBinding.Ready, client: ChatClient) = BoundDisplayModel(
+        binding = binding,
+        settings = ModelSettings(
+            provider = Providers.CUSTOM,
+            baseUrl = binding.baseUrl,
+            model = binding.modelId,
+            thinkingDepth = ThinkingDepth.Deep,
+        ),
+        client = client,
+        role = "fallback",
+    )
+
+    private fun primary(client: ChatClient = FakeClient()) = BoundDisplayModel(null, null, client, "main")
 
     private fun request(model: String = "m-first") = ChatRequest(
         model = model,
@@ -104,18 +125,24 @@ class WiringTest {
         // The call site, not the policy: PlannerFailover is what ModelDisplayPlanner now consults.
         val second = FakeClient(model = "m-second")
         val switched = mutableListOf<String>()
+        val fallback = binding("second", "m-second")
         val failover = PlannerFailover(
-            list = ProviderList(listOf(profile("first"), profile("second"))),
-            clientFor = { if (it.id == "second") second else null },
-            retarget = { req, p -> req.copy(model = p.model) },
+            rest = listOf(fallback),
+            attach = { b -> if (b.accountId == "second") attached(b, second) else null },
+            retarget = { req, settings -> req.copy(model = settings.model) },
             onSwitch = { switched += it },
-            resumeFrom = { "first" },
         )
 
-        val turn = runCatching { failover.send(request()) { throw LlmError.Http(429, "slow down", attempts = 1) } }
+        val turn = runCatching {
+            failover.send(request(), primary()) { bound, asked ->
+                if (bound.id == "primary") throw LlmError.Http(429, "slow down", attempts = 1)
+                bound.client.start(asked).await()
+            }
+        }
         assertTrue(turn.isSuccess)
         assertEquals("it was actually used", 1, second.calls)
         assertTrue(switched.isNotEmpty())
+        assertTrue("the switch names the frozen binding", switched.single().contains("second:m-second"))
     }
 
     @Test
@@ -123,14 +150,13 @@ class WiringTest {
         // The same split as the planner: a wrong key is the same everywhere.
         val second = FakeClient()
         val failover = PlannerFailover(
-            list = ProviderList(listOf(profile("first"), profile("second"))),
-            clientFor = { second },
-            retarget = { req, p -> req.copy(model = p.model) },
-            resumeFrom = { "first" },
+            rest = listOf(binding("second", "m-second")),
+            attach = { b -> attached(b, second) },
         )
 
-        val thrown = runCatching { failover.send(request()) { throw LlmError.Http(401, "bad key", attempts = 1) } }
-            .exceptionOrNull()
+        val thrown = runCatching {
+            failover.send(request(), primary()) { _, _ -> throw LlmError.Http(401, "bad key", attempts = 1) }
+        }.exceptionOrNull()
 
         assertNotNull(thrown)
         assertEquals("the second provider must not be tried", 0, second.calls)
@@ -140,12 +166,13 @@ class WiringTest {
     fun aSuccessfulFirstAttemptNeverTouchesTheList() {
         val second = FakeClient()
         val failover = PlannerFailover(
-            list = ProviderList(listOf(profile("first"), profile("second"))),
-            clientFor = { second },
-            retarget = { req, p -> req.copy(model = p.model) },
+            rest = listOf(binding("second", "m-second")),
+            attach = { b -> attached(b, second) },
         )
-        failover.send(request()) { FakeClient().start(request()).await() }
+        val first = FakeClient()
+        failover.send(request(), primary(first)) { bound, asked -> bound.client.start(asked).await() }
         assertEquals(0, second.calls)
+        assertEquals("the main client ran once", 1, first.calls)
     }
 
     // ---------------------------------------------------------------- 3. a stop explains what it did

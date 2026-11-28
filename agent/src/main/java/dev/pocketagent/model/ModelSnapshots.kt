@@ -52,7 +52,7 @@ class ModelSnapshots(
      * Records a model that answered a real call, so the page stops calling it untested — at most once per (account,
      * model) per process, because a run makes dozens of calls and a store write each would be needless.
      */
-    val verified: VerifiedModelRecorder = VerifiedModelRecorder(store, VERIFIED, onChanged = ::republished)
+    val verified: VerifiedModelRecorder = VerifiedModelRecorder(store, onChanged = ::republished)
 
     /**
      * What a page should do when a write happened behind its back.
@@ -204,15 +204,6 @@ class ModelSnapshots(
         snapshot.chain.mapNotNull { binding -> credentialOf(binding)?.let { binding to it } }
 
     companion object {
-        /**
-         * The process-wide "already written" set, shared by every reader over one store.
-         *
-         * Per process on purpose: the *state* is what matters and it is persisted, so a restart re-writing one row per
-         * (account, model) is harmless — and a persisted set would be a second copy of `verifiedModels` to keep in
-         * step.
-         */
-        private val VERIFIED: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
-
         /**
          * The reader for a caller that only has the legacy stores — a planner built by hand, or a host that never
          * wired accounts.
