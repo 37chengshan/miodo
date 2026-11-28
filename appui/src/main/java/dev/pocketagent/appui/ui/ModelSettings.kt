@@ -677,7 +677,12 @@ private fun AddFormPage(c: ModelSettingsController, providerId: String, pastedKe
     val entry = ProviderCatalog.byId(providerId) ?: return onBack()
     val scope = rememberCoroutineScope()
     var address by remember { mutableStateOf(entry.baseUrl) }
-    var key by remember { mutableStateOf(pastedKey) }
+    val flavor0 = Providers.spec(providerId).flavor
+    val target = targetOf(providerId, flavor0, address)
+    // A pasted or typed key is for the address it was given with (R6 P0-2): change the address and it must be
+    // typed again for the new one.
+    var draft by remember { mutableStateOf(KeyDraft(pastedKey, targetOf(providerId, flavor0, entry.baseUrl))) }
+    val key = draft.valueFor(target)
     var saving by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     val problemText = problemTexts()
@@ -685,8 +690,9 @@ private fun AddFormPage(c: ModelSettingsController, providerId: String, pastedKe
     GroupedPage(entryName(entry), onBack) {
         Section(footer = if (entry.needsKey) stringResource(R.string.ma_key_footer) else stringResource(R.string.ma_key_local)) {
             FieldRow(stringResource(R.string.ma_address), address, { address = it }, hint = "https://…", keyboard = KeyboardType.Uri)
-            KeyField(key, { key = it }, optional = !entry.needsKey)
+            KeyField(key, { draft = KeyDraft(it, target) }, optional = !entry.needsKey)
         }
+        if (draft.dropped(target)) ProblemLine(stringResource(R.string.ma_key_for_other_target))
         problem?.let { ProblemLine(it) }
         Spacer(Modifier.height(Space.l))
         MainButton(stringResource(if (saving) R.string.ma_saving else R.string.ma_save_fetch), Modifier.fillMaxWidth(), enabled = !saving && address.isNotBlank() && (!entry.needsKey || key.isNotBlank())) {
@@ -709,7 +715,9 @@ private fun CustomForm(c: ModelSettingsController, onDone: (String) -> Unit) {
     var name by remember { mutableStateOf("") }
     var flavor by remember { mutableStateOf(ApiFlavor.OpenAi) }
     var address by remember { mutableStateOf("") }
-    var key by remember { mutableStateOf("") }
+    val target = targetOf(ProviderCatalog.custom.id, flavor, address)
+    var draft by remember { mutableStateOf(KeyDraft()) }
+    val key = draft.valueFor(target)
     var vision by remember { mutableStateOf(false) }
     var model by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
@@ -725,8 +733,9 @@ private fun CustomForm(c: ModelSettingsController, onDone: (String) -> Unit) {
         }
         Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(tint.line))
         FieldRow(stringResource(R.string.ma_address), address, { address = it }, hint = "https://llm.example.com/v1", keyboard = KeyboardType.Uri)
-        KeyField(key, { key = it }, optional = true)
+        KeyField(key, { draft = KeyDraft(it, target) }, optional = true)
     }
+    if (draft.dropped(target)) ProblemLine(stringResource(R.string.ma_key_for_other_target))
     Section {
         SettingRow(stringResource(R.string.ma_sees_images), sub = stringResource(R.string.ma_sees_images_sub), icon = Glyph.Eye, iconTone = IconTone.Gray, chevron = false,
             trailing = { SwitchDot(vision, stringResource(R.string.ma_sees_images)) { vision = !vision } }, onClick = { vision = !vision })
@@ -743,6 +752,30 @@ private fun CustomForm(c: ModelSettingsController, onDone: (String) -> Unit) {
             r.fold({ onDone(it.id) }, { e -> problem = (e as? dev.pocketagent.model.ModelSettingsRefusal)?.let { problemText(it.problem) } ?: bad })
         }
     }
+}
+
+/** Where an address sends requests, as the store would save it ("FLAVOR url"); null while it is not usable yet. */
+internal fun targetOf(providerId: String, flavor: ApiFlavor, raw: String): String? {
+    val s = raw.trim().takeIf { it.isNotEmpty() && Providers.isUsable(it) } ?: return null
+    val url = runCatching { Providers.normalize(Providers.spec(providerId).copy(flavor = flavor), s) }.getOrNull() ?: return null
+    return "${flavor.name} $url"
+}
+
+/** Same protocol and the same scheme, host, port and path. */
+internal fun sameTarget(a: String?, b: String?): Boolean {
+    if (a == null || b == null) return false
+    val (fa, ua) = a.split(' ', limit = 2)
+    val (fb, ub) = b.split(' ', limit = 2)
+    return fa == fb && Providers.sameOrigin(ua, ub)
+}
+
+/**
+ * A key being typed and the target it was typed for (closeout R6 P0-2). It counts — and shows — only while the
+ * form still points at that target; typing again binds it to the current one.
+ */
+internal data class KeyDraft(val key: String = "", val target: String? = null) {
+    fun valueFor(now: String?): String = if (key.isNotEmpty() && sameTarget(target, now)) key else ""
+    fun dropped(now: String?): Boolean = key.isNotEmpty() && !sameTarget(target, now)
 }
 
 @Composable
@@ -791,8 +824,15 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
             // without one, so the page asks for it right under the address instead of failing on save.
             // A local/no-key account that holds a key moves its key the same way (SMC-T 8ecb5240): the store refuses
             // that move too. For such an account the field may stay empty, which clears the stored key.
-            val moving = editAddress?.let { (a.needsKey || hasKey) && !Providers.sameOrigin(it.trim(), a.baseUrl) } == true
-            var movingKey by remember(editAddress == null) { mutableStateOf("") }
+            // Compared as the store will save it (closeout R6 P1-2): "…/v1" vs "…" or a full endpoint is the same
+            // target and must not ask for — or clear — the key.
+            val nextTarget = editAddress?.let { targetOf(a.providerId, a.flavor, it) }
+            val moving = editAddress != null && (a.needsKey || hasKey) && nextTarget != null &&
+                !sameTarget(nextTarget, targetOf(a.providerId, a.flavor, a.baseUrl))
+            // The key typed here belongs to the address it was typed for (R6 P0-2): edit the address again and it
+            // is no longer offered for the new one.
+            var movingDraft by remember(editAddress == null) { mutableStateOf(KeyDraft()) }
+            val movingKey = movingDraft.valueFor(nextTarget)
             if (editAddress == null) SettingRow(stringResource(R.string.ma_address), value = hostOf(a.baseUrl), valueYields = true, onClick = { editAddress = a.baseUrl })
             else {
                 FieldRow(stringResource(R.string.ma_address), editAddress!!, { editAddress = it }, keyboard = KeyboardType.Uri, last = moving, trailing = {
@@ -807,7 +847,8 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
                 if (moving) {
                     BasicText(stringResource(R.string.ma_address_needs_key), Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp),
                         style = TextStyle(color = t.amberInk, fontSize = IosType.caption))
-                    KeyField(movingKey, { movingKey = it }, optional = !a.needsKey)
+                    KeyField(movingKey, { movingDraft = KeyDraft(it, nextTarget) }, optional = !a.needsKey)
+                    if (movingDraft.dropped(nextTarget)) ProblemLine(stringResource(R.string.ma_key_for_other_target))
                 }
             }
             // While the address moves, its key field above stands in for this row: two "Key" rows read as two keys.

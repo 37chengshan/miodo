@@ -141,4 +141,5 @@
     <string name="ma_address_needs_key">换到别的地址要重新填 Key，旧 Key 不会发过去</string>
     <string name="ma_status_connected">已连通 · 工具调用未测</string>
     <string name="ma_role_vision_is">看图：%1$s</string>
+    <string name="ma_key_for_other_target">地址改了，上面的 key 是给原地址的，请为新地址重新填写</string>
 </resources>

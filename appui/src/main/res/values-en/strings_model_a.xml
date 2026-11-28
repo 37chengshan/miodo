@@ -140,4 +140,5 @@
     <string name="ma_address_needs_key">A different address needs the key again; the old key is never sent there</string>
     <string name="ma_status_connected">Connected · tool use not tested</string>
     <string name="ma_role_vision_is">Vision: %1$s</string>
+    <string name="ma_key_for_other_target">The address changed; the key you typed was for the old one. Enter the key for the new address.</string>
 </resources>

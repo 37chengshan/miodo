@@ -402,16 +402,19 @@ internal object ReadAloud {
     }
 
     @Volatile private var lastId: String? = null
+    private var serial = 0
 
     private fun speak(engine: android.speech.tts.TextToSpeech, raw: String) {
         val words = dev.pocketagent.appui.markdown.MarkdownModel.toPlainText(raw)
         // The engine refuses text past its limit; a long reply is queued in pieces cut at sentence ends where it can.
         val max = (android.speech.tts.TextToSpeech.getMaxSpeechInputLength() - 1).coerceAtLeast(200)
         val parts = chunks(words, max)
-        lastId = "reply-${parts.lastIndex}"
+        // Ids unique per reading (R6): a late "done" from reply A must not clear B's speaking mark.
+        val run = ++serial
+        lastId = "reply-$run-${parts.lastIndex}"
         main.post { speaking = raw }
         parts.forEachIndexed { i, part ->
-            engine.speak(part, if (i == 0) android.speech.tts.TextToSpeech.QUEUE_FLUSH else android.speech.tts.TextToSpeech.QUEUE_ADD, null, "reply-$i")
+            engine.speak(part, if (i == 0) android.speech.tts.TextToSpeech.QUEUE_FLUSH else android.speech.tts.TextToSpeech.QUEUE_ADD, null, "reply-$run-$i")
         }
     }
 
