@@ -16,8 +16,14 @@ import dev.pocketagent.agent.settings.SettingId
 import dev.pocketagent.llm.StopReason
 import dev.pocketagent.model.ModelConfigStore
 import dev.pocketagent.model.ModelStorage
+import dev.pocketagent.model.ModelRef
+import dev.pocketagent.model.ModelSettings
+import dev.pocketagent.model.ModelRunSnapshotFactory
+import dev.pocketagent.model.ModelSnapshots
 import dev.pocketagent.model.Providers
 import dev.pocketagent.model.ReasoningRole
+import dev.pocketagent.model.RoleBinding
+import dev.pocketagent.secrets.SecretState
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -90,8 +96,32 @@ class ReasoningSettingsTest {
 
     private fun config(): ModelConfigStore = ModelStorage.config(context)
 
-    /** The main model in force, which is what a level without an explicit ref applies to. */
-    private fun ref() = config().ref(Providers.DEEPSEEK, "deepseek-chat")
+    /**
+     * The main role's ref, as the run that sends it will key it.
+     *
+     * Read from the snapshot, not from `ModelConfigStore.ref(provider, model)`: after SMC-M a run's main model is the
+     * account's pair, and a test that guessed the pair would pass while the real request read another key.
+     *
+     * Robolectric has no accounts, so the snapshot resolves the *legacy* single-provider binding first; the test then
+     * makes it callable (a key in the chat slot) so the role is [RoleBinding.Ready] rather than `NoKey`. Written
+     * through the same store the app uses, so nothing below reaches into a private field.
+     */
+    /**
+     * The key the page writes and the run reads.
+     *
+     * Deliberately not "the level in force": these tests are about **where** a level lives, and Robolectric holds no
+     * credential with which a role could resolve to `Ready`. The pair is decided by the same reader a run uses
+     * ([ReasoningSettings.forRole] over [ModelSnapshots]), so asserting on it is asserting on the bug: the page and the
+     * request must never disagree about the key, whether or not a key happens to be readable in this JVM.
+     */
+    private fun ref(): ModelRef =
+        dev.pocketagent.model.ReasoningSettings.forApp(context).forRole(ReasoningRole.Main)?.ref
+            ?: ModelRef(dev.pocketagent.model.ModelRunSnapshotFactory.LEGACY_ACCOUNT, "deepseek-chat")
+
+    /** The level the model page binds to, read through the one entry point both it and a run use. */
+    private fun levelInForce(): String? =
+        dev.pocketagent.model.ReasoningSettings.forApp(context).forRole(ReasoningRole.Main)
+            ?.level(ReasoningRole.Main)
 
     /** Robolectric's main looper is paused; a session answers on Main, so the test must let it run. */
     private fun pump() = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
@@ -117,12 +147,15 @@ class ReasoningSettingsTest {
 
     @Test
     fun aLevelSentenceReachesTheStoreThePageReads() {
-        assertEquals(null, config().read().reasoningLevel)
+        assertEquals(null, levelInForce())
         val s = set(SettingId.ReasoningLevel.wire, "high")
         try {
-            // The *same* object the model page binds to, not a second copy.
-            assertEquals("high", config().read().reasoningLevel)
-            assertEquals("the planner can read it back", "high", config().reasoningLevel())
+            println("DBG identity=" + dev.pocketagent.model.ReasoningSettings.forApp(context).identity(ReasoningRole.Main)?.ref +
+                " provider=" + dev.pocketagent.model.ReasoningSettings.forApp(context).identity(ReasoningRole.Main)?.providerId +
+                " store=" + config().reasoning.level(ref(), ReasoningRole.Main) +
+                " refRead=" + ref())
+            // The *same* object the run is built from, keyed by the same ref — not a second copy under another key.
+            assertEquals("high", levelInForce())
             assertTrue("a receipt was said: ${notice(s)}", notice(s).contains("high"))
         } finally {
             s.close()
@@ -135,7 +168,7 @@ class ReasoningSettingsTest {
         // refused at the parser, before a store is reached: the id is known, the value is not one any protocol takes.
         val s = set(SettingId.ReasoningLevel.wire, "ultra")
         try {
-            assertEquals(null, config().read().reasoningLevel)
+            assertEquals(null, levelInForce())
             assertEquals(FixedTexts.text(TextKey.SettingsUnclear), notice(s))
         } finally {
             s.close()
@@ -143,7 +176,7 @@ class ReasoningSettingsTest {
         // A value the parser accepts and the *protocol* refuses gets one step further: a number on an effort field.
         val budget = set(SettingId.ReasoningLevel.wire, "budget:8192")
         try {
-            assertEquals("an effort field does not take a budget", null, config().read().reasoningLevel)
+            assertEquals("an effort field does not take a budget", null, levelInForce())
             assertEquals(FixedTexts.text(TextKey.SettingsFailed), notice(budget))
         } finally {
             budget.close()
@@ -155,7 +188,7 @@ class ReasoningSettingsTest {
         assertTrue(config().reasoning.setLevel(ref(), ReasoningRole.Main, "max"))
         val s = set(SettingId.ReasoningLevel.wire, "")
         try {
-            assertEquals("no field is sent again", null, config().read().reasoningLevel)
+            assertEquals("no field is sent again", null, levelInForce())
             // The receipt names the state rather than printing an empty string, which would read as a bug.
             assertTrue(notice(s).contains(FixedTexts.text(TextKey.SettingsReasoningAuto)))
         } finally {
@@ -171,10 +204,10 @@ class ReasoningSettingsTest {
         try {
             val s = set(SettingId.ReasoningLevel.wire, "budget:8192")
             // A number no model can carry is refused; 8192 is inside Claude's documented 1024..32000.
-            assertEquals("budget:8192", config().reasoning.level(ref, ReasoningRole.Main))
+            assertEquals("budget:8192", config().reasoning.level(ref(), ReasoningRole.Main))
 
             val bad = set(SettingId.ReasoningLevel.wire, "budget:10")
-            assertEquals("below the documented floor", "budget:8192", config().reasoning.level(ref, ReasoningRole.Main))
+            assertEquals("below the documented floor", "budget:8192", config().reasoning.level(ref(), ReasoningRole.Main))
             assertEquals(FixedTexts.text(TextKey.SettingsFailed), notice(bad))
             s.close()
             bad.close()
@@ -206,7 +239,7 @@ class ReasoningSettingsTest {
         val planner = HoldingThenJson("""{"settings":{"action":"set","id":"model.reasoningLevel","value":"high"}}""")
         val s = session(planner)
         try {
-            assertEquals(null, config().read().reasoningLevel)
+            assertEquals(null, levelInForce())
             s.send("first task")
             await { planner.calls.get() >= 1 }
             s.send("以后思考深度都用高")
@@ -214,7 +247,7 @@ class ReasoningSettingsTest {
             planner.release()
             await { planner.calls.get() >= 2 }
             await { s.notices.value.any { it.text == FixedTexts.text(TextKey.SettingsNotOwnTurn) } }
-            assertEquals("a queued replay writes nothing", null, config().read().reasoningLevel)
+            assertEquals("a queued replay writes nothing", null, levelInForce())
         } finally {
             s.close()
         }

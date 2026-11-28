@@ -254,7 +254,7 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
 
 /** Today's runs and tokens from the usage book (read-only; the session writes it). */
 private fun todayNumbers(ctx: Context): Pair<Int, Int> = runCatching {
-    val book = dev.pocketagent.agent.usage.UsageBook(java.io.File(ctx.filesDir, "usage/usage.json"))
+    val book = dev.pocketagent.agent.usage.UsageBook.shared(java.io.File(ctx.filesDir, "usage/usage.json"))
     val zone = java.time.ZoneId.systemDefault()
     val day = java.time.LocalDate.now(zone)
     val runs = book.all().filter { java.time.Instant.ofEpochMilli(it.atMs).atZone(zone).toLocalDate() == day }

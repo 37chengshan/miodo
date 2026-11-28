@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import dev.pocketagent.appui.glass.Shaders
 import dev.pocketagent.appui.ui.LocalModelSettings
@@ -76,8 +77,17 @@ class ModelSettingsGateTest {
             .body(body.toResponseBody("application/json".toMediaType())).build()
     }
 
+    private lateinit var providerStore: ProviderSettingsStore
+    private lateinit var secrets: SecretStore
+    private val reasoningStore = dev.pocketagent.model.ReasoningStore(MapStore())
+
+    /** The same stores the controller writes, read the way a run reads them (levels included). */
+    private fun snapshots() = dev.pocketagent.model.ModelSnapshots(providerStore, secrets, reasoningLevelOf = { ref, role -> reasoningStore.level(ref, role) })
+
     private fun controller(withAccount: Boolean): ModelSettingsController {
-        val store = ProviderSettingsStore(MapStore(), SecretStore(MapStore(), PlainCrypto()))
+        secrets = SecretStore(MapStore(), PlainCrypto())
+        providerStore = ProviderSettingsStore(MapStore(), secrets)
+        val store = providerStore
         val c = ModelSettingsController(store, probe = ModelProbe(OkHttpClient.Builder().addInterceptor(fake).build()))
         if (withAccount) runBlocking {
             val a = c.addAccount("deepseek", key = "sk-test-not-real").getOrThrow()
@@ -89,7 +99,11 @@ class ModelSettingsGateTest {
 
     private fun show(c: ModelSettingsController, dark: Boolean = false) {
         compose.setContent {
-            CompositionLocalProvider(LocalTint provides Tint(dark), LocalModelSettings provides c) { ModelSettingsPage(onBack = {}) }
+            CompositionLocalProvider(
+                LocalTint provides Tint(dark),
+                LocalModelSettings provides c,
+                dev.pocketagent.appui.ui.LocalReasoningSettings provides dev.pocketagent.model.ReasoningSettings.of(reasoningStore, snapshots()),
+            ) { ModelSettingsPage(onBack = {}) }
         }
         compose.waitForIdle()
     }
@@ -105,15 +119,46 @@ class ModelSettingsGateTest {
     @Test fun rolesShowTheChainThePlannerWalks() {
         val c = controller(true)
         show(c)
-        compose.onNodeWithText("deepseek-v4").assertExists()
-        compose.onNodeWithText("deepseek-v4-flash").assertExists()
+        compose.onAllNodes(androidx.compose.ui.test.hasText("deepseek-v4"))[0].assertExists()
+        compose.onAllNodes(androidx.compose.ui.test.hasText("deepseek-v4-flash"))[0].assertExists()
         shot("roles")
+    }
+
+    @Test fun depthIsChosenPerRoleAndReachesTheRun() {
+        val c = controller(true)
+        show(c)
+        compose.onNodeWithText("思考深度").performScrollTo()
+        shot("roles-depth")
+        compose.onAllNodes(androidx.compose.ui.test.hasText("主模型"))[1].performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("默认").assertExists()
+        compose.onNodeWithText("高").performClick()
+        compose.waitForIdle()
+        val main = c.state.value.roles.main!!
+        assertEquals("high", reasoningStore.level(main, dev.pocketagent.model.ReasoningRole.Main))
+        // The level the page wrote is the one the run's main binding carries.
+        assertEquals("high", (snapshots().snapshot().main as dev.pocketagent.model.RoleBinding.Ready).reasoningLevel)
+        // A fallback keeps its own level: the main model's choice does not leak into it.
+        assertEquals(null, reasoningStore.level(c.state.value.roles.mainFallbacks[0], dev.pocketagent.model.ReasoningRole.Fallback))
+        shot("depth")
+        compose.onNodeWithText("手动填写").performClick()
+        compose.waitForIdle()
+        assertTrue(reasoningStore.custom(main) != null)
+        compose.onNodeWithText("加一档").performScrollTo()
+        compose.onAllNodes(androidx.compose.ui.test.hasSetTextAction())[0].performTextInput("medium")
+        compose.onNodeWithText("添加").performClick()
+        compose.waitForIdle()
+        assertTrue(reasoningStore.custom(main)!!.contains("medium"))
+        shot("depth-manual")
+        compose.onNodeWithText("自动识别").performClick()
+        compose.waitForIdle()
+        assertEquals(null, reasoningStore.custom(main))
     }
 
     @Test fun pickingAModelSetsTheRole() {
         val c = controller(true)
         show(c)
-        compose.onNodeWithText("主模型").performClick()
+        compose.onAllNodes(androidx.compose.ui.test.hasText("主模型"))[0].performClick()
         compose.waitForIdle()
         shot("pick")
         compose.onNodeWithText("deepseek-r2").performClick()

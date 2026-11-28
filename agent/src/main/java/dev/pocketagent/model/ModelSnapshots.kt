@@ -33,6 +33,14 @@ class ModelSnapshots(
      * it here would be a second owner of the same preference, and the page's setting would stop reaching the run.
      */
     private val depthOf: (ModelRole) -> ThinkingDepth? = { null },
+    /**
+     * The reasoning level chosen for one (account, model, role), read from the store that owns it.
+     *
+     * The seam exists for the same reason as [depthOf]: the level store belongs to this module's reasoning half
+     * ([ReasoningStore]), and a snapshot that invented a level would be a second owner of a preference the page edits.
+     * Defaulted to null so an embedder that has no reasoning layer still resolves a snapshot.
+     */
+    private val reasoningLevelOf: (ModelRef, ReasoningRole) -> String? = { _, _ -> null },
 ) {
 
     /**
@@ -50,15 +58,22 @@ class ModelSnapshots(
                 secret = runCatching { secrets.state(SecretStore.LLM) }.getOrDefault(SecretState.Absent),
                 configVersion = store.version(),
                 nowMs = now(),
+                // The legacy binding is reported under [ModelRunSnapshotFactory.LEGACY_ACCOUNT] with the model the owner
+                // typed, so its level is read under exactly that pair — the same key the page writes when no account
+                // exists yet. A level keyed by the provider id instead would be a second key for one model.
+                reasoningLevel = reasoningLevelOf,
             )
         }
         return ModelRunSnapshotFactory.resolve(
-        state = store.readOrMigrate(legacy),
-        configVersion = store.version(),
-        secrets = secrets,
-        mainThinkingDepth = depthOf(ModelRole.Main),
-        visionThinkingDepth = depthOf(ModelRole.Vision),
-        nowMs = now(),
+            state = store.readOrMigrate(legacy),
+            configVersion = store.version(),
+            secrets = secrets,
+            mainThinkingDepth = depthOf(ModelRole.Main),
+            visionThinkingDepth = depthOf(ModelRole.Vision),
+            nowMs = now(),
+            // Both engines read a role's level through this snapshot, so a run cannot be built with a level the page
+            // did not write, and a level the page wrote cannot be missed by the wire.
+            reasoningLevel = reasoningLevelOf,
         )
     }
 
@@ -77,13 +92,44 @@ class ModelSnapshots(
         }
     }
 
-    /** The settings one request to [binding] is made with — address and protocol from the same object. */
+    /**
+     * The model-list entries cached for [accountId], which is where a thinking ladder's API answer comes from.
+     *
+     * Read from the store rather than from a snapshot on purpose: a model list is refreshed by the page while a run is
+     * not using it, and a ladder that never moved after a refresh would be the same class of bug as a stale role.
+     * Empty when the account is gone or was never listed.
+     */
+    /**
+     * The legacy single-provider form, or null when the owner never saved one.
+     *
+     * Exposed because a level on a fresh install is chosen *before* any account exists, and it is keyed by this form's
+     * pair — the same pair [snapshot] reports for the first run.
+     */
+    fun legacySettings(): ModelSettings? = legacy
+
+    /** Accounts and roles exactly as stored, without the legacy fold that [snapshot] applies. */
+    fun state(): ModelSettingsState = store.read()
+
+    fun listedModels(accountId: String): List<CachedModel> =
+        // Deliberately **without** the legacy fold: `read(legacy)` migrates, and a page asking for a model list must
+        // not be what decides which account a run is keyed under. A hint is a read; only the snapshot resolves.
+        runCatching { store.read().account(accountId)?.models }.getOrNull().orEmpty()
+
+    /**
+     * The settings one request to [binding] is made with — address, protocol and the role's chosen reasoning level from
+     * the same object.
+     *
+     * The level comes from `RoleBinding.Ready.reasoningLevel`, which [snapshot] fills from [reasoningLevelOf]. Reading
+     * it here is what makes "the level the page wrote reaches the wire" true rather than a promise: every client this
+     * repo builds for a role comes from a settings object made by this method.
+     */
     fun settingsOf(binding: RoleBinding.Ready, depth: ThinkingDepth? = null): ModelSettings = ModelSettings(
         provider = binding.providerId,
         baseUrl = binding.baseUrl,
         model = binding.modelId,
         thinkingDepth = depth ?: binding.thinkingDepth ?: ThinkingDepth.Deep,
         vision = binding.vision,
+        reasoningLevel = binding.reasoningLevel,
     )
 
     /** A pair a caller that has not moved to the snapshot API can use, with the same pairing guarantee. */
@@ -130,11 +176,14 @@ class ModelSnapshots(
             val app = context.applicationContext
             val config = runCatching { ModelStorage.config(app) }.getOrNull()
             val secrets = ModelStorage.secrets(app)
+            val reasoning = ReasoningStore.forApp(app)
             return ModelSnapshots(
                 store = ProviderSettingsStore.forApp(app),
                 secrets = secrets,
                 legacy = config?.takeIf { it.hasSaved() }?.let { runCatching { it.read() }.getOrNull() },
                 depthOf = { _ -> runCatching { config?.thinkingDepth() }.getOrNull() },
+                // One reader for the whole app: the model page and both engines ask this store, through this lambda.
+                reasoningLevelOf = { ref, role -> reasoning.level(ref, role) },
             )
         }
     }

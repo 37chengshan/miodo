@@ -71,6 +71,16 @@ object ModelHub {
     fun ready(context: Context): Boolean = runCatching { ready(of(context).state.value) }.getOrDefault(false)
 }
 
+/** A test hands the depth page its own reasoning reader (memory stores); the app leaves it null. */
+val LocalReasoningSettings = staticCompositionLocalOf<dev.pocketagent.model.ReasoningSettings?> { null }
+
+@Composable
+private fun rememberReasoning(): dev.pocketagent.model.ReasoningSettings {
+    val given = LocalReasoningSettings.current
+    val ctx = LocalContext.current
+    return given ?: remember { dev.pocketagent.model.ReasoningSettings.forApp(ctx) }
+}
+
 /** A test hands the page its own controller (memory stores, a fake probe); the app leaves it null. */
 val LocalModelSettings = staticCompositionLocalOf<ModelSettingsController?> { null }
 
@@ -88,6 +98,7 @@ private sealed interface MaPage {
     data object Add : MaPage
     data class AddForm(val providerId: String, val key: String = "") : MaPage
     data class Detail(val accountId: String) : MaPage
+    data class Depth(val role: dev.pocketagent.model.ReasoningRole) : MaPage
 }
 
 /** The four roles the page sets. */
@@ -112,6 +123,7 @@ fun ModelSettingsPage(onBack: () -> Unit) {
             MaPage.Add -> AddPage(c, pop, go)
             is MaPage.AddForm -> AddFormPage(c, page.providerId, page.key, pop) { replaceTop(MaPage.Detail(it)) }
             is MaPage.Detail -> DetailPage(c, s, page.accountId, pop, go)
+            is MaPage.Depth -> DepthPage(s, page.role, pop)
         }
     }
 }
@@ -159,6 +171,7 @@ private fun RolesPage(s: ModelSettingsUiState, onBack: () -> Unit, go: (MaPage) 
                 )
             }
         }
+        DepthSection(s, go)
         Section(footer = stringResource(R.string.ma_roles_footer)) {
             SettingRow(
                 stringResource(R.string.ma_providers),
@@ -171,6 +184,193 @@ private fun RolesPage(s: ModelSettingsUiState, onBack: () -> Unit, go: (MaPage) 
             )
         }
     }
+}
+
+/** 思考深度: one row per role that has a model, showing the level its requests carry. */
+@Composable
+private fun DepthSection(s: ModelSettingsUiState, go: (MaPage) -> Unit) {
+    val r = rememberReasoning()
+    val rows = remember(s.roles) {
+        buildList {
+            if (s.roles.main != null) add(dev.pocketagent.model.ReasoningRole.Main)
+            if (s.roles.vision is RoleChoice.Model) add(dev.pocketagent.model.ReasoningRole.Vision)
+            if (s.roles.mainFallbacks.isNotEmpty()) add(dev.pocketagent.model.ReasoningRole.Fallback)
+        }.mapNotNull { role -> r.identity(role)?.let { role to it } }
+    }
+    if (rows.isEmpty()) return
+    Section(stringResource(R.string.ma_depth)) {
+        rows.forEachIndexed { i, (role, fm) ->
+            SettingRow(
+                roleName(role),
+                value = levelLabel(fm.level(role)),
+                sub = fm.ref.modelId,
+                icon = Glyph.Sparkle,
+                iconTone = IconTone.Gray,
+                last = i == rows.lastIndex,
+                onClick = { go(MaPage.Depth(role)) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun roleName(role: dev.pocketagent.model.ReasoningRole): String = stringResource(when (role) {
+    dev.pocketagent.model.ReasoningRole.Main -> R.string.ma_role_main
+    dev.pocketagent.model.ReasoningRole.Vision -> R.string.ma_role_vision
+    dev.pocketagent.model.ReasoningRole.Fallback -> R.string.ma_depth_fallbacks
+})
+
+/** A level as the owner reads it: null is the provider's own default (no field sent). */
+@Composable
+private fun levelLabel(wire: String?): String = when {
+    wire == null -> stringResource(R.string.ma_level_default)
+    wire.startsWith("budget:") -> stringResource(R.string.ma_level_budget, compactCount(wire.removePrefix("budget:").toIntOrNull() ?: 0))
+    else -> when (wire) {
+        "none" -> stringResource(R.string.ma_level_none)
+        "minimal" -> stringResource(R.string.ma_level_minimal)
+        "low" -> stringResource(R.string.ma_level_low)
+        "medium" -> stringResource(R.string.ma_level_medium)
+        "high" -> stringResource(R.string.ma_level_high)
+        "xhigh" -> stringResource(R.string.ma_level_xhigh)
+        "max" -> stringResource(R.string.ma_level_max)
+        else -> wire
+    }
+}
+
+/**
+ * One role's thinking depth (SMC-T M5): the levels this model takes, where that list came from, and the owner's own
+ * list when detection is wrong. Every write goes through [dev.pocketagent.model.ReasoningForModel], the same key the
+ * run's request reads, so a chip pressed here is the field the next request carries.
+ */
+@Composable
+private fun DepthPage(s: ModelSettingsUiState, role: dev.pocketagent.model.ReasoningRole, onBack: () -> Unit) {
+    val t = tint
+    val r = rememberReasoning()
+    var version by remember { mutableStateOf(0) }
+    val fm = remember(s.roles, version) { r.identity(role) }
+    GroupedPage(stringResource(R.string.ma_depth_of, roleName(role)), onBack) {
+        if (fm == null) { Section { SettingRow(stringResource(R.string.ma_not_chosen), chevron = false, last = true) }; return@GroupedPage }
+        val opts = remember(fm, version) { fm.options(role) }
+        val chosen = remember(fm, version) { fm.level(role) }
+        var problem by remember { mutableStateOf<String?>(null) }
+        val problemText = reasoningProblemText()
+        val account = s.account(fm.ref.accountId)
+        Spacer(Modifier.height(Space.m))
+        Section {
+            SettingRow(fm.ref.modelId, sub = account?.name, leading = { ProviderTile(account?.providerId ?: fm.providerId, account?.name) }, chevron = false, last = true)
+        }
+        if (!opts.selectable) {
+            Section(footer = stringResource(R.string.ma_depth_unsupported_sub)) {
+                SettingRow(stringResource(R.string.ma_depth_unsupported), chevron = false, last = true)
+            }
+        } else {
+            Section(stringResource(R.string.ma_depth_level), footer = sourceText(opts.source)) {
+                androidx.compose.foundation.layout.FlowRow(
+                    Modifier.fillMaxWidth().padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    (listOf<String?>(null) + opts.levels).forEach { lv ->
+                        LevelChip(levelLabel(lv), on = lv == chosen) {
+                            when (val w = fm.writeLevel(role, lv)) {
+                                is dev.pocketagent.model.ReasoningStore.LevelWrite.Written -> { problem = null; version++ }
+                                is dev.pocketagent.model.ReasoningStore.LevelWrite.Refused -> problem = problemText(w.problem)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        var manualOn by remember(fm) { mutableStateOf(fm.custom() != null) }
+        Section(stringResource(R.string.ma_depth_source)) {
+            RadioRow(stringResource(R.string.ma_depth_auto), on = !manualOn) {
+                manualOn = false; fm.clearCustom(); problem = null; version++
+            }
+            RadioRow(stringResource(R.string.ma_depth_manual), on = manualOn, last = true) {
+                if (!manualOn) {
+                    manualOn = true
+                    // Start the owner's list from what detection offers, so editing is removing or adding one.
+                    if (fm.custom() == null && opts.levels.isNotEmpty()) fm.setCustom(opts.levels)
+                    version++
+                }
+            }
+        }
+        if (manualOn) {
+            val custom = remember(fm, version) { fm.custom().orEmpty() }
+            var draft by remember { mutableStateOf("") }
+            Section(footer = stringResource(R.string.ma_depth_manual_hint)) {
+                if (custom.isNotEmpty()) androidx.compose.foundation.layout.FlowRow(
+                    Modifier.fillMaxWidth().padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    custom.forEach { lv ->
+                        RemovableChip(levelLabel(lv), stringResource(R.string.ma_depth_remove, levelLabel(lv))) {
+                            val left = custom - lv
+                            if (left.isEmpty()) fm.clearCustom() else fm.setCustom(left)
+                            problem = null; version++
+                        }
+                    }
+                }
+                if (custom.isNotEmpty()) Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(t.line))
+                FieldRow(stringResource(R.string.ma_depth_add), draft, { draft = it }, hint = stringResource(R.string.ma_depth_add_hint), last = true, trailing = {
+                    TextAction(stringResource(R.string.ma_add), null, enabled = draft.isNotBlank()) {
+                        when (val ch = fm.setCustom(custom + draft.trim())) {
+                            is dev.pocketagent.model.ReasoningLadder.Checked.Ok -> { draft = ""; problem = null; version++ }
+                            is dev.pocketagent.model.ReasoningLadder.Checked.Refused -> problem = problemText(ch.problem)
+                        }
+                    }
+                })
+            }
+        }
+        problem?.let { ProblemLine(it) }
+    }
+}
+
+@Composable
+private fun LevelChip(label: String, on: Boolean, onClick: () -> Unit) {
+    val t = tint
+    Box(Modifier.clip(RoundedCornerShape(16.dp)).background(if (on) t.blue else t.tertiaryFill)
+        .clickable(role = Role.RadioButton, onClick = onClick).semantics { selected = on }
+        .padding(horizontal = 14.dp, vertical = 7.dp)) {
+        BasicText(label, style = TextStyle(color = if (on) Color.White else t.label, fontSize = IosType.subheadline,
+            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal))
+    }
+}
+
+@Composable
+private fun RemovableChip(label: String, removeLabel: String, onRemove: () -> Unit) {
+    val t = tint
+    Row(Modifier.clip(RoundedCornerShape(16.dp)).background(t.tertiaryFill)
+        .clickable(role = Role.Button, onClick = onRemove).semantics { contentDescription = removeLabel }
+        .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        BasicText(label, style = TextStyle(color = t.label, fontSize = IosType.subheadline))
+        GlyphIcon(Glyph.Cross, t.secondaryLabel, size = 12.dp, weight = 1.8.dp)
+    }
+}
+
+@Composable
+private fun sourceText(src: dev.pocketagent.model.ReasoningSource): String = stringResource(when (src) {
+    dev.pocketagent.model.ReasoningSource.Manual -> R.string.ma_src_manual
+    dev.pocketagent.model.ReasoningSource.Api -> R.string.ma_src_api
+    dev.pocketagent.model.ReasoningSource.Preset -> R.string.ma_src_preset
+    dev.pocketagent.model.ReasoningSource.Inferred -> R.string.ma_src_inferred
+    else -> R.string.ma_src_generic
+})
+
+@Composable
+private fun reasoningProblemText(): (dev.pocketagent.model.ReasoningProblem) -> String {
+    val empty = stringResource(R.string.ma_rp_empty); val dup = stringResource(R.string.ma_rp_dup)
+    val unknown = stringResource(R.string.ma_rp_unknown); val range = stringResource(R.string.ma_rp_range)
+    val many = stringResource(R.string.ma_rp_many)
+    return { p -> when (p) {
+        dev.pocketagent.model.ReasoningProblem.EmptyLevel -> empty
+        dev.pocketagent.model.ReasoningProblem.DuplicateLevel -> dup
+        dev.pocketagent.model.ReasoningProblem.BudgetOutOfRange -> range
+        dev.pocketagent.model.ReasoningProblem.TooManyLevels -> many
+        else -> unknown
+    } }
 }
 
 /** "DeepSeek · 已测通" — which account answers for this role, and whether it was ever seen to answer. */
