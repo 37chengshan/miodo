@@ -105,6 +105,13 @@ data class ProviderAccount(
     val sessionHeader: String? = null,
     /** True when the account was created without a successful probe or list — the page offers "test again". */
     val savedUntested: Boolean = false,
+    /**
+     * Models a role still uses that the newest list no longer offers.
+     *
+     * Kept rather than deleted: dropping one would silently leave that role pointing at nothing. They stay in the
+     * picker, marked, so the owner can move the role before the entry disappears.
+     */
+    val staleModels: Set<String> = emptySet(),
 ) {
 
     /** The secret-store slot for this account's key. Derived, never stored in this object. */
@@ -162,19 +169,34 @@ data class ProviderAccount(
      * Such a model is kept (deleting it would silently break a role) and marked, so the page can say "no longer
      * offered" rather than "unknown".
      */
-    fun missingFromList(model: String): Boolean =
-        !savedUntested && models != null && models.none { it.id == model } && model !in verifiedModels
+    fun missingFromList(model: String): Boolean = model in staleModels
 
     /** Whether [model] is one the owner typed themselves. */
     fun isTyped(model: String): Boolean = model in typedModels
 
     /** [models] plus the names that must survive a refresh: typed ones and ones a role still uses. */
-    fun withModels(listed: List<CachedModel>, atMs: Long): ProviderAccount {
-        val known = listed.map { it.id }.toSet()
-        val kept = (this.models.orEmpty().filter { it.id in typedModels || it.id !in known })
-            .filter { it.id !in listed.map { m -> m.id } }
-        val merged = (listed + kept).distinctBy { it.id }
-        return copy(models = merged, fetchedAtMs = atMs, savedUntested = false)
+    /**
+     * This account with a freshly listed model set.
+     *
+     * What survives a refresh, and why each one is a rule:
+     *
+     *  - **a typed model** — the owner typed the name because the list did not have it;
+     *  - **a model a role uses** ([keep]) — dropping it would silently break that role, so it stays and is marked
+     *    ([staleModels]) instead of pretending to be current.
+     *
+     * A failed fetch never reaches here at all, so "the provider had a bad minute" cannot empty the picker.
+     */
+    fun withModels(listed: List<CachedModel>, atMs: Long, keep: Set<String> = emptySet()): ProviderAccount {
+        val listedIds = listed.map { it.id }.toSet()
+        val keptTyped = typedModels.filter { it !in listedIds }.map { id -> cached(id) ?: CachedModel(id) }
+        val keptInUse = (keep - listedIds).map { id -> cached(id) ?: CachedModel(id) }
+        return copy(
+            models = listed + (keptTyped + keptInUse).distinctBy { it.id },
+            //- only the ones still offered by nobody: a model the list now has is current again.
+            staleModels = (keep - listedIds),
+            fetchedAtMs = atMs,
+            savedUntested = false,
+        )
     }
 
     fun encode(): JSONObject = JSONObject().apply {
@@ -188,6 +210,7 @@ data class ProviderAccount(
         visionDeclared?.let { put("vision", it) }
         sessionHeader?.let { put("sessionHeader", it) }
         fetchedAtMs?.let { put("fetchedAt", it) }
+        if (staleModels.isNotEmpty()) put("staleModels", JSONArray(staleModels.toList().sorted()))
         if (verifiedModels.isNotEmpty()) put("verifiedModels", JSONArray(verifiedModels.toList().sorted()))
         if (typedModels.isNotEmpty()) put("typedModels", JSONArray(typedModels.toList().sorted()))
         models?.let { list -> put("models", JSONArray().also { array -> list.forEach { array.put(it.encode()) } }) }
@@ -216,6 +239,7 @@ data class ProviderAccount(
                 autoRefreshDaily = json.optBoolean("autoRefresh", true),
                 sessionHeader = json.optString("sessionHeader").takeIf { it.isNotEmpty() },
                 savedUntested = json.optBoolean("untested", false),
+                staleModels = json.optStringList("staleModels")?.toSet().orEmpty(),
             )
         }
     }
