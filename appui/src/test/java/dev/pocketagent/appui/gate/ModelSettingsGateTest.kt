@@ -222,6 +222,34 @@ class ModelSettingsGateTest {
         assertEquals("the new key went with the new address", "sk-other-not-real", providerStore.key(moved))
     }
 
+    @Test fun onlyAToolCallEarnsTheToolTestedMark() {
+        val c = controller(true)
+        val a = c.state.value.accounts.single()
+        runBlocking { c.testTools(a.id, "deepseek-v4") }
+        show(c)
+        compose.onNodeWithText("DeepSeek · 工具已测通", substring = true).assertExists()
+    }
+
+    @Test fun aProseAnswerNeverShowsTheToolTestedMark() {
+        val c = controller(true)
+        val a = c.state.value.accounts.single()
+        // What an ordinary run leaves behind: the connection proven, no tool call proven.
+        providerStore.write(providerStore.read().let { st ->
+            st.copy(accounts = st.accounts.map { it.copy(verifiedModels = setOf("deepseek-v4"), toolVerifiedModels = emptySet()) })
+        })
+        runBlocking { c.updateAccount(a.id, name = "DeepSeek") } // any edit republishes the state
+        assertEquals(setOf("deepseek-v4"), c.state.value.accounts.single().verifiedModels)
+        show(c)
+        compose.onNodeWithText("工具已测通", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("DeepSeek · 已连通 · 工具未验证", substring = true).assertExists()
+        // Reopening the detail page shows no green mark either.
+        compose.onNodeWithText("服务商").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("DeepSeek").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("工具已测通", substring = true).assertDoesNotExist()
+    }
+
     @Test fun deletingAProviderGoesBackOnePage() {
         val c = controller(true)
         show(c)

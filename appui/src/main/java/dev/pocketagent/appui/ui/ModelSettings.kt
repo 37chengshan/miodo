@@ -395,12 +395,14 @@ private fun reasoningProblemText(): (dev.pocketagent.model.ReasoningProblem) -> 
     } }
 }
 
-/** "DeepSeek · 已测通" — which account answers for this role, and whether it was ever seen to answer. */
+/** "DeepSeek · 工具已测通" — which account answers for this role, and how far it was proven to work. */
 @Composable
 private fun accountStatus(a: ProviderAccount, model: String, s: ModelSettingsUiState): String {
     val state = when {
         a.needsKey && s.keyPresent[a.id] != true -> stringResource(R.string.ma_status_no_key)
-        model in a.verifiedModels -> stringResource(R.string.ma_status_verified)
+        // Only a tool call proves a model can run a task (closeout R3 P1-4); an ordinary answer proves the connection.
+        model in a.toolVerifiedModels -> stringResource(R.string.ma_status_verified)
+        model in a.verifiedModels -> stringResource(R.string.ma_status_connected)
         else -> stringResource(R.string.ma_status_untested)
     }
     return "${a.name} · $state"
@@ -812,7 +814,8 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
                     val (dot, line) = when (val r = test) {
                         null -> when {
                             a.needsKey && !hasKey -> t.amber to stringResource(R.string.ma_status_no_key)
-                            testModel in a.verifiedModels -> t.green to stringResource(R.string.ma_status_verified)
+                            testModel in a.toolVerifiedModels -> t.green to stringResource(R.string.ma_status_verified)
+                            testModel in a.verifiedModels -> t.amber to stringResource(R.string.ma_status_connected)
                             else -> t.tertiaryLabel to stringResource(R.string.ma_status_untested)
                         }
                         else -> when (val v = r.verdict) {

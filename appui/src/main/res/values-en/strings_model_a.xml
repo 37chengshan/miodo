@@ -12,7 +12,7 @@
     <string name="ma_roles_footer">If the main model fails, fallback 1 then fallback 2 take over.</string>
     <string name="ma_providers">Providers</string>
     <string name="ma_status_no_key">No key</string>
-    <string name="ma_status_verified">Tested</string>
+    <string name="ma_status_verified">Tools tested</string>
     <string name="ma_status_untested">Not tested yet</string>
     <string name="ma_refresh">Refresh</string>
     <string name="ma_refreshing">Refreshing</string>
@@ -142,4 +142,5 @@
     <string name="ma_test_no_tools">Connected, but it doesn’t call tools, so it can’t run tasks</string>
     <string name="ma_test_bad_tools">Connected, but its tool calls are malformed</string>
     <string name="ma_address_needs_key">A different address needs the key again; the old key is never sent there</string>
+    <string name="ma_status_connected">Connected · tools not checked</string>
 </resources>
