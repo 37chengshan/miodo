@@ -560,8 +560,11 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     val (dot, line) = when (val r = test) {
-                        null -> (if (testModel in a.verifiedModels) t.green else t.tertiaryLabel) to
-                            stringResource(if (testModel in a.verifiedModels) R.string.ma_status_verified else R.string.ma_status_untested)
+                        null -> when {
+                            a.needsKey && !hasKey -> t.amber to stringResource(R.string.ma_status_no_key)
+                            testModel in a.verifiedModels -> t.green to stringResource(R.string.ma_status_verified)
+                            else -> t.tertiaryLabel to stringResource(R.string.ma_status_untested)
+                        }
                         is TestResult.Ok -> t.green to stringResource(R.string.ma_test_ok, r.latencyMs)
                         else -> t.red to testText(r)
                     }
@@ -574,9 +577,12 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
                         style = TextStyle(color = t.tertiaryLabel, fontSize = IosType.caption))
                 }
                 TextAction(stringResource(if (testing) R.string.ma_testing else if (test == null) R.string.ma_test else R.string.ma_test_again), null,
-                    enabled = !testing && testModel.isNotEmpty()) {
-                    testing = true
-                    scope.launch { test = c.testConnection(a.id, testModel); testing = false }
+                    enabled = !testing && (testModel.isNotEmpty() || (a.needsKey && !hasKey))) {
+                    // No key yet: the test could only fail, so the tap asks for the key instead.
+                    if (a.needsKey && !hasKey) editKey = "" else {
+                        testing = true
+                        scope.launch { test = c.testConnection(a.id, testModel).result; testing = false }
+                    }
                 }
             }
         }
@@ -711,6 +717,7 @@ private fun failureText(f: ProbeFailure): String = stringResource(when (f) {
     ProbeFailure.Timeout -> R.string.ma_fail_timeout
     ProbeFailure.Tls -> R.string.ma_fail_tls
     ProbeFailure.Malformed -> R.string.ma_fail_malformed
+    ProbeFailure.Stale -> R.string.ma_fail_stale
     is ProbeFailure.Unexpected -> R.string.ma_fail_other
 })
 

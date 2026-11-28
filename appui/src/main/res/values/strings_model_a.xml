@@ -92,4 +92,5 @@
     <string name="ma_fail_tls">证书有问题</string>
     <string name="ma_fail_malformed">返回的格式不对</string>
     <string name="ma_fail_other">出错了</string>
+    <string name="ma_fail_stale">设置刚改过，结果已作废，请再刷新一次</string>
 </resources>

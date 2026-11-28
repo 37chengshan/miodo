@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import dev.pocketagent.appui.glass.Shaders
 import dev.pocketagent.appui.ui.LocalModelSettings
 import dev.pocketagent.appui.ui.LocalTint
@@ -29,6 +30,7 @@ import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -143,6 +145,51 @@ class ModelSettingsGateTest {
         compose.onNodeWithText("完全自定义").performClick()
         compose.waitForIdle()
         shot("custom")
+    }
+
+    private fun field(label: String) = compose.onNode(androidx.compose.ui.test.hasSetTextAction() and androidx.compose.ui.test.hasContentDescription(label))
+    private fun shows(text: String) = compose.onAllNodes(androidx.compose.ui.test.hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
+
+    /** Ported from the old page: an address that cannot be used is said, and nothing is saved. */
+    @Test fun aBadAddressIsSaid() {
+        val c = controller(false)
+        show(c)
+        compose.onNodeWithText("服务商").performClick()
+        compose.onNodeWithText("添加服务商").performClick()
+        compose.onNodeWithText("完全自定义").performClick()
+        compose.waitForIdle()
+        field("地址").performTextInput("ftp://example.com")
+        compose.onNodeWithText("保存并拉取模型").performClick()
+        compose.waitUntil(5_000) { shows("地址用不了") }
+        assertEquals(0, c.state.value.accounts.size)
+    }
+
+    /** Ported: a key the store refuses shows why, and nothing is saved. */
+    @Test fun aRefusedKeyShowsWhy() {
+        val c = controller(false)
+        show(c)
+        compose.onNodeWithText("服务商").performClick()
+        compose.onNodeWithText("添加服务商").performClick()
+        compose.onNodeWithText("DeepSeek").performClick()
+        compose.waitForIdle()
+        field("Key").performTextInput("sk-has a space")
+        compose.onNodeWithText("保存并拉取模型").performClick()
+        compose.waitUntil(5_000) { shows("不该有的字符") }
+        assertEquals(0, c.state.value.accounts.size)
+    }
+
+    /** Ported: with no key stored, "test" asks for the key instead of sending a request that can only fail. */
+    @Test fun testingWithoutAKeyAsksForOne() {
+        val c = controller(false)
+        runBlocking { c.addAccount("deepseek").getOrThrow() }
+        show(c)
+        compose.onNodeWithText("服务商").performClick()
+        compose.onNodeWithText("DeepSeek").performClick()
+        compose.waitForIdle()
+        assertTrue(shows("缺 key"))
+        compose.onNodeWithText("测一次").performClick()
+        compose.waitForIdle()
+        field("Key").assertExists()
     }
 
     @Test fun darkRoles() {

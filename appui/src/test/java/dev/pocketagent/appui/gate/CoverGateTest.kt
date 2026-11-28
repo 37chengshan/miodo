@@ -8,6 +8,7 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performClick
 import dev.pocketagent.appui.R
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -31,11 +32,16 @@ class CoverGateTest {
     @After fun tearDown() = gate.close()
 
     // Not the first field: Robolectric hands focus back to the first text field on any tap, which would pass by itself.
-    private fun url() = compose.onNode(hasSetTextAction() and hasContentDescription(gate.context.getString(R.string.model_name)))
+    // The fully custom provider form (model settings A): its address field, the third field on the page.
+    private fun url() = compose.onNode(hasSetTextAction() and hasContentDescription(gate.context.getString(R.string.ma_address)))
     private fun focused() = url().fetchSemanticsNode().config.getOrElse(SemanticsProperties.Focused) { false }
 
     private fun tapRow(where: String, at: (field: androidx.compose.ui.geometry.Rect, dp: Float) -> Offset) {
         gate.launch("skipWelcome" to true, "page" to "model")
+        listOf(R.string.ma_providers, R.string.ma_add_provider, R.string.ma_tab_custom).forEach {
+            compose.onNode(androidx.compose.ui.test.hasText(gate.context.getString(it)) and androidx.compose.ui.test.hasClickAction()).performClick()
+            gate.settle(700)
+        }
         gate.dropFocus()
         val dp = gate.context.resources.displayMetrics.density
         val f = url().fetchSemanticsNode().boundsInRoot

@@ -889,21 +889,6 @@ class DirectionGateShotsTest {
         return capture(shot)
     }
 
-    @Test fun directionModelLight() {
-        renderSettingsSubpage("model", dark = false, shot = "direction-model-light")
-        compose.onNodeWithText("模型与密钥").assertExists()
-        compose.onNodeWithText("测试连接").assertExists()
-        compose.onNodeWithText("未填写服务地址，请求会发到 DeepSeek 默认地址：", substring = true).assertExists()
-        compose.onNodeWithText("api.deepseek.com/v1/chat/completions", substring = true).assertExists()
-    }
-
-    @Test fun directionModelDark() {
-        val bmp = renderSettingsSubpage("model", dark = true, shot = "direction-model-dark")
-        val card = sampleRegion(bmp, 0.10f, 0.16f, 0.90f, 0.34f)
-        assertTrue("Model page cards must stay dark in dark mode: mean=${card.mean}", card.mean < 0.30)
-        compose.onNodeWithText("未填写服务地址，请求会发到 DeepSeek 默认地址：", substring = true).assertExists()
-    }
-
     @Test fun directionShortcutsLight() {
         renderSettingsSubpage("shortcuts", dark = false, shot = "direction-shortcuts-light")
         compose.onNodeWithText("快捷句").assertExists()
