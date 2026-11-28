@@ -7,7 +7,12 @@
 | --- | --- |
 | `bed2cba7` | P0 契约类型 + M1 统一服务商目录 |
 | `879b40b1` | M2/M3/M4/M8 数据层 + 控制器 + agent-native 设置键 |
-| （见下） | M1 追加（分类 / 订阅服务商 / 完全自定义）、NOTICE、证据 |
+| `aa1625d7` | 控制器死锁修复（`Mutex` 不可重入）+ 每个用例 60s 超时 |
+| `fdb29e38` | 合入 `37chengshan/ui-smc` `8b5c58b3`（仅 NOTICE 冲突，取并集） |
+| `e6145c1c` | 修附件回归 + 空读清空迁移的 P0 + Open Design 端点 |
+| `bacbaca2` | 探测结果写明测的是谁；迟到的列表/探测按 configVersion 丢弃 |
+| `3d0d3890` | 两个引擎从快照取主模型；视觉读角色；老配置独立解析 |
+| `e4b06ec8` | 删除账户明确报告它带走了哪些角色（P0 item 6） |
 
 ## 交付面
 
@@ -63,6 +68,33 @@ tt 11-28 确认端点 `https://amr-link.open-design.ai/v1`（OpenAI 兼容），
 | 2 | （追加于下一提交） | |
 
 复现方式：`cp` 原文件 → 改一处 → `./gradlew :agent:testDebugUnitTest --tests <类> -Pmiodo.unseeded --offline` → 还原。
+
+## P0 收口（第三提交）
+
+| 审查 P0 条目 | 做法 | 测试 |
+| --- | --- | --- |
+| 3 测试连接：结果写明实际测的是谁 | `ModelProbeResult(accountId, modelId, baseUrl, result)`；`testConnection` 只能更新**发起时那个 configVersion** 的成功标记 | `aProbeRecordsTheModelThatAnswered`、`aProbeThatFinishesAfterTheKeyChangedProvesNothingAboutTheNewOne` |
+| 4 拉取列表：旧回答不能覆盖新状态 | `fetchOnce(account, startedAt)` 在同一把锁里比较 `store.version()`，不同则返回 `ProbeFailure.Stale` 且不写盘 | 同上（变异 #13） |
+
+## 引擎接线（第四提交）
+
+| 位置 | 变化 |
+| --- | --- |
+| `ModelSnapshots`（新） | 一个读口：`snapshot()` 解析账户/角色/凭据；`pairOf(binding)` 把一条绑定配成 `ModelPair`；`credentialOf` 只在真正调用时读槽。`forApp(context)` 同 `model_providers` + `ModelStorage.secrets` + 老配置。 |
+| `LlmPlanner.plan` | 不再直接读 `ModelPair.state`，改读快照；不能用的角色按 `RoleUnavailable` 给出具体原因（未选 / 已关闭 / 账户已删 / 无地址 / 无 key / key 不可读）。备用链由 `ProviderListBridge` 从**页面同一份**角色派生。 |
+| `EngineSession.mikaRunFactory` / `ModelDisplayPlanner.from` | 主模型取自快照，客户端与凭据成对。 |
+| `EngineSession.visionFor` | 改读视觉角色（`VisionRoleAccess`），所以自定义服务商只要自己声明能看图就能用。 |
+| `ModelRunSnapshotFactory.resolveLegacy` | 老配置走**独立**分支：直接用 `SecretStore.LLM`，不经过「迁移出来的 per-account 槽」。测试发现迁移会复制 key，于是删掉的 key 仍能被规划器读到；老配置只认一个槽。`settings.invalid` 也在这里检查。 |
+
+`LlmPlannerTest` 的两条旧用例（轮换后的 key、不可用地址）正是上面两个缺陷的判据，接线后重新变绿。
+
+## 三套件（最后一次，在 `37chengshan/ui-smc` 的 merge 上）
+
+```
+agent         tests=2030 failures=0 errors=0 skipped=1   （skipped 是既有的设备用例）
+appui         tests=717  failures=0 errors=0 skipped=0
+mika-loop-core tests=1576 failures=0 errors=0 skipped=0
+```
 
 ## 事实
 

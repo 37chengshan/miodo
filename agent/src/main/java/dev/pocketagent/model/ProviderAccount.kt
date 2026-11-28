@@ -420,6 +420,27 @@ sealed interface ModelFetch {
     ) : ModelFetch
 }
 
+/**
+ * What one "test connection" actually measured.
+ *
+ * The three fields are the receipt the review's P0 asks for: the page can say "connected — account B, model X", and a
+ * reader can check that against what the run uses. Never a key, never a body.
+ */
+data class ModelProbeResult(
+    val accountId: String,
+    /** The model id the probe was sent with — not necessarily the one the caller typed, when it was resolved. */
+    val modelId: String,
+    /** The address it was sent to. Safe: an address is not a credential, and it is the fact being reported. */
+    val baseUrl: String,
+    /** The probe's own table, so the page's wording for "wrong key" and "no credit" is the existing one. */
+    val result: dev.pocketagent.llm.probe.TestResult,
+) {
+    /** Whether the endpoint answered and can be used. */
+    val ok: Boolean get() = result is dev.pocketagent.llm.probe.TestResult.Ok
+
+    override fun toString(): String = "ModelProbeResult($accountId:$modelId ok=$ok ${result::class.simpleName})"
+}
+
 /** Why a probe failed, in the terms the page offers a next step for. Mirrors [dev.pocketagent.llm.probe.TestResult]. */
 sealed interface ProbeFailure {
     /** 401/403, or a provider that reports a bad key as 400. */
@@ -444,6 +465,14 @@ sealed interface ProbeFailure {
 
     /** Anything else, with the status code when there was one (0 = before the request). */
     data class Unexpected(val code: Int) : ProbeFailure
+
+    /**
+     * The answer described a configuration that has since changed, so it was discarded rather than published.
+     *
+     * Not an error the owner has to act on: the fetch was for an address or an account that is gone now, and the next
+     * refresh (for whatever replaced it) is the real answer. Reported so a page can stop saying "loading".
+     */
+    data object Stale : ProbeFailure
 }
 
 // ------------------------------------------------------------------ JSON helpers

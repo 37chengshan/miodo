@@ -73,6 +73,29 @@ class LlmPlanner(
      */
     private val modelState: (() -> dev.pocketagent.model.ModelSettingsState)? = null,
     /**
+     * The one reader a plan uses for accounts, roles and credentials (P0's [dev.pocketagent.model.ModelRunSnapshot]).
+     *
+     * Defaulted to the app's own stores so a caller that used to pass only a config store keeps working: the snapshot
+     * then folds the legacy single-provider setting in exactly as [ModelPair.state] did.
+     */
+    private val snapshots: () -> dev.pocketagent.model.ModelSnapshots = {
+        dev.pocketagent.model.ModelSnapshots.fromLegacy(config, secrets)
+    },
+    /**
+     * The accounts store for a host that has one, so the chain a run walks is the chain the model page draws.
+     *
+     * A function rather than an object because the page may create an account after this planner exists, and the
+     * next plan must see it without a restart.
+     */
+    private val store: () -> dev.pocketagent.model.ProviderSettingsStore? = { null },
+    /**
+     * The pre-accounts single-provider setting, for a host that has one.
+     *
+     * Null means "read this planner's own [config]" — a property, not a constructor default, because a default that
+     * named another parameter cannot be evaluated before the instance exists.
+     */
+    private val legacyOf: () -> dev.pocketagent.model.ModelSettings? = { null },
+    /**
      * M10a/M10b: the current local time the planner is told, as an ISO-8601 offset date-time, or null when a
      * caller cannot know one.
      *
@@ -95,6 +118,11 @@ class LlmPlanner(
         { settings, key -> ProviderClients.create(settings, key) },
 ) : Planner {
 
+    /** The configured legacy setting, or this planner's own [config] when the host supplied none. */
+    private fun legacySetting(): dev.pocketagent.model.ModelSettings? =
+        legacyOf() ?: config.takeIf { it.hasSaved() }?.let { runCatching { it.read() }.getOrNull() }
+
+
     /**
      * A planner with the app's own stores and, when the host has them, the names it may answer with.
      *
@@ -115,14 +143,11 @@ class LlmPlanner(
         ),
         // The model settings page's own store: one file for both readers, so the chain a run walks is the one the
         // page draws. Read per plan, so a change applies to the next message with no restart.
-        modelState = {
-            dev.pocketagent.model.ProviderSettingsStore(
-                dev.pocketagent.secrets.PrefsKeyValueStore(
-                    context.getSharedPreferences("model_providers", Context.MODE_PRIVATE),
-                ),
-                ModelStorage.secrets(context),
-            ).read(ModelStorage.config(context).takeIf { it.hasSaved() }?.let { it.read() })
+        store = {
+            dev.pocketagent.model.ProviderSettingsStore.forApp(context)
         },
+        // The legacy fold is this planner's own config, which the primary constructor already receives; passing it
+        // again here would read `this` before it exists.
         installedCandidates = { installedAppsForPrompt(context) },
         names = names,
     )
@@ -177,13 +202,26 @@ class LlmPlanner(
     }
 
     override fun plan(userText: String, context: PlanContext): AgentPlan {
-        // Settings and key are one snapshot: never the new address with the previous key. An
-        // unusable stored address or an unreadable key means "do not send", never "use a default".
-        val pair = when (val state = ModelPair.state(config, secrets)) {
-            is ModelPairState.Ready -> state.pair
-            ModelPairState.NoKey -> throw PlannerUnavailable("LLM not configured")
-            ModelPairState.NeedsRepair -> throw PlannerUnavailable("model settings need repair")
-        }
+        // Settings and key are one snapshot, resolved by the same reader the model page writes (M3/P0): never the new
+        // address with the previous key, and never a model the page does not show. A role that cannot be called is a
+        // typed reason here, not a default that quietly goes somewhere else.
+        val snapshots = this.snapshots()
+        val snapshot = snapshots.snapshot()
+        val main = snapshot.main as? dev.pocketagent.model.RoleBinding.Ready
+            ?: throw PlannerUnavailable(
+                when (snapshot.blockedBy) {
+                    dev.pocketagent.model.RoleUnavailable.NotChosen -> "LLM not configured"
+                    dev.pocketagent.model.RoleUnavailable.TurnedOff -> "the main model role is turned off"
+                    dev.pocketagent.model.RoleUnavailable.AccountGone -> "model settings need repair"
+                    dev.pocketagent.model.RoleUnavailable.NoAddress -> "model settings need repair"
+                    dev.pocketagent.model.RoleUnavailable.NoKey -> "LLM not configured"
+                    dev.pocketagent.model.RoleUnavailable.KeyUnreadable -> "model settings need repair"
+                    null -> "LLM not configured"
+                },
+            )
+        // The snapshot decided the role is callable; the credential is read now, and a key that was removed between the
+        // two is a refusal rather than a plan against a stale address.
+        val pair = snapshots.pairOf(main) ?: throw PlannerUnavailable("LLM not configured")
         val settings = pair.settings
         val client = createClient(settings, pair.key)
         val trace = context.modelTrace
@@ -194,7 +232,7 @@ class LlmPlanner(
         val list = runCatching {
             // The page's own configuration first: it is what the owner is looking at. The hand-written list is the
             // fallback for a host that never wired the model settings (a test, an older embedder).
-            modelState?.invoke()?.let { dev.pocketagent.model.ProviderListBridge.list(it) }
+            store()?.readOrMigrate(legacySetting())?.let { dev.pocketagent.model.ProviderListBridge.list(it) }
                 ?.takeIf { it.profiles.isNotEmpty() }
                 ?: providers?.read()
         }.getOrNull()?.takeIf { it.profiles.isNotEmpty() }

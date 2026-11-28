@@ -18,6 +18,11 @@
 | 12 | custom 目录条目改回 `vision = false` | `VisionRoleAccessTest.anOwnerSelectedCompatibilityEndpointAcceptsAPictureByDefault` |
 | 10 | `ProviderSettingsStore.version()` 恒返回 0 | 无测试直接失败；由 #2 一类的「旧回答覆盖新状态」测试间接覆盖 —— **不确定**，见下 |
 
-#10 的不确定：`version()` 目前只被写入方用于 `ModelRunSnapshot.configVersion`，控制器靠「写入前再读一次账户是否还在」
+| 13 | `fetchOnce` / `testConnection` 去掉 `configVersion` 比较 | `ModelSettingsControllerTest.aProbeThatFinishesAfterTheKeyChangedProvesNothingAboutTheNewOne` |
+
+#10 已部分收口：版本的**使用**现在有两处（迟到的列表、迟到的探测），都由 #13 覆盖；`version()` 本身恒返回 0 仍不会直接变红，
+因为它只是来源，不是判据。
+
+原 #10 说明：`version()` 目前只被写入方用于 `ModelRunSnapshot.configVersion`，控制器靠「写入前再读一次账户是否还在」
 防迟到覆盖，而不是靠版本比较。所以把 `version()` 改成常量不会让任何测试变红。这是本轮已知的缺口：若主控要求
 「旧配置的回答必须按版本丢弃」，需要在 `fetchOnce` 里比较发起时的 `configVersion` 与写入时的版本，并加一条对应用例。

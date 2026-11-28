@@ -826,12 +826,12 @@ internal class ModelDisplayPlanner(
              */
             files: dev.pocketagent.agent.files.FileTools? = null,
         ): ModelDisplayPlanner {
-            val config = dev.pocketagent.model.ModelStorage.config(context)
-            val secrets = dev.pocketagent.model.ModelStorage.secrets(context)
-            val pair = when (val state = dev.pocketagent.model.ModelPair.state(config, secrets)) {
-                is dev.pocketagent.model.ModelPairState.Ready -> state.pair
-                else -> throw IllegalStateException("model settings are not usable")
-            }
+            val snapshots = dev.pocketagent.model.ModelSnapshots.forApp(context)
+            val snapshot = snapshots.snapshot()
+            val main = snapshot.main as? dev.pocketagent.model.RoleBinding.Ready
+                ?: throw IllegalStateException("model settings are not usable: ${snapshot.blockedBy}")
+            val pair = snapshots.pairOf(main)
+                ?: throw IllegalStateException("model settings are not usable")
             trace?.redactCredential(pair.key.value)
             return ModelDisplayPlanner(
                 trace = trace,

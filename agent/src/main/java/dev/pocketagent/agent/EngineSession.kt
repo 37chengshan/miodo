@@ -2676,12 +2676,14 @@ class EngineSession(
         return { userText, engine, displayId ->
             val ledger = dev.pocketagent.agent.runui.TaskRunHold.current()
                 ?: throw IllegalStateException("no card ledger installed")
-            val config = dev.pocketagent.model.ModelStorage.config(context)
-            val secrets = dev.pocketagent.model.ModelStorage.secrets(context)
-            val pair = when (val state = dev.pocketagent.model.ModelPair.state(config, secrets)) {
-                is dev.pocketagent.model.ModelPairState.Ready -> state.pair
-                else -> throw IllegalStateException("model settings are not usable")
-            }
+            // P0: one snapshot — the same accounts and roles the model page draws — and both the client and the
+            // credential come out of it, paired by account.
+            val snapshots = dev.pocketagent.model.ModelSnapshots.forApp(context)
+            val snapshot = snapshots.snapshot()
+            val main = snapshot.main as? dev.pocketagent.model.RoleBinding.Ready
+                ?: throw IllegalStateException("model settings are not usable: ${snapshot.blockedBy}")
+            val pair = snapshots.pairOf(main)
+                ?: throw IllegalStateException("model settings are not usable")
             activeModelTrace?.redactCredential(pair.key.value)
             // F5C item 5: the trace's `turn` is the loop's real step, not a constant. The model is built before the
             // run (the run needs it), so the coordinates come from one object both sides hold: the run binds it to
@@ -3799,10 +3801,21 @@ class EngineSession(
      */
     private fun visionFor(clock: dev.pocketagent.contracts.Clock): dev.pocketagent.agent.vision.VisionFallback? {
         val service = engine() ?: return null
-        val config = dev.pocketagent.model.ModelStorage.config(context)
-        val secrets = dev.pocketagent.model.ModelStorage.secrets(context)
+        // M3: the vision role, not the main model. A custom endpoint the owner declared vision-capable is now
+        // usable for this, which is the contradiction the task names.
+        val settingsStore = dev.pocketagent.model.ProviderSettingsStore.forApp(context)
+        val secretsStore = dev.pocketagent.model.ModelStorage.secrets(context)
         val access = dev.pocketagent.agent.vision.VisionAccess(
-            planner = { dev.pocketagent.model.ModelPair.read(config, secrets) },
+            planner = {
+                // The vision role, not the main model: the owner may point it at a cheap model, or at the main one.
+                dev.pocketagent.agent.vision.VisionRoleAccess.pair(
+                    // Fold the legacy single-provider setting in the first time, as every other reader does.
+                    settingsStore.readOrMigrate(
+                        dev.pocketagent.model.ModelSettingsController.legacyOf(context),
+                    ),
+                    secretsStore,
+                )
+            },
         )
         return dev.pocketagent.agent.vision.VisionFallback(
             enabled = { dev.pocketagent.agent.vision.VisionPref.enabled(context) },

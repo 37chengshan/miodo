@@ -205,16 +205,44 @@ class ModelSettingsController(
      * The roles fall back to their defaults rather than keeping a dangling reference, and the encrypted key is
      * deleted with the account: an orphaned secret with no reader is one more thing to leak.
      */
-    suspend fun removeAccount(accountId: String): Boolean = lock.withLock {
+    suspend fun removeAccount(accountId: String): Boolean = removeAccountReporting(accountId).removed
+
+    /**
+     * The same deletion, saying what it did to the roles.
+     *
+     * P0 item 6 asks for this to be explicit rather than implicit: the page has to be able to say "main went back to
+     * unset, the vision role was turned off, and a fallback slot is free again", because the owner is about to find a
+     * run that no longer has a model. A running task keeps the snapshot it froze — that is the point of freezing one
+     * — and ends as a model failure on its next request rather than silently switching provider mid-task.
+     */
+    suspend fun removeAccountReporting(accountId: String): AccountRemoval {
+        val removed = removeAccountLocked(accountId)
+        if (removed.removed) refresh()
+        return removed
+    }
+
+    private suspend fun removeAccountLocked(accountId: String): AccountRemoval = lock.withLock {
         val current = store.read(legacy)
-        if (current.account(accountId) == null) return false
+        if (current.account(accountId) == null) return AccountRemoval(removed = false)
         val account = current.account(accountId)!!
+        // The encrypted key goes with the account: an orphaned secret with no reader is one more thing to leak.
         store.forgetKey(account)
         val accounts = current.accounts.filterNot { it.id == accountId }
         val roles = current.roles.keepOnly { ref -> ref.accountId != accountId }
+        val visionReferenced = when (val choice = current.roles.vision) {
+            is RoleChoice.Model -> choice.ref.accountId == accountId
+            // "Same as main" only changed when main did.
+            RoleChoice.SameAsMain -> current.roles.main?.accountId == accountId
+            RoleChoice.Off -> false
+        }
         store.write(ModelSettingsState(accounts = accounts, roles = roles))
-        true
-    }.also { if (it) refresh() }
+        AccountRemoval(
+            removed = true,
+            mainCleared = current.roles.main?.accountId == accountId,
+            visionChange = if (visionReferenced) current.roles.vision else null,
+            fallbacksFreed = current.roles.mainFallbacks.count { it.accountId == accountId },
+        )
+    }
 
     /** Stores or clears an account's key. A blank [key] clears it, which a local server legitimately has. */
     suspend fun setKey(accountId: String, key: String): ModelSettingsProblem? {
@@ -251,8 +279,9 @@ class ModelSettingsController(
         val gate = MutableStateFlow<ModelFetch>(ModelFetch.Idle)
         synchronized(inFlight) { inFlight[accountId] = gate }
         publishFetch(accountId, ModelFetch.Loading)
+        val startedAt = store.version()
         val outcome = try {
-            fetchOnce(account)
+            fetchOnce(account, startedAt)
         } finally {
             synchronized(inFlight) { inFlight.remove(accountId) }
         }
@@ -261,7 +290,15 @@ class ModelSettingsController(
         return outcome
     }
 
-    private suspend fun fetchOnce(account: ProviderAccount): ModelFetch {
+    /**
+     * One list request, fenced by [startedAt].
+     *
+     * A response is only published when the configuration did not move while it was in flight: an answer that names
+     * an address, a key or an account that has since been replaced describes a setup that no longer exists, and
+     * writing it would show the owner a list for something they deleted. The check is inside the same lock as the
+     * write, so nothing can change between "the version still matches" and "the list is stored".
+     */
+    private suspend fun fetchOnce(account: ProviderAccount, startedAt: Long): ModelFetch {
         // A service the owner runs locally needs no key; anything else needs a readable one before a request is worth
         // sending, and "no key" is the answer the page shows rather than a network failure.
         val key = lock.withLock { store.key(account) }.orEmpty()
@@ -277,6 +314,7 @@ class ModelSettingsController(
             onSuccess = { listed ->
                 val at = clock()
                 lock.withLock {
+                    if (store.version() != startedAt) return ModelFetch.Failed(ProbeFailure.Stale, 0)
                     val current = store.read(legacy)
                     val latest = current.account(account.id) ?: return ModelFetch.Failed(ProbeFailure.NotFound, 0)
                     // The roles are read at write time, so the merge keeps a model a role still uses instead of
@@ -369,20 +407,28 @@ class ModelSettingsController(
      * The result is the probe's own table ([TestResult]), so the page's wording for "wrong key" and "no credit" is
      * the one `ModelPrefs` already uses — not a second vocabulary that could drift.
      */
-    suspend fun testConnection(accountId: String, model: String): TestResult {
-        val account = lock.withLock { store.read(legacy).account(accountId) } ?: return TestResult.NotFound
+    suspend fun testConnection(accountId: String, model: String): ModelProbeResult {
+        val startedAt = store.version()
+        val account = lock.withLock { store.read(legacy).account(accountId) }
+            ?: return ModelProbeResult(accountId = accountId, modelId = model, baseUrl = "", result = TestResult.NotFound)
         val key = lock.withLock { store.key(account) }.orEmpty()
-        if (account.needsKey && key.isBlank()) return TestResult.BadKey
-        val name = model.trim().ifEmpty { account.knownModels.firstOrNull() ?: return TestResult.NotFound }
+        val name = model.trim().ifEmpty { account.knownModels.firstOrNull() ?: "" }
+        // Naming what was actually asked is the point: a page that says "connected" while the run uses another model
+        // is the failure the review's P0 names.
+        fun outcome(result: TestResult) = ModelProbeResult(accountId, name, account.baseUrl, result)
+        if (name.isEmpty()) return outcome(TestResult.NotFound)
+        if (account.needsKey && key.isBlank()) return outcome(TestResult.BadKey)
         val result = try {
             probe.testConnection(account.wireId, account.baseUrl, name, key)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return TestResult.Unexpected(0)
+            return outcome(TestResult.Unexpected(0))
         }
-        if (result is TestResult.Ok) markVerified(accountId, name)
-        return result
+        // A success is recorded only for the configuration it was measured on; a probe that finished after the owner
+        // changed the key proves nothing about the new one.
+        if (result is TestResult.Ok && store.version() == startedAt) markVerified(accountId, name)
+        return outcome(result)
     }
 
     // ---------------------------------------------------------------- roles
@@ -543,6 +589,17 @@ class ModelSettingsController(
     }
 
 }
+
+/** What one account deletion changed, in the page's own terms. */
+data class AccountRemoval(
+    val removed: Boolean,
+    /** True when the main role pointed at it; the role went back to unset. */
+    val mainCleared: Boolean = false,
+    /** The vision role before the deletion, when it referenced the account (a named model or "same as main"). */
+    val visionChange: RoleChoice? = null,
+    /** How many fallback slots were freed. */
+    val fallbacksFreed: Int = 0,
+)
 
 /** A refusal as an exception, for the callers that want [Result]. Carries the typed problem, never a value. */
 class ModelSettingsRefusal(val problem: ModelSettingsProblem) : Exception(problem.name)

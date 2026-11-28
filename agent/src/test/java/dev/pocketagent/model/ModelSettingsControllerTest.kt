@@ -289,6 +289,41 @@ class ModelSettingsControllerTest {
         assertEquals("and not one request was made", before, server.requestCount)
     }
 
+    @Test(timeout = 60_000)
+    fun aProbeThatFinishesAfterTheKeyChangedProvesNothingAboutTheNewOne() = runBlocking {
+        // The review's P0 item 3: a probe's result belongs to the configuration it was started on.
+        val gate = CompletableDeferred<Unit>()
+        val arrived = CompletableDeferred<Unit>()
+        start(object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                when {
+                    request.path?.endsWith("/models") == true -> return modelList("m-one")
+                    else -> {
+                        arrived.complete(Unit)
+                        runBlocking { gate.await() }
+                        return MockResponse().setResponseCode(200)
+                            .setBody("""{"choices":[{"message":{"content":"pong"},"finish_reason":"stop"}]}""")
+                    }
+                }
+            }
+        })
+        val llm = controller()
+        val account = llm.addAccount("deepseek", baseUrl = url(), key = "sk-test-key").getOrThrow()
+        server.takeRequest(10, TimeUnit.SECONDS)
+
+        val flight = kotlin.concurrent.thread { runBlocking { llm.testConnection(account.id, "m-one") } }
+        withTimeout(5_000) { arrived.await() }
+        // The owner replaces the key while the probe is in flight: the answer describes the old credential.
+        llm.updateAccount(account.id, key = "sk-replaced")
+        gate.complete(Unit)
+        flight.join(10_000)
+
+        assertFalse(
+            "a success measured on the old key did not mark the new one verified",
+            llm.state.value.account(account.id)!!.verifiedModels.contains("m-one"),
+        )
+    }
+
     // ---------------------------------------------------------------- races
 
     @Test(timeout = 60_000)
@@ -388,6 +423,39 @@ class ModelSettingsControllerTest {
     }
 
     @Test(timeout = 60_000)
+    fun aDeletionSaysWhichRolesItTookDown() = runBlocking {
+        // P0 item 6: the owner is about to discover a run with no model, so what the deletion changed is reported
+        // rather than inferred from a page that quietly stopped showing a model.
+        store.write(
+            ModelSettingsState(
+                accounts = listOf(
+                    ProviderAccount("a", "deepseek", "A", ApiFlavor.OpenAi, "https://a.example"),
+                    ProviderAccount("b", "deepseek", "B", ApiFlavor.OpenAi, "https://b.example"),
+                ),
+            ),
+        )
+        val llm = controller()
+        llm.setMainModel("a", "m-a")
+        llm.setVisionRole(RoleChoice.Model(ModelRef("a", "m-a")))
+        llm.setFallback(0, ModelRef("b", "m-b"))
+
+        val removed = llm.removeAccountReporting("a")
+        assertTrue(removed.removed)
+        assertTrue("main pointed at it", removed.mainCleared)
+        assertEquals("and so did the vision role", RoleChoice.Model(ModelRef("a", "m-a")), removed.visionChange)
+        assertEquals("no fallback slot referenced it", 0, removed.fallbacksFreed)
+
+        val again = llm.removeAccountReporting("a")
+        assertFalse("deleting twice is not an error, and changes nothing", again.removed)
+        assertFalse(again.mainCleared)
+
+        val fallbackGone = llm.removeAccountReporting("b")
+        assertTrue(fallbackGone.removed)
+        assertEquals("the fallback slot was freed", 1, fallbackGone.fallbacksFreed)
+        assertFalse("main was on another account", fallbackGone.mainCleared)
+    }
+
+    @Test(timeout = 60_000)
     fun deletingTheMainAccountLeavesNoRolePointingAtIt() = runBlocking {
         start()
         server.enqueue(modelList("m-a"))
@@ -423,7 +491,14 @@ class ModelSettingsControllerTest {
         val llm = controller()
         val account = llm.addAccount("deepseek", baseUrl = url(), key = "sk-test-key").getOrThrow()
         val result = llm.testConnection(account.id, "m-one")
-        assertTrue("expected Ok, got $result", result is TestResult.Ok)
+        assertTrue("expected Ok, got $result", result.ok)
+        assertEquals("the probe names the account it measured", account.id, result.accountId)
+        assertEquals("and the model", "m-one", result.modelId)
+        assertEquals(
+            "and the address a request would go to, so a reader can check it against the run",
+            url() + "/v1",
+            result.baseUrl,
+        )
         assertTrue("the probe's answer is recorded", llm.state.value.account(account.id)!!.verifiedModels.contains("m-one"))
     }
 }
