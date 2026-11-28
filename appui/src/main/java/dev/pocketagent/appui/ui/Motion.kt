@@ -208,7 +208,8 @@ fun MenuScrim(visible: Boolean, hole: IntRect?, cornerDp: Float, dark: Boolean, 
         var scrimAt by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
         Box(Modifier.requiredSize(full).onGloballyPositioned { scrimAt = it.localToScreen(androidx.compose.ui.geometry.Offset.Zero) }) {
             Canvas(Modifier.fillMaxSize()) {
-                val veil = if (dark) 0.30f else 0.08f
+                // tt 11-28 (Figma A): a firmer shade, so the page recedes and the lifted bubble and its menu read.
+                val veil = if (dark) 0.45f else 0.22f
                 val shade = Color.Black.copy(alpha = veil)
                 if (hole == null) { drawRect(shade); return@Canvas }
                 // FIX3: `boundsInWindow` is the *bubble's* window; the scrim draws inside a popup whose own window

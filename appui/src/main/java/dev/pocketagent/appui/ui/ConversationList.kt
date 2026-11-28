@@ -211,17 +211,21 @@ internal fun Conversation(
                                     highlighted = litRow == row.id,
                                     onReply = { onReply(row.id, row.text) },
                                     onQuoteTap = { id -> jumpToQuote(id) },
+                                    onAskAgain = onAskAgain?.let { ask -> { ask(row.id) } },
                                 )
                             }
                         }
                         is Row.Assistant -> Dropping(row.id, fresh = row.id in fresh) {
                             // The newest reply while the session still works is arriving; every other one is final.
                             val streaming = (ui.busy || ui.thinking) && row.id == rows.lastOrNull()?.id
+                            val asked = rows.subList(0, rows.indexOfFirst { it.id == row.id }.coerceAtLeast(0)).lastOrNull { it is Row.User }?.id
+                            val askAgain = if (onAskAgain != null && asked != null) ({ onAskAgain(asked) }) else null
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Bubble(
                                     row.text,
                                     outgoing = false,
                                     streaming = streaming,
+                                    onAskAgain = askAgain,
                                     joinAbove = joinAbove,
                                     joinBelow = joinBelow,
                                     quote = row.quote,
@@ -239,8 +243,7 @@ internal fun Conversation(
                                     ModelAnswerChoices(modelQuestion.choices) { onChoice(modelQuestion.waitKey, it) }
                                 } else if (!streaming && shown.getOrNull(i + 1) !is Row.Assistant) {
                                     // The last reply of a turn gets the action row; ask again goes back to the sentence it answered.
-                                    val asked = rows.subList(0, rows.indexOfFirst { it.id == row.id }.coerceAtLeast(0)).lastOrNull { it is Row.User }?.id
-                                    ReplyActions(row.text, onAskAgain = if (onAskAgain != null && asked != null) ({ onAskAgain(asked) }) else null)
+                                    ReplyActions(row.text, onAskAgain = askAgain)
                                 }
                             }
                         }

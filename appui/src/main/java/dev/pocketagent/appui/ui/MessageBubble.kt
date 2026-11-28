@@ -150,6 +150,8 @@ internal fun Bubble(
     highlighted: Boolean = false,
     /** The reply is still arriving: its unfinished Markdown tail is closed for drawing only. */
     streaming: Boolean = false,
+    /** Ask the owner's sentence (this one, or the one this reply answered) again; null leaves it off the menu. */
+    onAskAgain: (() -> Unit)? = null,
 ) {
     val t = tint
     val near = if (joinAbove) JOIN_R else BUBBLE_R
@@ -166,7 +168,8 @@ internal fun Bubble(
     var bubbleAt by remember { mutableStateOf<IntRect?>(null) }
     val densityNow = LocalDensity.current
     val dpPx: (Dp) -> Int = { with(densityNow) { it.roundToPx() } }
-    val actions = remember(text, onReply) {
+    val ctxNow = androidx.compose.ui.platform.LocalContext.current
+    val actions = remember(text, onReply, onAskAgain) {
         BubbleActions(
             reply = onReply,
             copy = {
@@ -174,6 +177,8 @@ internal fun Bubble(
                 haptics.performHapticFeedback(HapticFeedbackType.Confirm)
             },
             selectText = onReply,
+            askAgain = onAskAgain,
+            readAloud = if (outgoing) null else ({ ReadAloud.toggle(ctxNow, text) }),
             share = {
                 runCatching {
                     val i = android.content.Intent(android.content.Intent.ACTION_SEND)
