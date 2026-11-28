@@ -253,24 +253,29 @@ private fun needWhy(n: Need) = stringResource(when (n) {
     Need.Pairing -> R.string.need_pairing_why; Need.Battery -> R.string.need_battery_why; Need.Overlay -> R.string.need_overlay_why
 })
 
-/** The checklist rows; each row says why, shows done or a button, and opens the fix. */
+/** The checklist rows; open rows carry only their action pill, completed rows show a subtle check + label (layout over labels). */
 @Composable
-fun NeedRows(missing: List<Need>, fix: (Need) -> Unit) {
+fun NeedRows(missing: List<Need>, fix: (Need) -> Unit, items: List<Need> = checklist) {
     val t = tint
     val link = vdLink()
-    checklist.forEachIndexed { i, n ->
+    items.forEachIndexed { i, n ->
         val ok = needOk(n, missing, link)
-        SettingRow(needTitle(n, link), sub = needWhy(n), last = i == checklist.lastIndex, chevron = false,
-            leading = { StatusMark(ok) },
+        val actionable = n in missing || !ok
+        SettingRow(needTitle(n, link), sub = needWhy(n), last = i == items.lastIndex, chevron = false,
             trailing = {
-                if (n in missing) BasicText(stringResource(needFix(n, link)), Modifier.padding(start = 8.dp).clip(CircleShape).background(t.blueSoft)
-                    .padding(horizontal = 12.dp, vertical = 6.dp), style = TextStyle(color = t.blueText, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+                if (ok) Row(Modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    GlyphIcon(Glyph.Check, t.green, size = 14.dp, weight = 2.2.dp)
+                    BasicText(stringResource(R.string.setup_item_enabled), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+                } else {
+                    BasicText(stringResource(needFix(n, link)), Modifier.padding(start = 8.dp).clip(CircleShape).background(t.blueSoft)
+                        .padding(horizontal = 12.dp, vertical = 6.dp), style = TextStyle(color = t.blueText, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+                }
             },
-            onClick = if (n in missing) ({ fix(n) }) else null)
+            onClick = if (actionable) ({ fix(n) }) else null)
     }
 }
 
-/** Settings → 连接与权限: the checklist, the three-step actual check, and every blocking state with its way out. */
+/** Settings → 连接与权限: required checklist with progress, optional items separated, three-step check with full-width action outside card. */
 @Composable
 fun SetupPage(onBack: () -> Unit, openModel: () -> Unit, openPairing: (() -> Unit)? = null) {
     val missing = rememberMissing()
@@ -285,8 +290,17 @@ fun SetupPage(onBack: () -> Unit, openModel: () -> Unit, openPairing: (() -> Uni
     LaunchedEffect(Unit) { problems = currentProblems(ctx) }
     val check by session.state.collectAsState()
     val unavailable by session.unavailable.collectAsState()
+    val required = remember { checklist.filterNot { it in optionalNeeds } }
+    val optional = remember { checklist.filter { it in optionalNeeds } }
+    val requiredLeft = required.count { !needOk(it, missing, link) }
     GroupedPage(stringResource(R.string.setup_title), onBack) {
-        Section(footer = stringResource(if (checklist.all { it in optionalNeeds || needOk(it, missing, link) }) R.string.setup_all_ok else R.string.setup_footer)) { NeedRows(missing, fix) }
+        Section(
+            header = if (requiredLeft == 0) stringResource(R.string.settings_all_set) else stringResource(R.string.settings_missing, requiredLeft),
+            footer = stringResource(if (requiredLeft == 0) R.string.setup_all_ok else R.string.setup_footer),
+        ) { NeedRows(missing, fix, required) }
+        if (optional.isNotEmpty()) {
+            Section(header = stringResource(R.string.setup_optional_section)) { NeedRows(missing, fix, optional) }
+        }
         SetupCheckCard(check, unavailable, running = session.busy) { session.start() }
         ProblemRows(problems, fix, onRepair = { problems = currentProblems(ctx) })
         AutoRepairRows(ctx) { problems = currentProblems(ctx) }
@@ -320,13 +334,12 @@ private fun SetupCheckCard(state: dev.pocketagent.m0c.selfcheck.SetupCheckState,
                 },
             )
         }
-        Spacer(Modifier.height(10.dp))
-        MainButton(
-            stringResource(if (state.ended) R.string.setup_check_again else R.string.setup_check_run),
-            Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp),
-            enabled = !running,
-        ) { run() }
     }
+    Spacer(Modifier.height(Space.m))
+    MainButton(
+        stringResource(if (state.ended) R.string.setup_check_again else R.string.setup_check_run),
+        enabled = !running,
+    ) { run() }
 }
 
 @Composable

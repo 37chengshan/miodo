@@ -300,10 +300,6 @@ private fun ApprovalPage(onBack: () -> Unit) {
             SettingRow(stringResource(R.string.approval_hands_off), sub = stringResource(R.string.approval_hands_off_sub), chevron = false, last = true,
                 trailing = { if (handsOff) GlyphIcon(Glyph.Check, tint.blue, size = 18.dp, weight = 2.2.dp) }, onClick = { pick(true) })
         }
-        // How the owner confirms only matters while they are asked to.
-        if (!handsOff) Section {
-            SettingRow(stringResource(R.string.approval_unlock), value = stringResource(R.string.approval_unlock_value), chevron = false, last = true)
-        }
     }
 }
 

@@ -98,6 +98,8 @@
     <string name="setup_title">连接与权限</string>
     <string name="setup_all_ok">都准备好了。</string>
     <string name="setup_footer">开好之后回到这里，会自动更新。</string>
+    <string name="setup_item_enabled">已开启</string>
+    <string name="setup_optional_section">可选</string>
     <string name="issue_access">无障碍服务没开，我还不能替你操作手机</string>
     <string name="issue_model">还没填模型密钥，我还听不懂任务</string>
     <string name="issue_unlock">手机没设锁屏，发送前没法确认是你</string>
@@ -150,7 +152,7 @@
     <string name="model_key_hint">粘贴你的 API key</string>
     <string name="model_forget">删除已保存的密钥</string>
     <string name="model_saved">已保存</string>
-    <string name="approval_every_sub">发消息前都会给你看内容，确认后才发</string>
+    <string name="approval_every_sub">发消息前都会给你看内容，用指纹或锁屏密码确认后才发</string>
     <string name="approval_unlock">确认方式</string>
     <string name="approval_unlock_value">指纹或锁屏密码</string>
     <string name="approval_footer">选「完全放手」后，它会直接发出去，不再问你。随时可以切回来。</string>

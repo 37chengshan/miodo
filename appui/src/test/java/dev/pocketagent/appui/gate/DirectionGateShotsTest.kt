@@ -76,8 +76,10 @@ import dev.pocketagent.appui.ui.Welcome
 import dev.pocketagent.appui.ui.SchedulesPage
 import dev.pocketagent.appui.ui.formatPlanPreview
 import dev.pocketagent.appui.ui.rememberNames
+import dev.pocketagent.appui.ui.Tint
 import dev.pocketagent.appui.ui.scheduleAppLabel
 import dev.pocketagent.appui.ui.shortcuts
+import dev.pocketagent.appui.ui.stepBadgeColors
 import dev.pocketagent.appui.ui.taskCardSubtitle
 import dev.pocketagent.appui.ui.tint
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -956,6 +958,9 @@ class DirectionGateShotsTest {
     @Test fun directionSetupLight() {
         renderSettingsSubpage("setup", dark = false, shot = "direction-setup-light")
         compose.onNodeWithText("连接与权限").assertExists()
+        compose.onNodeWithText("还差", substring = true).assertExists()
+        compose.onNodeWithText("可选").assertExists()
+        compose.onNodeWithText("检查一次").assertExists()
     }
 
     @Test fun directionSetupDark() {
@@ -978,10 +983,29 @@ class DirectionGateShotsTest {
         assertTrue("Pairing page cards must stay dark in dark mode: mean=${card.mean}", card.mean < 0.30)
     }
 
+    @Test fun pairingStepBadgeMeetsWcagAA() {
+        fun lin(c: Float): Double = if (c <= 0.03928f) c / 12.92 else Math.pow(((c + 0.055) / 1.055), 2.4)
+        fun luma(c: androidx.compose.ui.graphics.Color): Double = 0.2126 * lin(c.red) + 0.7152 * lin(c.green) + 0.0722 * lin(c.blue)
+        fun contrast(a: androidx.compose.ui.graphics.Color, b: androidx.compose.ui.graphics.Color): Double {
+            val la = luma(a); val lb = luma(b)
+            return (maxOf(la, lb) + 0.05) / (minOf(la, lb) + 0.05)
+        }
+        listOf(false, true).forEach { dark ->
+            val (bg, ink) = stepBadgeColors(Tint(dark))
+            val ratio = contrast(bg, ink)
+            assertTrue("Step badge contrast (dark=$dark) must be >= 4.5:1, got $ratio", ratio >= 4.5)
+        }
+    }
+
     @Test fun directionApprovalSettingsLight() {
         renderSettingsSubpage("approval", dark = false, shot = "direction-approval-settings-light")
         compose.onNodeWithText("每次确认").assertExists()
         compose.onNodeWithText("完全放手").assertExists()
+        compose.onNodeWithText("指纹或锁屏密码", substring = true).assertExists()
+        assertTrue(
+            "Non-interactive '确认方式' row should be folded into '每次确认' subtitle",
+            compose.onAllNodesWithText("确认方式").fetchSemanticsNodes().isEmpty(),
+        )
     }
 
     @Test fun directionApprovalSettingsDark() {

@@ -97,6 +97,8 @@
     <string name="setup_title">Access &amp; permissions</string>
     <string name="setup_all_ok">All set.</string>
     <string name="setup_footer">Come back here after turning one on; it updates by itself.</string>
+    <string name="setup_item_enabled">Enabled</string>
+    <string name="setup_optional_section">Optional</string>
     <string name="issue_access">Accessibility is off, so I can’t use the phone yet</string>
     <string name="issue_model">No model key yet, so I can’t understand tasks</string>
     <string name="issue_unlock">No screen lock, so I can’t confirm it’s you before sending</string>
@@ -149,7 +151,7 @@
     <string name="model_key_hint">Paste your API key</string>
     <string name="model_forget">Delete saved key</string>
     <string name="model_saved">Saved</string>
-    <string name="approval_every_sub">You see each message and confirm before it is sent</string>
+    <string name="approval_every_sub">You see each message and confirm with fingerprint or screen lock before it is sent</string>
     <string name="approval_unlock">Confirm with</string>
     <string name="approval_unlock_value">Fingerprint or screen lock</string>
     <string name="approval_footer">With Hands-off, it sends straight away without asking you. You can switch back any time.</string>
