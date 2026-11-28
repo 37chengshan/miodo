@@ -239,6 +239,10 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.SettingsLabelKeepAwake -> R.string.agent_settings_label_keep_awake
         TextKey.SettingsLabelMute -> R.string.agent_settings_label_mute
         TextKey.SettingsLabelRepair -> R.string.agent_settings_label_repair
+        TextKey.SettingsLabelReasoning -> R.string.agent_settings_label_reasoning
+        TextKey.SettingsReasoningAuto -> R.string.agent_settings_reasoning_auto
+        TextKey.SettingsUsageLine -> R.string.agent_settings_usage_line
+        TextKey.SettingsUsageTop -> R.string.agent_settings_usage_top
         TextKey.SettingsAsrCloudLine -> R.string.agent_settings_asr_cloud_line
         TextKey.SettingsTtsVoiceLine -> R.string.agent_settings_tts_voice_line
         TextKey.SettingsRunModeVirtualLine -> R.string.agent_settings_run_mode_virtual_line

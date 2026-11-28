@@ -10,25 +10,6 @@
  */
 package dev.pocketagent.model
 
-/**
- * Which configured model a reasoning choice belongs to.
- *
- * SMC-M owns the model list (accounts, models, the role each is bound to); this worker only stores a choice *about*
- * a model, so it needs the pair and nothing else. The interface is deliberately the one SMC-M will publish —
- * `accountId` + `modelId` — so merging replaces this type rather than rewriting the store.
- */
-data class ModelRef(val accountId: String, val modelId: String) {
-    init {
-        require(accountId.isNotBlank()) { "a model ref needs an account" }
-        require(modelId.isNotBlank()) { "a model ref needs a model" }
-    }
-
-    companion object {
-        /** The pair a settings form has before either field was typed; never stored. */
-        val NONE = ModelRef("-", "-")
-    }
-}
-
 /** The role a model is bound to. Each role's model takes its own thinking level (review §1 P0 item 2). */
 enum class ReasoningRole {
     /** The model a task plans with. */
@@ -200,10 +181,14 @@ object ReasoningCatalog {
      * `medium` and `xhigh` are aliases it may accept but does not list — offering them would be guessing. Every other
      * provider in this app's table documents no level at all, which is an honest empty list: its models get the
      * generic ladder marked as unknown.
+     *
+     * Keyed by provider id so one entry covers every account of a vendor; the table itself is
+     * [ProviderCatalog]'s, because a provider that exists in the picker must have a wire format and the reverse.
      */
-    private val PRESETS: Map<String, List<String>> = mapOf(
-        Providers.DEEPSEEK to listOf("none", "low", "high", "max"),
-    )
+    fun declaredLevels(providerId: String): List<String> = when (ProviderCatalog.byId(providerId)?.id ?: providerId) {
+        Providers.DEEPSEEK -> listOf("none", "low", "high", "max")
+        else -> emptyList()
+    }
 
     /** Model ids that are a thinking model by construction, and the levels their family documents. */
     private val INFERRED_IDS: List<Pair<Regex, List<String>>> = listOf(
@@ -268,7 +253,7 @@ object ReasoningCatalog {
         }
 
         // 3 — the provider preset's documented ladder.
-        val preset = PRESETS[Providers.spec(provider).id]?.takeIf { it.isNotEmpty() }
+        val preset = declaredLevels(Providers.spec(provider).id).takeIf { it.isNotEmpty() }
         if (preset != null) {
             return ReasoningOptions(preset, ReasoningSource.Preset, ReasoningSupport.Declared, now, provider)
         }
@@ -413,6 +398,8 @@ object ReasoningLadder {
         levels: List<String>,
         hints: ReasoningHints? = null,
     ): Checked {
+        // An effort protocol carries no number, so the one level must be a word; a budget protocol's must be a number.
+        // `none` is the one level every protocol carries, and validateSingle handles it before this.
         val protocol = ReasoningProtocol.of(Providers.spec(provider).flavor)
         if (levels.size > MAX_LEVELS) return Checked.Refused(ReasoningProblem.TooManyLevels)
         if (levels.any { it.trim().isEmpty() }) return Checked.Refused(ReasoningProblem.EmptyLevel)

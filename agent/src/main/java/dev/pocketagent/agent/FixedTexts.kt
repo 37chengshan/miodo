@@ -234,6 +234,13 @@ object FixedTexts : Texts {
         TextKey.SettingsLabelKeepAwake -> "keep screen awake"
         TextKey.SettingsLabelMute -> "mute the task app"
         TextKey.SettingsLabelRepair -> "connection repair"
+        TextKey.SettingsLabelReasoning -> "thinking level"
+        TextKey.SettingsReasoningAuto -> "provider default"
+        TextKey.SettingsUsageLine -> "%s tokens today (%s calls) · %s in the last 7 days%s.".format(
+            args.getOrNull(0) ?: "0", args.getOrNull(1) ?: "0", args.getOrNull(2) ?: "0",
+            args.getOrNull(3)?.toString().orEmpty(),
+        )
+        TextKey.SettingsUsageTop -> ", most by ${args.getOrNull(0)}"
         TextKey.SettingsAsrCloudLine -> "Audio is sent to the voice provider for cloud recognition."
         TextKey.SettingsTtsVoiceLine -> "Switched to ${args.getOrNull(0)}. You can preview it now."
         TextKey.SettingsRunModeVirtualLine -> "The next task will run on the virtual display."

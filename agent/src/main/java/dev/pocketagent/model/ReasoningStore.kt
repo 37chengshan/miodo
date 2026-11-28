@@ -101,6 +101,50 @@ class ReasoningStore(private val store: KeyValueStore) {
     /** True when the owner typed their own ladder for [ref]. */
     fun hasCustom(ref: ModelRef): Boolean = custom(ref) != null
 
+    /**
+     * Validates and stores one level for [ref] in [role], which is what both the settings sentence and the model page
+     * do — one implementation, so a level the page accepts cannot be refused by the sentence or the reverse.
+     *
+     * A blank or `null` [wire] is "restore the provider's default" (no field sent), and `none` is a level every
+     * protocol can switch thinking off with, so both are stored as they arrive. Anything else is checked against the
+     * protocol [provider]/[model] actually speaks: an effort field does not take a number, and a budget has a
+     * documented range.
+     *
+     * @return the value stored, or the problem that refused it.
+     */
+    fun writeLevel(
+        ref: ModelRef,
+        role: ReasoningRole,
+        wire: String?,
+        provider: String,
+        model: String,
+        hints: ReasoningHints? = null,
+    ): LevelWrite {
+        val clean = wire?.trim()?.takeIf { it.isNotEmpty() }
+        if (clean == null) {
+            return if (setLevel(ref, role, null)) LevelWrite.Written("") else LevelWrite.Refused(ReasoningProblem.UnknownLevel)
+        }
+        if (clean.lowercase() == ReasoningOptions.OFF) {
+            return if (setLevel(ref, role, clean.lowercase())) {
+                LevelWrite.Written(clean.lowercase())
+            } else {
+                LevelWrite.Refused(ReasoningProblem.UnknownLevel)
+            }
+        }
+        val checked = when (val ladder = ReasoningLadder.validate(provider, model, listOf(clean), hints)) {
+            is ReasoningLadder.Checked.Refused -> return LevelWrite.Refused(ladder.problem)
+            is ReasoningLadder.Checked.Ok -> ladder.levels.single()
+        }
+        return if (setLevel(ref, role, checked)) LevelWrite.Written(checked) else LevelWrite.Refused(ReasoningProblem.UnknownLevel)
+    }
+
+    /** The result of [writeLevel]: the stored value, or the rule that refused it. */
+    sealed interface LevelWrite {
+        data class Written(val value: String) : LevelWrite
+
+        data class Refused(val problem: ReasoningProblem) : LevelWrite
+    }
+
     // ---- the index, so a reset finds every key without listing the prefs file ---------------------
 
     /**

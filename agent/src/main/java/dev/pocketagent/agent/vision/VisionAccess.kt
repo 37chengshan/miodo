@@ -7,7 +7,7 @@ import dev.pocketagent.llm.Message
 import dev.pocketagent.llm.Part
 import dev.pocketagent.llm.ProviderClients
 import dev.pocketagent.model.ModelPair
-import dev.pocketagent.model.ProviderPresets
+import dev.pocketagent.model.ProviderCatalog
 import dev.pocketagent.model.ModelSettings
 import dev.pocketagent.secrets.PlannerCredential
 
@@ -57,9 +57,9 @@ class VisionAccess(
     fun resolve(): Resolution {
         val pair = planner() ?: return Resolution.None(Reason.NO_PROVIDER)
         if (pair.settings.invalid) return Resolution.None(Reason.NO_PROVIDER)
-        val preset = ProviderPresets.byId(pair.settings.spec.id)
-            ?: return Resolution.None(Reason.NO_VISION_PROVIDER)
-        if (!preset.vision) return Resolution.None(Reason.NO_VISION_PROVIDER)
+        // The catalogue is the one provider table (SMC-M merged the app's picker into it), so vision is declared
+        // there rather than in a second preset list.
+        if (!ProviderCatalog.declaresVision(pair.settings.spec.id)) return Resolution.None(Reason.NO_VISION_PROVIDER)
         val client = runCatching { create(pair.settings, pair.key) }.getOrNull()
             ?: return Resolution.None(Reason.NO_KEY)
         return Resolution.Ready(

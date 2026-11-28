@@ -49,6 +49,15 @@ PhoneGo device layer (MIT)
 
 M-A defines interfaces and fakes. The upstream device source is planned for M-B.
 
+The usage summary's shape — per run, per day, per model, and "one entry per call attributed to the
+request that caused it" — is derived from:
+
+  Files:    phoneagent/usage.py  (record / summary / format_report)
+
+Rewritten as `agent/src/main/java/dev/pocketagent/agent/usage/UsageBook.kt`: one JSON array of
+entries with an attempt id instead of append-only JSONL, a local-day bucket instead of UTC only, and
+no budget code (this version does not ship a daily budget).
+
 Portions derived from wangzan101/Mika (Apache-2.0)
 --------------------------------------------------
 
@@ -85,6 +94,28 @@ The bundled app knowledge in `agent/src/main/assets/knowledge/` is copied from:
 The loader and prompt segment in `agent/src/main/java/dev/pocketagent/agent/knowledge/`
 are derived from Mika's core/knowledge (FrontMatter.kt, Knowledge.kt, KnowledgeStore.kt,
 SiteMatch.kt) at the same commit. Each file carries a header naming its origin.
+
+The reasoning-level catalogue and the thinking fields each provider protocol receives are derived
+from Mika's settings layer and model adapters at the same commit:
+
+  Files:    app/src/main/java/com/wangzan101/mika/settings/ReasoningOptions.kt
+            app/src/main/java/com/wangzan101/mika/settings/ReasoningControl.kt
+            app/src/main/java/com/wangzan101/mika/settings/ProviderStore.kt   (probe, PROBE_TOOL)
+            core/src/main/kotlin/com/wangzan101/mika/core/model/AnthropicModel.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/model/GeminiModel.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/usage/UsageLedger.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/usage/UsageQuery.kt
+            app/src/main/java/com/wangzan101/mika/ui/UsageScreen.kt
+
+  Derived (rewritten in Kotlin for this repo's types, each file's header names its origin):
+    agent/src/main/java/dev/pocketagent/model/ReasoningLevels.kt
+    agent/src/main/java/dev/pocketagent/model/ReasoningStore.kt
+    agent/src/main/java/dev/pocketagent/model/ReasoningWire.kt
+    agent/src/main/java/dev/pocketagent/llm/probe/ToolProbe.kt
+    agent/src/main/java/dev/pocketagent/agent/usage/UsageBook.kt
+
+The token book also follows PhoneGo's `phoneagent/usage.py` (MIT, commit c46fc0b) for the shape of
+its per-run, per-day and per-model summaries; see the section below.
 
 Copyright Mika authors. Licensed under the Apache License, Version 2.0.
 

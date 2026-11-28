@@ -106,6 +106,13 @@ class AppSettingsPort(
             SettingId.MuteTaskApp -> CareSettings(app).muteEnabled.toString()
             SettingId.AccessibilityRepair ->
                 if (AccessibilityConsentPrefs(app).consent == RepairConsent.Allowed) "allowed" else "ask_first"
+
+            // ---- M5/M9: the agent's own stores. Read here as well as in the session, so the model page and a
+            // sentence answer from one place rather than from two that can drift. ----
+            SettingId.ReasoningLevel -> reasoningStore().let {
+                it.level(reasoningRef(), dev.pocketagent.model.ReasoningRole.Main)
+            }
+            SettingId.UsageSummary -> usageLine()
         }
     }
 
@@ -174,6 +181,25 @@ class AppSettingsPort(
                     asked = true
                 }
             }
+            // ---- M5: the agent's own reasoning store, through its own validation (one implementation, so the page and
+            // a sentence cannot disagree about what a storable level is). ----
+            SettingId.ReasoningLevel -> {
+                val settings = dev.pocketagent.model.ModelStorage.config(app).read()
+                return when (val written = reasoningStore().writeLevel(
+                    ref = reasoningRef(),
+                    role = dev.pocketagent.model.ReasoningRole.Main,
+                    wire = change.value,
+                    provider = settings.provider,
+                    model = settings.model,
+                )) {
+                    is dev.pocketagent.model.ReasoningStore.LevelWrite.Written ->
+                        SettingWriteResult.Written(written.value)
+                    is dev.pocketagent.model.ReasoningStore.LevelWrite.Refused ->
+                        SettingWriteResult.Failed(SettingProblem.InvalidValue)
+                }
+            }
+            // ---- M9: usage is a measurement, never a preference. A sentence cannot set it. ----
+            SettingId.UsageSummary -> return SettingWriteResult.Failed(SettingProblem.PolicyLocked)
         }
         // Read back what the store *holds*, not just what a getter would say: a store that silently kept the old
         // value is a failed write, not a success the owner was told about.
@@ -187,6 +213,41 @@ class AppSettingsPort(
         return if (stored == change.value) SettingWriteResult.Written(change.value)
         else SettingWriteResult.Failed(SettingProblem.InvalidValue)
     }
+
+    /** The app's reasoning store: the same prefs file the agent's session reads, so a level has one home. */
+    private fun reasoningStore(): dev.pocketagent.model.ReasoningStore =
+        dev.pocketagent.model.ReasoningStore(
+            dev.pocketagent.secrets.PrefsKeyValueStore(
+                app.getSharedPreferences(dev.pocketagent.model.ModelConfigStore.PREFS, Context.MODE_PRIVATE),
+            ),
+        )
+
+    /** The main model in force, as the store keys a level by. */
+    private fun reasoningRef(): dev.pocketagent.model.ModelRef {
+        val settings = dev.pocketagent.model.ModelStorage.config(app).read()
+        return dev.pocketagent.model.ModelRef(settings.provider, settings.model)
+    }
+
+    /**
+     * M9's answer.
+     *
+     * The numbers only, in a form both a page and a sentence can use: the session composes its own sentence from its
+     * own resources (the agent module's strings are not visible here), and a page reads these four fields to draw the
+     * row. Returning a pre-formatted English sentence from this port would put copy in the app's adapter, which is the
+     * one place the copy gate forbids it.
+     */
+    private fun usageLine(): String? = runCatching {
+        val book = dev.pocketagent.agent.usage.UsageBook(java.io.File(app.filesDir, "usage/usage.json"))
+        val summary = book.summary(days = 7)
+        val today = summary.today
+        // `tokens|calls|windowTokens|topModel` — a wire form the settings page splits; empty parts stay empty.
+        listOf(
+            today.tokens.toString(),
+            today.cost.calls.toString(),
+            summary.window.tokens.toString(),
+            summary.byModel.firstOrNull()?.key.orEmpty(),
+        ).joinToString("|")
+    }.getOrNull()
 
     override fun open(page: SettingsPage) {
         val handler = openPage ?: error("no settings navigation is wired yet")

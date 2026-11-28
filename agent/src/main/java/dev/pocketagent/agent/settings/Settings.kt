@@ -60,7 +60,26 @@ enum class SettingId(val wire: String) {
     MuteTaskApp("device.muteTaskApp"),
 
     /** Whether a lost accessibility service is repaired automatically, or only after asking. */
-    AccessibilityRepair("device.accessibilityRepair");
+    AccessibilityRepair("device.accessibilityRepair"),
+
+    // ---- M5 (tt 11-28): thinking depth, auto-detected and selectable per model ----
+    /**
+     * The reasoning level for the main model in force: one of [ReasoningCatalog.GENERIC]'s wires, `none`, or
+     * `budget:<n>` on a protocol whose levels are token budgets.
+     *
+     * The value is read back from the same store the model page writes ([ReasoningStore]), so a sentence and a chip
+     * cannot disagree. An empty value restores the provider's own default (Mika's "send no field").
+     */
+    ReasoningLevel("model.reasoningLevel"),
+
+    // ---- M9: what the tasks have cost ----
+    /**
+     * The tokens today and over the last seven days, read-only.
+     *
+     * `get` only: a write is refused as [SettingProblem.PolicyLocked], because a number the owner said out loud is not
+     * a bill. The settings page and a person asking "how much have I used today" read the same answer.
+     */
+    UsageSummary("usage.summary");
 
     /**
      * The value this id stores, after the normalisation every writer shares, or null when the value is not one
@@ -83,6 +102,11 @@ enum class SettingId(val wire: String) {
         ApprovalMode -> canonical(raw, APPROVAL_MODES) { it == "hands-off" }
         RunMode -> canonical(raw, RUN_MODES) { it == "virtual-only" }
         AccessibilityRepair -> canonical(raw, REPAIR_CONSENTS) { it == "ask-first" }
+        // M5: a level is a level here, not a protocol decision — the store validates against the protocol in force, so
+        // this only refuses what no protocol can carry at all.
+        ReasoningLevel -> reasoningLevel(raw)
+        // Read-only by construction; a write is refused before it reaches here.
+        UsageSummary -> null
         // Booleans are stored as the same two words everywhere; "yes"/"no" would be a third spelling of a
         // switch, and a model that writes one is asking the runtime to guess.
         TtsSystemFallback, ApprovalSendPreview, LiveOverlay, KeepAwake, MuteTaskApp ->
@@ -115,6 +139,23 @@ enum class SettingId(val wire: String) {
             if (trimmed in values) return trimmed
             if (alias(trimmed)) return values.first { value -> value.replace('_', '-') == trimmed }
             return null
+        }
+
+        /**
+         * A reasoning level, in the one form every writer shares ([ReasoningCatalog.normalize]).
+         *
+         * An empty string is the deliberate "restore the provider's default" (no field is sent). `none` and a
+         * `budget:<n>` are accepted here because whether they suit the model is the *store's* answer, computed against
+         * the protocol in force; refusing a budget for an effort provider belongs there, where the provider is known.
+         */
+        private fun reasoningLevel(raw: String): String? {
+            val clean = raw.trim().lowercase()
+            if (clean.isEmpty()) return ""
+            if (clean == "none") return clean
+            if (clean.startsWith("budget:")) return dev.pocketagent.model.ReasoningCatalog.budgetOf(clean)?.let {
+                dev.pocketagent.model.ReasoningCatalog.budgetWire(it)
+            }
+            return clean.takeIf { it in dev.pocketagent.model.ReasoningCatalog.GENERIC }
         }
 
         private fun normalizeName(raw: String): String? {

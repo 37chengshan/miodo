@@ -43,7 +43,7 @@ object ProviderClients {
 
     fun supportsImages(settings: ModelSettings): Boolean = when (settings.provider) {
         Providers.CUSTOM -> true // An owner-selected compatibility endpoint declares support by accepting the image.
-        else -> dev.pocketagent.model.ProviderPresets.byId(settings.provider)?.vision == true ||
+        else -> dev.pocketagent.model.ProviderCatalog.declaresVision(settings.provider) ||
             settings.spec.flavor != ApiFlavor.OpenAi
     }
 

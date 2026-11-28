@@ -243,6 +243,12 @@
     <string name="agent_settings_label_keep_awake">屏幕常亮</string>
     <string name="agent_settings_label_mute">任务应用静音</string>
     <string name="agent_settings_label_repair">连接修复</string>
+    <string name="agent_settings_label_reasoning">思考档位</string>
+    <string name="agent_settings_reasoning_auto">服务商默认</string>
+    <!-- M9: today's tokens and calls, the week's tokens, and the model that spent the most. -->
+    <string name="agent_settings_usage_line">今天 %1$s tokens（%2$s 次调用）· 近 7 天 %3$s%4$s。</string>
+    <!-- 第四个参数/这一句在中文里读作「，最多的是 X」。 -->
+    <string name="agent_settings_usage_top">，最多的是 %1$s</string>
     <string name="agent_settings_value_on">开</string>
     <string name="agent_settings_value_off">关</string>
     <string name="agent_settings_asr_auto">自动</string>

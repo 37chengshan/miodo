@@ -243,6 +243,11 @@
     <string name="agent_settings_label_keep_awake">keep screen awake</string>
     <string name="agent_settings_label_mute">mute the task app</string>
     <string name="agent_settings_label_repair">connection repair</string>
+    <string name="agent_settings_label_reasoning">thinking level</string>
+    <string name="agent_settings_reasoning_auto">provider default</string>
+    <!-- The fourth argument is agent_settings_usage_top's sentence, or "". -->
+    <string name="agent_settings_usage_line">%1$s tokens today (%2$s calls) · %3$s in the last 7 days%4$s.</string>
+    <string name="agent_settings_usage_top">, most by %1$s</string>
     <string name="agent_settings_value_on">on</string>
     <string name="agent_settings_value_off">off</string>
     <string name="agent_settings_asr_auto">automatic</string>
