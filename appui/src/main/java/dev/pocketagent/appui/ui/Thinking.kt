@@ -91,10 +91,9 @@ fun ThoughtRow(
     val live = endedAt == null
     val hasText = text.isNotBlank()
     var userExpansion by rememberSaveable(startedAt) { mutableStateOf<Boolean?>(null) }
-    // A thought watched live stays open when it ends, so the text does not vanish under the reader.
-    var sawLive by rememberSaveable(startedAt) { mutableStateOf(live) }
-    SideEffect { if (live) sawLive = true }
-    val open = userExpansion ?: expandedByDefault ?: sawLive
+    // Open while it thinks; once the answer comes it folds to one line (device walk 11-28: an open thought pushed the
+    // answer a screen down). A tap opens it again.
+    val open = userExpansion ?: expandedByDefault ?: live
     val reduced = rememberReducedMotion()
     // Seconds tick once a second while live; the end time fixes them.
     var secs by remember(startedAt) { mutableIntStateOf(ThinkText.seconds(startedAt, endedAt ?: now())) }

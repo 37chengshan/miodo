@@ -77,7 +77,9 @@ private fun MdBlockView(b: MdBlock, depth: Int) {
             lineHeight = when (b.level) { 1 -> 25.sp; 2 -> 22.sp; else -> IosType.body * 1.3f },
             fontWeight = FontWeight.SemiBold,
         ))
-        is MdBlock.Code -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(t.fill)) {
+        is MdBlock.Code -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(t.fill)
+            // A hairline in the text's own colour: in dark the fill alone was the bubble's grey (device walk 11-28).
+            .border(0.5.dp, t.label.copy(alpha = .12f), RoundedCornerShape(10.dp))) {
             if (b.language.isNotEmpty()) BasicText(b.language, Modifier.padding(start = 12.dp, top = 8.dp),
                 style = TextStyle(color = t.tertiaryLabel, fontSize = IosType.caption))
             // Long lines scroll sideways instead of wrapping: code read wrapped is code read wrong.
@@ -124,6 +126,12 @@ private fun MdTable(b: MdBlock.Table) {
         }
     }
     val shape = RoundedCornerShape(10.dp)
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+    // Fit the bubble first (device walk 11-28: a third column sat off-screen with nothing saying it was there): cap
+    // the widest columns, which then wrap, so the whole table shows; only a table that cannot fit even at a readable
+    // minimum column scrolls sideways.
+    val avail = maxWidth
+    val widths = remember(widths, avail) { fitColumns(widths, avail) }
     Box(Modifier.horizontalScroll(rememberScrollState())) {
         Column(Modifier.clip(shape).border(0.5.dp, t.line, shape)) {
             TableRow(b.header, widths, b.align, head, Modifier.background(t.fill))
@@ -133,6 +141,17 @@ private fun MdTable(b: MdBlock.Table) {
             }
         }
     }
+    }
+}
+
+/** Caps the widest columns so the table fits [avail], never below [floor]; narrow columns keep their width. */
+internal fun fitColumns(natural: List<Dp>, avail: Dp, floor: Dp = 96.dp): List<Dp> {
+    fun total(cap: Dp) = natural.fold(0.dp) { a, w -> a + minOf(w, cap) }
+    if (total(natural.maxOrNull() ?: 0.dp) <= avail) return natural
+    var lo = floor; var hi = natural.maxOrNull() ?: floor
+    if (total(lo) >= avail) return natural.map { minOf(it, floor) }
+    repeat(24) { val mid = (lo + hi) / 2; if (total(mid) > avail) hi = mid else lo = mid }
+    return natural.map { minOf(it, lo) }
 }
 
 @Composable

@@ -541,8 +541,13 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             // A mood's one-shot (success, fail) plays once and then she idles: held, its last frame is a frozen picture.
             var moodPlayed by remember(mood) { mutableStateOf(false) }
             val moodFace = mood.mascot().let { if (it.once && moodPlayed) MascotState.Idle else it }
+            // Device walk 11-28: with the keyboard up on the home page the greeting it sits over is under the keyboard,
+            // so its anchor rose into the bar and the picture sat on the ready card. It steps aside until the keyboard goes.
+            val imeUp = WindowInsets.ime.getBottom(density) > 0
+            val heroAway by androidx.compose.animation.core.animateFloatAsState(if (home && imeUp) 0f else 1f, Physics.quick(), label = "heroAway")
             PocketPicture(pokeFace ?: moodFace, big, onFinished = { pokeFace = null; moodPlayed = true },
                 modifier = Modifier
+                    .graphicsLayer { alpha = heroAway }
                     .offset {
                         val k = flight.value
                         IntOffset((lerp(from.x, to.x, k) - half).roundToInt(), (lerp(from.y, to.y, k) - half).roundToInt())

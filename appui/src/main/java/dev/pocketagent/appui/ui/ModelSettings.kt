@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -134,7 +135,7 @@ fun ModelSettingsPage(onBack: () -> Unit) {
 private fun RolesPage(s: ModelSettingsUiState, onBack: () -> Unit, go: (MaPage) -> Unit) {
     val t = tint
     GroupedPage(stringResource(R.string.ma_title), onBack) {
-        Section(stringResource(R.string.ma_roles)) {
+        Section(stringResource(R.string.ma_roles), footer = stringResource(R.string.ma_roles_footer)) {
             val main = s.roles.main
             val mainAccount = s.account(main?.accountId)
             SettingRow(
@@ -172,7 +173,7 @@ private fun RolesPage(s: ModelSettingsUiState, onBack: () -> Unit, go: (MaPage) 
             }
         }
         DepthSection(s, go)
-        Section(footer = stringResource(R.string.ma_roles_footer)) {
+        Section {
             SettingRow(
                 stringResource(R.string.ma_providers),
                 value = s.accounts.size.toString(),
@@ -578,7 +579,7 @@ internal fun ProviderTile(providerId: String?, name: String?, dim: Boolean = fal
     val entry = ProviderCatalog.byId(providerId)
     val brand = entry?.brandColor?.let { runCatching { Color(android.graphics.Color.parseColor(it)) }.getOrNull() } ?: t.secondaryLabel
     val letter = (name ?: entry?.nameEn ?: "?").trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
-    Box(Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(if (dim) t.tertiaryFill else brand), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(if (dim) t.tertiaryFill else brand).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
         BasicText(letter, style = TextStyle(color = if (dim) t.tertiaryLabel else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold))
     }
 }
@@ -726,6 +727,7 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
     val t = tint
     val a = s.account(accountId) ?: run { LaunchedEffect(Unit) { onBack() }; return }
     val scope = rememberCoroutineScope()
+    var editName by remember { mutableStateOf<String?>(null) }
     var editAddress by remember { mutableStateOf<String?>(null) }
     var editKey by remember { mutableStateOf<String?>(null) }
     var test by remember { mutableStateOf<TestResult?>(null) }
@@ -737,6 +739,12 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
     val testModel = s.roles.main?.takeIf { it.accountId == a.id }?.modelId ?: a.knownModels.firstOrNull().orEmpty()
     GroupedPage(a.name, onBack) {
         Section {
+            if (editName == null) SettingRow(stringResource(R.string.ma_name), value = a.name, valueYields = true, onClick = { editName = a.name })
+            else FieldRow(stringResource(R.string.ma_name), editName!!, { editName = it }, trailing = {
+                TextAction(stringResource(R.string.ma_save), null, enabled = editName!!.isNotBlank()) {
+                    scope.launch { c.updateAccount(a.id, name = editName!!.trim())?.let { problem = problemText(it) } ?: run { editName = null } }
+                }
+            })
             if (editAddress == null) SettingRow(stringResource(R.string.ma_address), value = hostOf(a.baseUrl), valueYields = true, onClick = { editAddress = a.baseUrl })
             else FieldRow(stringResource(R.string.ma_address), editAddress!!, { editAddress = it }, keyboard = KeyboardType.Uri, trailing = {
                 TextAction(stringResource(R.string.ma_save), null) {
@@ -798,7 +806,9 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
             SettingRow(stringResource(R.string.ma_auto_refresh), sub = stringResource(R.string.ma_auto_refresh_sub), icon = Glyph.Retry, iconTone = IconTone.Gray, chevron = false,
                 trailing = { SwitchDot(a.autoRefreshDaily, stringResource(R.string.ma_auto_refresh)) { scope.launch { c.updateAccount(a.id, autoRefreshDaily = !a.autoRefreshDaily) } } },
                 onClick = { scope.launch { c.updateAccount(a.id, autoRefreshDaily = !a.autoRefreshDaily) } })
-            a.knownModels.take(3).forEach { m ->
+            val inRoles = (listOfNotNull(s.roles.main, (s.roles.vision as? RoleChoice.Model)?.ref) + s.roles.mainFallbacks)
+                .filter { it.accountId == a.id }.map { it.modelId }
+            (inRoles + a.knownModels).distinct().take(maxOf(3, inRoles.distinct().size)).forEach { m ->
                 val ref = ModelRef(a.id, m)
                 val tag = when {
                     s.roles.main == ref -> stringResource(R.string.ma_role_main)

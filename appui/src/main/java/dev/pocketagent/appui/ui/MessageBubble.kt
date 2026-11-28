@@ -343,7 +343,7 @@ internal fun ReplyActions(text: String, onAskAgain: (() -> Unit)?) {
             val cd = stringResource(label)
             Box(Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = cd, onClick = run)
                 .semantics { contentDescription = cd }, contentAlignment = Alignment.Center) {
-                GlyphIcon(glyph, t.tertiaryLabel, size = 16.dp, weight = 1.7.dp)
+                GlyphIcon(glyph, t.secondaryLabel, size = 18.dp, weight = 1.7.dp)
             }
         }
         act(Glyph.Copy2, R.string.bubble_copy) { clip.setText(AnnotatedString(text)); haptics.performHapticFeedback(HapticFeedbackType.Confirm) }

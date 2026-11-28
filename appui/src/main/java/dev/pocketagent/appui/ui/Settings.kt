@@ -275,7 +275,9 @@ private fun StatusCard(title: String, sub: String, ready: Boolean, tiles: List<P
     Column(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(Radius.group)).background(t.card)
         .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(48.dp).clip(CircleShape).background(t.portrait).clickable(onClick = onProfile), contentAlignment = Alignment.Center) {
+            val profileLabel = stringResource(R.string.names_title)
+            Box(Modifier.size(48.dp).clip(CircleShape).background(t.portrait).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = profileLabel, onClick = onProfile)
+                .semantics { contentDescription = profileLabel }, contentAlignment = Alignment.Center) {
                 PocketPicture(MascotState.Idle, 48.dp)
             }
             Spacer(Modifier.width(12.dp))

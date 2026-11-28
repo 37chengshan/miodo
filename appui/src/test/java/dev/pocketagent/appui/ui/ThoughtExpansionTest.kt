@@ -34,10 +34,11 @@ class ThoughtExpansionTest {
         val current = compose.onNodeWithTag("thought-row").fetchSemanticsNode().boundsInRoot.height
         // The live viewport has a stable height; its text may wrap as streaming advances.
         assertEquals(first, current)
+        // Once the answer comes the thought folds to one line (device walk 11-28), and a tap opens it again.
         compose.runOnIdle { ended.value = 1100 }
-        compose.onNodeWithText("Reading the search result.\nReading the price.").assertExists()
-        compose.onNode(hasClickAction()).performClick()
         compose.onNodeWithText("Reading the search result.\nReading the price.").assertDoesNotExist()
+        compose.onNode(hasClickAction()).performClick()
+        compose.onNodeWithText("Reading the search result.\nReading the price.").assertExists()
     }
 
     @Test fun aModelChoiceCallsTheSameQuestionAnswerSurface() {

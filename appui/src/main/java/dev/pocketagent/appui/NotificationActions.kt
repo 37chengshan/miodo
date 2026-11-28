@@ -38,7 +38,9 @@ class NotificationActions : BroadcastReceiver() {
         if (!NotificationActionRules.mayAct(what, key, current, consumed)) return
         if (what != STOP) consumed += key
         val reply = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(EXTRA_REPLY)?.toString()
-        val done = goAsync()
+        // Null when the receiver is called directly rather than by the system (a test): there is nothing to finish then,
+        // and a finish() on null in the finally leaked into the next coroutine test as an uncaught NPE.
+        val done: PendingResult? = goAsync()
         scope.launch {
             try {
                 when (what) {
@@ -48,7 +50,7 @@ class NotificationActions : BroadcastReceiver() {
                     ANSWER -> if (!reply.isNullOrBlank()) session.send(reply.trim())
                 }
             } finally {
-                done.finish()
+                done?.finish()
             }
         }
     }
