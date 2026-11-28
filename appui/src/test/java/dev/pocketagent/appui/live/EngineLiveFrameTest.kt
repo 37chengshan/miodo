@@ -106,9 +106,9 @@ class EngineLiveFrameTest {
 
         // Source: both the loop's finally and the owner's Stop end the still, not just the stream.
         val session = java.io.File("../agent/src/main/java/dev/pocketagent/agent/EngineSession.kt").readText()
-        val finallyAt = session.indexOf("} finally {", session.indexOf("loopJob = scope.launch(LoopDispatcher.single)"))
+        val finallyAt = session.indexOf("} finally {", session.indexOf("loopJob = scope.launch(loopDispatcher)"))
         assertTrue("the finally clears the still", "liveFrames.end(runId)" in session.substring(finallyAt, finallyAt + 1_200))
-        val stop = session.substringAfter("override fun stop()").take(1_200)
+        val stop = session.substringAfter("override fun stop()").take(2_500)
         assertTrue("Stop clears the still immediately", "liveFrames.end(runId)" in stop)
     }
 

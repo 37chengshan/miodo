@@ -265,6 +265,30 @@ class EngineSession(
     /** Test seam for the approved cross-app hand-off; null builds the real [startCrossApp]. */
     private val crossAppRunner: CrossAppRunner? = null,
     /**
+     * Test seam invoked on the loop thread after the run's engine exists and before it reads the frozen models.
+     *
+     * It exists for the R4 Stop race: a host test can hold run A exactly where a stale thread would reach the Mika
+     * factory, stop it, start run B, and then release A. Production leaves it null.
+     */
+    private val beforeMikaModels: ((runId: String) -> Unit)? = null,
+    /**
+     * Where a model snapshot comes from. Production is [ModelSnapshots.forApp]; a host test injects the module's
+     * memory stores so it can seed accounts without the Android keystore.
+     */
+    private val snapshotsFactory: (Context) -> dev.pocketagent.model.ModelSnapshots = { context ->
+        dev.pocketagent.model.ModelSnapshots.forApp(context)
+    },
+    /**
+     * Which dispatcher the loop runs on. Production is [LoopDispatcher.single]; a test that must hold one run while
+     * another starts gives each its own thread.
+     */
+    private val loopDispatcher: kotlinx.coroutines.CoroutineDispatcher = LoopDispatcher.single,
+    /**
+     * Whether a target launch reads the front window back before the loop starts. Production true; a host test that
+     * cannot run the accessibility service's main-thread bridge sets false.
+     */
+    private val confirmTargetLaunch: Boolean = true,
+    /**
      * W1d: the device-care facade (wake locks, the unlock gate, the mute ledger).
      *
      * A seam because it needs a Context, a service and a power manager, none of which a unit test has: what the
@@ -934,33 +958,47 @@ class EngineSession(
     @Volatile
     private var activeRequestId: String? = null
 
-    @Volatile
-    private var runModels: RunModels? = null
+    /**
+     * Every run's frozen models, **by its own id**. There is no shared "current" slot a stale thread could write.
+     *
+     * R4 P1: Stop cancels the old job but does not wait for its thread. A thread that reached a later lookup could
+     * republish a freshly read configuration over the next run's freeze; with this map a lookup for an id that is
+     * gone returns null and refuses, and only start/finish add or remove an entry.
+     */
+    private val runModelsById = java.util.concurrent.ConcurrentHashMap<String, RunModels>()
 
-    /** The frozen model configuration for the active run, or a fresh read when none is frozen (a preview). */
-    private fun frozenRunModels(): RunModels = runModelsFor(activeRunId.orEmpty())
+    /** The request id of each frozen run, so a continuation/stage of run A cannot inherit run B's message id. */
+    private val requestIdByRun = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     /**
-     * The models [runId] is frozen on; a different/new run gets a fresh read and becomes the frozen one.
+     * Freezes [runId]'s models now, before any screen step or picture can resolve one for itself.
      *
-     * The factory, the screen loop and vision all ask this with the same id, so one run cannot show one main role in
-     * its first Mika call and another after the owner saves settings while the display is being prepared (R3 P1-2).
+     * Called only by `startEngine`/`startCrossApp`. A second call for the same run keeps the first object (a start
+     * retried for a live run must not silently move its main role), which is also what the R3 selector pinned.
      */
-    private fun runModelsFor(runId: String): RunModels =
-        frozenModelsFor(runId, runModels) {
-            val fresh = freshRunModels(runId)
-            runModels = fresh
-            fresh
-        }
+    private fun freezeRunModels(runId: String): RunModels {
+        val models = frozenModelsFor(runId, runModelsById[runId]) { freshRunModels(runId) }
+        runModelsById[runId] = models
+        return models
+    }
 
     private fun freshRunModels(runId: String): RunModels {
-        val snapshots = dev.pocketagent.model.ModelSnapshots.forApp(context)
+        val snapshots = snapshotsFactory(context)
         return RunModels(runId, snapshots, snapshots.snapshot())
     }
 
-    /** Freezes [runId]'s models now, before any screen step or picture can resolve one for itself. */
-    private fun freezeRunModels(runId: String) {
-        runModels = freshRunModels(runId)
+    /** The frozen object for [runId], or null once that run is finished/stopped. **Never** reads or writes settings. */
+    private fun modelsForRun(runId: String): RunModels? = runModelsById[runId]
+
+    private fun requestIdFor(runId: String): String? = requestIdByRun[runId]
+
+    /** Test probe: the object a run is frozen on, or null once that run is stopped/finished. */
+    internal fun frozenModelsForRun(runId: String): RunModels? = modelsForRun(runId)
+
+    /** Clears only this run's entries; a newer run's objects are untouched (the id is the guard). */
+    private fun clearRunState(runId: String) {
+        runModelsById.remove(runId)
+        requestIdByRun.remove(runId)
     }
 
     /**
@@ -1649,6 +1687,7 @@ class EngineSession(
         mutable.update { AgentLogic.engineAbsentState(it, clock()) }
         endTaskWithReason(reason, state = state)
         plan = null
+        activeRunId?.let { id -> clearRunState(id) }
         activeRunId = null
         AgentRunService.stop(context)
         notice(kind, message, action = action)
@@ -3124,8 +3163,10 @@ class EngineSession(
         }
         activeRunId = runId
         activeRequestId = requestId
-        // P0-1a: freeze the models once, here, before any picture or screen step can resolve one for itself.
-        freezeRunModels(runId)
+        // R4 P1: one immutable object for this run, stored under its id. Every consumer (Old, Mika, vision, same-run
+        // continuations) is handed this object or looks it up by this run's id; none re-reads or republishes.
+        val runModels = freezeRunModels(runId)
+        requestIdByRun[runId] = requestId
         // M01b: this run now owns the live-stream slot; a picture from an older run is cleared and can never publish.
         liveStreamGate.begin(runId)
         // M02: from this moment the card has a line. The first phase is the helper/display setup, which can take
@@ -3160,8 +3201,9 @@ class EngineSession(
         // FIX1 P1-5: the planner comes first. Without a model the run cannot plan a screen it has not seen, and
         // opening the app anyway would have put a window in front of the owner for a task that was already over.
         val plannerForLoop: dev.pocketagent.agent.display.DisplayPlanner = runCatching {
-            modelDisplayPlanner(p.pkg, attachments)
+            modelDisplayPlanner(p.pkg, attachments, runId)
         }.getOrElse {
+            clearRunState(runId)
             activeRunId = null
             endProgress()
             AgentRunService.stop(context)
@@ -3202,7 +3244,7 @@ class EngineSession(
         var runBudget = runMeter.budgetForNextSegment()
         openAppLaunchedThisRun = false
         approvedPackagesForThisRun = null
-        loopJob = scope.launch(LoopDispatcher.single) {
+        loopJob = scope.launch(loopDispatcher) {
             // The task's screen is created *here*, before anything else, and released in the finally below.
             // Order matters both ways: a launch before the display exists lands on the owner's screen (and the
             // observation then reports a screen the task is not on), and a display outliving the task keeps a
@@ -3309,7 +3351,7 @@ class EngineSession(
                 // One launch, on the task's display, before the loop reads anything (TargetLaunch owns the decision).
                 // It runs here and not on Main: a virtual-display launch is a round trip through the lease shell (up
                 // to its 20 s timeout), and on Main that froze the app into an ANR before the first step.
-                launchTargetFromForeground(p)
+                launchTargetFromForeground(p, confirm = confirmTargetLaunch)
                 runCare?.muted(p.pkg)
                 val displayId = service.currentTaskDisplay()
                 val engineHandle = runCatching {
@@ -3369,7 +3411,14 @@ class EngineSession(
                         null
                     },
                 )
-                val runVision = visionFor(loopClock)
+                // R4 P1: Stop may have cancelled this job while the target was launching; a stale thread must not
+                // reach the Mika factory or vision lookup with another run's id. Check identity and liveness here,
+                // after the engine exists and before any frozen model is consumed. The hook lets a host test hold
+                // this exact stale window; the check is repeated after it because Stop/B can happen inside it.
+                if (activeRunId != runId || !isActive) return@launch
+                beforeMikaModels?.invoke(runId)
+                if (activeRunId != runId || !isActive) return@launch
+                val runVision = visionFor(loopClock, runId)
                 val settlement = SendSettled()
                 val run = DisplayRun(
                     engine = engineHandle,
@@ -3389,7 +3438,7 @@ class EngineSession(
                             goal = userText,
                             leaseId = screen.lease?.leaseId,
                             requestId = requestId,
-                            models = runModelsFor(runId),
+                            models = runModels,
                         )
                     } else {
                         null
@@ -3515,6 +3564,7 @@ class EngineSession(
                 if (!isActive) {
                     scope.launch {
                         if (activeRunId == runId) {
+                            clearRunState(runId)
                             activeRunId = null
                             AgentRunService.stop(context)
                         }
@@ -3614,6 +3664,9 @@ class EngineSession(
                 // W1d: the muted apps and the CPU lock are given back even when stop() cancelled this job.
                 // RunCare.close is idempotent, so a path that already ended it costs nothing.
                 withContext(kotlinx.coroutines.NonCancellable) { runCare?.close() }
+                // A loop that returned on a refusal (no finishRun) must not leave its objects behind; for every other
+                // ending this is a no-op because stop/finish already removed them.
+                clearRunState(runId)
             }
         }
     }
@@ -3826,6 +3879,7 @@ class EngineSession(
             withContext(Dispatchers.Main.immediate) {
                 if (activeRunId == runId) {
                     stopLoopTask()
+                    clearRunState(runId)
                     activeRunId = null
                     endProgress()
                     AgentRunService.stop(context)
@@ -4035,7 +4089,7 @@ class EngineSession(
         }.getOrNull() ?: return dev.pocketagent.agent.display.LoopResult.HandedBack(
             dev.pocketagent.agent.display.LoopHandback.ENGINE, "continuation_engine",
         )
-        val plannerForContinuation = runCatching { modelDisplayPlanner(plan.pkg) }.getOrNull()
+        val plannerForContinuation = runCatching { modelDisplayPlanner(plan.pkg, runId = runId) }.getOrNull()
             ?: return dev.pocketagent.agent.display.LoopResult.HandedBack(
                 dev.pocketagent.agent.display.LoopHandback.ENGINE, "continuation_planner",
             )
@@ -4056,7 +4110,7 @@ class EngineSession(
         // screen, so there is no lease shell: the still picture comes from the accessibility capture, which is the
         // path `captureScreenFrame` already takes for MAIN. Without this a self-drawn app could be read in the first
         // round and was unreadable here, and a locked phone was refused in the first round and acted on here.
-        val layer = displayLayerFor(displayId, leaseId = null, care = runCare, clock = loopClock)
+        val layer = displayLayerFor(displayId, leaseId = null, care = runCare, clock = loopClock, runId = runId)
         val loop = DisplayRun(
             engine = handle,
             // A continuation is the same task on a different screen: it stays on the loop that started it (Mika has
@@ -4184,11 +4238,16 @@ class EngineSession(
      *
      * The fallback reads the owner's switch for every image it is about to share.
      */
-    private fun visionFor(clock: dev.pocketagent.contracts.Clock): dev.pocketagent.agent.vision.VisionFallback? {
+    private fun visionFor(
+        clock: dev.pocketagent.contracts.Clock,
+        /** The run whose frozen vision binding this is; a missing id means the run is over and vision is off. */
+        runId: String,
+    ): dev.pocketagent.agent.vision.VisionFallback? {
         val service = engine() ?: return null
-        // P0-1a: the snapshot the run froze, not a fresh account-table read. Its vision binding carries the role's
-        // own level, and `pairOf` reads the credential only while the stored account still has that binding's origin.
-        val models = frozenRunModels()
+        // P0-1a/R4: the exact object this run froze, not a fresh account-table read and not "the current run's".
+        // Its vision binding carries the role's own level, and `pairOf` reads the credential only while the stored
+        // account still has that binding's origin.
+        val models = modelsForRun(runId) ?: return null
         val access = dev.pocketagent.agent.vision.visionAccessFor(models.snapshots, models.snapshot)
         return dev.pocketagent.agent.vision.VisionFallback(
             enabled = { dev.pocketagent.agent.vision.VisionPref.enabled(context) },
@@ -4225,11 +4284,13 @@ class EngineSession(
         leaseId: String?,
         care: dev.pocketagent.m0c.care.RunCare?,
         clock: dev.pocketagent.contracts.Clock,
+        /** The run this layer belongs to; its vision binding comes from that run's frozen object. */
+        runId: String,
     ): DisplayLayer {
         // One fallback for both routes: `bound` and the text path share its last-outcome/last-facts state, and two
         // instances would each answer "what did the last capture say" from a different picture.
         val fallback = textFallbackFor(displayId)
-        val vision = visionFor(clock)
+        val vision = visionFor(clock, runId)
         return DisplayLayer(
             fallback = fallback,
             vision = vision,
@@ -4331,11 +4392,13 @@ class EngineSession(
     private fun modelDisplayPlanner(
         pkg: String?,
         attachments: List<OutgoingAttachment> = emptyList(),
+        /** The run that owns this loop; a finished/stopped run has no object and the planner refuses. */
+        runId: String,
     ): dev.pocketagent.agent.display.DisplayPlanner {
         loopPlanner?.let { return it }
-        // P0-1a/P1: the run's frozen snapshot, not a fresh account read per planner, so the screen loop walks the
-        // same main+fallbacks chain the run approved and every step's usage names the member that ran.
-        val models = frozenRunModels()
+        // P0-1a/P1/R4: the run's own frozen object by id, so the screen loop walks the same main+fallbacks chain the
+        // run approved and every step's usage names the member that ran. A missing id is a refusal, never a re-read.
+        val models = modelsForRun(runId) ?: throw IllegalStateException("run models are no longer active: $runId")
         return dev.pocketagent.agent.display.ModelDisplayPlanner.from(
             context,
             pkg,
@@ -4356,8 +4419,8 @@ class EngineSession(
             onUsage = { sample -> recordDisplayUsage(sample) },
             models = models.snapshots,
             snapshot = models.snapshot,
-            requestId = activeRequestId,
-            runId = activeRunId,
+            requestId = requestIdFor(runId),
+            runId = runId,
         )
     }
 
@@ -4557,6 +4620,7 @@ class EngineSession(
         // M08b: the approval that ends with this run ends with its draft; the guard must never compare a finished
         // run's words against the next run's screen.
         runCatching { sendDrafts.clear() }
+        clearRunState(runId)
         activeRunId = null
         // M9: the run this process was charging planning calls to is over; a later chat send has none.
         dev.pocketagent.agent.usage.UsageScope.exit()
@@ -5045,8 +5109,9 @@ class EngineSession(
         }
         activeRunId = runId
         activeRequestId = requestId
-        // P0-1a: the same one frozen model configuration every stage of this run uses.
+        // R4 P1: the same one immutable object every stage of this run uses, by its id.
         freezeRunModels(runId)
+        requestIdByRun[runId] = requestId
         // M9: a planning call made inside this task is charged to it. Set here (the run id is minted a few frames up)
         // and cleared by every ending path through `finishRun`'s own `UsageScope.exit()`.
         dev.pocketagent.agent.usage.UsageScope.enter(runId)
@@ -5090,7 +5155,7 @@ class EngineSession(
             )
         }
         AgentRunService.start(context)
-        loopJob = scope.launch(LoopDispatcher.single) {
+        loopJob = scope.launch(loopDispatcher) {
             var release: (suspend () -> Unit)? = null
             // a16: a staged task is its own run, so it gets its own care handle — the CPU lock that keeps the phone
             // awake and the lock gate that refuses actions on a dark screen and a locked one. Closed in the finally
@@ -5294,6 +5359,7 @@ class EngineSession(
                 stopLiveStream(runId)
                 liveFrames.end(runId)
                 withContext(kotlinx.coroutines.NonCancellable) { stagedCare?.close() }
+                clearRunState(runId)
                 releaseDisplayRegardlessOfCancellation(release) { line -> Log.w("EngineSession", line) }
                 if (activeRunId == runId) {
                     endProgress()
@@ -5347,7 +5413,7 @@ class EngineSession(
         // Refuse, so by the time control is here the screen is non-null — on the owner's screen as much as on a
         // virtual one. The proof the owner's screen still needs is the same one every other send needs: the guard's
         // fresh `check`, which runs at dispatch.
-        val planner = runCatching { modelDisplayPlanner(pkg) }.getOrElse { return unverified }
+        val planner = runCatching { modelDisplayPlanner(pkg, runId = runId) }.getOrElse { return unverified }
         val engineHandle = runCatching {
             service.newEngine(
                 taskId = runId,
@@ -5370,7 +5436,7 @@ class EngineSession(
         // a16: the send stage is a loop too. It draws the same screen as the fill stage before it, so it gets the
         // same device-facing seams from the factory — a chat whose tree is withheld is read from the picture here,
         // and a locked phone is refused rather than tapped.
-        val layer = displayLayerFor(displayId, leaseId = leaseId, care = care, clock = clock)
+        val layer = displayLayerFor(displayId, leaseId = leaseId, care = care, clock = clock, runId = runId)
         // A cross-app stage is a separate segment under the same task: same loop as the first, so none is chosen here.
         return settlement.verdict(DisplayRun(
             engine = engineHandle,
@@ -5631,7 +5697,7 @@ class EngineSession(
         // M07b: every stage gets its own engine, bound to its own package and created *after* the orchestrator
         // proved that package is in front. One engine for the whole walk kept targetPackage/recipientRef from the
         // first app, which is how a cross-app send could name the wrong conversation.
-        val planner = runCatching { modelDisplayPlanner(input.pkg) }.getOrElse {
+        val planner = runCatching { modelDisplayPlanner(input.pkg, runId = runId) }.getOrElse {
             return dev.pocketagent.agent.crossapp.StagedCrossAppRun.StepOutcome.Failed(
                 dev.pocketagent.agent.crossapp.CrossAppProblem.SlotMissing,
                 reconcile = false,
@@ -5699,7 +5765,7 @@ class EngineSession(
         }
         // a16: the same device-facing seams as the first round, from the factory. A stage whose app draws its own
         // screen (no accessibility tree) could not be read before this, and a locked phone was acted on.
-        val layer = displayLayerFor(displayId, leaseId = leaseId, care = care, clock = clock)
+        val layer = displayLayerFor(displayId, leaseId = leaseId, care = care, clock = clock, runId = runId)
         // A staged plan's sub-step: same rule as the other segments — it runs the loop the task started on.
         val run = DisplayRun(
             engine = engineHandle,
@@ -6107,6 +6173,9 @@ class EngineSession(
         // M01b: the owner's Stop ends the live picture now. The UI clear is immediate; the socket/decoder close and
         // the helper's streamstop go on the stream lane, so Stop does not wait on a codec release.
         activeRunId?.let { runId ->
+            // R4 P1: the old run's frozen objects go with the Stop. A thread that has not reached the Mika factory
+            // yet then looks up null and refuses; it can neither read nor overwrite the next run's freeze.
+            clearRunState(runId)
             clearLiveStream(runId)
             liveFrames.end(runId)
             streamWork.launch { closeLiveStreamResources(runId) }
@@ -6255,6 +6324,8 @@ class EngineSession(
             streamWork.launch { closeLiveStreamResources(runId) }
             command(mapOf("cmd" to "stop"))
         }
+        runModelsById.clear()
+        requestIdByRun.clear()
         activeRunId = null
         progressRunId = null
         AgentRunService.stop(context)

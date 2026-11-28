@@ -30,6 +30,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * R3 P1-1 through the real session: an approved cross-app task is **one user message**, so the planner row and the
@@ -82,6 +83,7 @@ class CrossAppRequestCountingTest {
         val book = UsageBook(file = File.createTempFile("cross-request", ".json"), flushDelayMs = 3_600_000L)
         var started: Pair<String, String>? = null
         val runnerCalls = CountDownLatch(1)
+        val runnerStarts = AtomicInteger(0)
         val session = EngineSession(
             context = context,
             planner = RecordingPlanner(book),
@@ -98,6 +100,7 @@ class CrossAppRequestCountingTest {
             launcher = {},
             chatVisible = { true },
             crossAppRunner = CrossAppRunner { runId, _, _, _, _, requestId ->
+                runnerStarts.incrementAndGet()
                 // The stage's real model call is covered by the display tests; here the id it is handed is the
                 // observation: it must be the message's id, not the approval card's token.
                 book.record(
@@ -126,6 +129,7 @@ class CrossAppRequestCountingTest {
             assertEquals("the card was answered", dev.pocketagent.agent.CrossAppAnswer.Approved, session.approveCrossApp(prompt.requestId))
             assertTrue("the stage was handed off", runnerCalls.await(5, TimeUnit.SECONDS))
             await { book.all().size >= 2 }
+            assertEquals("one approval starts one stage", 1, runnerStarts.get())
 
             val plannerRow = book.all().first { it.who.role != "stage" }
             val stageRow = book.all().first { it.who.role == "stage" }
@@ -137,6 +141,57 @@ class CrossAppRequestCountingTest {
             assertEquals("one user message, one request", 1, book.distinctRequests(days = 1))
             assertNull("the planner row belongs to no run yet", plannerRow.who.runId)
             assertEquals("the stage row names the approved run", started!!.first, stageRow.who.runId)
+
+            // Tapping the consumed card id again must not start a second stage or book another row.
+            assertEquals(
+                "the used card is stale",
+                dev.pocketagent.agent.CrossAppAnswer.Stale,
+                session.approveCrossApp(prompt.requestId),
+            )
+            assertEquals("and the runner did not start twice", 1, runnerStarts.get())
+            assertEquals("and no second stage row was booked", 1, book.all().count { it.who.role == "stage" })
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun aCardPendingAtStopCanNeverStartTheStage() {
+        // The approval gate's Stop path consumes the pending request. A later tap with its id is Stale, so a stopped
+        // task cannot be revived by a stale card.
+        val book = UsageBook(file = File.createTempFile("cross-stopped", ".json"), flushDelayMs = 3_600_000L)
+        val runnerStarts = AtomicInteger(0)
+        val session = EngineSession(
+            context = context,
+            planner = RecordingPlanner(book),
+            clock = { 1_000L },
+            texts = FixedTexts,
+            engineProbe = { null },
+            care = { null },
+            memory = null,
+            queue = FollowUpQueue(),
+            usageBook = book,
+            apps = { pkg -> InstalledApps.Result.Ready(LaunchTarget.Resolved(pkg, "activity", null)) },
+            launcher = {},
+            chatVisible = { true },
+            crossAppRunner = CrossAppRunner { _, _, _, _, _, _ -> runnerStarts.incrementAndGet() },
+        )
+        try {
+            session.send("打开 A 再复制到 B", RunOptions())
+            assertTrue(
+                "the card is pending",
+                await { session.state.value.crossApp?.state == CrossAppPrompt.State.AwaitingOwner },
+            )
+            val prompt = requireNotNull(session.state.value.crossApp)
+            session.stop()
+            await { session.state.value.crossApp?.state == CrossAppPrompt.State.Cancelled }
+            assertEquals(
+                "a card id from the stopped request is stale",
+                dev.pocketagent.agent.CrossAppAnswer.Stale,
+                session.approveCrossApp(prompt.requestId),
+            )
+            assertEquals("and no stage runner was started", 0, runnerStarts.get())
+            assertEquals("and no stage row was booked", 0, book.all().count { it.who.role == "stage" })
         } finally {
             session.close()
         }

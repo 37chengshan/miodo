@@ -102,7 +102,7 @@ class DisplayReleaseOnStopTest {
         // The extracted function is only worth having if the session actually calls it: a second copy of
         // the locking rule in the finally would drift the moment either side changed.
         val session = java.io.File("src/main/java/dev/pocketagent/agent/EngineSession.kt").readText()
-        val finallyAt = session.indexOf("} finally {", session.indexOf("loopJob = scope.launch(LoopDispatcher.single)"))
+        val finallyAt = session.indexOf("} finally {", session.indexOf("loopJob = scope.launch(loopDispatcher)"))
         assertTrue("the loop ends in a finally", finallyAt >= 0)
         val tail = session.substring(finallyAt).take(900)
         assertTrue("the finally uses the non-cancellable helper", "releaseDisplayRegardlessOfCancellation(release)" in tail)

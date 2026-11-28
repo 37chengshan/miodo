@@ -34,6 +34,10 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.1")
     testImplementation("org.json:json:20250517")
+    // R4 host test: a real EngineSession/startEngine under a Robolectric Android runtime, with a real M0cService
+    // instance and fake origins. Same versions the appui gate tests already resolve.
+    testImplementation("org.robolectric:robolectric:4.18")
+    testImplementation("androidx.test:core-ktx:1.7.0")
 }
 
 /**

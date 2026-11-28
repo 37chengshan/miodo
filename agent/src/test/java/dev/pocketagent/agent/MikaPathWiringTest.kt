@@ -113,8 +113,8 @@ class MikaPathWiringTest {
             "ModelPair.state(" !in factory,
         )
         assertTrue(
-            "the call site scopes the freeze by the run id",
-            "models = runModelsFor(runId)," in source,
+            "the call site passes the run's own frozen object",
+            "models = runModels," in source,
         )
     }
 
