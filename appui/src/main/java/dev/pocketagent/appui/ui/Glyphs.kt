@@ -48,6 +48,8 @@ enum class Glyph {
     Info,
     /** A lightning bolt: while a task runs. */
     Bolt,
+    /** A four-pointed star: the model thinking (Figma A thought block). */
+    Sparkle,
 }
 
 @Composable
@@ -216,6 +218,11 @@ fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier, size: D
                 moveTo(w * .56f, w * .1f); lineTo(w * .24f, w * .56f); lineTo(w * .48f, w * .56f)
                 lineTo(w * .42f, w * .9f); lineTo(w * .76f, w * .42f); lineTo(w * .52f, w * .42f); close()
             }, color, style = stroke)
+            Glyph.Sparkle -> drawPath(Path().apply {
+                val c = w * .5f
+                moveTo(c, w * .06f); quadraticTo(c, c, w * .94f, c); quadraticTo(c, c, c, w * .94f)
+                quadraticTo(c, c, w * .06f, c); quadraticTo(c, c, c, w * .06f); close()
+            }, color)
             Glyph.Cross -> { drawLine(color, Offset(w * .25f, w * .25f), Offset(w * .75f, w * .75f), s, StrokeCap.Round); drawLine(color, Offset(w * .75f, w * .25f), Offset(w * .25f, w * .75f), s, StrokeCap.Round) }
         }
     }

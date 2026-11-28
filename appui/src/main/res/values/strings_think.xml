@@ -3,6 +3,12 @@
     <string name="think_live">思考中</string>
     <string name="think_secs">%1$d 秒</string>
     <string name="think_done">已思考 %1$d 秒</string>
+    <string name="think_untimed">思考过程</string>
+    <string name="process_think">思考 %1$d 秒</string>
+    <string name="process_steps">做了 %1$d 步</string>
+    <string name="process_view">查看过程</string>
+    <string name="process_hide">收起过程</string>
+    <string name="process_earlier">前面还有 %1$d 步</string>
     <string name="think_open_label">展开思考过程</string>
     <string name="think_close_label">收起思考过程</string>
 </resources>

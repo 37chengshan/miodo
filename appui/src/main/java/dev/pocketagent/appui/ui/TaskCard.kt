@@ -57,7 +57,7 @@ import kotlinx.coroutines.delay
  * (fade + rise on a spring); the iOS plan motion uses Motion+ parameters we may not copy.
  */
 
-private enum class Tone { Blue, Amber, Plain }
+internal enum class Tone { Blue, Amber, Plain }
 
 /** What glass cards in the conversation sample: the light behind the page. */
 val LocalCardBackdrop = staticCompositionLocalOf<com.kyant.backdrop.Backdrop?> { null }
@@ -231,44 +231,14 @@ fun TaskCard(
         }
         // VD result (tt 2026-11-18): the last frame the agent saw, and a way to see it for real on this phone.
         if (state == TaskState.Done && lastFrame != null) ResultFrame(task, lastFrame)
-        // F4: when a producer feeds this row, the card is the plan, then the thought stream, then every tool call and
-        // what it really did — all from one run's event timeline, never from the row's own ad-hoc fields.
-        if (projected != null) {
-            if (isOpen) ProjectedBody(projected, tone, soft, reduce)
-        } else if (isOpen) {
-            val showPlan = task.planSteps.isNotEmpty() && task.activity.isNotEmpty()
-            if (showPlan) {
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    BasicText(stringResource(R.string.task_model_plan), style = TextStyle(color = soft, fontSize = IosType.footnote))
-                    task.planSteps.forEach { line -> StepRow(line, null, tone) }
-                }
-            }
-            val latestThoughtId = task.activity.lastOrNull { it is dev.pocketagent.agent.TaskActivity.Reasoning }?.id
-            task.activity.forEach { event -> key(event.id) {
-                when (event) {
-                    is dev.pocketagent.agent.TaskActivity.Reasoning -> with(event.thought) {
-                        ThoughtRow(text, startedAt, endedAt, expandedByDefault = id == latestThoughtId)
-                    }
-                    is dev.pocketagent.agent.TaskActivity.Tool -> {
-                        val status = when (event.state) {
-                            dev.pocketagent.agent.ToolActivityState.Running -> R.string.task_tool_running
-                            dev.pocketagent.agent.ToolActivityState.Completed -> R.string.task_tool_completed
-                            dev.pocketagent.agent.ToolActivityState.Refused -> R.string.task_tool_refused
-                            dev.pocketagent.agent.ToolActivityState.Uncertain -> R.string.task_tool_uncertain
-                            dev.pocketagent.agent.ToolActivityState.Refresh -> R.string.task_tool_refresh
-                            dev.pocketagent.agent.ToolActivityState.NeedsOwner -> R.string.task_tool_needs_owner
-                            dev.pocketagent.agent.ToolActivityState.Ended -> R.string.task_tool_ended
-                        }
-                        BasicText(stringResource(status, event.name), style = TextStyle(color = soft, fontSize = IosType.footnote))
-                    }
-                }
-            } }
-            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                val shownSteps = if (showPlan) task.steps.filter { it.state == StepState.Done || it.state == StepState.Failed }
-                    else task.steps
-                shownSteps.forEachIndexed { i, s -> key(i) { Entering { StepRow(s.text, s.state, tone, inserted = s.kind == dev.pocketagent.agent.StepKind.Inserted, over = over) } } }
-                if (!showPlan) task.upcoming.forEach { StepRow(it, null, tone) }
-            }
+        // Figma A (tt 11-28): one process view for both producers — the rail and the live thought while it runs, a
+        // summary line once it is over that opens to every step and the whole log.
+        val process = remember(task, projected) { if (projected != null) processOf(projected) else processOf(task) }
+        if (isOpen || over) RunProcess(process, running = blue, over = over, open = isOpen, tone = tone)
+        // A local read: the card comes from another module, so the property cannot be smart-cast.
+        val projectedReason = projected?.reason
+        if (isOpen && projectedReason != null && projected.phase == TaskRunPhase.Result) {
+            BasicText(projectedReason, style = TextStyle(color = soft, fontSize = IosType.footnote))
         }
     }
 }
@@ -324,47 +294,6 @@ private fun EndMark(state: TaskState, animate: Boolean) {
         scaleX = if (animate) scale.value else 1f
         scaleY = scaleX
     }.clip(CircleShape).background(c), contentAlignment = Alignment.Center) { GlyphIcon(g, Color.White, size = 13.dp, weight = 2.2.dp) }
-}
-
-/**
- * A tick when done, a cross when it failed, a breathing dot while under way, a small grey dot for a step to come
- * (H5/H12: rings read as choices to pick). Once the run is over, the step it was on is a grey square, not a live dot.
- */
-@Composable
-private fun StepRow(text: String, state: StepState?, tone: Tone, inserted: Boolean = false, over: Boolean = false) {
-    val t = tint
-    val ink = t.label
-    val soft = t.secondaryLabel
-    val accent = when (tone) { Tone.Blue -> t.blue; Tone.Amber -> t.amber; Tone.Plain -> t.green }
-    // A step the agent added on its own (an ad in the way) says so by where it sits, not with a tag: tucked in under
-    // the step it interrupted, a size down. Screen readers still hear it.
-    val detour = stringResource(R.string.live_step_inserted)
-    val reduce = rememberReducedMotion()
-    Row(Modifier.then(if (inserted) Modifier.padding(start = 14.dp).semantics(mergeDescendants = true) { stateDescription = detour } else Modifier),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (inserted) 7.dp else 9.dp)) {
-        Box(Modifier.size(if (inserted) 14.dp else 18.dp), contentAlignment = Alignment.Center) {
-            when (state) {
-                StepState.Done -> Box(Modifier.fillMaxSize().clip(CircleShape).background(t.green), contentAlignment = Alignment.Center) {
-                    GlyphIcon(Glyph.Check, Color.White, size = 12.dp, weight = 2.dp) }
-                StepState.Failed -> Box(Modifier.fillMaxSize().clip(CircleShape).background(t.red), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, Color.White, size = 10.dp) }
-                StepState.Current, StepState.Waiting -> if (over) GlyphIcon(Glyph.Stop, soft, size = 12.dp, weight = 2.dp) else {
-                    // Breathing ring with inner dot (Poki TaskStepRow geometry); static when reduced motion or covered.
-                    val pulse = if (reduce) null else rememberInfiniteTransition(label = "now")
-                        .animateFloat(0.45f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "k") // ambient: "now" breathing
-                    val c = if (state == StepState.Waiting) t.amber else accent
-                    Canvas(Modifier.fillMaxSize()) {
-                        val k = pulse?.value ?: 1f
-                        val ringStroke = 1.8.dp.toPx()
-                        val ringRadius = (size.minDimension - ringStroke) / 2f
-                        drawCircle(c.copy(alpha = 0.35f + 0.65f * k), radius = ringRadius, style = Stroke(width = ringStroke))
-                        drawCircle(c, radius = 3.5.dp.toPx())
-                    }
-                }
-                null -> Canvas(Modifier.fillMaxSize()) { drawCircle(soft.copy(alpha = .45f), radius = 2.5.dp.toPx()) }
-            }
-        }
-        BasicText(text, Modifier.weight(1f, fill = false), style = TextStyle(color = if (state == null || state == StepState.Done || inserted) soft else ink, fontSize = if (inserted) IosType.footnote else IosType.subheadline, fontWeight = if (state == StepState.Current || state == StepState.Waiting) FontWeight.Medium else FontWeight.Normal))
-    }
 }
 
 /**
@@ -496,49 +425,6 @@ internal fun projectedState(task: Row.Task, projected: TaskRunCard?): TaskState 
  * has actually done. Reversing them (tools first) makes a card that reads like a log rather than like a plan being
  * carried out.
  */
-@Composable
-private fun ProjectedBody(card: TaskRunCard, tone: Tone, soft: Color, reduce: Boolean) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (card.plan.isNotEmpty()) {
-            BasicText(stringResource(R.string.run_ui_plan), style = TextStyle(color = soft, fontSize = IosType.footnote))
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                card.plan.forEachIndexed { i, line ->
-                    StepRow(line, card.stepStates.getOrNull(i)?.toStepState(), tone)
-                }
-            }
-        }
-        if (card.thoughts.isNotEmpty()) {
-            // The newest thought open, older ones collapsed: the stream is readable live and does not push the plan
-            // off the card. Reduced motion opens it straight away instead of growing the fold.
-            val newest = card.thoughts.last()
-            card.thoughts.dropLast(1).forEach { thought ->
-                ThoughtRow(thought.text, thought.atMs, thought.atMs.takeIf { thought.done }, expandedByDefault = false)
-            }
-            ThoughtRow(newest.text, newest.atMs, newest.atMs.takeIf { newest.done }, expandedByDefault = true)
-        }
-        if (card.tools.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                card.tools.forEach { tool ->
-                    BasicText(
-                        stringResource(toolLine(tool.outcome), tool.name, tool.summary),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        style = TextStyle(
-                            color = if (tool.outcome == ToolOutcome.Refused) soft else soft,
-                            fontSize = IosType.footnote,
-                        ),
-                    )
-                }
-            }
-        }
-        // A local read: the card comes from another module, so the property cannot be smart-cast.
-        val reason = card.reason
-        if (reason != null && card.phase == TaskRunPhase.Result) {
-            BasicText(reason, style = TextStyle(color = soft, fontSize = IosType.footnote))
-        }
-    }
-}
-
 /** A projected step state as the card's own type, so the same row composable draws both. */
 internal fun StepUiState.toStepState(): StepState = when (this) {
     StepUiState.Pending -> StepState.Waiting

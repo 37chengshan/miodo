@@ -269,7 +269,7 @@ fun Composer(
                 .then(if (reducedMotion) Modifier else Modifier.animateContentSize(spring(1f, 700f)))
                 // Clear glass (tt 11-28): the chat shows through, no frosted sheet; the same film as the top bar.
                 .liquidGlass(backdrop, sheet, film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false, lensHeight = Chrome.softLensHeight, lensAmount = Chrome.softLensAmount)
-                .chromeEdge(sheet).flowingEdge(sheet, t.dark, when { busy && !waiting -> EdgeLight.Run; typing -> EdgeLight.Glow; else -> EdgeLight.Off })
+                .chromeEdge(sheet) // tt 11-28: no edge light for now (flowingEdge kept for a later redesign)
                 // AUDIT C1: the whole capsule is the text field's target. The plus and send consume their own taps,
                 // so only the rest of the glass gets here; a gesture, not a clickable, so no extra a11y node.
                 .pointerInput(Unit) { detectTapGestures { runCatching { field.requestFocus() }; keyboard?.show() } }

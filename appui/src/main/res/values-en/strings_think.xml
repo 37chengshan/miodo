@@ -3,6 +3,12 @@
     <string name="think_live">Thinking</string>
     <string name="think_secs">%1$ds</string>
     <string name="think_done">Thought for %1$ds</string>
+    <string name="think_untimed">Thinking</string>
+    <string name="process_think">Thought %1$ds</string>
+    <string name="process_steps">%1$d steps</string>
+    <string name="process_view">View process</string>
+    <string name="process_hide">Hide process</string>
+    <string name="process_earlier">%1$d earlier steps</string>
     <string name="think_open_label">Show thinking</string>
     <string name="think_close_label">Hide thinking</string>
 </resources>
