@@ -13,7 +13,20 @@ data class ModelSettings(
      * carry this configuration's key to a host the user did not choose.
      */
     val invalid: Boolean = false,
+    /**
+     * The three-way shortcut the composer's + menu has had since THINK; kept so that menu keeps working, and used as
+     * the fallback when the owner has not picked a per-model level.
+     */
     val thinkingDepth: ThinkingDepth = ThinkingDepth.Deep,
+    /**
+     * The level the owner picked for this (account, model, role), in [ReasoningCatalog.normalize] form (`high`,
+     * `none`, `budget:8192`), or null when they have not picked one and the provider's own default applies.
+     *
+     * A value here always wins over [thinkingDepth]: it is the explicit choice the model page shows selected, and the
+     * shortcut must not silently override a chip the owner pressed. This is the **main** role's level; a vision or
+     * fallback call asks [ModelConfigStore.reasoningLevel] for its own, because each role's model may differ.
+     */
+    val reasoningLevel: String? = null,
 ) {
     val spec: ProviderSpec get() = Providers.spec(provider)
 
@@ -72,7 +85,27 @@ class ModelConfigStore(private val store: KeyValueStore) {
 
     fun setThinkingDepth(depth: ThinkingDepth): Boolean = store.putAll(mapOf(KEY_THINKING_DEPTH to depth.name))
 
-    fun read(): ModelSettings = readSettings().copy(thinkingDepth = thinkingDepth())
+    /** The reasoning choice store; one prefs file, so the page and the request read the same bytes. */
+    val reasoning: ReasoningStore get() = ReasoningStore(store)
+
+    /**
+     * The model [provider]/[model] is configured as. SMC-M owns accounts; until its [ModelRef] arrives, this build
+     * has one account per provider, which is exactly the shape the store wants.
+     */
+    fun ref(provider: String, model: String): ModelRef = ModelRef(accountId = provider, modelId = model)
+
+    /** The main model's chosen level, or null when the provider's own default applies. */
+    fun reasoningLevel(): String? {
+        val settings = readSettings()
+        return reasoning.level(ref(settings.provider, settings.model), ReasoningRole.Main)
+    }
+
+    fun read(): ModelSettings = readSettings().let { settings ->
+        settings.copy(
+            thinkingDepth = thinkingDepth(),
+            reasoningLevel = reasoningLevel(),
+        )
+    }
 
     private fun readSettings(): ModelSettings {
         if (poisoned) return ModelSettings("deepseek", "repair", "repair", invalid = true)
@@ -122,7 +155,10 @@ class ModelConfigStore(private val store: KeyValueStore) {
         )
         if (written) {
             poisoned = false
-            return settings.copy(thinkingDepth = thinkingDepth())
+            return settings.copy(
+                thinkingDepth = thinkingDepth(),
+                reasoningLevel = reasoningLevel(),
+            )
         }
         // If even the restore fails, the stored bytes are not the previous pair; mark it unusable so
         // the planner refuses rather than sending an old key to a half-written address.

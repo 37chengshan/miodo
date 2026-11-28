@@ -44,22 +44,54 @@ class AnthropicChatClient(
     apiKey: String,
     maxTokens: Int = DEFAULT_MAX_TOKENS,
     http: OkHttpClient = DEFAULT_WIRE_CLIENT,
+    /**
+     * The owner's thinking level for this model, in [dev.pocketagent.model.ReasoningCatalog.wire] form, or null to send
+     * no thinking field at all (the server's default, which is what every build before M5 sent).
+     *
+     * `none` switches thinking off explicitly; a named level becomes `output_config.effort`; a `budget:<n>` value
+     * becomes `thinking.budget_tokens` with `thinking.type = enabled`.
+     */
+    reasoningLevel: String? = null,
 ) : ChatClient {
 
-    private val inner = WireClient(baseUrl, AnthropicProtocol(apiKey, maxTokens), http)
+    private val inner = WireClient(baseUrl, AnthropicProtocol(apiKey, maxTokens, reasoningLevel), http)
 
     override fun start(request: ChatRequest): PendingTurn = inner.start(request)
 }
 
 const val DEFAULT_MAX_TOKENS = 1024
 
+/**
+ * The completion cap while thinking is on.
+ *
+ * Thinking tokens are billed out of `max_tokens` (the Messages API has no separate budget for them), so the planner's
+ * 1024-token cap would be spent before the answer; Mika raises it to 16 000 for exactly this reason
+ * (`THINKING_MAX_TOKENS`, AnthropicModel.kt:372).
+ */
+const val THINKING_MAX_TOKENS = 16_000
+
 internal class AnthropicProtocol(
     private val apiKey: String,
-    private val maxTokens: Int = DEFAULT_MAX_TOKENS,
+    maxTokens: Int = DEFAULT_MAX_TOKENS,
+    /** See [AnthropicChatClient]; null sends no `thinking` field. */
+    private val reasoningLevel: String? = null,
 ) : WireProtocol {
 
     init {
         require(maxTokens > 0) { "maxTokens must be positive" }
+    }
+
+    /** The thinking fields this request carries; null when the owner picked nothing or the value is unusable. */
+    private val thinking: dev.pocketagent.model.ReasoningWire.AnthropicThinking? =
+        dev.pocketagent.model.ReasoningWire.anthropicThinking(reasoningLevel)
+
+    /**
+     * The cap to send: a thinking request needs room for its own tokens before the answer, and 16k is Mika's own
+     * number for that case. A caller that already asked for more keeps its own value — this only raises the floor.
+     */
+    private val cap: Int = when {
+        thinking != null && thinking.off.not() && maxTokens < THINKING_MAX_TOKENS -> THINKING_MAX_TOKENS
+        else -> maxTokens
     }
 
     override fun endpointPath(model: String): String = "v1/messages"
@@ -74,12 +106,27 @@ internal class AnthropicProtocol(
     override fun encode(request: ChatRequest): String {
         val body = JSONObject()
         body.put("model", request.model)
-        body.put("max_tokens", maxTokens)
+        body.put("max_tokens", cap)
         body.put("stream", false)
         val (system, messages) = encodeMessages(request.messages)
         if (system != null) body.put("system", system)
         body.put("messages", messages)
         if (request.tools.isNotEmpty()) body.put("tools", encodeTools(request.tools))
+        when {
+            thinking == null -> Unit
+            thinking.off -> body.put("thinking", JSONObject().put("type", "disabled"))
+            thinking.budgetTokens != null -> body.put(
+                "thinking",
+                // `enabled` + a budget is the documented pre-adaptive form; this adapter sends one plain message and
+                // does not replay thinking blocks (they are not part of the wire contract here).
+                JSONObject().put("type", "enabled").put("budget_tokens", thinking.budgetTokens),
+            )
+            else -> {
+                // Mika's adaptive form: an effort tier plus summarized display. `effort` is the ladder's own word.
+                body.put("thinking", JSONObject().put("type", "adaptive").put("display", "summarized"))
+                body.put("output_config", JSONObject().put("effort", thinking.effort))
+            }
+        }
         return body.toString()
     }
 
