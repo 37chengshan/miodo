@@ -504,13 +504,17 @@ class ModelSettingsController(
         }
     }
 
-    /** Records that [model] answered a probe on this account ([ProviderAccount.verifiedModels]). */
+    /** Records that [model] answered a probe on this account, including the stronger tool proof. */
     suspend fun markVerified(accountId: String, model: String) {
         var wrote = false
         store.transaction {
             val current = store.read(legacy)
             val account = current.account(accountId) ?: return@transaction
-            val next = account.copy(verifiedModels = account.verifiedModels + model, savedUntested = false)
+            val next = account.copy(
+                verifiedModels = account.verifiedModels + model,
+                toolVerifiedModels = account.toolVerifiedModels + model,
+                savedUntested = false,
+            )
             wrote = store.write(current.copy(accounts = current.accounts.map { if (it.id == accountId) next else it }))
         }
         if (wrote) refresh()
@@ -550,7 +554,7 @@ class ModelSettingsController(
             ProbeVerdict.Fails(TestResult.Unexpected(0))
         }
         // Only a proven tool call marks the model: "connected but prose" is the opposite of what a task needs.
-        if (verdict is ProbeVerdict.Works) markVerifiedIfCurrent(accountId, name, account)
+        if (verdict is ProbeVerdict.Works) markVerifiedIfCurrent(accountId, name, account, tools = true)
         return ModelProbeResult(
             accountId = account.id,
             modelId = name,
@@ -615,7 +619,12 @@ class ModelSettingsController(
      * owner could save another key, and the mark would land on the new pair — a green light for something nothing
      * tested. The caller still reports its own result; this only decides whether *that result counts*.
      */
-    private suspend fun markVerifiedIfCurrent(accountId: String, model: String, measured: ProviderAccount) {
+    private suspend fun markVerifiedIfCurrent(
+        accountId: String,
+        model: String,
+        measured: ProviderAccount,
+        tools: Boolean = false,
+    ) {
         var wrote = false
         // One store transaction for the comparison and the write (review P1-5): split, a probe could pass the check,
         // another writer could save a different key or role, and the mark would land on a configuration nothing
@@ -625,8 +634,16 @@ class ModelSettingsController(
             val current = store.read(legacy)
             val latest = current.account(accountId) ?: return@transaction
             if (!latest.sameDispatch(measured)) return@transaction
-            if (latest.verifiedModels.contains(model)) return@transaction
-            val next = latest.copy(verifiedModels = latest.verifiedModels + model, savedUntested = false)
+            if (latest.verifiedModels.contains(model) && (!tools || latest.toolVerifiedModels.contains(model))) {
+                return@transaction
+            }
+            val next = latest.copy(
+                verifiedModels = latest.verifiedModels + model,
+                // The tool probe is the only writer of the stronger claim; a plain connectivity press proves only
+                // that the endpoint answered.
+                toolVerifiedModels = if (tools) latest.toolVerifiedModels + model else latest.toolVerifiedModels,
+                savedUntested = false,
+            )
             wrote = store.write(current.copy(accounts = current.accounts.map { if (it.id == accountId) next else it }))
         }
         if (wrote) refresh()

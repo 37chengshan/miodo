@@ -136,6 +136,27 @@ private object AppKnowledge {
     }
 }
 
+/**
+ * The book row one Old-engine screen call writes.
+ *
+ * Top-level and internal so the attribution (member from the dispatched sample, the user message's request id, the
+ * run id the session held) is testable without an Android Context: it is the same function the session calls.
+ */
+internal fun displayUsageWho(
+    sample: dev.pocketagent.agent.display.ModelDisplayPlanner.UsageSample,
+    runId: String?,
+    liveRequestId: String?,
+): dev.pocketagent.agent.usage.UsageWho = dev.pocketagent.agent.usage.UsageWho(
+    runId = runId,
+    requestId = sample.requestId ?: liveRequestId,
+    accountId = sample.accountId,
+    providerId = sample.providerId,
+    model = sample.model,
+    role = sample.role,
+    attemptId = "${runId ?: "no-run"}/${sample.phase}/${sample.step}/${sample.attempt}",
+    usageMissing = sample.turn?.usage == null,
+)
+
 class EngineSession(
     private val context: Context,
     private val planner: Planner = LlmPlanner(context),
@@ -864,6 +885,34 @@ class EngineSession(
     private var seq = 0L
     private var plan: AgentPlan? = null
     private var activeRunId: String? = null
+    /** The user message the current send belongs to, issued once before planning. */
+    @Volatile
+    private var activeRequestId: String? = null
+
+    /** The snapshot a run is frozen on: main, fallbacks and levels are one read, taken when the run starts. */
+    private class RunModels(
+        val runId: String,
+        val snapshots: dev.pocketagent.model.ModelSnapshots,
+        val snapshot: dev.pocketagent.model.ModelRunSnapshot,
+    )
+
+    @Volatile
+    private var runModels: RunModels? = null
+
+    /** The frozen model configuration for the active run, or a fresh read when none is frozen (a preview). */
+    private fun frozenRunModels(): RunModels {
+        val id = activeRunId
+        val current = runModels
+        if (id != null && current != null && current.runId == id) return current
+        val snapshots = dev.pocketagent.model.ModelSnapshots.forApp(context)
+        return RunModels(id.orEmpty(), snapshots, snapshots.snapshot())
+    }
+
+    /** Freezes [runId]'s models now, before any screen step or picture can resolve one for itself. */
+    private fun freezeRunModels(runId: String) {
+        val snapshots = dev.pocketagent.model.ModelSnapshots.forApp(context)
+        runModels = RunModels(runId, snapshots, snapshots.snapshot())
+    }
 
     /**
      * M9: the usage book in force.
@@ -889,22 +938,10 @@ class EngineSession(
      * the same call twice.
      */
     private fun recordDisplayUsage(sample: dev.pocketagent.agent.display.ModelDisplayPlanner.UsageSample) {
-        val runId = activeRunId
-        val pair = runCatching { dev.pocketagent.model.ModelPair.state(
-            dev.pocketagent.model.ModelStorage.config(context),
-            dev.pocketagent.model.ModelStorage.secrets(context),
-        ) }.getOrNull()
-        val settings = (pair as? dev.pocketagent.model.ModelPairState.Ready)?.pair?.settings
+        // P1: the member the sample was dispatched through, not a fresh legacy pair read when the answer arrives.
+        // A failover on a screen step therefore charges the backup, and a mid-run settings change cannot move it.
         usage.record(
-            dev.pocketagent.agent.usage.UsageWho(
-                runId = runId,
-                accountId = settings?.provider.orEmpty(),
-                providerId = settings?.provider.orEmpty(),
-                model = sample.model,
-                role = "main",
-                attemptId = "${runId ?: "no-run"}/${sample.phase}/${sample.step}/${sample.attempt}",
-                usageMissing = sample.turn?.usage == null,
-            ),
+            displayUsageWho(sample, activeRunId, activeRequestId),
             sample.turn?.usage,
         )
     }
@@ -924,6 +961,7 @@ class EngineSession(
         event: dev.pocketagent.agent.mika.MikaTraceEvent,
         member: dev.pocketagent.model.RoleBinding.Ready,
         role: String,
+        requestId: String?,
     ) {
         val entry = dev.pocketagent.agent.usage.MikaUsageRecord.of(
             event = event,
@@ -931,6 +969,7 @@ class EngineSession(
             accountId = member.accountId,
             providerId = member.providerId,
             role = role,
+            requestId = requestId,
         ) ?: return
         usage.record(entry.first, entry.second)
     }
@@ -1931,6 +1970,10 @@ class EngineSession(
             }
         }
         val runId = "m1-${UUID.randomUUID().toString().take(8)}"
+        // The request id belongs to the **user message**, not to a run: it is issued once here, shared by every
+        // planner attempt and by the task that follows, so "requests today" counts this message once.
+        val requestId = dev.pocketagent.agent.usage.UsageRequestIds.current.next()
+        activeRequestId = requestId
         val trace = ModelTrace.forRun(context, runId)
         activeModelTrace = trace
         val attachments = attachmentsForModel(options.attachments)
@@ -2005,6 +2048,7 @@ class EngineSession(
                 openOnAgentScreen = lingering.state.value?.let { held -> "${held.label} = ${held.pkg}" },
                 attachments = attachments,
                 modelTrace = trace,
+                requestId = requestId,
                 // C1: the answer appears while it is written, in the one row this send owns.
                 reply = { snapshot -> publishReplySnapshot(snapshot, token) },
                 reasoning = { piece ->
@@ -2140,7 +2184,7 @@ class EngineSession(
                             ?.approvedPkgs.orEmpty()
                         if (answer == dev.pocketagent.agent.CrossAppAnswer.Approved && approved.isNotEmpty()) {
                             mutable.update { it.copy(mood = Mood.Working) }
-                            startCrossApp(goal, p, dev.pocketagent.agent.AllowedApps(approved), runId, attachments)
+                            startCrossApp(goal, p, dev.pocketagent.agent.AllowedApps(approved), runId, attachments, requestId)
                         } else {
                             mutable.update { ui ->
                                 ui.copy(thinking = false, mood = Mood.Tripped, crossApp = crossAppGate.prompt)
@@ -2170,7 +2214,7 @@ class EngineSession(
                                 p.steps.drop(1), TaskState.Running, clock(), planSteps = p.steps),
                     )
                 }
-                startEngine(goal, p, attachments, runId)
+                startEngine(goal, p, attachments, runId, requestId)
             }.onFailure { t ->
                 if (t is kotlinx.coroutines.CancellationException) throw t
                 // This row is saved to history, so it carries a classification, never a provider
@@ -2900,6 +2944,8 @@ class EngineSession(
         goal: String,
         /** The lease this run's display was registered with, for the observe trace; null on the owner's screen. */
         leaseId: String? = null,
+        /** The user message this run follows, carried into every usage row. */
+        requestId: String? = null,
     ): suspend (String, dev.pocketagent.engine.ApprovalEngine, Int) -> dev.pocketagent.agent.mika.MikaRun.Finished {
         return { userText, engine, displayId ->
             val ledger = dev.pocketagent.agent.runui.TaskRunHold.current()
@@ -2938,7 +2984,7 @@ class EngineSession(
                 onEvent = { member, event ->
                     activeModelTrace?.mika("call", event)
                     if (event.error == null && (event.reply?.isNotEmpty() == true || event.toolCalls.isNotEmpty())) {
-                        runCatching { verification.note(member.accountId, member.modelId) }
+                        runCatching { verification.note(member) }
                     }
                 },
                 // M9: the book's half of M9. Only a callback — this class's error handling is untouched. The member
@@ -2948,6 +2994,7 @@ class EngineSession(
                         event = event,
                         member = member,
                         role = dev.pocketagent.agent.mika.MikaModelChain.roleOf(member, snapshot),
+                        requestId = requestId,
                     )
                 },
             )
@@ -2998,7 +3045,14 @@ class EngineSession(
         return 0L
     }
 
-    private fun startEngine(userText: String, p: AgentPlan, attachments: List<OutgoingAttachment>, runId: String) {
+    private fun startEngine(
+        userText: String,
+        p: AgentPlan,
+        attachments: List<OutgoingAttachment>,
+        runId: String,
+        /** The user message this run follows; every screen/Mika row carries it. */
+        requestId: String,
+    ) {
         // W4b: a new run's log starts empty, so a route is never built from two runs' steps.
         runCatching { routines.runStarted() }
         val service = engine()
@@ -3011,6 +3065,9 @@ class EngineSession(
             return
         }
         activeRunId = runId
+        activeRequestId = requestId
+        // P0-1a: freeze the models once, here, before any picture or screen step can resolve one for itself.
+        freezeRunModels(runId)
         // M01b: this run now owns the live-stream slot; a picture from an older run is cleared and can never publish.
         liveStreamGate.begin(runId)
         // M02: from this moment the card has a line. The first phase is the helper/display setup, which can take
@@ -3268,7 +3325,13 @@ class EngineSession(
                         null
                     },
                     mikaRun = if (activeEngine == EngineChoice.Mika) {
-                        mikaRunFactory(runId = runId, plan = p, goal = userText, leaseId = screen.lease?.leaseId)
+                        mikaRunFactory(
+                            runId = runId,
+                            plan = p,
+                            goal = userText,
+                            leaseId = screen.lease?.leaseId,
+                            requestId = requestId,
+                        )
                     } else {
                         null
                     },
@@ -4064,22 +4127,10 @@ class EngineSession(
      */
     private fun visionFor(clock: dev.pocketagent.contracts.Clock): dev.pocketagent.agent.vision.VisionFallback? {
         val service = engine() ?: return null
-        // M3: the vision role, not the main model. A custom endpoint the owner declared vision-capable is now
-        // usable for this, which is the contradiction the task names.
-        val settingsStore = dev.pocketagent.model.ProviderSettingsStore.forApp(context)
-        val secretsStore = dev.pocketagent.model.ModelStorage.secrets(context)
-        val access = dev.pocketagent.agent.vision.VisionAccess(
-            planner = {
-                // The vision role, not the main model: the owner may point it at a cheap model, or at the main one.
-                dev.pocketagent.agent.vision.VisionRoleAccess.pair(
-                    // Fold the legacy single-provider setting in the first time, as every other reader does.
-                    settingsStore.readOrMigrate(
-                        dev.pocketagent.model.ModelSettingsController.legacyOf(context),
-                    ),
-                    secretsStore,
-                )
-            },
-        )
+        // P0-1a: the snapshot the run froze, not a fresh account-table read. Its vision binding carries the role's
+        // own level, and `pairOf` reads the credential only while the stored account still has that binding's origin.
+        val models = frozenRunModels()
+        val access = dev.pocketagent.agent.vision.visionAccessFor(models.snapshots, models.snapshot)
         return dev.pocketagent.agent.vision.VisionFallback(
             enabled = { dev.pocketagent.agent.vision.VisionPref.enabled(context) },
             now = { clock.now() },
@@ -4221,8 +4272,12 @@ class EngineSession(
     private fun modelDisplayPlanner(
         pkg: String?,
         attachments: List<OutgoingAttachment> = emptyList(),
-    ): dev.pocketagent.agent.display.DisplayPlanner =
-        loopPlanner ?: dev.pocketagent.agent.display.ModelDisplayPlanner.from(
+    ): dev.pocketagent.agent.display.DisplayPlanner {
+        loopPlanner?.let { return it }
+        // P0-1a/P1: the run's frozen snapshot, not a fresh account read per planner, so the screen loop walks the
+        // same main+fallbacks chain the run approved and every step's usage names the member that ran.
+        val models = frozenRunModels()
+        return dev.pocketagent.agent.display.ModelDisplayPlanner.from(
             context,
             pkg,
             // A4: `open_app` mid-task. The launch is the session's (it owns the lease the app starts on) and so is
@@ -4240,7 +4295,11 @@ class EngineSession(
             files = folders?.takeIf { runStartedByOwner }?.tools(fileApproval()),
             // M9: the old engine's per-call cost, through the one seam that owns a display step's request.
             onUsage = { sample -> recordDisplayUsage(sample) },
+            models = models.snapshots,
+            snapshot = models.snapshot,
+            requestId = activeRequestId,
         )
+    }
 
     /**
      * The owner's card for one file write, inside this run.
@@ -4905,6 +4964,7 @@ class EngineSession(
         approved: dev.pocketagent.agent.AllowedApps,
         runId: String,
         attachments: List<OutgoingAttachment>,
+        requestId: String,
     ) {
         crossAppAttachments = runId to attachments
         // b13: staged tasks follow the same three-mode rule as single-app ones. Foreground is not a refusal any more
@@ -4924,6 +4984,9 @@ class EngineSession(
             return
         }
         activeRunId = runId
+        activeRequestId = requestId
+        // P0-1a: the same one frozen model configuration every stage of this run uses.
+        freezeRunModels(runId)
         // M9: a planning call made inside this task is charged to it. Set here (the run id is minted a few frames up)
         // and cleared by every ending path through `finishRun`'s own `UsageScope.exit()`.
         dev.pocketagent.agent.usage.UsageScope.enter(runId)

@@ -361,7 +361,11 @@ class ProviderSettingsStore(
         val next = if (configChanged) {
             // A model that answered for A's address (or A's key) proves nothing about B: the green mark is part of
             // the configuration pair, so a change that moves either clears it (review P1-5).
-            committed.copy(configEpoch = existing.configEpoch + 1, verifiedModels = emptySet())
+            committed.copy(
+                configEpoch = existing.configEpoch + 1,
+                verifiedModels = emptySet(),
+                toolVerifiedModels = emptySet(),
+            )
         } else {
             committed
         }

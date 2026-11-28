@@ -40,6 +40,7 @@ internal object MikaUsageRecord {
         providerId: String,
         role: String = "main",
         onVisibleTextOnly: Boolean = false,
+        requestId: String? = null,
     ): Pair<UsageWho, UsageCost>? {
         if (event.attempt <= 0) return null
         if (onVisibleTextOnly) return null
@@ -47,6 +48,7 @@ internal object MikaUsageRecord {
         val runId = event.runId.ifEmpty { fallbackRunId }
         val who = UsageWho(
             runId = runId.takeIf { it.isNotEmpty() },
+            requestId = requestId,
             accountId = accountId,
             providerId = providerId,
             model = event.model,

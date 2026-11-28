@@ -343,6 +343,17 @@ data class PlanContext(
      * Deliberately **before** [reasoning]: that one is passed as a trailing lambda at several call sites, and a new
      * parameter after it would silently capture those lambdas.
      */
+    /**
+     * The user message this plan belongs to, issued once by the session before the first request.
+     *
+     * A planning call may fail over several times and a task may follow it; every row they write carries this id so
+     * "requests today" counts one message once, while [dev.pocketagent.agent.usage.UsageWho.attemptId] still keeps
+     * each attempt distinct. Null for a caller with no session (a test, the eval).
+     *
+     * Deliberately before the two callbacks: they are passed as trailing lambdas at several call sites, and a
+     * parameter after them would capture those lambdas (a bug a compile is kind enough to show, but at every caller).
+     */
+    val requestId: String? = null,
     val reply: (String) -> Unit = {},
     val reasoning: (String) -> Unit = {},
 )

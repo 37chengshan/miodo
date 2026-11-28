@@ -101,6 +101,10 @@ class ConnectionTestVerdictTest {
         assertEquals("works", ProbeVerdict.Works::class, result.verdict?.let { it::class })
         assertTrue("and the plain result still says the endpoint answered", result.ok)
         assertTrue("the model is marked verified", store.read().account(account.id)!!.verifiedModels.contains("m"))
+        assertTrue(
+            "and the probe's stronger claim is its own field",
+            store.read().account(account.id)!!.toolVerifiedModels.contains("m"),
+        )
     }
 
     @Test
@@ -119,6 +123,10 @@ class ConnectionTestVerdictTest {
         assertFalse(
             "and nothing is marked verified — a model with no calls fails on the first task",
             store.read().account(account.id)!!.verifiedModels.contains("m"),
+        )
+        assertFalse(
+            "nor may prose claim the tool proof",
+            store.read().account(account.id)!!.toolVerifiedModels.contains("m"),
         )
     }
 
@@ -151,6 +159,22 @@ class ConnectionTestVerdictTest {
         assertTrue("fails, not tools: ${result.verdict}", result.verdict is ProbeVerdict.Fails)
         assertEquals(TestResult.BadKey, (result.verdict as ProbeVerdict.Fails).result)
         assertEquals(1, s.requestCount - 1)
+    }
+
+    @Test
+    fun aPlainConnectivityPressIsNotAToolProof() = runBlocking {
+        // "It answers" and "it can drive a task" are two proofs; only the tool probe writes the second. A green
+        // mark from prose must not be read as "the first screen step will work" (review R2 P1).
+        val s = server()
+        val account = accountOn(s)
+        s.enqueue(reply())
+        runCatching { controller().testConnection(account.id, "m") }
+
+        assertTrue("the endpoint answered", store.read().account(account.id)!!.verifiedModels.contains("m"))
+        assertFalse(
+            "but no tool call was ever observed",
+            store.read().account(account.id)!!.toolVerifiedModels.contains("m"),
+        )
     }
 
     @Test

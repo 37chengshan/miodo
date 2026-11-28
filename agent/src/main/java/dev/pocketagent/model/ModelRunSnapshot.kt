@@ -57,6 +57,13 @@ sealed interface RoleBinding {
         /** The thinking depth chosen for this role, or null when nothing was chosen yet. */
         val thinkingDepth: ThinkingDepth?,
         /**
+         * The account's [ProviderAccount.configEpoch] when this binding was resolved.
+         *
+         * A verified mark or a credential read that names this binding must still see the same epoch: a key replaced
+         * or an address moved after the dispatch proves nothing about the new pair (review P1-5/P0-1a).
+         */
+        val configEpoch: Long = 0L,
+        /**
          * The exact reasoning level chosen for this role, in [ReasoningCatalog.normalize] form (`high`, `none`,
          * `budget:8192`), or null when nothing was chosen and the provider's own default applies.
          *
@@ -267,6 +274,7 @@ object ModelRunSnapshotFactory {
             baseUrl = account.baseUrl,
             vision = account.visionDeclared,
             thinkingDepth = thinkingDepth,
+            configEpoch = account.configEpoch,
             reasoningLevel = reasoningLevel(ref, role),
         )
     }
