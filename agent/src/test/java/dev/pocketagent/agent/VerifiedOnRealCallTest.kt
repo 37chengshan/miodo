@@ -103,6 +103,10 @@ class VerifiedOnRealCallTest {
                 account.verifiedModels.contains("worked-model"),
             )
             assertFalse("and it is no longer 'saved untested'", account.savedUntested)
+            assertTrue(
+                "a text answer is not the tool proof the probe writes: ${account.toolVerifiedModels}",
+                account.toolVerifiedModels.isEmpty(),
+            )
         }
     }
 
@@ -159,6 +163,46 @@ class VerifiedOnRealCallTest {
             }
             planner(f).plan("给妈妈发消息", PlanContext(language = "zh"))
             assertEquals("no write for something already known", before, f.store.version())
+        }
+    }
+
+    @Test
+    fun aStaleAnswerCannotVerifyAConfigurationThatMoved() {
+        // P1/R2: the mark belongs to the pair that answered. A key replaced while the answer was in flight moves the
+        // account's slot generation and epoch, so the old binding must be refused — not paint the new config green.
+        fixture(answers = 1).use { f ->
+            val plan = planner(f).plan("给妈妈发消息", PlanContext(language = "zh"))
+            assertEquals("the call succeeded", "M0 Inbox", plan.app)
+            val before = f.store.read().accounts.single()
+            val bindingBefore = RoleBinding.Ready(
+                accountId = before.id,
+                modelId = "worked-model",
+                keySlot = before.keySlot,
+                providerId = before.wireId,
+                baseUrl = before.baseUrl,
+                vision = null,
+                thinkingDepth = null,
+                configEpoch = before.configEpoch,
+            )
+            assertTrue("the answered pair is already proven", before.verifiedModels.contains("worked-model"))
+
+            // The owner replaces the key while the answer is being recorded.
+            f.store.saveAccount(before, typedKey = "sk-replaced")
+            val after = f.store.read().accounts.single()
+            assertTrue("the generation moved", after.keySlot != before.keySlot)
+            assertTrue("the configuration moved", after.configEpoch != before.configEpoch)
+            assertFalse("the old answer proves nothing about the new key", after.verifiedModels.contains("worked-model"))
+
+            val recorder = dev.pocketagent.model.VerifiedModelRecorder(f.store)
+            assertFalse(
+                "a binding from the old pair may not write the mark",
+                recorder.note(bindingBefore),
+            )
+            assertEquals(
+                "and the new configuration stays untested",
+                0,
+                f.store.read().accounts.single().verifiedModels.size,
+            )
         }
     }
 

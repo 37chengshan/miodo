@@ -25,9 +25,11 @@
 
 | 套件 | 用例 | 失败 | 跳过 |
 |---|---|---|---|
-| `:agent:testDebugUnitTest` | 2146 | 0 | 1（既有设备用例） |
-| `:appui:testDebugUnitTest` | 729 | 0 | 0 |
+| `:agent:testDebugUnitTest` | 2167 | 0 | 1（既有设备用例） |
+| `:appui:testDebugUnitTest` | 737 | 0 | 0 |
 | `:mika-loop-core:test` | 1576 | 0 | 0 |
+
+（R2 之后重跑；上一轮的 2146/729 数字留在 git 历史里。）
 
 全部在最后一次编辑之后重新跑过（`--rerun-tasks` 用于 mika；agent/appui 因源码变化自然重跑）。
 
@@ -57,3 +59,63 @@
   key 发到新 host）；反向（新地址 + 旧 key）在代码里不会发生：state 写失败会回滚 key。
 - 没有真实凭据、没有真实服务调用；全部是 `MockWebServer` 假 origin。
 - 本分支相对 `2e1eedd0` 只动 `agent/`（见 `git diff --stat`）。
+
+# R2 · 跨实例/跨重启配对（P0-1b）、逐账户 staleness、P1-5 epoch
+
+## 改法（事实）
+
+- **凭据代**：`ProviderAccount.credentialGeneration`（0 = 历史槽 `llm.profile.<id>`）。`keySlot` 由它决定，
+  新一代的槽是 `llm.profile.<id>#<n>`。
+- **保存顺序**：新 key 先写进 `generation + 1` 的槽，再把账户的 `credentialGeneration`、地址、`configEpoch`
+  一起放进**同一个 `putAll`**；提交成功后才删除旧代槽。进程在两次写之间被杀（或回滚被存储拒绝）时，磁盘上的
+  state 仍指向旧代 → 重开只读到旧地址+旧 key；暂存槽没有任何账户指向它。
+- **锁**：`ProviderSettingsStore` 的 `STORE_LOCK` 移到 companion（进程内所有实例共享，`forApp` 每次新建也覆盖）。
+  `pair()`、`credentialFor()`、`saveAccount()` 与全部整文档改写在同一个锁里；整文档写入一律
+  `transaction { read 最新文档 → patch → write }`，不再拿旧文档整份写回。
+- **精确到账户的 fence**：`ProviderAccount.sameDispatch` = `configEpoch + keySlot + baseUrl + wireId`。列表拉取的
+  成功写回与 `markVerifiedIfCurrent` 用它，而不是全局 `version()`；另一个账户的保存不会再把本账户在途结果判 Stale。
+- **P1-5**：`ModelProbeResult` 新增 `configEpoch`（账户自己的代），与既有 `configVersion` 并存；页面现在可以
+  用 `a.configEpoch` 比较（appui 已按 `a.configEpoch` 重建结果槽）。
+- **SecretStore 返回值**：`remove` / `restore` 返回 `Boolean`；`ProviderSettingsStore.putKey`（清空路径）与
+  `forgetKey` 读取它，删除被拒时返回 `KeyNotSaved`，不再声称“已清空”。提交后的旧槽清理是 best-effort：
+  删除被拒只留下一个没有账户指向的孤儿 ciphertext，永远不会被当成某个请求的凭据。
+- **旧 planner 的 raw-slot 读取**（`llm.profile.<id>` 固定槽）在换代后会找不到 key（安全失败），不会拿错 key；
+  SMC-T 正在把这些路径迁到 `ModelSnapshots.credentialOf`。本轮**没有**改 `ModelSnapshots.credentialOf` 与
+  `ModelSettingsController.dispatchTarget` 的形状；只给 `ProviderSettingsStore.credentialFor` 加了一个默认 null
+  的第 4 参数（binding 的 keySlot），`ModelSnapshots.credentialOf` 传入它。
+
+## 红-before（变异，均已实跑）
+
+| 变异 | 观察到的失败 |
+|---|---|
+| 配对锁改回实例字段（`pair`/`transaction` 各自 `synchronized(this)`，旧行为） | `aPairIsNeverBuiltFromAnAddressAndAKeyFromDifferentWrites` 红（另一实例的读取在写者暂停期间完成） |
+| 同一实例锁变异下跑整文档写者 | `aRoleWriteThatReadAnOldDocumentCannotUndoACrossOriginMove` 红（setAutoRefresh 的旧文档把 B 写回 A） |
+| 新 key 仍写账户当前槽（不做 generation） | `aKeyStagedByAKilledSaveIsNeverUsedAfterRestart` 红：重开向 A 发的是 `sk-new` |
+| 拉取成功写回重新用全局 `version()` 做 fence | `twoAccountsFetchingConcurrentlyBothKeepTheirLists` 红：B 先写后 A 的列表被判 Stale |
+| `SecretStore.remove` 恒返回 true | `SecretStoreTest.aRefusedDeleteIsReportedAndTheCiphertextStays`、`ProviderSettingsWriteTest.aRefusedKeyClearIsNotReportedAsCleared` 红 |
+| （上轮）成功列表字段不 redact | `SuccessFieldEchoTest` 两条全红：marker 进 persisted state/UI/usage |
+| （上轮）空账户数组解码回 null | `afterARestartThePageAndThePlannerSeeNeitherTheDeletedAccountNorTheLegacySetting` 红 |
+
+对 `setAutoRefresh` 只去掉 `transaction` 的单独变异在共享锁下仍绿：锁本身把读和写之间隔开了，这正是
+“进程内共享锁”与“事务内 patch 最新文档”两层要一起才成立的地方；上表的“实例锁”变异复现的是旧代码的真实组合。
+
+## 本轮新增/修改的用例
+
+- `AccountOriginBindingTest.aPairIsNeverBuiltFromAnAddressAndAKeyFromDifferentWrites`：两个 store 实例、同一 fake KV。
+- `AccountOriginBindingTest.aKeyStagedByAKilledSaveIsNeverUsedAfterRestart`：key 已落盘、config 未落盘、回滚也被拒。
+- `AccountOriginBindingTest.aRoleWriteThatReadAnOldDocumentCannotUndoACrossOriginMove`：整文档旧写者的负控。
+- `AccountOriginBindingTest.twoAccountsFetchingConcurrentlyBothKeepTheirLists`：逐账户 staleness。
+- `SecretStoreTest.aRefusedDeleteIsReportedAndTheCiphertextStays` / `aRefusedRestoreIsReportedAndTheSameSnapshotCanRetry`。
+- `ProviderSettingsWriteTest.aRefusedKeyClearIsNotReportedAsCleared`。
+- `ConnectionTestVerdictTest.aResultCarriesTheAccountEpochItWasTakenOnAndASaveMovesIt`，并在目标用例里断言 `configEpoch`。
+- `VerifiedModelRecorder.note(binding)` 现在在一个 store 事务里比较 binding 的槽代/协议/同源地址后再写；Mika 的
+  `note(accountId, modelId)` 没有身份可比较，仍留给 run 链在 SMC-T 侧传真实 binding。
+
+## 事实与风险
+
+- `ProviderSettingsStore.write`、`read`、`pair`、`credentialFor` 全部在新全局锁下；跨进程（Android 单进程）不适用；
+  跨“进程被杀”由提交的 generation 覆盖。
+- 旧代 orphan 无法枚举清理（`KeyValueStore` 没有 list 接口）；每代最多一个，且没有账户引用，无法被请求使用。
+- `SecretStore.remove/restore` 的返回类型从 `Unit` 变 `Boolean`；忽略返回值的调用点（legacy `ModelSaver`、
+  `ProviderListStore`）仍编译。
+- 三套件在最后一次代码编辑后重跑（见下）。

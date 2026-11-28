@@ -23,6 +23,8 @@ package dev.pocketagent.model
  */
 class VerifiedModelRecorder(
     private val store: ProviderSettingsStore,
+    /** The process-wide set, so two recorders over one store cannot write the same pair twice. */
+    private val seen: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet(),
     /** Called after a write, so a page that listens to the store can republish. */
     private val onChanged: () -> Unit = {},
 ) {
@@ -38,24 +40,43 @@ class VerifiedModelRecorder(
         // The legacy form is not an account row: there is nothing a page can render as verified, and writing a
         // synthetic "legacy" row would resurrect one the owner never created.
         if (binding.accountId == ModelRunSnapshotFactory.LEGACY_ACCOUNT) return false
+        val key = "${binding.accountId}\u0000${binding.modelId}"
+        // The store is the truth, not the in-memory set: a fresh process, a cleared store or a restored backup can
+        // leave a key here whose row is gone, and skipping on the set alone would then never write it back.
+        if (key in seen) {
+            val known = store.read().account(binding.accountId)
+            if (known != null && binding.modelId in known.verifiedModels) return false
+        }
         var wrote = false
-        // One critical section for the identity comparison and the merge (review P1-5): a key replaced between them
-        // must not receive a mark measured against the previous pair.
+        // One store transaction: the comparison and the merge run under the store's own lock, so a save between them
+        // cannot land the mark on a configuration nothing measured (review P1-5 / P0-1b).
         store.transaction {
             val current = store.read()
             val account = current.account(binding.accountId) ?: return@transaction
-            // Identity is the triple the request was dispatched with: origin, wire format and epoch.
+            // A normal answered request proves only the pair it ran on. The binding names its slot generation, its
+            // wire format and its epoch; a moved address, a new protocol or a newer credential generation is a
+            // different configuration the answer did not test (review R2 P1).
+            if (binding.keySlot != null && binding.keySlot != account.keySlot) return@transaction
             if (account.configEpoch != binding.configEpoch) return@transaction
-            if (account.wireId != binding.providerId) return@transaction
-            if (!Providers.sameOrigin(account.baseUrl, binding.baseUrl)) return@transaction
+            if (binding.providerId.isNotEmpty() &&
+                (account.wireId != binding.providerId || !Providers.sameOrigin(account.baseUrl, binding.baseUrl))
+            ) {
+                return@transaction
+            }
             if (binding.modelId in account.verifiedModels) return@transaction
             val next = account.copy(
                 verifiedModels = account.verifiedModels + binding.modelId,
+                // Only the tool probe writes the stronger claim; a run's prose never does.
                 savedUntested = false,
             )
             wrote = store.write(current.copy(accounts = current.accounts.map { if (it.id == account.id) next else it }))
         }
-        if (wrote) onChanged()
-        return wrote
+        if (!wrote) return false
+        seen += key
+        onChanged()
+        return true
     }
+
+    /** The pairs this process has already written, for a test to assert the write really happened once. */
+    internal fun noted(): Set<String> = seen.toSet()
 }

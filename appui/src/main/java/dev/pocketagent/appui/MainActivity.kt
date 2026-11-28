@@ -402,6 +402,7 @@ class MainActivity : ComponentActivity() {
                 val cancelWord = stringResource(R.string.cancel)
                 val needsInput = stringResource(R.string.new_chat_needs_input)
                 fun requestNew() {
+                    dev.pocketagent.appui.ui.ReadAloud.stop()
                     when (chats.startNew(session)) {
                         ChatAction.Done -> Unit
                         ChatAction.RunningNeedsStop -> pending = PendingConfirm(ConfirmKind.NewChat) { chats.startNew(session, confirmed = true) }
@@ -417,20 +418,23 @@ class MainActivity : ComponentActivity() {
                 // Covered once the welcome has fully arrived (its own transition settled), not after a guessed 400 ms.
                 val welcomeCover = !welcomed && welcomeShown.isIdle && welcomeShown.currentState
                 val covered = settingsCover || welcomeCover
+                // Read-aloud belongs to the chat on screen: a page over it (settings, schedules, welcome) silences it,
+                // as switching or leaving the conversation does (closeout R2: these paths keep ChatPage composed).
+                LaunchedEffect(settings, schedules, welcomeShown.targetState) { if (settings || schedules || welcomeShown.targetState) dev.pocketagent.appui.ui.ReadAloud.stop() }
                 // tt 11-27: back in a conversation goes to the home page (the conversation stays in the drawer); back on
                 // home leaves the app as before. Declared before the drawer, pages and in-chat viewers, so their own
                 // BackHandlers (composed later) win while they are open. A running task is never stopped by back: the app
                 // only goes to the background, as the system back would.
                 val ui by session.state.collectAsState()
                 BackHandler(enabled = welcomed && ui.started && !drawer && !settings && !schedules && pending == null) {
-                    if (ui.busy) moveTaskToBack(true) else chats.startNew(session)
+                    if (ui.busy) moveTaskToBack(true) else { dev.pocketagent.appui.ui.ReadAloud.stop(); chats.startNew(session) }
                 }
                 Box(Modifier.fillMaxSize()) {
                     // The chat under settings / welcome is still composed; once covered, TalkBack must not reach it.
                     Box(Modifier.fillMaxSize().then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
                     DrawerHost(drawer, { drawer = it },
                         panel = { DrawerPanel(chats,
-                            onPick = { chat -> if (chats.open(session, chat) == ChatAction.RunningNeedsStop) {
+                            onPick = { chat -> dev.pocketagent.appui.ui.ReadAloud.stop(); if (chats.open(session, chat) == ChatAction.RunningNeedsStop) {
                                 pending = PendingConfirm(ConfirmKind.OpenChat) { chats.open(session, chat, confirmed = true) }
                             } else drawer = false },
                             onNew = { requestNew(); drawer = false },

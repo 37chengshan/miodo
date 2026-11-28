@@ -110,9 +110,11 @@ class SecretStore(
     /** True only when a stored secret still decrypts; a corrupt entry is cleaned up here too. */
     fun has(id: String): Boolean = get(id) != null
 
-    fun remove(id: String) {
-        synchronized(LOCK) { store.remove(key(id)) }
-    }
+    /**
+     * Removes the entry. False when the device refused the write; a caller that is deleting the only copy must not
+     * report success then (review P0-1b).
+     */
+    fun remove(id: String): Boolean = synchronized(LOCK) { store.remove(key(id)) }
 
     /**
      * The entry as it is stored right now. [SecretSnapshot.Unreadable] means "there is an entry this
@@ -133,14 +135,17 @@ class SecretStore(
         SecretSnapshot.Stored(raw)
     }
 
-    /** Puts a snapshot back exactly as it was. Only a snapshot of this same store may be used. */
-    fun restore(id: String, snapshot: SecretSnapshot?) {
-        synchronized(LOCK) {
-            when (snapshot) {
-                is SecretSnapshot.Stored -> store.put(key(id), snapshot.raw)
-                SecretSnapshot.Absent -> store.remove(key(id))
-                SecretSnapshot.Unreadable, null -> Unit
-            }
+    /**
+     * Puts a snapshot back exactly as it was. Only a snapshot of this same store may be used.
+     *
+     * False when the device refused the write, so a rollback that did not land is not mistaken for one that did.
+     * [SecretSnapshot.Unreadable] and a null snapshot have nothing to restore and answer true.
+     */
+    fun restore(id: String, snapshot: SecretSnapshot?): Boolean = synchronized(LOCK) {
+        when (snapshot) {
+            is SecretSnapshot.Stored -> store.put(key(id), snapshot.raw)
+            SecretSnapshot.Absent -> store.remove(key(id))
+            SecretSnapshot.Unreadable, null -> true
         }
     }
 

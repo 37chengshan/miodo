@@ -128,7 +128,7 @@ class ModelProbe(http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
                 // exact replacement can find.
                 throw LlmError.Http(reply.status, redactSecret(reply.body, key).take(4000), 1)
             }
-            val page = parseModelPage(spec, reply.body)
+            val page = parseModelPage(spec, reply.body, key)
             page.models.forEach { models.putIfAbsent(it.id, it) }
             token = page.nextToken
             pages++
@@ -268,7 +268,16 @@ class ModelProbe(http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
             "incorrect api key" in lower
     }
 
-    private fun parseModelPage(spec: ProviderSpec, body: String): ModelPage {
+    /**
+     * One page of the provider's list, with **our** credential removed from every text field before it can be cached.
+     *
+     * A successful list is remote content: a gateway that reflects the Authorization header into a model id, a
+     * display name or a capability word must not be able to put the key into the unencrypted provider state, the
+     * settings page or a usage row. The id is redacted too — a model whose name is our key is not one a task can
+     * call, and keeping it would move the credential out of [dev.pocketagent.secrets.SecretStore]; the fake name
+     * that remains is visibly safe. The error path has always done this; the success path needs the same rule.
+     */
+    private fun parseModelPage(spec: ProviderSpec, body: String, key: String): ModelPage {
         val root = try {
             JSONObject(body)
         } catch (e: Exception) {
@@ -283,11 +292,22 @@ class ModelProbe(http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
                     ApiFlavor.Gemini -> geminiModel(item)
                     else -> openAiModel(item)
                 }
-                if (model != null) models.add(model)
+                if (model != null) models.add(model.redacted(key))
             }
         }
-        return ModelPage(models, nextToken(spec, root))
+        // A pagination token is sent back as a query parameter: if the provider filled it with our key, the next
+        // request would carry the credential in a URL. Redaction makes that page fail rather than echo it.
+        return ModelPage(models, nextToken(spec, root)?.let { redactSecret(it, key) })
     }
+
+    /** This list entry with the request's credential removed from every string the provider supplied. */
+    private fun CachedModel.redacted(secret: String): CachedModel = copy(
+        id = redactSecret(id, secret),
+        displayName = redactSecret(displayName, secret),
+        reasoningEfforts = reasoningEfforts?.map { redactSecret(it, secret) },
+        thinkingTypes = thinkingTypes?.map { redactSecret(it, secret) },
+        capabilities = capabilities.map { redactSecret(it, secret) },
+    )
 
     /**
      * One Gemini list entry: `name`, `displayName`, `inputTokenLimit`, `supportedGenerationMethods`, and the

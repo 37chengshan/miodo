@@ -101,6 +101,10 @@ class ConnectionTestVerdictTest {
         assertEquals("works", ProbeVerdict.Works::class, result.verdict?.let { it::class })
         assertTrue("and the plain result still says the endpoint answered", result.ok)
         assertTrue("the model is marked verified", store.read().account(account.id)!!.verifiedModels.contains("m"))
+        assertTrue(
+            "and the probe's stronger claim is its own field",
+            store.read().account(account.id)!!.toolVerifiedModels.contains("m"),
+        )
     }
 
     @Test
@@ -119,6 +123,10 @@ class ConnectionTestVerdictTest {
         assertFalse(
             "and nothing is marked verified — a model with no calls fails on the first task",
             store.read().account(account.id)!!.verifiedModels.contains("m"),
+        )
+        assertFalse(
+            "nor may prose claim the tool proof",
+            store.read().account(account.id)!!.toolVerifiedModels.contains("m"),
         )
     }
 
@@ -151,6 +159,22 @@ class ConnectionTestVerdictTest {
         assertTrue("fails, not tools: ${result.verdict}", result.verdict is ProbeVerdict.Fails)
         assertEquals(TestResult.BadKey, (result.verdict as ProbeVerdict.Fails).result)
         assertEquals(1, s.requestCount - 1)
+    }
+
+    @Test
+    fun aPlainConnectivityPressIsNotAToolProof() = runBlocking {
+        // "It answers" and "it can drive a task" are two proofs; only the tool probe writes the second. A green
+        // mark from prose must not be read as "the first screen step will work" (review R2 P1).
+        val s = server()
+        val account = accountOn(s)
+        s.enqueue(reply())
+        runCatching { controller().testConnection(account.id, "m") }
+
+        assertTrue("the endpoint answered", store.read().account(account.id)!!.verifiedModels.contains("m"))
+        assertFalse(
+            "but no tool call was ever observed",
+            store.read().account(account.id)!!.toolVerifiedModels.contains("m"),
+        )
     }
 
     @Test
@@ -189,6 +213,24 @@ class ConnectionTestVerdictTest {
         assertEquals("the address", url(s) + "/v1", result.baseUrl)
         assertEquals("the model", "m", result.modelId)
         assertEquals("and the version it applies to", before, result.configVersion)
+        assertEquals("and the account epoch the pair was on", account.configEpoch, result.configEpoch)
+    }
+
+    @Test
+    fun aResultCarriesTheAccountEpochItWasTakenOnAndASaveMovesIt() = runBlocking {
+        // Review R2: the page's stale-result check must be the account's own epoch, not the global version (another
+        // account's save bumps that without saying anything about this pair).
+        val s = server()
+        val account = accountOn(s)
+        s.enqueue(reply())
+        val measured = controller().testConnection(account.id, "m")
+
+        s.enqueue(replyTextOnly())
+        controller().updateAccount(account.id, key = "sk-replaced")
+        val now = store.read().account(account.id)!!.configEpoch
+
+        assertTrue("the key change moved the account's epoch", now != measured.configEpoch)
+        assertTrue("so the old result no longer names the stored pair", measured.configEpoch != now)
     }
 
     @Test
