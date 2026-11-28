@@ -791,7 +791,9 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
                     KeyField(movingKey, { movingKey = it }, optional = false)
                 }
             }
-            if (editKey == null) SettingRow("Key",
+            // While the address moves, its key field above stands in for this row: two "Key" rows read as two keys.
+            if (moving) Unit
+            else if (editKey == null) SettingRow("Key",
                 value = when { hasKey -> stringResource(R.string.ma_key_stored); !a.needsKey -> stringResource(R.string.ma_key_not_needed); else -> stringResource(R.string.ma_status_no_key) },
                 valueColor = if (!hasKey && a.needsKey) t.amberInk else null, last = true, onClick = { editKey = "" })
             else KeyField(editKey!!, { editKey = it }, optional = !a.needsKey, stored = hasKey).also {

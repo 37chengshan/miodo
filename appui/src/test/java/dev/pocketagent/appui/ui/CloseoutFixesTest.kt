@@ -53,6 +53,21 @@ class CloseoutFixesTest {
         assertEquals("an ordinary field still survives", "hello", plain)
     }
 
+    @Test fun todayCountsDirectAnswersAndRunsOnceEach() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val book = dev.pocketagent.agent.usage.UsageBook.shared(java.io.File(ctx.filesDir, "usage/usage.json"))
+        fun rec(run: String?, attempt: String) = book.record(
+            dev.pocketagent.agent.usage.UsageWho(runId = run, accountId = "a", model = "m", role = "main", attemptId = attempt),
+            dev.pocketagent.agent.usage.UsageCost(inputTokens = 100, outputTokens = 10, calls = 1),
+        )
+        rec("", "no-run/planner/abc-1/1")
+        rec("", "no-run/planner/abc-1/2") // a retry of the same direct answer
+        rec("", "no-run/planner/abc-2/1") // another direct answer
+        rec("run-7", "run-7/1/1")
+        rec("run-7", "run-7/2/1") // the same task's second step
+        assertEquals(3, todayNumbers(ctx).first)
+    }
+
     @Test fun longReadAloudIsCutAtSentenceEnds() {
         val text = "第一句话。".repeat(300)
         val parts = ReadAloud.chunks(text, 400)
