@@ -688,3 +688,12 @@ decision table is this repo's `Failover.kt` — Mika ships its own `core/agent/F
 on every provider to reach the same error. Changes made to the derived data: the preset list gains categories,
 a Chinese display name, logo/brand-colour names, key prefixes and a `needsVerification` flag, and drops the
 entries this app does not talk to; `MAX_FALLBACKS` is kept at 2 because it is the page's two slots.
+
+Kubai Icons — line icons (MIT)
+------------------------------
+
+  Project:  kubai087/kubai-icons — https://github.com/kubai087/kubai-icons
+  Commit:   2289b1f846f9973f4b3f2274e615e0f951757401
+  Source:   icons-line/*.json (the static outline layers only)
+  Licence:  MIT (third_party/kubai-icons/LICENSE; the icons are MIT per the project's LICENSING.md)
+  Result:   appui/src/main/java/dev/pocketagent/appui/ui/KubaiIcons.kt, drawn by GlyphIcon

@@ -10,6 +10,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -64,6 +65,16 @@ enum class Glyph {
 fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier, size: Dp = 20.dp, weight: Dp = 2.dp) {
     Canvas(modifier.size(size)) {
         val w = this.size.width; val s = weight.toPx()
+        // Kubai's line set (MIT) where it has the icon: one drawing hand for the whole app.
+        val grid = w / 24f
+        val kubai = KubaiLine.layers(glyph, s / grid)
+        if (kubai != null) {
+            val line = Stroke(s / grid, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            scale(grid, grid, pivot = Offset.Zero) {
+                kubai.forEach { if (it.solid) drawPath(it.path, color) else drawPath(it.path, color, style = line) }
+            }
+            return@Canvas
+        }
         val stroke = Stroke(s, cap = StrokeCap.Round, join = StrokeJoin.Round)
         when (glyph) {
             Glyph.Photo, Glyph.Camera, Glyph.Document -> {
