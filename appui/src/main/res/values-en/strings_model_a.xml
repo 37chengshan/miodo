@@ -91,4 +91,5 @@
     <string name="ma_fail_tls">certificate problem</string>
     <string name="ma_fail_malformed">unexpected reply</string>
     <string name="ma_fail_other">something went wrong</string>
+    <string name="ma_fail_stale">the settings changed, so this result was discarded</string>
 </resources>

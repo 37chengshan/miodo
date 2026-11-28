@@ -528,7 +528,9 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
     val scope = rememberCoroutineScope()
     var editAddress by remember { mutableStateOf<String?>(null) }
     var editKey by remember { mutableStateOf<String?>(null) }
-    var test by remember { mutableStateOf<TestResult?>(null) }
+    // The probe answers with the target it actually tested (`ModelProbeResult`), not just an outcome: a page that
+    // showed "connected" without saying *to which account and model* is the receipt the model review asks for.
+    var test by remember { mutableStateOf<dev.pocketagent.model.ModelProbeResult?>(null) }
     var testing by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -562,8 +564,14 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
                     val (dot, line) = when (val r = test) {
                         null -> (if (testModel in a.verifiedModels) t.green else t.tertiaryLabel) to
                             stringResource(if (testModel in a.verifiedModels) R.string.ma_status_verified else R.string.ma_status_untested)
-                        is TestResult.Ok -> t.green to stringResource(R.string.ma_test_ok, r.latencyMs)
-                        else -> t.red to testText(r)
+                        else -> {
+                            // A local copy: `result` is another module's property, so it does not smart-cast.
+                            val outcome = r.result
+                            when (outcome) {
+                                is TestResult.Ok -> t.green to stringResource(R.string.ma_test_ok, outcome.latencyMs)
+                                else -> t.red to testText(outcome)
+                            }
+                        }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
@@ -712,6 +720,9 @@ private fun failureText(f: ProbeFailure): String = stringResource(when (f) {
     ProbeFailure.Tls -> R.string.ma_fail_tls
     ProbeFailure.Malformed -> R.string.ma_fail_malformed
     is ProbeFailure.Unexpected -> R.string.ma_fail_other
+    // The answer describes a configuration that has since changed, so it was discarded rather than published. Not a
+    // failure the owner acts on: the next refresh is the real answer, and the wording says so.
+    ProbeFailure.Stale -> R.string.ma_fail_stale
 })
 
 @Composable

@@ -872,7 +872,9 @@ class EngineSession(
      * file; an injected one wins, which is what keeps a unit test off the phone's storage.
      */
     private val usage: dev.pocketagent.agent.usage.UsageBook by lazy {
-        usageBook ?: dev.pocketagent.agent.usage.UsageBook(java.io.File(context.filesDir, "usage/usage.json"))
+        // The process's one book over this file: a second instance would overwrite this one's flushes (see
+        // `UsageBook.forApp`).
+        usageBook ?: dev.pocketagent.agent.usage.UsageBook.forApp(context)
     }
 
     /** The usage book, for a host that shows a summary (the settings page's usage row). */
@@ -2405,22 +2407,35 @@ class EngineSession(
     }
 
     /** The level the main model in force carries, or [dev.pocketagent.model.ReasoningOptions.OFF]'s absence when unset. */
+    /**
+     * The main role's level, keyed exactly as the run that will send it is keyed.
+     *
+     * Read from the snapshot, not from the legacy configuration: after SMC-M the main model is
+     * `ModelRef(accountId, modelId)` from the run's snapshot, and a page that wrote under the provider id would be a
+     * second key for one model — the defect this whole change removes. Null when the role resolves to nothing.
+     */
     private fun reasoningLevelInForce(): String? = runCatching {
-        val config = dev.pocketagent.model.ModelStorage.config(context)
-        config.reasoningLevel()
+        // The same entry point the page and the write use, so a read answers what a write stored — including while the
+        // role has a model but no readable key yet, which is when an owner is most likely to be filling the form.
+        val settings = dev.pocketagent.model.ReasoningSettings.forApp(context)
+        settings.identity(dev.pocketagent.model.ReasoningRole.Main)
+            ?.level(dev.pocketagent.model.ReasoningRole.Main)
     }.getOrNull()
 
-    /** Writes [change] into the reasoning store for the model in force, with the protocol's own validation. */
+    /**
+     * Writes [change] for the main role, under the same key the run reads.
+     *
+     * The ref and the provider id both come from the snapshot's main binding, so a sentence and a request cannot key
+     * one level two ways. A role that resolves to nothing is refused rather than written under an invented pair.
+     */
     private fun writeReasoningLevel(change: SettingChange): SettingWriteResult {
-        val config = dev.pocketagent.model.ModelStorage.config(context)
-        val settings = config.read()
-        return when (val written = config.reasoning.writeLevel(
-            ref = config.ref(settings.provider, settings.model),
-            role = dev.pocketagent.model.ReasoningRole.Main,
-            wire = change.value,
-            provider = settings.provider,
-            model = settings.model,
-        )) {
+        val settings = dev.pocketagent.model.ReasoningSettings.forApp(context)
+        val role = dev.pocketagent.model.ReasoningRole.Main
+        // `identity`, not `forRole`: a level is a preference about a model, and an owner who filled the form while the
+        // key slot was unreadable must not lose it. The request reads the same pair once the role is callable.
+        val model = settings.identity(role)
+            ?: return SettingWriteResult.Failed(SettingProblem.InvalidValue)
+        return when (val written = model.writeLevel(role, change.value)) {
             is dev.pocketagent.model.ReasoningStore.LevelWrite.Written -> SettingWriteResult.Written(written.value)
             is dev.pocketagent.model.ReasoningStore.LevelWrite.Refused ->
                 SettingWriteResult.Failed(SettingProblem.InvalidValue)

@@ -55,6 +55,16 @@ class LlmPlanner(
     private val config: ModelConfigStore,
     private val secrets: SecretStore,
     /**
+     * Where a level is read for the failover chain's entries (the main role is read through the snapshot).
+     *
+     * A store argument rather than a read inside `activeFor`, so the level and the address come from one
+     * configuration: the page writes this store, and every request this planner builds asks it.
+     *
+     * Defaulted from [config]'s own key-value store, which is the same prefs file: a caller that already passes the
+     * legacy configuration gets the reasoning store for free, and a test passes its own over memory.
+     */
+    private val reasoning: dev.pocketagent.model.ReasoningStore = config.reasoning,
+    /**
      * The owner's provider list (W5c), or null when none has been configured.
      *
      * Null is the pre-W5c world and stays a first-class case: a single stored provider, its own refusal messages,
@@ -135,7 +145,9 @@ class LlmPlanner(
     ) : this(
         ModelStorage.config(context),
         ModelStorage.secrets(context),
-        dev.pocketagent.model.ProviderListStore(
+        // Named, because the primary constructor's parameters are not all in the order they read here: a positional
+        // argument past `secrets` would land in this slot.
+        providers = dev.pocketagent.model.ProviderListStore(
             dev.pocketagent.secrets.PrefsKeyValueStore(
                 context.getSharedPreferences("model_providers", Context.MODE_PRIVATE),
             ),
@@ -443,8 +455,31 @@ class LlmPlanner(
      */
     private fun activeFor(profile: dev.pocketagent.model.ProviderProfile): ModelSettings? {
         val builtIn = Providers.all.firstOrNull { it.flavor == profile.flavor } ?: return null
-        return ModelSettings(provider = builtIn.id, baseUrl = profile.baseUrl, model = profile.model,
-            thinkingDepth = config.thinkingDepth())
+        // A profile's id is `accountId:modelId` when the page derived it, which is the pair a level is stored under; a
+        // hand-written profile has no pair, and then nothing is sent (the provider's own default).
+        //
+        // This is the **failover** half of the one rule: entry 2..n of the chain used to be built by this method with
+        // no level at all, so a task that failed over silently dropped the owner's choice. A fallback carries the
+        // [ReasoningRole.Fallback] level of the model it names — the same key the page writes for that entry.
+        val reasoningLevel = runCatching {
+            val (account, model) = profile.resolvedId() ?: return@runCatching null
+            reasoning.level(
+                dev.pocketagent.model.ModelRef(account, model),
+                dev.pocketagent.model.ReasoningRole.Fallback,
+            )
+        }.getOrNull() ?: runCatching {
+            // Not a derived profile: fall back to the main role's level for the model in force, which is what a
+            // single-provider host has. A second key for one model is exactly what this change removes.
+            val (account, model) = profile.id to profile.model
+            reasoning.level(dev.pocketagent.model.ModelRef(account, model), dev.pocketagent.model.ReasoningRole.Main)
+        }.getOrNull()
+        return ModelSettings(
+            provider = builtIn.id,
+            baseUrl = profile.baseUrl,
+            model = profile.model,
+            thinkingDepth = config.thinkingDepth(),
+            reasoningLevel = reasoningLevel,
+        )
     }
 
     /**

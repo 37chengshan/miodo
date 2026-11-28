@@ -11,6 +11,7 @@
 package dev.pocketagent.model
 
 import dev.pocketagent.secrets.KeyValueStore
+import dev.pocketagent.secrets.PrefsKeyValueStore
 
 /**
  * The reasoning state for every model this app has a setting about.
@@ -200,6 +201,18 @@ class ReasoningStore(private val store: KeyValueStore) {
     }
 
     companion object {
+        /**
+         * The app's own store: the prefs file [ModelConfigStore] already owns, so a level has one home.
+         *
+         * A named entry point rather than each caller building one, because a second file for the same key would be
+         * two answers to one question — which is the defect this whole change is about.
+         */
+        fun forApp(context: android.content.Context): ReasoningStore = ReasoningStore(
+            PrefsKeyValueStore(
+                context.applicationContext.getSharedPreferences(ModelConfigStore.PREFS, android.content.Context.MODE_PRIVATE),
+            ),
+        )
+
         /** The chosen level for one (ref, role); suffix is `|account|model|role` after escaping. */
         const val KEY_LEVEL_PREFIX = "reasoning_level"
 

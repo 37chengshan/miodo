@@ -377,6 +377,26 @@ class UsageBook(
             .sortedWith(compareByDescending<UsageRank> { it.tokens }.thenByDescending { it.cost.calls }.thenBy { it.key })
 
     companion object {
+        /**
+         * The process's one book over the app's own file.
+         *
+         * **One instance per file, process-wide.** Two books over one file each hold their own list and each flush
+         * writes the whole file, so the page's next save silently erases every entry the engines recorded since it was
+         * created — a loss with no symptom but a total that keeps shrinking. The session and the settings page
+         * therefore ask this, never `UsageBook(File(...))` themselves.
+         */
+        fun forApp(context: android.content.Context): UsageBook = shared(
+            File(context.applicationContext.filesDir, "usage/usage.json"),
+        )
+
+        private val shared = HashMap<File, UsageBook>()
+
+        /** [forApp] for an explicit file; a test that wants its own directory gets its own instance. */
+        fun shared(file: File): UsageBook {
+            val one = java.io.File(file.absolutePath).normalize()
+            return synchronized(shared) { shared.getOrPut(one) { UsageBook(one) } }
+        }
+
         /** What the settings page asks for: a month of history, so a seven-day and a monthly question both answer. */
         const val KEEP_DAYS = 30
 

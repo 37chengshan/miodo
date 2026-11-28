@@ -188,6 +188,8 @@ object ModelRunSnapshotFactory {
         secret: SecretState,
         configVersion: Long = 0L,
         nowMs: Long = 0L,
+        /** Same seam as [resolve]'s: the role's chosen level, read by the pair the binding is reported under. */
+        reasoningLevel: (ModelRef, ReasoningRole) -> String? = { _, _ -> null },
     ): ModelRunSnapshot {
         val reason = when {
             settings.invalid -> RoleUnavailable.NoAddress
@@ -210,6 +212,9 @@ object ModelRunSnapshotFactory {
                 baseUrl = settings.baseUrl,
                 vision = settings.vision,
                 thinkingDepth = settings.thinkingDepth,
+                // The legacy pair is (LEGACY_ACCOUNT, settings.model): the same key the page writes when the owner has
+                // not created an account yet, so a level chosen on the old form still reaches the request.
+                reasoningLevel = reasoningLevel(ModelRef(LEGACY_ACCOUNT, settings.model), ReasoningRole.Main),
             )
         }
         return ModelRunSnapshot(
