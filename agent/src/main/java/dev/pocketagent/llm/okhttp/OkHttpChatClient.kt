@@ -707,7 +707,7 @@ class OkHttpChatClient(
                     ?: throw LlmError.Malformed("tool call $id has no function name")
                 val arguments = strictStringOrNull(function, "arguments", "$path.function")
                     ?: throw LlmError.Malformed("tool call $id has no arguments")
-                validateArguments(id, arguments)
+                validateArguments(id, arguments, lenient = request.lenientToolArguments)
                 ToolCall(id, name, arguments)
             }
         }
@@ -721,15 +721,18 @@ class OkHttpChatClient(
                 val name = accumulator.name?.takeIf { it.isNotEmpty() }
                     ?: throw LlmError.Malformed("tool call $id has no function name")
                 val arguments = accumulator.arguments.toString()
-                validateArguments(id, arguments)
+                validateArguments(id, arguments, lenient = request.lenientToolArguments)
                 ToolCall(id, name, arguments)
             }
         }
 
-        private fun validateArguments(toolCallId: String, arguments: String) {
+        private fun validateArguments(toolCallId: String, arguments: String, lenient: Boolean = false) {
+            // The size cap is a transport fact (the client will not buffer more) and holds on both paths.
             if (utf8Length(arguments) > MAX_ARGUMENTS_BYTES) {
                 throw LlmError.Malformed("tool call $toolCallId arguments exceed 64 KiB")
             }
+            // F5C-B3: a lenient caller validates arguments where they are used. See ChatRequest.lenientToolArguments.
+            if (lenient) return
             StrictJson.requireObject(arguments, "tool call $toolCallId arguments", ::redactSecret)
         }
 

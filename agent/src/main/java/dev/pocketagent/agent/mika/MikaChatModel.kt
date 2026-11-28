@@ -103,6 +103,9 @@ class MikaChatModel(
             timeoutMs = timeoutMs,
             // Every step of the screen loop is supposed to be an action; a prose turn spends the step.
             requireToolUse = tools.isNotEmpty(),
+            // F5C-B3: Mika validates a call's arguments in its tool layer (`invalid_arguments`, which the model reads
+            // and corrects next turn). Refusing the whole reply here turned a recoverable mistake into a dead run.
+            lenientToolArguments = true,
         )
         val pending = try {
             client.start(request, attempt.listener(onText))
