@@ -203,7 +203,7 @@ class ReasoningWiringTest {
         val snapshots = ModelSnapshots(
             store = store,
             secrets = secrets,
-            legacy = legacy,
+            legacy = { legacy },
             reasoningLevelOf = { ref, role -> reasoning.level(ref, role) },
         )
         // The page writes through the same entry point the account form uses.

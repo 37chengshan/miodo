@@ -2910,6 +2910,8 @@ class EngineSession(
             val snapshot = snapshots.snapshot()
             val main = snapshot.main as? dev.pocketagent.model.RoleBinding.Ready
                 ?: throw IllegalStateException("model settings are not usable: ${snapshot.blockedBy}")
+            // One recorder per run: the set is process-wide inside, so the write still happens once.
+            val verification = snapshots.verified
             val pair = snapshots.pairOf(main)
                 ?: throw IllegalStateException("model settings are not usable")
             activeModelTrace?.redactCredential(pair.key.value)
@@ -2929,7 +2931,14 @@ class EngineSession(
                 context = { turns.context() },
                 // The turning model's own words; reasoning has its own channel (the card's reasoning activity).
                 onVisibleText = { snapshot -> publishReplySnapshot(snapshot, replyToken) },
-                onEvent = { event -> activeModelTrace?.mika("call", event) },
+                onEvent = { event ->
+                    activeModelTrace?.mika("call", event)
+                    // A real call that came back with something is a working model, exactly as a "test connection"
+                    // press would say — cheap: the recorder writes once per (account, model) per process.
+                    if (event.error == null && (event.reply?.isNotEmpty() == true || event.toolCalls.isNotEmpty())) {
+                        runCatching { verification.note(main.accountId, event.model.ifEmpty { main.modelId }) }
+                    }
+                },
                 // M9: the book's half of M9. Only a callback — this class's error handling is untouched.
                 onUsage = { event -> recordMikaUsage(event) },
             )

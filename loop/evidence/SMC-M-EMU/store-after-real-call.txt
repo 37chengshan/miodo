@@ -1,0 +1,2 @@
+&quot;verifiedModels&quot;:[&quot;deepseek-v4.1-flash-eco&quot;]
+&quot;name&quot;:&quot;Open Design&quot;
