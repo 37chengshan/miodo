@@ -97,12 +97,31 @@ class ReasoningForModel(
             if (!store.setCustom(ref, canonical)) {
                 return ReasoningLadder.Checked.Refused(ReasoningProblem.UnknownLevel)
             }
+            // P2: the ladder is what the page lets the owner choose. A level removed from it (or an owner's ladder
+            // restored to auto-detection) must not stay stored for a role, or the page shows no selected chip while
+            // the request still carries the old value — the exact silent disagreement this feature exists to prevent.
+            pruneLevelsOffLadder()
         }
         return checked
     }
 
     /** Forgets the owner's ladder for this model, so the next [options] answers from detection. */
-    fun clearCustom(): Boolean = store.setCustom(ref, emptyList())
+    fun clearCustom(): Boolean {
+        val cleared = store.setCustom(ref, emptyList())
+        // "Restore auto" changes the ladder too: the detected list may not contain the role's stored level, and a
+        // level that is no longer offered must be cleared rather than silently continue to be sent.
+        if (cleared) pruneLevelsOffLadder()
+        return cleared
+    }
+
+    /** Clears every role's chosen level that the ladder [options] now answers does not offer. */
+    private fun pruneLevelsOffLadder() {
+        val offered = options().levels.toSet()
+        for (role in ReasoningRole.entries) {
+            val chosen = store.level(ref, role) ?: continue
+            if (chosen !in offered) store.setLevel(ref, role, null)
+        }
+    }
 
     /** Forgets every role's level for this model (a page's "use the provider default everywhere"). */
     fun clearLevels(): Boolean = store.forgetLevels(ref)
@@ -143,6 +162,22 @@ class ReasoningSettings(
 
     /** The reasoning setting for the model [role] resolves to, or null when the role has none. */
     fun forRole(role: ReasoningRole): ReasoningForModel? = identity(role)
+
+    /**
+     * P2: the identity for **one fallback slot**, so two slots naming different models are edited separately.
+     *
+     * [forRole] answers slot zero for the fallback role, which is right for a run that failed over to the first entry
+     * but wrong for a page drawing two rows: without this, pressing a chip on slot 1 wrote slot 0's model. Keying is
+     * still `(account, model)` per role, so two slots naming the *same* model deliberately share one level — a model
+     * has one fallback level, not one per list position.
+     */
+    fun forFallback(slot: Int): ReasoningForModel? {
+        fallbacks().getOrNull(slot)?.let { return of(it) }
+        // The owner's chosen ref survives a missing key or a deleted-but-still-named account, exactly as [identity]
+        // does for a role: a preference about a model outlives this minute's callability.
+        val chosen = state().roles.mainFallbacks.getOrNull(slot) ?: return null
+        return ofChosen(chosen)
+    }
 
     /**
      * The pair a role resolves to, **whether or not it is callable right now**.

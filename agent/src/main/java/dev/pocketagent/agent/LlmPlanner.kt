@@ -164,7 +164,16 @@ class LlmPlanner(
      */
     private val resolvedSnapshots: dev.pocketagent.model.ModelSnapshots by lazy {
         snapshotsDelegate?.invoke()
-            ?: store()?.let { dev.pocketagent.model.ModelSnapshots(it, secrets, legacy = ::legacySetting) }
+            ?: store()?.let {
+                dev.pocketagent.model.ModelSnapshots(
+                    it,
+                    secrets,
+                    legacy = ::legacySetting,
+                    // The same store `activeFor` reads, so the main binding in the snapshot and the client built from
+                    // it carry one level: without this the reuse test below could never match on the common path.
+                    reasoningLevelOf = reasoning::level,
+                )
+            }
             ?: dev.pocketagent.model.ModelSnapshots.fromLegacy(config, secrets)
     }
 
@@ -282,6 +291,11 @@ class LlmPlanner(
         val pair = snapshots.pairOf(main) ?: throw PlannerUnavailable("LLM not configured")
         val settings = pair.settings
         val client = createClient(settings, pair.key)
+        // P1-3: the run coordinates are read **once, before the first request**. The page may be showing another main
+        // model by the time an attempt finishes (the owner edited settings while the backup was answering), and a book
+        // that re-read it at record time charged every attempt to the newest configuration — including the one that
+        // already failed under the old one.
+        val usageBase = usage?.let { usageSource() }
         val trace = context.modelTrace
         trace?.redactCredential(pair.key.value)
         // The provider list, when the owner has more than the one this app used to store. Empty means "no list has
@@ -344,28 +358,31 @@ class LlmPlanner(
                 }
             }
         }
-        turnModel = request.model
         val ask = {
             try {
-                planWithFailover(list, settings, client, request, listener, streaming, trace)
+                planWithFailover(list, main, usageBase, client, request, listener, trace)
             } catch (e: LlmError) {
                 dev.pocketagent.agent.display.DisplayPlanningView.logger("plan-failed kind=${e.javaClass.simpleName} ${pace.line()}")
                 throw e
             }
         }
         // A reply that never came, or came unusable, is asked for once more, unless the owner has waited long already.
-        val turn = try {
+        val outcome = try {
             ask()
         } catch (e: LlmError) {
             val mayAsk = e is LlmError.Timeout || e is LlmError.Empty || e is LlmError.Malformed || e is LlmError.Truncated
             if (!mayAsk || pace.elapsed() >= ASK_AGAIN_WITHIN_MS) throw e
             ask()
         }
+        val turn = outcome.turn
         dev.pocketagent.agent.display.DisplayPlanningView.logger("plan-ok ${pace.line()}")
-        // A model that answered *is* a working model, so the page stops calling it untested — which before this only a
-        // "test connection" press could do, for a model a run had already proven. Cheap by construction: the recorder
-        // writes at most once per (account, model) per process.
-        runCatching { snapshots.verified.note(main) }
+        // P1-3: a model that answered *is* a working model — **the one that answered**, which after a failover is the
+        // backup. Marking the snapshot's main here made a 429 on main look like "main is proven" while the entry that
+        // actually returned the plan stayed untested (and, in the old code, could also mark a model the owner had
+        // switched to mid-flight). Cheap by construction: at most once per (account, model) per process.
+        runCatching {
+            outcome.who.verifiedAccountId?.let { account -> snapshots.verified.note(account, outcome.who.model) }
+        }
         // A provider with no live pieces gets its row filled from the finished Turn, so an Anthropic
         // or Gemini plan still shows what the model thought. A streaming provider that delivered
         // nothing (a proxy that dropped them) is filled the same way; a streaming one that did
@@ -392,14 +409,31 @@ class LlmPlanner(
      */
     private fun planWithFailover(
         list: dev.pocketagent.model.ProviderList?,
-        settings: ModelSettings,
+        /** The snapshot's main binding, frozen before the first request: client reuse and the book both name it. */
+        main: dev.pocketagent.model.RoleBinding.Ready,
+        /** The run coordinates read once at plan start, before any request could change what the page shows. */
+        usageBase: dev.pocketagent.agent.usage.UsageWho?,
         firstClient: ChatClient,
         request: ChatRequest,
         listener: TurnListener,
-        streaming: Boolean,
         trace: ModelTrace?,
-    ): dev.pocketagent.llm.Turn {
-        if (list == null) return startOn(firstClient, request, listener, trace)
+    ): AttemptedTurn {
+        // The single-provider path has no chain: the request the caller already built (snapshot settings and key)
+        // is the one attempt, and it is attributed to the binding that built it.
+        val mainAttempt = AttemptWho(
+            accountId = main.accountId,
+            providerId = main.providerId,
+            model = main.modelId,
+            role = "main",
+            // The legacy snapshot's account id is a label for "the one chat slot", not an account row the recorder can
+            // write; the constant's own store read would find nothing, and naming it here would be a lie in the type.
+            verifiedAccountId = main.accountId.takeIf {
+                it != dev.pocketagent.model.ModelRunSnapshotFactory.LEGACY_ACCOUNT
+            },
+        )
+        if (list == null) {
+            return AttemptedTurn(startOn(firstClient, request, listener, trace, mainAttempt, usageBase), mainAttempt)
+        }
 
         val attempted = mutableSetOf<String>()
         // Start where the task already is, not at the top of the list: a provider that just failed must not be
@@ -409,29 +443,67 @@ class LlmPlanner(
         while (true) {
             val current = profile
             val client: ChatClient
+            val who: AttemptWho
             if (current == null) {
                 client = firstClient
+                who = mainAttempt
             } else {
                 attempted += current.id
-                val settingsForCurrent = activeFor(current) ?: settings
+                // The wire format comes from this entry's **own account**. When there is none (an unknown flavour),
+                // the entry is skipped exactly like one with no readable key — never replaced by the main settings,
+                // which is how a fallback's model used to reach the main origin.
+                val settingsForCurrent = activeFor(current)
+                if (settingsForCurrent == null) {
+                    profile = dev.pocketagent.model.Failover.next(list.profiles, attempted)
+                        ?: throw PlannerUnavailable("no provider in the list has a usable credential")
+                    continue
+                }
                 // The streaming flag is a property of *this* provider's adapter, not of the one the plan started
                 // with: sending stream=true to an adapter that only speaks non-stream requests is a Malformed
                 // before any HTTP, which looked like a provider failure and hid the real one.
                 request = withModel(request, settingsForCurrent)
                     .copy(stream = ProviderClients.supportsStreaming(settingsForCurrent))
-                // The pair this method was handed is this profile's own when the ids agree; otherwise build from the
-                // profile. Building unconditionally would be simpler and would also silently ignore an injected
-                // client, which is how the tests drive this.
-                client = if (current.id == runCatching { config.read().provider }.getOrNull()) {
-                    firstClient
-                } else {
-                    clientFor(current, trace) ?: firstClient
+                // **Reuse by the account:model pair, never by a provider id.** A derived entry's id is
+                // `accountId:modelId` and can never equal a provider string, so the old test rebuilt entry one and
+                // the `?: firstClient` below then sent the *fallback's* model to the main origin with the main
+                // account's key when the fallback's slot was empty. The level is part of the comparison because the
+                // client bakes it in: a fallback that names the same model with its own role level needs its own
+                // client, while a normal main request is byte-for-byte the client `plan()` already built.
+                val pair = current.resolvedId()
+                val sameTarget = pair != null &&
+                    pair.first == main.accountId && pair.second == main.modelId &&
+                    settingsForCurrent.reasoningLevel == main.reasoningLevel
+                // No credential for this entry: **skip it**, never borrow a client that points somewhere else.
+                val resolved = if (sameTarget) firstClient else clientFor(current, trace)
+                if (resolved == null) {
+                    // The entry was counted as attempted above, so this cannot spin: the list is finite.
+                    profile = dev.pocketagent.model.Failover.next(list.profiles, attempted)
+                        ?: throw PlannerUnavailable("no provider in the list has a usable credential")
+                    continue
                 }
+                client = resolved
+                // P1-3: the book is charged to **this** entry, at dispatch, from the settings the request is built
+                // with — not to a main binding re-read when the answer arrives.
+                val chainRole = when {
+                    current.role == dev.pocketagent.model.ProviderListBridge.ChainRole.Main -> "main"
+                    current.role is dev.pocketagent.model.ProviderListBridge.ChainRole.Fallback -> "fallback"
+                    // A hand-written list carries no role: its first entry is the primary and the rest are backups.
+                    current.id == list.profiles.firstOrNull()?.id -> "main"
+                    else -> "fallback"
+                }
+                who = AttemptWho(
+                    accountId = pair?.first ?: current.id,
+                    providerId = settingsForCurrent.provider,
+                    model = settingsForCurrent.model,
+                    role = chainRole,
+                    // Only a derived entry names a store account. A hand-written profile's id is not one.
+                    verifiedAccountId = pair?.first,
+                )
             }
             try {
-                val turn = startOn(client, request, listener, trace)
+                val turn = startOn(client, request, listener, trace, who, usageBase)
                 current?.let { preferred = it }
-                return turn
+                return AttemptedTurn(turn, who)
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
                 val decision = dev.pocketagent.model.ProviderFailover.decideForFailure(t)
@@ -464,13 +536,17 @@ class LlmPlanner(
         request: ChatRequest,
         listener: TurnListener,
         trace: ModelTrace?,
+        /** The account/provider/model/role this exact send is for, frozen before the call. */
+        who: AttemptWho,
+        /** The run coordinates from plan start, so a settings edit cannot move the entry to another configuration. */
+        usageBase: dev.pocketagent.agent.usage.UsageWho?,
     ): dev.pocketagent.llm.Turn {
         val asked = request.copy(timeoutMs = if (request.stream) STREAM_TIMEOUT_MS else WHOLE_TIMEOUT_MS)
         val attempt = trace?.begin("planner", asked)
         val progress = object : TurnListener {
             override fun onReasoning(piece: String) { attempt?.onReasoning(piece); listener.onReasoning(piece) }
             override fun onText(piece: String) { attempt?.onText(piece); listener.onText(piece) }
-            override fun onToolDelta() { attempt?.onToolDelta() }
+            override fun onToolDelta() { attempt?.onToolDelta(); listener.onToolDelta() }
         }
         // M9: which logical attempt this send is. `plan()` may ask once more (a reply that never came or came
         // unusable), and each of those is a real request with its own token block — so the id carries the count.
@@ -478,29 +554,36 @@ class LlmPlanner(
         return try {
             client.start(asked, progress).await().also { turn ->
                 attempt?.finish(turn)
-                recordPlannerUsage(turn, attemptNo)
+                recordPlannerUsage(turn, attemptNo, who, usageBase)
             }
         } catch (failure: Throwable) {
             attempt?.finish(null, failure)
             // A failed request still happened: recorded with no token block, so the count of real calls is true (a
             // refused key is still a request). A cancelled one is not the provider's bill, and is dropped.
-            if (failure !is kotlinx.coroutines.CancellationException) recordPlannerUsage(null, attemptNo)
+            if (failure !is kotlinx.coroutines.CancellationException) recordPlannerUsage(null, attemptNo, who, usageBase)
             throw failure
         }
     }
 
-    /** One planning call's entry, or nothing when this host keeps no book. */
-    private fun recordPlannerUsage(turn: dev.pocketagent.llm.Turn?, attempt: Int) {
+    /** One planning call's entry for **the attempt that ran**, or nothing when this host keeps no book. */
+    private fun recordPlannerUsage(
+        turn: dev.pocketagent.llm.Turn?,
+        attempt: Int,
+        who: AttemptWho,
+        base: dev.pocketagent.agent.usage.UsageWho?,
+    ) {
         val sink = usage ?: return
         // The book refuses a repeated attempt id, so the coordinates only have to be stable within one send.
-        val base = usageSource()
+        val start = base ?: dev.pocketagent.agent.usage.UsageWho()
         sink(
-            base.copy(
-                model = turnModel ?: base.model,
-                role = "planner",
+            start.copy(
+                accountId = who.accountId,
+                providerId = who.providerId,
+                model = who.model,
+                role = who.role,
                 // Per **call**, not per planner instance: `PrefsPlanner` builds one of these per plan, so an
                 // instance counter made every send after the first look like a duplicate (see `UsageAttempts`).
-                attemptId = attempts.next(base.runId, "planner", attempt),
+                attemptId = attempts.next(start.runId, "planner", attempt),
                 usageMissing = turn?.usage == null,
             ),
             turn?.usage,
@@ -532,27 +615,27 @@ class LlmPlanner(
      * this app already uses to mean "which wire format".
      */
     private fun activeFor(profile: dev.pocketagent.model.ProviderProfile): ModelSettings? {
-        val builtIn = Providers.all.firstOrNull { it.flavor == profile.flavor } ?: return null
-        // A profile's id is `accountId:modelId` when the page derived it, which is the pair a level is stored under; a
-        // hand-written profile has no pair, and then nothing is sent (the provider's own default).
-        //
-        // This is the **failover** half of the one rule: entry 2..n of the chain used to be built by this method with
-        // no level at all, so a task that failed over silently dropped the owner's choice. A fallback carries the
-        // [ReasoningRole.Fallback] level of the model it names — the same key the page writes for that entry.
-        val reasoningLevel = runCatching {
-            val (account, model) = profile.resolvedId() ?: return@runCatching null
-            reasoning.level(
-                dev.pocketagent.model.ModelRef(account, model),
-                dev.pocketagent.model.ReasoningRole.Fallback,
-            )
-        }.getOrNull() ?: runCatching {
-            // Not a derived profile: fall back to the main role's level for the model in force, which is what a
-            // single-provider host has. A second key for one model is exactly what this change removes.
-            val (account, model) = profile.id to profile.model
-            reasoning.level(dev.pocketagent.model.ModelRef(account, model), dev.pocketagent.model.ReasoningRole.Main)
-        }.getOrNull()
+        // The **wire format** comes from the account this entry names; only a hand-written profile (no account) falls
+        // back to a flavour lookup, which is what the legacy escape hatch has always done.
+        val accountId = profile.resolvedId()?.first
+        val providerId = accountId?.let { runCatching { store()?.read()?.account(it)?.wireId }.getOrNull() }
+            ?: Providers.all.firstOrNull { it.flavor == profile.flavor }?.id
+            ?: return null
+        // The level is the one **this entry's slot** carries: entry one is the main role (so a normal run keeps the
+        // owner's main chip), and a fallback is the fallback role of the model it names. Reading `Fallback` for every
+        // derived entry was the bug that silently dropped the main level on the common path.
+        val role = when (val chainRole = profile.role) {
+            dev.pocketagent.model.ProviderListBridge.ChainRole.Main -> dev.pocketagent.model.ReasoningRole.Main
+            is dev.pocketagent.model.ProviderListBridge.ChainRole.Fallback -> dev.pocketagent.model.ReasoningRole.Fallback
+            // A hand-written profile is never entry one of a derived chain: labelling it a fallback is conservative,
+            // and a single-provider host reads its level through the snapshot anyway.
+            null -> dev.pocketagent.model.ReasoningRole.Fallback
+        }
+        val reasoningLevel = profile.resolvedId()?.let { (account, model) ->
+            reasoning.level(dev.pocketagent.model.ModelRef(account, model), role)
+        }
         return ModelSettings(
-            provider = builtIn.id,
+            provider = providerId,
             baseUrl = profile.baseUrl,
             model = profile.model,
             thinkingDepth = config.thinkingDepth(),
@@ -572,9 +655,30 @@ class LlmPlanner(
     /** M9: the send and attempt counters that make one planning call's attempt id unique within its run. */
     private val plannerAttempts = java.util.concurrent.atomic.AtomicInteger(0)
 
-    /** The model the request in flight names, for the book's row (a failover may answer with another one). */
-    @Volatile
-    private var turnModel: String? = null
+    /**
+     * The account, wire format, model and chain role one dispatch is for.
+     *
+     * A value, not a re-read: the page can show a different main model by the time this call ends, and [startOn]'s
+     * success and failure rows must both name the configuration that actually received the request.
+     */
+    private data class AttemptWho(
+        val accountId: String,
+        val providerId: String,
+        val model: String,
+        val role: String,
+        /**
+         * The account a verified mark may name, or null when the attempt has no store account (a hand-written provider
+         * profile, or the legacy single-provider form). A profile id that happens to collide with an account id must
+         * not mark that account's row.
+         */
+        val verifiedAccountId: String? = null,
+    )
+
+    /** One answered request, with the attempt whose client produced it (for the verified mark). */
+    private data class AttemptedTurn(
+        val turn: dev.pocketagent.llm.Turn,
+        val who: AttemptWho,
+    )
 
     /** The last switch, for the run record. Null when this plan never switched. */
     @Volatile

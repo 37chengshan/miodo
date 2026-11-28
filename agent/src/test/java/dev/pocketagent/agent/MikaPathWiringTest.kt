@@ -83,11 +83,29 @@ class MikaPathWiringTest {
         val factory = source.substringAfter("private fun mikaRunFactory(", "")
         assertTrue(
             "the Mika model's visible text must reach the session's answer row",
-            "onVisibleText = { snapshot -> publishReplySnapshot(snapshot, replyToken) }" in factory,
+            "onVisibleText = { text -> publishReplySnapshot(text, replyToken) }" in factory,
         )
         // The token is the send's own: a late piece from a stopped run must not grow the next answer's row.
         val token = factory.indexOf("val replyToken = synchronized(replyGate) { sendToken }")
-        assertTrue("the token is read from the session, not minted here", token in 0..factory.indexOf("MikaChatModel("))
+        assertTrue("the token is read from the session, not minted here", token in 0..factory.indexOf("MikaModelChain.build("))
+    }
+
+    @Test
+    fun theMikaModelIsTheSnapshotsWholeChainNotItsMainEntry() {
+        // P1-2: the factory used to construct one MikaChatModel for `snapshot.main`, so the fallback slots the page
+        // draws were never reached by a run. The production path is the chain builder; a single-model construction here
+        // again would compile and look right while a 429 still ended the task.
+        val factory = source.substringAfter("private fun mikaRunFactory(", "")
+        assertTrue("the chain builder is the production construction", "MikaModelChain.build(" in factory)
+        assertTrue("and it is handed the run's frozen snapshot", "snapshot = snapshot," in factory)
+        assertTrue("no member is addressed without its own credential", "credentialOf = { binding ->" in factory)
+        // P1-3: the row must name the member that ran; a callback without one re-reads the current settings instead.
+        assertTrue("the trace/verify callback names the member", "onEvent = { member, event ->" in factory)
+        assertTrue("the usage callback names the member", "onUsage = { member, event ->" in factory)
+        assertTrue(
+            "the book is not fed from the legacy single-provider pair",
+            "ModelPair.state(" !in factory,
+        )
     }
 
     @Test

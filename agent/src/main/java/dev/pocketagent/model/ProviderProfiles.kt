@@ -31,6 +31,13 @@ data class ProviderProfile(
     val vision: Boolean = false,
     /** True when this profile only fills an address and model and carries no key of its own. */
     val keyless: Boolean = false,
+    /**
+     * Which slot of the text chain this entry is, when it came from the owner's accounts.
+     *
+     * Null for a hand-written profile (the legacy escape hatch), which the planner then treats as a fallback — a
+     * conservative label, since a hand-written entry is never entry one of a derived chain.
+     */
+    val role: ProviderListBridge.ChainRole? = null,
 ) {
     /** The [SecretStore] id for this profile's key. Derived, so a list edit cannot point at another profile's key. */
     val keyId: String get() = "$KEY_PREFIX$id"

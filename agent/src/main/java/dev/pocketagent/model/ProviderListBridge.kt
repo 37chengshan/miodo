@@ -32,18 +32,26 @@ object ProviderListBridge {
      */
     fun list(state: ModelSettingsState): ProviderList {
         val main = state.main
-        val vision = state.vision
         val entries = buildList {
-            main?.let { add(profileOf(it)) }
-            // The vision role joins the chain only when it names a *different* account or model: the same one is
-            // already entry one, and a duplicate entry would spend one failing request twice.
-            vision?.takeIf { it != main }?.let { add(profileOf(it)) }
-            state.fallbacks.forEach { add(profileOf(it)) }
+            main?.let { add(profileOf(it, ChainRole.Main)) }
+            // **The independent vision role is not a text fallback.** It answers pictures through its own credential
+            // and its own budget; putting it in the text chain meant a main 429 spent a chat request on the vision
+            // account (and marked it "verified" for text on the strength of one success).
+            //
+            // There is no arm for `state.vision` here on purpose: a vision model that is also wanted for text is the
+            // owner's to name as a fallback, which is a different decision with its own slot.
+            state.fallbacks.forEachIndexed { slot, resolved -> add(profileOf(resolved, ChainRole.Fallback(slot))) }
         }.distinctBy { it.id }
         return ProviderList(entries)
     }
 
-    private fun profileOf(resolved: ResolvedModel): ProviderProfile {
+    /** Which slot of the text chain an entry is, so [profileOf] can label it and the planner can pick its level. */
+    sealed interface ChainRole {
+        data object Main : ChainRole
+        data class Fallback(val slot: Int) : ChainRole
+    }
+
+    private fun profileOf(resolved: ResolvedModel, role: ChainRole): ProviderProfile {
         val account = resolved.account
         return ProviderProfile(
             // The old engine keys a profile by id and reads its key from the derived slot, so the id must encode the
@@ -54,6 +62,9 @@ object ProviderListBridge {
             baseUrl = account.baseUrl,
             model = resolved.modelId,
             vision = account.seesImages,
+            // Carried so the planner does not have to re-derive "which level does this entry carry" from an id string,
+            // and so entry one is not labelled a fallback (which is the bug: a normal run dropped the main level).
+            role = role,
         )
     }
 }
