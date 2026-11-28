@@ -107,6 +107,18 @@ internal class GateScreenPort(
     val actions: MutableList<GateAction> = java.util.Collections.synchronizedList(mutableListOf())
 
     /**
+     * What the run should do with an app when the task ends — a marker table, nothing is touched.
+     *
+     * F5C (c): `phone_app_after_task` is offered unconditionally by Mika's tool group, and a port that does not
+     * provide this answers every call with `after_task_unavailable`. Ours did not, so the tool was advertised and
+     * could never work: VD01 20261128-152547 called it at turns 4, 5 and 6 (two calls in one turn) and at turn 7
+     * concluded "The app_after_task tool isn't available" — which was true, and cost the run the turns it needed to
+     * finish. The marks are read by [afterTaskMarks] when the run ends; the host owns what to do with them.
+     */
+    override val afterTask: com.wangzan101.mika.core.uistate.AfterTaskMarks =
+        com.wangzan101.mika.core.uistate.AfterTaskMarks()
+
+    /**
      * The read the model is working on, and the only one whose aliases resolve.
      *
      * A snapshot is the identity of one look at the screen; an alias from any other look names an element of *that*

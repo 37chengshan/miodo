@@ -45,6 +45,12 @@ object LeakedToolMarkup {
         RegexOption.DOT_MATCHES_ALL,
     )
 
+    /** `"key">value` where JSON needs `"key": value` — the separator swallowed by a half-emitted tag. */
+    private val KEY_THEN_ANGLE = Regex("\"[^\"]{1,64}\"\\s*>\\s*[^\\s,}]")
+
+    /** `</parameter>` / `<parameter ...>` outside any DSML wrapper. */
+    private val PARAMETER_TAG = Regex("</?\\s*parameter\\b")
+
     /** 剩下的成对/落单标记(外层 `calls`、`function_calls` 之类)一律去掉。 */
     private val TAG = Regex("</?" + B + "{1,2}\\s*DSML\\s*" + B + "{1,2}[^>]*>")
 
@@ -68,6 +74,22 @@ object LeakedToolMarkup {
 
     /** 流式预览用:每来一帧就把已经收到的那部分标记剥掉,别让用户看着乱码闪过去。 */
     fun stripMarkup(text: String): String = scan(text).text
+
+    /**
+     * Whether [text] carries this provider's tool-call markup at all.
+     *
+     * Used where the markup is *not* repaired but named: a tool call whose **arguments** arrived as leaked markup
+     * (VD01 20261128-152547 turns 4/5/13) is the model writing calls as text, and the model has to be told that
+     * rather than "not valid JSON" — the reply to that was "the tool isn't available".
+     */
+    fun hasMarkup(text: String): Boolean =
+        text.contains("DSML", ignoreCase = true) || text.contains("<tool_call>") ||
+            text.contains("<function_call>") || TAG.containsMatchIn(text) ||
+            // The same leak with the tag names eaten: `{"package">com.android.settings` uses `>` where a `:` belongs,
+            // and `</parameter>\n<parameter` has the tags but no DSML wrapper. Both were recorded from the device
+            // (VD01 20261128-152547) and neither contains "DSML". Their mark: a JSON *key* followed by `>`, or an
+            // XML `<parameter`/`</parameter` where JSON expects a key or a value.
+            KEY_THEN_ANGLE.containsMatchIn(text) || PARAMETER_TAG.containsMatchIn(text)
 
     /** 扫一段正文:剥标记、还原调用。没有标记时原样返回,调用为空。 */
     fun scan(text: String): Scan {
