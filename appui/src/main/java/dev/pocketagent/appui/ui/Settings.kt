@@ -278,7 +278,7 @@ private fun todayNumbers(ctx: Context): Pair<Int, Int> = runCatching {
     val zone = java.time.ZoneId.systemDefault()
     val day = java.time.LocalDate.now(zone)
     val runs = book.all().filter { java.time.Instant.ofEpochMilli(it.atMs).atZone(zone).toLocalDate() == day }
-        .mapNotNull { it.who.runId }.distinct().size
+        .mapNotNull { it.who.runId?.takeIf { id -> id.isNotBlank() } }.distinct().size
     runs to book.summary(days = 1).today.tokens
 }.getOrDefault(0 to 0)
 

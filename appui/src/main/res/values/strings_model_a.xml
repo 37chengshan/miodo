@@ -138,4 +138,6 @@
     <string name="ma_rp_unknown">这个模型不认这个档位</string>
     <string name="ma_rp_range">预算超出这个模型支持的范围</string>
     <string name="ma_rp_many">档位太多了</string>
+    <string name="think_state_open">思考过程已展开</string>
+    <string name="think_state_closed">思考过程已收起</string>
 </resources>

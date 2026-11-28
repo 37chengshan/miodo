@@ -300,7 +300,8 @@ fun DrawerHost(
                         .graphicsLayer { alpha = k }
                         .background(Color.Black.copy(alpha = if (t.dark) 0.20f else 0.08f))
                         .border(0.5.dp, t.line, cardShape)
-                        .clickable(remember { MutableInteractionSource() }, null) { onOpen(false) },
+                        .clickable(remember { MutableInteractionSource() }, null, onClickLabel = dismissLabel) { onOpen(false) }
+                        .semantics { contentDescription = dismissLabel },
                 )
             }
         }
@@ -317,7 +318,9 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
     Column(Modifier.fillMaxHeight().fillMaxWidth(0.82f).background(t.page).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             BasicText(stringResource(R.string.cd_conversations), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = 22.sp, fontWeight = FontWeight.Bold))
-            Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onNew), contentAlignment = Alignment.Center) {
+            val newLabel = stringResource(R.string.new_chat)
+            Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = newLabel, onClick = onNew)
+                .semantics { contentDescription = newLabel }, contentAlignment = Alignment.Center) {
                 GlyphIcon(Glyph.Compose, t.label, size = 20.dp)
             }
         }

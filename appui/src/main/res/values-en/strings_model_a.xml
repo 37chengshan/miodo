@@ -137,4 +137,6 @@
     <string name="ma_rp_unknown">This model doesn\'t take that level</string>
     <string name="ma_rp_range">That budget is outside this model\'s range</string>
     <string name="ma_rp_many">Too many levels</string>
+    <string name="think_state_open">Thinking shown</string>
+    <string name="think_state_closed">Thinking hidden</string>
 </resources>

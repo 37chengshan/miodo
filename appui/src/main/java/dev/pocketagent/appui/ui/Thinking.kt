@@ -36,9 +36,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -105,13 +105,16 @@ fun ThoughtRow(
     val panel = live || (canOpen && open)
     val shownLabel = stringResource(R.string.think_open_label)
     val hiddenLabel = stringResource(R.string.think_close_label)
+    val openState = stringResource(R.string.think_state_open)
+    val closedState = stringResource(R.string.think_state_closed)
     val shape = RoundedCornerShape(14.dp)
     val ground by animateColorAsState(if (panel) t.tertiaryFill else t.tertiaryFill.copy(alpha = 0f), Physics.quick(), label = "think-ground")
     Column(modifier.fillMaxWidth().clip(shape).background(ground)) {
         Row(
             Modifier
                 .then(if (canOpen) Modifier.clickable(role = Role.Button, onClickLabel = if (open) hiddenLabel else shownLabel) { userExpansion = !open } else Modifier)
-                .semantics { if (canOpen) stateDescription = if (open) shownLabel else hiddenLabel }
+                // The state, said as a state (it read "收起思考过程", an action, while the row was folded).
+                .semantics { if (canOpen) stateDescription = if (open) openState else closedState }
                 .fillMaxWidth().heightIn(min = if (canOpen) 48.dp else 36.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

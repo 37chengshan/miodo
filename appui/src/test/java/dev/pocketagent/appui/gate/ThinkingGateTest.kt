@@ -45,11 +45,11 @@ class ThinkingGateTest {
         show(reasoning, 4_200L)
         val head = compose.onNode(hasText("Thought for 4s") .let { it } and hasClickAction(), useUnmergedTree = false)
         compose.onNodeWithText("Only M0 Inbox", substring = true).assertDoesNotExist()
-        assertEquals("Hide thinking", head.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        assertEquals("Thinking hidden", head.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
         assertEquals("Show thinking", head.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
         head.performClick(); compose.waitForIdle()
         compose.onNodeWithText("Only M0 Inbox", substring = true).assertExists()
-        assertEquals("Show thinking", head.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        assertEquals("Thinking shown", head.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
         head.performClick(); compose.waitForIdle()
         compose.onNodeWithText("Only M0 Inbox", substring = true).assertDoesNotExist()
     }
