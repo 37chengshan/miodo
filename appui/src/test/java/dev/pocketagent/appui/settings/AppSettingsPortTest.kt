@@ -12,6 +12,13 @@ import dev.pocketagent.appui.ui.LiveFpsPref
 import dev.pocketagent.appui.ui.MAX_NAME
 import dev.pocketagent.appui.ui.Names
 import dev.pocketagent.appui.ui.ThemeMode
+import dev.pocketagent.model.ApiFlavor
+import dev.pocketagent.model.CachedModel
+import dev.pocketagent.model.ModelRef
+import dev.pocketagent.model.ModelSettingsState
+import dev.pocketagent.model.ProviderAccount
+import dev.pocketagent.model.ProviderSettingsStore
+import dev.pocketagent.model.RoleChoices
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -96,6 +103,28 @@ class AppSettingsPortTest {
         assertTrue("clearing is a completed write too: $cleared", cleared is SettingWriteResult.Written)
         assertEquals(context.getString(R.string.agent_name), port.read(setOf(SettingId.AgentName))[SettingId.AgentName])
         assertEquals("the card shows the default again", "", Names(context).agent)
+    }
+
+    @Test
+    fun theModelMainWriteReportsWhatTheStoreActuallyDid() {
+        // P2-4: setMain returns null on success. Treating that as failure made every successful tool write report
+        // InvalidValue, while a refused write would have been reported as applied.
+        val store = ProviderSettingsStore.forApp(context)
+        val account = ProviderAccount(
+            id = "settings-main", providerId = "deepseek", name = "main",
+            flavor = ApiFlavor.OpenAi, baseUrl = "https://api.deepseek.com",
+            models = listOf(CachedModel("deepseek-chat")), typedModels = setOf("deepseek-chat"),
+        )
+        assertTrue(store.write(ModelSettingsState(accounts = listOf(account), roles = RoleChoices())))
+        val port = AppSettingsPort(context)
+        val ref = ModelRef(account.id, "deepseek-chat")
+
+        val written = port.write(SettingChange(SettingId.ModelMain, ref.wire()))
+        assertTrue("a successful setMain is a completed write: $written", written is SettingWriteResult.Written)
+        assertEquals(ref.wire(), port.read(setOf(SettingId.ModelMain))[SettingId.ModelMain])
+
+        val refused = port.write(SettingChange(SettingId.ModelMain, "not-a-ref"))
+        assertTrue("a malformed target is refused: $refused", refused is SettingWriteResult.Failed)
     }
 
     @Test

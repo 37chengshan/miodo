@@ -265,12 +265,74 @@ class ConnectionTestVerdictTest {
     }
 
     @Test
-    fun aRefusedSaveKeepsTheAddressAndTheKeyTogether() {
-        // P2's other half: a store write reports failure, so nothing may be reported as saved.
+    fun theToolsFailureResultCarriesTheAccountEpochAfterAnEdit() = runBlocking {
+        // P1-1: testTools' main return used the ModelProbeResult default (0), so an account edited once
+        // (configEpoch >= 1) had its verdict filtered out by the page.
         val s = server()
-        val account = runBlocking { accountOn(s) }
-        val before = store.read().account(account.id)!!
-        assertEquals(before.baseUrl, store.read().account(account.id)!!.baseUrl)
-        assertNull(store.read().roles.main.let { null })
+        val account = accountOn(s)
+        s.enqueue(replyTextOnly()) // the update's automatic list fetch
+        assertNull(controller().updateAccount(account.id, key = "sk-replacement"))
+        val edited = store.read().account(account.id)!!
+        assertTrue("the edit moved the epoch", edited.configEpoch >= 1)
+
+        repeat(4) { s.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"nope"}""")) }
+        val failed = controller().testTools(account.id, "m")
+        assertEquals("the result belongs to the stored pair", edited.configEpoch, failed.configEpoch)
+        assertEquals(TestResult.BadKey, (failed.verdict as ProbeVerdict.Fails).result)
+    }
+
+    @Test
+    fun theToolsProseResultCarriesTheAccountEpochAfterAnEdit() = runBlocking {
+        val s = server()
+        val account = accountOn(s)
+        s.enqueue(replyTextOnly()) // the update's automatic list fetch
+        assertNull(controller().updateAccount(account.id, key = "sk-replacement"))
+        val edited = store.read().account(account.id)!!
+
+        repeat(2) { s.enqueue(reply()) } // connectivity, then a prose tool leg
+        val prose = controller().testTools(account.id, "m")
+        assertEquals("the prose verdict keeps the edit's epoch", edited.configEpoch, prose.configEpoch)
+        assertEquals(ToolsFailure.NoToolCall, (prose.verdict as ProbeVerdict.ToolsFailed).detail)
+    }
+
+    @Test
+    fun aRefusedSaveKeepsTheAddressAndTheKeyTogether() = runBlocking {
+        // A real refused write: the state store applies its in-memory map and reports failure, as commit(false) does.
+        // Nothing may be reported as saved, and the old address/key pair must be the one a reader still sees.
+        val kv = RefusingPutAllStore()
+        val secrets = SecretStore(kv, AesGcmCrypto())
+        val failingStore = ProviderSettingsStore(kv, secrets)
+        val s = server()
+        s.enqueue(replyTextOnly())
+        val controller = ModelSettingsController(
+            store = failingStore,
+            probe = probe(),
+            toolProbe = ToolProbe(OkHttpClient.Builder().retryOnConnectionFailure(false).callTimeout(10, TimeUnit.SECONDS).build()),
+            clock = { 1_000L }, newId = { "acc-refused" },
+        )
+        val account = controller.addAccount("custom", baseUrl = url(s), key = "sk-old", model = "m").getOrThrow()
+        s.takeRequest(10, TimeUnit.SECONDS)
+        val beforeVersion = failingStore.version()
+
+        kv.refusePutAll = true
+        val problem = controller.updateAccount(account.id, baseUrl = "https://b.example.com/v1", key = "sk-new")
+        kv.refusePutAll = false
+
+        assertEquals("the save says it did not land", ModelSettingsProblem.NotSaved, problem)
+        val after = failingStore.read().account(account.id)!!
+        assertEquals("the address did not move", account.baseUrl, after.baseUrl)
+        assertEquals("and the old key is still the one a request would send", "sk-old", secrets.get(after.keySlot))
+        assertEquals("no new version was minted", beforeVersion, failingStore.version())
+    }
+
+    /** Delegates every write; [putAll] can apply to memory and still report failure, as SharedPreferences does. */
+    private class RefusingPutAllStore(val inner: MemoryKeyValueStore = MemoryKeyValueStore()) : dev.pocketagent.secrets.KeyValueStore by inner {
+        @Volatile
+        var refusePutAll = false
+
+        override fun putAll(values: Map<String, String>): Boolean {
+            inner.putAll(values)
+            return !refusePutAll
+        }
     }
 }

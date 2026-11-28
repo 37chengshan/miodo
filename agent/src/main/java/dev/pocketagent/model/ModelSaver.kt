@@ -61,6 +61,11 @@ class ModelSaver(
 
         // "Has a key" means an entry exists, readable or not: an unreadable one comes back later.
         val hasStoredKey = secrets.state(SecretStore.LLM) != SecretState.Absent
+        val carriesKey = keyToStore != null || hasStoredKey
+        if (carriesKey && !Providers.isCredentialSafe(normalized)) {
+            // The legacy form gets the same plain-HTTP refusal as the account page (review risk route A).
+            return ModelSaveResult.Rejected(SaveProblem.BadAddress)
+        }
         if (keyToStore == null && hasStoredKey && !Providers.sameOrigin(config.read().baseUrl, normalized)) {
             return ModelSaveResult.Rejected(SaveProblem.NewAddressNeedsKey)
         }

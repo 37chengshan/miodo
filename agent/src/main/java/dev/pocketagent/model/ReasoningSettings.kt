@@ -202,7 +202,9 @@ class ReasoningSettings(
     private fun ofChosen(ref: ModelRef): ReasoningForModel {
         val account = runCatching { state().account(ref.accountId) }.getOrNull()
         // A level outlives its account being deleted, for the same reason a role does: the pair is what the owner chose.
-        val providerId = account?.providerId ?: Providers.spec(ref.accountId).id
+        // The protocol is the account's **wire** id, not its catalogue id: a custom Anthropic/Gemini account would
+        // otherwise be read as OpenAI, and its level would be mapped into the wrong request field (review P1-4).
+        val providerId = account?.wireId ?: Providers.spec(ref.accountId).id
         return of(ref, providerId)
     }
 

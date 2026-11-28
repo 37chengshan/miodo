@@ -251,6 +251,54 @@ class PlannerChainTest {
     }
 
     @Test
+    fun aNewMessageStartsAtMainAgainAfterAFallbackWorked() {
+        // Gemini P1-2: preferredBinding was set on a fallback success and never reset. One 429 on main made every
+        // later message start on the fallback, and when the fallback failed there was no retry of index 0.
+        val main = origin()
+        val backup = origin()
+        try {
+            account(main, "acc-main")
+            account(backup, "acc-backup")
+            roles("acc-main:m-main")
+            store.setFallback(0, ModelRef("acc-backup", "m-backup"))
+            val plan = """{"title":"t","app":"a","pkg":"p","to":"","body":"","steps":["open"]}"""
+            val mainCalls = java.util.concurrent.atomic.AtomicInteger()
+            main.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse =
+                    if (mainCalls.incrementAndGet() <= 3) {
+                        MockResponse().setResponseCode(429).setBody("""{"error":"slow down"}""")
+                    } else {
+                        sse(input = 11, text = plan)
+                    }
+            }
+            val backupCalls = java.util.concurrent.atomic.AtomicInteger()
+            backup.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse =
+                    if (backupCalls.incrementAndGet() == 1) {
+                        sse(input = 22, text = plan)
+                    } else {
+                        MockResponse().setResponseCode(429).setBody("""{"error":"slow down"}""")
+                    }
+            }
+            // ONE planner instance, as the session keeps it, and two user messages with their own request ids.
+            val planner = planner()
+
+            val first = runCatching { planner.plan("one", PlanContext(requestId = "msg-1")) }
+            assertTrue("the first message failed over and answered: $first", first.isSuccess)
+
+            val second = runCatching { planner.plan("two", PlanContext(requestId = "msg-2")) }
+            assertTrue("the second message must start at main again: $second", second.isSuccess)
+            assertEquals("main was retried for the new message", 4, main.requestCount)
+            assertEquals("the fallback was not consulted a second time", 1, backup.requestCount)
+            val last = JSONObject(main.takeRequest(5, TimeUnit.SECONDS)!!.body.readUtf8())
+            assertEquals("the second message actually ran on main", "m-main", last.getString("model"))
+        } finally {
+            runCatching { main.shutdown() }
+            runCatching { backup.shutdown() }
+        }
+    }
+
+    @Test
     fun aFallbackOnTheSameOriginAndModelStillUsesItsOwnAccountKey() {
         // Two accounts of one vendor can share an address and a model name and still be two credentials. Deciding reuse
         // by address+model (let alone by provider string) would send the fallback's request with the main account's

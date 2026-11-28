@@ -314,10 +314,40 @@ class ProvidersTest {
     }
 
     @Test
-    fun sameOriginComparesSchemeHostAndPortOnly() {
-        assertTrue(Providers.sameOrigin("https://api.openai.com/v1", "https://api.openai.com:443/x"))
+    fun sameOriginComparesSchemeHostPortAndPath() {
+        // A path is a route, not decoration: a shared gateway can send /team-a and /team-b to different upstreams
+        // (review risk route B), so a path edit is a credential move.
+        assertTrue(Providers.sameOrigin("https://api.openai.com/v1", "https://api.openai.com:443/v1/"))
+        assertFalse(Providers.sameOrigin("https://api.openai.com/v1", "https://api.openai.com/v2"))
+        assertFalse(Providers.sameOrigin("https://api.openai.com/team-a/v1", "https://api.openai.com/team-b/v1"))
         assertFalse(Providers.sameOrigin("https://api.openai.com", "http://api.openai.com"))
         assertFalse(Providers.sameOrigin("https://api.openai.com", "https://api.openai.com.evil.example"))
         assertFalse(Providers.sameOrigin("https://a.example", "not a url"))
+    }
+
+    @Test
+    fun aCredentialMayOnlyRidePlainHttpOnTheOwnersOwnNetwork() {
+        for (url in listOf(
+            "http://127.0.0.1:11434/v1",
+            "http://localhost:1234/v1",
+            "http://[::1]:8080",
+            "http://10.0.2.2:8080",
+            "http://192.168.1.20/v1",
+            "http://172.16.0.9/v1",
+            "http://172.31.255.1/v1",
+            "http://ollama.local/v1",
+        )) {
+            assertTrue("local transport: $url", Providers.isCredentialSafe(url))
+        }
+        for (url in listOf(
+            "http://api.example.com/v1",
+            "http://172.32.0.1/v1",
+            "http://8.8.8.8/v1",
+            "ftp://127.0.0.1",
+            "not a url",
+        )) {
+            assertFalse("not local transport: $url", Providers.isCredentialSafe(url))
+        }
+        assertTrue("https is always allowed", Providers.isCredentialSafe("https://api.example.com/v1"))
     }
 }

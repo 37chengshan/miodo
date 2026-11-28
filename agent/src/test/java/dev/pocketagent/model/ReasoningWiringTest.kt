@@ -415,6 +415,28 @@ class ReasoningWiringTest {
     }
 
     @Test
+    fun aCustomAccountsChosenFallbackLevelUsesItsWireProtocol() {
+        // Gemini P1-4's agent half: ofChosen passed the catalogue id ("custom"), so a custom Anthropic/Gemini account
+        // was keyed as OpenAI and its chosen level never reached the provider's own field.
+        store.write(
+            ModelSettingsState(
+                accounts = listOf(
+                    ProviderAccount(
+                        id = "acc-custom", providerId = Providers.CUSTOM, name = "proxy",
+                        flavor = ApiFlavor.Anthropic, baseUrl = "https://proxy.example",
+                    ),
+                ),
+                roles = RoleChoices(mainFallbacks = listOf(ModelRef("acc-custom", "claude-sonnet-4-5"))),
+            ),
+        )
+        // No key: the binding is unavailable, so the page resolves the owner's chosen ref through ofChosen.
+        val fallback = settings().forFallback(0)!!
+
+        assertEquals(ModelRef("acc-custom", "claude-sonnet-4-5"), fallback.ref)
+        assertEquals("the account's wire protocol, not 'custom'", "anthropic", fallback.providerId)
+    }
+
+    @Test
     fun theAppsOneUsageBookIsOneInstancePerFile() {
         // M9: two books over one file each write the whole file, so the second's flush erases the first's entries. The
         // page and the engines must therefore share one instance; `forApp` and `shared` are the only way to get one.

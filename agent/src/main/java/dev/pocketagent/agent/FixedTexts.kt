@@ -128,6 +128,7 @@ object FixedTexts : Texts {
         TextKey.PlannerParse -> "I could not understand the model reply. Please try again."
         TextKey.PlannerRateLimited -> "The model service is busy or rate-limited. Try again shortly."
         TextKey.PlannerNoCredit -> "The model account is out of credit. Top it up with your provider, then try again."
+        TextKey.AttachmentVision -> "The current model cannot read image attachments."
         TextKey.EngineUnreachable -> "The engine is not responding. Check that accessibility and the engine are enabled."
         TextKey.BlockedApp -> "“${args.getOrNull(0)}” is a banking, payment or password app — I don’t work inside it."
         TextKey.Rejected -> "The engine rejected this task: ${args.getOrNull(0)}"

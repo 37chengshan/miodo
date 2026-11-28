@@ -139,6 +139,11 @@ class ProviderSettingsStore(
     private val keyValue: KeyValueStore,
     private val secrets: SecretStore,
 ) {
+    init {
+        // A deletion or generation replacement that the device refused leaves unreferenced ciphertext behind. It is
+        // recorded instead of forgotten, and this retry runs on the next store open (review risk route D).
+        sweepOrphans()
+    }
 
     /**
      * Accounts and roles, with a legacy single-provider configuration folded in on first read.
@@ -220,10 +225,15 @@ class ProviderSettingsStore(
         if (expectedKeySlot != null && account.keySlot != expectedKeySlot) return@synchronized null
         if (account.wireId != providerId) return@synchronized null
         if (!Providers.sameOrigin(account.baseUrl, baseUrl)) return@synchronized null
-        if (!account.needsKey) return@synchronized PlannerCredential("")
+        // needsKey means "a key is normally required", not "any stored key is ignored": a reverse-proxied local
+        // server can be protected by one, and the key typed for it must be sent (review P1-5).
         when (val state = keyState(account)) {
-            is SecretState.Readable -> state.value.takeIf { it.isNotBlank() }?.let(::PlannerCredential)
-            SecretState.Absent, SecretState.Unreadable -> null
+            is SecretState.Readable ->
+                if (state.value.isNotBlank()) PlannerCredential(state.value)
+                else if (account.needsKey) null else PlannerCredential("")
+            SecretState.Absent -> if (account.needsKey) null else PlannerCredential("")
+            // An entry that exists but cannot be read is not a credential to send; callers must ask for the key.
+            SecretState.Unreadable -> null
         }
     }
 
@@ -293,6 +303,13 @@ class ProviderSettingsStore(
         synchronized(STORE_LOCK) {
             val current = readLocked(legacy)
             val existing = current.account(account.id)
+            val typedCredential = !typedKey.isNullOrBlank()
+            val retainsStoredCredential = typedKey == null && existing != null && hasKey(existing)
+            // A save that leaves a credential on the account may not point it at a public plain-HTTP host
+            // (review risk route A). Clearing the key in the same save is allowed: nothing would be sent.
+            if ((typedCredential || retainsStoredCredential) && !Providers.isCredentialSafe(account.baseUrl)) {
+                return@synchronized ModelSettingsProblem.BadAddress
+            }
             if (existing != null && typedKey == null && hasKey(existing) &&
                 !Providers.sameOrigin(existing.baseUrl, account.baseUrl)
             ) {
@@ -382,7 +399,10 @@ class ProviderSettingsStore(
         }
         // The pointer moved. The previous generation is unreachable now; deleting it is best-effort — a refused
         // delete leaves an orphan ciphertext that no request can be built from, never a pair the account names.
-        if (existing != null && existing.keySlot != next.keySlot) secrets.remove(existing.keySlot)
+        // Record it so the next store open retries instead of leaving it forever (review risk route D).
+        if (existing != null && existing.keySlot != next.keySlot && !removeSlot(existing.keySlot)) {
+            rememberOrphan(existing.keySlot)
+        }
         return null
     }
 
@@ -521,7 +541,42 @@ class ProviderSettingsStore(
     fun hasKey(account: ProviderAccount): Boolean = keyState(account) != SecretState.Absent
 
     /** Deletes the account's current credential; false when the device refused (review P0-1b). */
-    fun forgetKey(account: ProviderAccount): Boolean = secrets.remove(account.keySlot)
+    fun forgetKey(account: ProviderAccount): Boolean {
+        val removed = removeSlot(account.keySlot)
+        if (!removed) rememberOrphan(account.keySlot)
+        return removed
+    }
+
+    /** True when the slot is empty afterwards: an already-absent entry is not a failed delete. */
+    private fun removeSlot(slot: String): Boolean = when (
+        // A failed state read is "there may be something", so still try the delete rather than skipping it.
+        runCatching { secrets.state(slot) }.getOrDefault(SecretState.Unreadable)
+    ) {
+        SecretState.Absent -> true
+        else -> runCatching { secrets.remove(slot) }.getOrDefault(false)
+    }
+
+    /** Slots whose ciphertext outlived the account or generation that named them. */
+    private fun orphanSlots(): List<String> =
+        keyValue.get(KEY_ORPHANS).orEmpty().split('\n').filter { it.isNotBlank() }
+
+    private fun rememberOrphan(slot: String) {
+        synchronized(STORE_LOCK) {
+            val slots = orphanSlots().toMutableSet()
+            if (slots.add(slot)) keyValue.put(KEY_ORPHANS, slots.joinToString("\n"))
+        }
+    }
+
+    /** Best effort: a slot that still refuses stays recorded for the next open. */
+    private fun sweepOrphans() {
+        synchronized(STORE_LOCK) {
+            val slots = orphanSlots()
+            if (slots.isEmpty()) return
+            val remaining = slots.filterNot { removeSlot(it) }
+            if (remaining.isEmpty()) keyValue.remove(KEY_ORPHANS)
+            else if (remaining.size != slots.size) keyValue.put(KEY_ORPHANS, remaining.joinToString("\n"))
+        }
+    }
 
     // ---------------------------------------------------------------- encoding
 
@@ -564,6 +619,9 @@ class ProviderSettingsStore(
 
         private const val KEY_STATE = "provider_settings_v1"
         private const val KEY_VERSION = "provider_settings_version"
+
+        /** Unreferenced credential slots the device refused to delete; retried on the next store open. */
+        private const val KEY_ORPHANS = "provider_settings_orphan_slots"
 
         /** The prefs file the provider list and the model page both write. */
         const val PREFS = "model_providers"

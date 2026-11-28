@@ -3,6 +3,7 @@ package dev.pocketagent.model
 import dev.pocketagent.secrets.AesGcmCrypto
 import dev.pocketagent.secrets.KeyValueStore
 import dev.pocketagent.secrets.MemoryKeyValueStore
+import dev.pocketagent.secrets.SecretState
 import dev.pocketagent.secrets.SecretStore
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
@@ -98,6 +99,26 @@ class ProviderSettingsWriteTest {
     }
 
     @Test
+    fun aRefusedDeleteOfTheCredentialIsRetriedOnTheNextStoreOpen() = runBlocking {
+        // Review risk route D: the row is gone, but the device refused to remove its ciphertext. It must be recorded
+        // and retried rather than left behind forever.
+        val kv = RefusingRemoveStore()
+        val secrets = secretStore(kv)
+        val store = ProviderSettingsStore(kv, secrets)
+        val controller = ModelSettingsController(store = store, newId = { "a" })
+        val account = addAccount(controller, store)
+        val oldSlot = account.keySlot
+
+        kv.refuseRemove = true
+        assertTrue("the row is gone", controller.removeAccount(account.id))
+        assertTrue("the ciphertext survived the refused delete", secrets.state(oldSlot) is SecretState.Readable)
+
+        kv.refuseRemove = false
+        ProviderSettingsStore(kv, secrets) // opening the store retries the recorded orphan
+        assertEquals("the old ciphertext is gone after the retry", SecretState.Absent, secrets.state(oldSlot))
+    }
+
+    @Test
     fun aRefusedKeyClearIsNotReportedAsCleared() = runBlocking {
         // The only key write path is saveAccount's generation staging. SecretStore.remove returns the device's
         // answer, and a refused clear must not claim the old slot is gone (review P0-1b). The old `putKey` shortcut,
@@ -150,5 +171,13 @@ class ProviderSettingsWriteTest {
             batches += values
             return inner.putAll(values)
         }
+    }
+
+    /** Delegates every operation; [remove] can be made to report the device's refusal. */
+    private class RefusingRemoveStore(val inner: MemoryKeyValueStore = MemoryKeyValueStore()) : KeyValueStore by inner {
+        @Volatile
+        var refuseRemove = false
+
+        override fun remove(key: String): Boolean = if (refuseRemove) false else inner.remove(key)
     }
 }

@@ -173,11 +173,40 @@ object Providers {
         null
     }
 
-    /** Same scheme, host and port (HttpUrl fills default ports); paths do not matter. Unparsable -> false. */
+    /**
+     * Same scheme, host, port **and path** (HttpUrl fills default ports). Unparsable -> false.
+     *
+     * A path is not cosmetic: a multi-tenant gateway routes `/team-a/v1` and `/team-b/v1` to different upstreams, so
+     * a path edit is a credential move like a host change (review risk route B). Trailing slashes are normalised
+     * away, since stored addresses are already normalised that way.
+     */
     fun sameOrigin(a: String?, b: String?): Boolean {
         val x = a?.toHttpUrlOrNull() ?: return false
         val y = b?.toHttpUrlOrNull() ?: return false
-        return x.scheme == y.scheme && x.host == y.host && x.port == y.port
+        return x.scheme == y.scheme && x.host == y.host && x.port == y.port &&
+            x.encodedPath.trimEnd('/') == y.encodedPath.trimEnd('/')
+    }
+
+    /**
+     * Whether a credential may be sent over [rawUrl]'s transport.
+     *
+     * HTTPS is always allowed. Plain HTTP is allowed only where the traffic cannot leave the owner's machine or
+     * local network: loopback, RFC 1918 ranges, an emulator host, or a `.local` name. A keyed account on a public
+     * `http://` address would put the key on the wire in clear text (review risk route A).
+     */
+    fun isCredentialSafe(rawUrl: String?): Boolean {
+        val url = rawUrl?.toHttpUrlOrNull() ?: return false
+        if (url.scheme == "https") return true
+        if (url.scheme != "http") return false
+        val host = url.host.lowercase()
+        if (host == "localhost" || host == "::1" || host.startsWith("127.")) return true
+        // 10.0.2.2 (the Android emulator's host loopback) is inside 10/8.
+        if (host.startsWith("10.") || host.startsWith("192.168.")) return true
+        if (host.startsWith("172.")) {
+            val second = host.removePrefix("172.").substringBefore('.').toIntOrNull() ?: return false
+            return second in 16..31
+        }
+        return host.endsWith(".local")
     }
 
     /** Gemini wants a bare id in the path; people (and the models list) often include `models/`. */

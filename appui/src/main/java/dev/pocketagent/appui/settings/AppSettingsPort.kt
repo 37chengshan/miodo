@@ -241,8 +241,10 @@ class AppSettingsPort(
                 if (models.read().account(ref.accountId) == null) {
                     return SettingWriteResult.NeedsOwner(page = SettingsPage.Model)
                 }
-                models.setMain(ref.accountId, ref.modelId)
-                    ?: return SettingWriteResult.Failed(SettingProblem.InvalidValue)
+                // setMain answers null when it wrote; a non-null problem is the refusal (review P2-4).
+                models.setMain(ref.accountId, ref.modelId)?.let {
+                    return SettingWriteResult.Failed(SettingProblem.InvalidValue)
+                }
             }
             SettingId.ModelVision -> {
                 val choice = when (change.value) {

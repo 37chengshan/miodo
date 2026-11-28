@@ -11,6 +11,7 @@
     <string name="agent_engine_unreachable">The engine is not responding. Check that accessibility and the engine are enabled.</string>
     <string name="agent_rejected">The engine rejected this task: %1$s</string>
     <string name="agent_planner_no_credit">The model account is out of credit. Top it up with your provider, then try again.</string>
+    <string name="agent_attachment_vision">The current model cannot read image attachments.</string>
     <string name="agent_planner_rate_limited">The model service is busy or rate-limited. Try again shortly.</string>
     <string name="agent_command_not_delivered">That action did not reach the engine. Check accessibility and try again.</string>
     <string name="agent_target_launch_blocked">Android blocked opening the target app. Allow Miodo to open windows in the background, then try again.</string>
