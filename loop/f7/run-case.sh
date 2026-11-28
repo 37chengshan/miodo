@@ -268,6 +268,13 @@ if [ "$F7_SKIP_START" != "1" ]; then
     state="none"
   fi
   echo "$state" > "$OUT/.final-state"
+  # F5C: when the **run** ended, taken from the app's own log line rather than from our own clock.
+  #
+  # `runWallMs` used to be `now - .logcat-from`, i.e. the harness's elapsed time: start, wait, then pull two traces,
+  # the journal, screenshots and `files/runs` before it is computed. On 20261128-170544 the engine logged
+  # `engine-ended` at 01:06:19.6 while the manifest claimed 306 271 ms — 271 s of artifact collection reported as a
+  # 5-minute run. The engine's own timestamp is the only one that means "this run".
+  # Read from the logcat slice this script is already recording; parsed below, once the file is closed.
   [ -n "$start_failure" ] && echo "$start_failure" > "$OUT/.start-failure"
 else
   echo "skip-start: pulling artifacts of a run already made" >&2
@@ -306,7 +313,14 @@ if copy_runas files/observe-trace.jsonl "$OUT/observe-trace.jsonl" required; the
 fi
 
 # 3. the engine journal: admission, refusals and effect, the action-side evidence
-copy_runas files/journal.jsonl "$OUT/journal.jsonl" required
+if copy_runas files/journal.jsonl "$OUT/journal.jsonl" required; then
+  # F5C-B3 item (evidence gap): the journal is append-only and the offsets above record where this case's run
+  # starts, but nothing ever subtracted them. On a device whose file never rotated, every manifest then reported
+  # the cumulative history as "this run's actions" — 20261128-135513 reported 41 actions for a run that wrote none,
+  # and they were 2 hours old. Sliced exactly like the two traces beside it.
+  OLDJ=$(cat "$OUT/.old-journal-bytes" 2>/dev/null || echo 0)
+  tail -c "+$((OLDJ + 1))" "$OUT/journal.jsonl" > "$OUT/journal.slice.jsonl"
+fi
 
 # 4. the debug entry's own state after the run
 copy_runas files/probe.txt "$OUT/probe.txt" required
@@ -380,14 +394,36 @@ if [ -z "$START_FAILURE" ] && { [ -z "$FINAL_STATE" ] || [ "$FINAL_STATE" = "non
   START_FAILURE="no run reached a terminal state (the debug entry never reported one)"
 fi
 
-# The phases the manifest records, measured from the trace rows rather than guessed: the first row's latency, the whole
-# run's wall time from the probe's file mtime, and the retry wait the loop itself reported.
+# The phases the manifest records, measured from the trace rows and the logcat rather than guessed: the first row's
+# latency, the run's own wall time (the engine's `engine-ended` minus this case's `logcat-from`), and the retry wait
+# the loop itself reported.
 load_first=$(sed -n '1,8p' "$OUT/model-trace.slice.jsonl" 2>/dev/null | sed -n 's/.*"firstTokenMs":\([0-9null-]*\).*/\1/p' | head -1)
+# The engine's own end, from the logcat this script recorded. Parsed here rather than at the wait loop: the file is
+# complete by now, and `cleanup` moves it to logcat.full.txt later.
+# `logcat -v time` prefixes each line with the date (`11-28 01:06:19.647 I/M0C …`), so the time is not at `^`.
+ended=$(grep -oE '[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]+ I/M0C.*engine-ended' "$OUT/.logcat-raw.txt" 2>/dev/null | tail -1 | cut -d' ' -f1)
+[ -n "$ended" ] && echo "$ended" > "$OUT/.engine-ended"
+
 total_ms=0
 if [ -f "$OUT/.logcat-from" ]; then
   started=$(cat "$OUT/.logcat-from")
-  ended=$($A date +%s%3N 2>/dev/null || date +%s000)
-  total_ms=$(( ended - started ))
+  if [ -s "$OUT/.engine-ended" ]; then
+    # The engine's own end, on the device's clock: the run itself, not this script.
+    started_s=$(( started / 1000 ))
+    end_s=$(date -j -f "%H:%M:%S" "${ended%%.*}" +%s 2>/dev/null || date -d "${ended%%.*}" +%s 2>/dev/null || echo "")
+    if [ -n "$end_s" ]; then
+      frac=$(printf '%03d' "$(echo "${ended##*.}" | cut -c1-3)")
+      total_ms=$(( (end_s - started_s) * 1000 + 10#$frac ))
+    fi
+  fi
+  # No `engine-ended` (the app died, or an old logcat): fall back to this script's own elapsed time, which is what it
+  # always was, and say in the manifest which one was measured.
+  if [ "$total_ms" -le 0 ]; then
+    total_ms=$(( $($A date +%s%3N 2>/dev/null || date +%s000) - started ))
+    RUN_WALL_SOURCE=harness
+  else
+    RUN_WALL_SOURCE=engine
+  fi
 fi
 
 device_model=$($A getprop ro.product.model 2>/dev/null | tr -d '\r')
@@ -420,8 +456,8 @@ cat > "$OUT/manifest.json" <<JSON
   "finalState": "$FINAL_STATE",
   "runId": null,
   "startFailure": $(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]) if sys.argv[1] else "null")' "$START_FAILURE"),
-  "counts": {"observations": $(lines_of "$OUT/observe-trace.slice.jsonl"), "actions": $(lines_of "$OUT/journal.jsonl")},
-  "timings": {"firstTokenMs": $([ -z "$load_first" ] && echo null || echo "$load_first"), "runWallMs": $total_ms},
+  "counts": {"observations": $(lines_of "$OUT/observe-trace.slice.jsonl"), "actions": $(lines_of "$OUT/journal.slice.jsonl")},
+  "timings": {"firstTokenMs": $([ -z "$load_first" ] && echo null || echo "$load_first"), "runWallMs": $total_ms, "runWallSource": "${RUN_WALL_SOURCE:-none}"},
   "collected": $HAVE_JSON,
   "missing": $MISSING_JSON
 }
@@ -474,7 +510,7 @@ fi
   echo "- first token: ${load_first:-not recorded}"
   echo "- run wall time: ${total_ms} ms"
   echo "- observation rows: $(lines_of "$OUT/observe-trace.slice.jsonl")"
-  echo "- journal rows: $(lines_of "$OUT/journal.jsonl")"
+  echo "- journal rows: $(lines_of "$OUT/journal.slice.jsonl")"
 } > "$OUT/results.md"
 
 # Housekeeping files are not evidence; keep the directory readable.

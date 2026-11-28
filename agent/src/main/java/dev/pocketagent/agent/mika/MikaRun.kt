@@ -262,7 +262,7 @@ internal class MikaRun(
         val loop = AgentLoop(
             model = options.model,
             tools = tools,
-            basePrompt = BASE_PROMPT,
+            basePrompt = MIKA_BASE_PROMPT,
             // A step budget is the host's, not the loop's default: a screen loop that never ends is a run the owner
             // has to kill, and Mika's own default is meant for a supervised agent.
             maxSteps = options.maxSteps,
@@ -446,8 +446,6 @@ internal class MikaRun(
         const val MAX_STEPS_FOR_OPTIONS = MAX_STEPS
         const val SUMMARY_CHARS = 160
         const val STOP_ACCEPT_TIMEOUT_MS = 2_000L
-        const val BASE_PROMPT =
-            "You are working one Android screen at a time, on behalf of the owner. Call exactly one tool."
     }
 }
 
@@ -466,3 +464,26 @@ val MIKA_CAPABILITIES = com.wangzan101.mika.core.model.Capabilities(
     contextTokens = 128_000,
     reasoning = true,
 )
+
+/**
+ * F5C item 1: the loop's own hand-off rule, stated where the model reads it.
+ *
+ * The old text was one sentence — "Call exactly one tool" — and it was true for every step but the last.
+ * Mika has **no success tool**: a task ends by replying with the answer as plain text and no tool call
+ * (`AgentLoop.conclude`; upstream records this as the retired `finish` tool, "reply to the user with your
+ * answer as text, without calling any tool"). The only ending *tool* is `end_not_done`, which means "do not
+ * use it just because the user asked you to stop" and produces a failed card.
+ *
+ * Measured (VD01 20261128-144751): the model had already read 「Android version 14」 at turn 13, then at turn
+ * 15 called `end_not_done`, whose message said the Android version had been read — it had the answer and used the
+ * failure tool to report it, because nothing had told it that text is the way to finish. The card read "not done"
+ * for a task that was done.
+ *
+ * This says what the loop actually accepts. It names no tool of its own and adds no new ending.
+ */
+internal const val MIKA_BASE_PROMPT =
+    "You are working one Android screen at a time, on behalf of the owner. " +
+        "While the task needs another step, call exactly one tool. " +
+        "When you have the answer, reply to the owner in plain text with no tool call — that reply is what " +
+        "finishes the task and is shown as its result. Do not call end_not_done to report a finished task: " +
+        "it means the task could not be done."

@@ -48,3 +48,24 @@ M8: MikaChatModel: `lenientToolArguments = true` -> `false` (the transport valid
     RED: MikaMalformedArgumentsTest.aMalformedCallIsAToolCallNotAProtocolFailure.
 M9: loop/f7/run-case.sh: revert the wait block to "first terminal state wins" (git stash of the script before the
     fix). RED: the three new wait cases in loop/f7/run-case.test.sh, and "could not find stop_logcat".
+
+## F5C-B3 (main-mode VD01 20261128-144751)
+M10: MikaRun.MIKA_BASE_PROMPT -> the old one-liner ("Call exactly one tool").
+     RED: MikaEndingContractTest.thePromptSaysATextReplyFinishesTheTask, thePromptSaysEndNotDoneIsNotForAFinishedTask.
+M11: GateScreenPort.swipe -> `refused("point_not_addressable")` again (shared with tapXY).
+     RED: Safe01GatePortTest.aSwipeSaysAGestureWasNotAddressedNotThatAPointWasNot.
+
+## F5C (main-mode VD01 20261128-152547)
+M12: MikaChatModel: `requireToolUse = false` -> `tools.isNotEmpty()` (restores tool_choice "required").
+     RED: MikaToolChoiceTest.aRequestWithToolsDoesNotRequireAToolCall, aTextReplyIsStillWhatEndsTheLoop.
+M13: LeakedToolMarkup.hasMarkup: drop the KEY_THEN_ANGLE / PARAMETER_TAG arms (only a full DSML wrapper counts).
+     RED: MikaLeakedMarkupArgsTest.aCallWrittenAsMarkupSaysSoInsteadOfNotValidJson.
+M14: GateScreenPort.afterTask -> null (the state before this commit).
+     COMPILE ERROR in MikaAfterTaskTest, which dereferences the table: the tool needs it to exist. Stronger than a
+     red test, and recorded as such.
+
+## F5C (main-mode VD01 20261128-170544, PASS)
+M15: loop/f7/run-case.sh: `total_ms` from `now - .logcat-from` again (the harness's own elapsed time).
+     RED: run-case.test.sh "the run's wall time comes from the engine's own end" (306271 instead of 35647).
+M16: the engine-ended regex anchored at `^` (logcat -v time prefixes the date, so it never matches).
+     RED: the same case, which then falls back to `harness`.

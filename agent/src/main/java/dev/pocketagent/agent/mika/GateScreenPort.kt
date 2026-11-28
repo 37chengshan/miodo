@@ -107,6 +107,18 @@ internal class GateScreenPort(
     val actions: MutableList<GateAction> = java.util.Collections.synchronizedList(mutableListOf())
 
     /**
+     * What the run should do with an app when the task ends — a marker table, nothing is touched.
+     *
+     * F5C (c): `phone_app_after_task` is offered unconditionally by Mika's tool group, and a port that does not
+     * provide this answers every call with `after_task_unavailable`. Ours did not, so the tool was advertised and
+     * could never work: VD01 20261128-152547 called it at turns 4, 5 and 6 (two calls in one turn) and at turn 7
+     * concluded "The app_after_task tool isn't available" — which was true, and cost the run the turns it needed to
+     * finish. The marks are read by [afterTaskMarks] when the run ends; the host owns what to do with them.
+     */
+    override val afterTask: com.wangzan101.mika.core.uistate.AfterTaskMarks =
+        com.wangzan101.mika.core.uistate.AfterTaskMarks()
+
+    /**
      * The read the model is working on, and the only one whose aliases resolve.
      *
      * A snapshot is the identity of one look at the screen; an alias from any other look names an element of *that*
@@ -222,12 +234,17 @@ internal class GateScreenPort(
     /**
      * A swipe names two points and no element.
      *
-     * Kept refused, exactly as before this change: the host models a swipe as its own kind and judges it by the point
-     * the finger lands on, but nothing in the Mika path's acceptance asks for it, and turning a refused gesture into a
-     * submitted one is a widening of what the loop can do that this task does not cover.
+     * Kept refused: the host models a swipe as its own kind and judges it by the point the finger lands on, and
+     * turning a refused gesture into a submitted one is a widening of what the loop can do that this task does not
+     * cover. `phone_gesture` (multi-point paths) reaches the same place.
+     *
+     * F5C item 3: its own code, not `point_not_addressable`. Sharing that string with [tapXY] is what misled the
+     * model on VD01 20261128-144751 turn 11: it had tapped a point and been told `point_not_addressable`, then
+     * wrote "scrolling failed earlier with point_not_addressable" and reached for a swipe — the refusal of a
+     * *gesture* read as the refusal of a *scroll*. A tool that cannot do something says which tool cannot.
      */
     override suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): ActionResult =
-        refused("point_not_addressable", current?.id)
+        refused("gesture_not_addressable", current?.id)
 
     /**
      * F5C item 3: back, through the old loop's own global-action path (`ActionParams.Back`, the window as target).

@@ -15,6 +15,7 @@ import dev.pocketagent.llm.Turn
 import dev.pocketagent.llm.TurnListener
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -217,13 +218,22 @@ class MikaChatModelTimingTest {
     }
 
     @Test
-    fun requiresAToolThisTurnWhenToolsAreOffered() = runBlocking {
+    fun offersToolsWithoutRequiringACall() = runBlocking {
+        // F5C: this used to assert `requireToolUse` — the inverse of what the loop needs. Mika ends a task on a
+        // reply with text and no call (`AgentLoop.conclude`), so `tool_choice: "required"` made that ending
+        // unreachable: on VD01 20261128-152547 the model reasoned "Done. Report." from turn 4 and called tools for
+        // eleven more turns instead. `MikaToolChoiceTest` pins the encoded body; this keeps the timing test's own
+        // two facts (tools still offered, still streaming) where they were.
         val events = mutableListOf<MikaTraceEvent>()
         val client = ScriptedClient { Turn("done", null, emptyList(), StopReason.EndTurn, null, 1) }
         val m = MikaChatModel(client = client, name = "fake", caps = capabilities, streams = true, onEvent = { events += it })
         val tools = listOf(ToolSpec("phone_observe", "look", "{}"))
         m.complete("sys", listOf(Message(Role.User, listOf(Part.Text("go")), com.wangzan101.mika.core.model.Author.User)), tools)
-        assertTrue("the screen loop's step must be an action", client.requests.single().requireToolUse)
+        assertEquals("the tools travel with the request", 1, client.requests.single().tools.size)
+        assertFalse(
+            "but a call is not mandatory: text is how the loop finishes",
+            client.requests.single().requireToolUse,
+        )
         assertTrue(client.requests.single().stream)
     }
 }

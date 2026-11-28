@@ -4007,6 +4007,21 @@ class EngineSession(
             val state = AgentLogic.refusalOutcome(declined)
             mutable.update { it.copy(mood = if (state == TaskState.Stopped) Mood.Ready else Mood.Tripped) }
             if (detail != null) Log.w("EngineSession", "task display refused reason=$detail")
+            // F5C-B3 item (a): the refusal is evidence, and it was not in any trace.
+            //
+            // A run can end here before its loop exists, and until now that left a model trace holding its planner
+            // row and nothing else — indistinguishable from a loop that ran and called nothing. Measured:
+            // 20261128-135513, 306 s, 0 observation rows, 0 loop rows, while the card said "task display refused".
+            // The row is the refusal itself (`error` names it), written to the run's own trace.
+            activeModelTrace?.takeIf { it.runId == runId }?.mika(
+                "refusal",
+                dev.pocketagent.agent.mika.MikaTraceEvent(
+                    runId = runId, turn = 0, phase = "refusal", attempt = 1, model = "",
+                    firstTokenMs = null, durationMs = 0, reasoning = null,
+                    reply = detail ?: key.name, toolCalls = emptyList(), callIds = emptyList(),
+                    usage = null, error = "RunRefused: ${detail ?: key.name}", httpAttempts = 0,
+                ),
+            )
             // The owner's "no" is not a dispatch failure, and neither is a card about the engine: the kind says
             // what happened, the state says whether the owner chose it, and the reason on the card is the same
             // sentence the notice carries, so the two cannot disagree (review 9).

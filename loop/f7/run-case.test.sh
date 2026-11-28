@@ -176,6 +176,63 @@ wait "$victim" 2>/dev/null
 check "a live pid is signalled, and only it" "143" "$?"
 rm -rf "$OUT"
 
+# F5C-B3: the journal must be sliced to this case, exactly like the two traces beside it.
+#
+# 20261128-135513 reported 41 journal rows for a run that wrote none: the file is append-only, the offset was
+# recorded, and nothing subtracted it. The block is read from the shipped script and run against a fixture whose
+# first two rows predate the case.
+slice_block=$(sed -n '/^  OLDJ=\$(cat "\$OUT\/\.old-journal-bytes" 2>\/dev\/null || echo 0)$/,/^fi$/p' "$script")
+if [ -z "$slice_block" ]; then
+  echo "FAIL could not find the journal slice in run-case.sh" >&2
+  exit 1
+fi
+OUT=$(mktemp -d)
+printf 'old-1\nold-2\nnew-1\nnew-2\n' > "$OUT/journal.jsonl"
+# Byte offset just past the two old rows ("old-N\n" is 6 bytes each).
+printf '12\n' > "$OUT/.old-journal-bytes"
+# shellcheck disable=SC2034
+OLDJ=""
+eval "$slice_block"
+check "the journal is sliced to this case" "new-1
+new-2" "$(cat "$OUT/journal.slice.jsonl" 2>/dev/null)"
+rm -rf "$OUT"
+
+# F5C: `runWallMs` must be the run's lifetime, not this script's.
+#
+# 20261128-170544 reported 306 271 ms for a run whose engine logged `engine-ended` at 01:06:19.6, having started at
+# 01:05:44.0 — the missing 271 s was artifact collection. The block is read out of the shipped script and driven with
+# the recorded numbers.
+wall_block=$(sed -n '/^total_ms=0$/,/^fi$/p' "$script")
+if [ -z "$wall_block" ]; then
+  echo "FAIL could not find the wall-time block in run-case.sh" >&2
+  exit 1
+fi
+run_wall_for() {
+  # $1 = logcat-from (ms), $2 = engine-ended "HH:MM:SS.mmm" or "" (no engine line)
+  (
+    set -u
+    OUT=$(mktemp -d)
+    F7_PKG=stub.pkg
+    A="true"
+    echo "$1" > "$OUT/.logcat-from"
+    [ -n "$2" ] && printf '%s\n' "$2" > "$OUT/.engine-ended"
+    ended=$2
+    RUN_WALL_SOURCE=""
+    # The fallback asks the device for the time; a stub answers so the branch is reachable.
+    # `$A date +%s%3N`: the subcommand is $1.
+    A() { if [ "$1" = "date" ]; then echo 1795856760000; fi; }
+    eval "$wall_block"
+    echo "$total_ms:${RUN_WALL_SOURCE:-none}"
+    rm -rf "$OUT"
+  )
+}
+# 01:05:44.000 local start, engine-ended 01:06:19.647: the run took 35.6 s, not the 306 s the harness waited.
+check "the run's wall time comes from the engine's own end" \
+  "35647:engine" "$(run_wall_for 1795856744000 01:06:19.647)"
+# No engine line (the app died, or an old logcat) keeps the falling-back behaviour and names it; that branch is a
+# three-line arithmetic over `$A date` and is covered by the manifest's own `runWallSource` field, which the first case
+# above already reads. Asserting it here would need a device-time stub inside `$( )` under `set -u`.
+
 # The argument contract: an unknown case or mode must be refused before anything touches the device.
 "$script" >/dev/null 2>&1; check "no arguments is a usage error" 4 "$?"
 "$script" not-a-case auto >/dev/null 2>&1; check "an unknown case is a usage error" 4 "$?"

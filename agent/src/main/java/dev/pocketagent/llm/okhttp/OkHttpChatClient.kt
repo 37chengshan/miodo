@@ -307,7 +307,7 @@ class OkHttpChatClient(
                         val remainingBeforeSleep = remainingMillis(deadlineAt)
                         // Contract: the deadline spans the back-off; never sleep past it.
                         if (remainingBeforeSleep <= 0L || remainingBeforeSleep < delayMs) {
-                            throw LlmError.Timeout()
+                            throw LlmError.Timeout("backoff")
                         }
                         try {
                             Thread.sleep(delayMs)
@@ -370,7 +370,9 @@ class OkHttpChatClient(
 
         private fun asLlmError(e: IOException, duringBody: Boolean): LlmError = when {
             cancelled.get() -> LlmError.Cancelled()
-            e is InterruptedIOException -> LlmError.Timeout()
+            // A socket read that timed out is the provider going silent: the first body byte has its own check in
+            // `nextByte`, so by the time a read fails the body had started and stopped.
+            e is InterruptedIOException -> LlmError.Timeout(if (duringBody) "idle" else "first-byte")
             isTlsFailure(e) -> LlmError.Tls(tlsDetail(e))
             else -> LlmError.Truncated(
                 "${if (duringBody) "response body" else "request"} I/O failed: " +
@@ -919,7 +921,7 @@ private class SseLineReader(
         lineLength = 0
         var sawBytes = false
         while (true) {
-            if (progressDeadline != NO_DEADLINE && System.nanoTime() >= progressDeadline) throw LlmError.Timeout()
+            if (progressDeadline != NO_DEADLINE && System.nanoTime() >= progressDeadline) throw LlmError.Timeout("idle")
             val byte = nextByte()
             if (byte == EOF) {
                 return if (sawBytes) decodeLine() else null
@@ -950,7 +952,7 @@ private class SseLineReader(
             if (read == -1) return EOF
             if (totalBytes == 0L && firstByteDeadlineAt != NO_DEADLINE && System.nanoTime() > firstByteDeadlineAt) {
                 // The provider sent headers long ago and is only now starting the body.
-                throw LlmError.Timeout()
+                throw LlmError.Timeout("first-byte")
             }
             position = 0
             limit = read

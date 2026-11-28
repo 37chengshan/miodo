@@ -7,6 +7,7 @@ import com.wangzan101.mika.core.observation.Observation
 import com.wangzan101.mika.core.knowledge.GuideCatalog
 import com.wangzan101.mika.core.memory.Change
 import com.wangzan101.mika.core.memory.UserUtterances
+import com.wangzan101.mika.core.model.LeakedToolMarkup
 import com.wangzan101.mika.core.model.Part
 import com.wangzan101.mika.core.model.ToolSpec
 import com.wangzan101.mika.core.prompt.Feedback
@@ -38,6 +39,9 @@ import com.wangzan101.mika.core.guard.OffScreenGuard
  * 有界面的能力(手机、网页)的界面状态不在这里:装配层给一个 [SurfaceLayer],分发器每次调用前后只经它做界面上的事。
  * 每次调用前按工具所属的屏记下在操作哪块屏([aim]),用错了屏的编号时不交给端口,直接说明该用哪一套工具。
  */
+/** Feedback key for a call whose arguments arrived as the provider's own leaked tool markup. */
+internal const val LEAKED_MARKUP_ARGS = "leaked_markup_args"
+
 class ToolDispatcher internal constructor(
     private val capabilities: List<Capability>,
     tools: List<AgentTool>,
@@ -256,7 +260,17 @@ class ToolDispatcher internal constructor(
         } catch (e: ArgError) {
             return invalid(e)
         } catch (e: kotlinx.serialization.SerializationException) {
-            return invalid(ArgError("arguments", "not valid JSON"))
+            // The provider's own tool-call markup left inside the arguments is a different mistake from bad JSON:
+            // it means the model wrote its calls out as text instead of through tool calling. Measured on VD01
+            // 20261128-152547 turns 4, 5 and 13 — `{"package">com.android.settings\n<｜DSML｜: ...}` and
+            // `</parameter>\n<parameter` — and turn 7 then reasoned "The app_after_task tool isn't available",
+            // i.e. the model drew the wrong conclusion about its own malformed call. Naming the cause lets it
+            // recover; calling it "not valid JSON" does not.
+            return if (LeakedToolMarkup.hasMarkup(call.argsJson)) {
+                invalid(ArgError("arguments", Feedback[LEAKED_MARKUP_ARGS]))
+            } else {
+                invalid(ArgError("arguments", "not valid JSON"))
+            }
         }
         shots.idAsSnapshot(args.o)?.let { return it }
         misaimed(call.name, args.o)?.let { return it }
