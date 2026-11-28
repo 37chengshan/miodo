@@ -477,7 +477,7 @@ class DirectionGateShotsTest {
         renderSettings(dark = false, shot = "direction-settings-light")
         assertSettingsHonestIncomplete("已就绪", "还差")
         compose.onNodeWithText("去修复").assertExists()
-        compose.onNodeWithText("Momo").assertExists()
+        compose.onNodeWithText("Momo", substring = true).assertExists()
     }
 
     @Test fun directionSettingsDark() {
@@ -489,7 +489,7 @@ class DirectionGateShotsTest {
     @Config(qualifiers = "en-w411dp-h891dp-xxhdpi")
     @Test fun directionSettingsEn() {
         renderSettings(dark = false, shot = "direction-settings-en")
-        assertSettingsHonestIncomplete("Ready", "to go")
+        assertSettingsHonestIncomplete("Ready", "more")
     }
 
     @Test fun directionApprovalLight() {
@@ -502,7 +502,7 @@ class DirectionGateShotsTest {
 
     @Test fun directionDrawerLight() {
         renderDrawer(dark = false, shot = "direction-drawer-light")
-        compose.onNodeWithText("Momo").assertExists()
+        compose.onNodeWithText("Momo", substring = true).assertExists()
     }
 
     @Test fun directionDrawerDark() {

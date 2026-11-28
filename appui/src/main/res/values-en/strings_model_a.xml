@@ -92,4 +92,17 @@
     <string name="ma_fail_malformed">unexpected reply</string>
     <string name="ma_fail_other">something went wrong</string>
     <string name="ma_fail_stale">settings changed meanwhile; refresh again</string>
+    <string name="ma_ready_title">%1$s is ready to work</string>
+    <string name="ma_phone_connected">phone control connected</string>
+    <string name="ma_phone_not_connected">phone control not connected</string>
+    <string name="ma_tile_today">Today</string>
+    <string name="ma_tile_runs">%1$d tasks</string>
+    <string name="ma_tile_usage">Usage</string>
+    <string name="ma_tile_fallbacks">Fallbacks</string>
+    <string name="ma_tile_models">%1$d models</string>
+    <string name="ma_fallback_count">%1$d fallbacks</string>
+    <string name="ma_section_phone">Phone control</string>
+    <string name="ma_phone_sub">Accessibility · wireless debugging · live view</string>
+    <string name="ma_section_data">Data</string>
+    <string name="ma_missing_title">%1$s needs %2$d more</string>
 </resources>

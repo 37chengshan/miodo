@@ -93,4 +93,17 @@
     <string name="ma_fail_malformed">返回的格式不对</string>
     <string name="ma_fail_other">出错了</string>
     <string name="ma_fail_stale">设置刚改过，结果已作废，请再刷新一次</string>
+    <string name="ma_ready_title">%1$s可以开始干活了</string>
+    <string name="ma_phone_connected">手机控制已连接</string>
+    <string name="ma_phone_not_connected">手机控制未连接</string>
+    <string name="ma_tile_today">今日</string>
+    <string name="ma_tile_runs">%1$d 次任务</string>
+    <string name="ma_tile_usage">用量</string>
+    <string name="ma_tile_fallbacks">备用</string>
+    <string name="ma_tile_models">%1$d 个模型</string>
+    <string name="ma_fallback_count">备用 %1$d 个</string>
+    <string name="ma_section_phone">手机控制</string>
+    <string name="ma_phone_sub">无障碍 · 无线调试 · 实时画面</string>
+    <string name="ma_section_data">数据</string>
+    <string name="ma_missing_title">%1$s还差 %2$d 项就能干活</string>
 </resources>

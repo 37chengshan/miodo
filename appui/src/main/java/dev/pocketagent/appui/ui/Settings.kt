@@ -5,6 +5,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.focus.focusRequester
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
@@ -133,18 +136,7 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
     val folderCount = remember(folders) { runCatching { folders?.grants()?.size ?: 0 }.getOrDefault(0) }
 
     GroupedPage(stringResource(R.string.settings), onClose) {
-        // Who it is: the picture, its name and what it calls you; tap to change.
-        Section {
-            SettingRow(
-                agentName(),
-                sub = if (names.user.isNotBlank()) stringResource(R.string.settings_calls_you, names.user) else stringResource(R.string.settings_names_hint),
-                last = true,
-                leading = { Box(Modifier.size(44.dp).clip(CircleShape).background(t.portrait), contentAlignment = Alignment.Center) { PocketPicture(MascotState.Idle, 44.dp) } },
-                onClick = { go(SettingsPage.Names) },
-            )
-        }
-
-        // Top readiness summary card: green "All set" or amber "N items left" with one-tap jump to fix the first blocker.
+        // Figma A (tt 11-28): one status card — who it is, whether it can work, and today's numbers — then the groups.
         val firstBlocker = requiredMissing.firstOrNull()
         val fixFirst: () -> Unit = {
             when (firstBlocker) {
@@ -153,70 +145,76 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
                 else -> go(SettingsPage.Setup)
             }
         }
-        Section {
-            SettingRow(
-                title = stringResource(R.string.setup_title),
-                sub = if (requiredMissing.isEmpty()) stringResource(R.string.settings_all_set) else stringResource(R.string.settings_missing, requiredMissing.size),
-                leading = { StatusMark(ok = requiredMissing.isEmpty()) },
-                trailing = if (requiredMissing.isNotEmpty()) {
-                    {
-                        dev.pocketagent.appui.ui.kit.MiodoPill(
-                            text = stringResource(R.string.settings_status_fix),
-                            ink = t.amberInk,
-                            ground = t.amberSoft,
-                        )
-                    }
-                } else null,
-                chevron = requiredMissing.isEmpty(),
-                last = true,
-                onClick = if (requiredMissing.isEmpty()) ({ go(SettingsPage.Setup) }) else fixFirst,
-            )
-        }
+        val paired = link is dev.pocketagent.m0c.display.DebugConnectionState.Ready
+        val today = remember { todayNumbers(ctx) }
+        Spacer(Modifier.height(Space.m))
+        StatusCard(
+            title = if (requiredMissing.isEmpty()) stringResource(R.string.ma_ready_title, agentName()) else stringResource(R.string.ma_missing_title, agentName(), requiredMissing.size),
+            sub = listOfNotNull(
+                models.roles.main?.modelId?.takeIf { modelReady } ?: stringResource(R.string.settings_no_key),
+                stringResource(if (paired) R.string.ma_phone_connected else R.string.ma_phone_not_connected),
+            ).joinToString(" · "),
+            ready = requiredMissing.isEmpty(),
+            tiles = listOf(
+                stringResource(R.string.ma_tile_today) to stringResource(R.string.ma_tile_runs, today.first),
+                stringResource(R.string.ma_tile_usage) to "${compactCount(today.second)} tokens",
+                stringResource(R.string.ma_tile_fallbacks) to stringResource(R.string.ma_tile_models, models.roles.mainFallbacks.size),
+            ),
+            onProfile = { go(SettingsPage.Names) },
+            onClick = if (requiredMissing.isEmpty()) ({ go(SettingsPage.Setup) }) else fixFirst,
+        )
 
-        // Model & Capabilities: model sits first as the engine behind all device capabilities (eliminates orphan 1-row section).
-        Section(stringResource(R.string.settings_section_capabilities)) {
+        Section(stringResource(R.string.settings_section_model)) {
+            val mainAccount = models.account(models.roles.main?.accountId)
             SettingRow(
-                stringResource(R.string.settings_model),
-                icon = Glyph.Key,
-                iconTone = if (modelReady) IconTone.Blue else IconTone.Amber,
+                stringResource(R.string.ma_role_main),
                 value = models.roles.main?.modelId?.takeIf { modelReady } ?: stringResource(R.string.settings_no_key),
                 valueColor = if (modelReady) null else t.amberInk,
                 valueYields = modelReady,
-                onClick = { go(SettingsPage.Model) },
-            )
-            SettingRow(stringResource(R.string.run_mode), icon = Glyph.Screen, value = stringResource(runModeName(runMode)), onClick = { go(SettingsPage.RunMode) })
-            SettingRow(
-                stringResource(R.string.pair_title),
-                icon = Glyph.Link,
-                iconTone = if (link is dev.pocketagent.m0c.display.DebugConnectionState.Ready) IconTone.Blue else IconTone.Amber,
-                value = pairingStateText(link),
-                valueColor = if (link is dev.pocketagent.m0c.display.DebugConnectionState.Ready) t.green else t.amberInk,
-                onClick = { go(SettingsPage.Pairing) },
-            )
-            SettingRow(stringResource(R.string.live_view), icon = Glyph.Photo, value = stringResource(R.string.live_fps_value, fps), onClick = { go(SettingsPage.Live) })
-            SettingRow(stringResource(R.string.care_title), icon = Glyph.Bolt, onClick = { go(SettingsPage.Care) })
-            SettingRow(
-                stringResource(R.string.settings_folders),
-                icon = Glyph.Document,
-                value = if (folderCount == 0) stringResource(R.string.folders_none) else folderCount.toString(),
+                sub = listOf(
+                    stringResource(R.string.ma_role_vision) + "：" + when (val v = models.roles.vision) {
+                        dev.pocketagent.model.RoleChoice.Off -> stringResource(R.string.ma_vision_off)
+                        dev.pocketagent.model.RoleChoice.SameAsMain -> stringResource(R.string.ma_vision_same)
+                        is dev.pocketagent.model.RoleChoice.Model -> v.ref.modelId
+                    },
+                    stringResource(R.string.ma_fallback_count, models.roles.mainFallbacks.size),
+                ).joinToString(" · "),
+                leading = { ProviderTile(mainAccount?.providerId, mainAccount?.name, dim = !modelReady) },
                 last = true,
-                onClick = { go(SettingsPage.Folders) },
+                onClick = { go(SettingsPage.Model) },
             )
         }
 
-        // Preferences: voice input, voice call, shortcuts, appearance, send approval.
+        Section(stringResource(R.string.ma_section_phone)) {
+            SettingRow(
+                stringResource(R.string.setup_title),
+                icon = Glyph.Screen,
+                iconTone = if (paired) IconTone.Blue else IconTone.Amber,
+                sub = stringResource(R.string.ma_phone_sub),
+                value = pairingStateText(link),
+                valueColor = if (paired) t.green else t.amberInk,
+                onClick = { go(SettingsPage.Setup) },
+            )
+            SettingRow(stringResource(R.string.run_mode), icon = Glyph.Gear, iconTone = IconTone.Gray, value = stringResource(runModeName(runMode)), onClick = { go(SettingsPage.RunMode) })
+            SettingRow(stringResource(R.string.pair_title), icon = Glyph.Link, iconTone = IconTone.Gray, onClick = { go(SettingsPage.Pairing) })
+            SettingRow(stringResource(R.string.live_view), icon = Glyph.Photo, iconTone = IconTone.Gray, value = stringResource(R.string.live_fps_value, fps), onClick = { go(SettingsPage.Live) })
+            SettingRow(stringResource(R.string.care_title), icon = Glyph.Bolt, iconTone = IconTone.Gray, last = true, onClick = { go(SettingsPage.Care) })
+        }
+
         Section(stringResource(R.string.settings_section_preferences)) {
-            SettingRow(stringResource(R.string.settings_voice), icon = Glyph.Mic, value = voiceModeName(voiceMode), onClick = { go(SettingsPage.Voice) })
+            SettingRow(stringResource(R.string.settings_voice), icon = Glyph.Mic, iconTone = IconTone.Gray, value = voiceModeName(voiceMode), onClick = { go(SettingsPage.Voice) })
             SettingRow(
                 stringResource(R.string.settings_call),
                 icon = Glyph.Phone,
+                iconTone = IconTone.Gray,
                 value = stringResource(if (callVoice == CallVoice.Tide.id) R.string.call_voice_tide else R.string.call_voice_stella),
                 onClick = { go(SettingsPage.Call) },
             )
-            SettingRow(stringResource(R.string.settings_shortcuts), icon = Glyph.Pencil, value = stringResource(R.string.shortcuts_rows_value, shortcutRows), onClick = { go(SettingsPage.Shortcuts) })
+            SettingRow(stringResource(R.string.settings_shortcuts), icon = Glyph.Pencil, iconTone = IconTone.Gray, value = stringResource(R.string.shortcuts_rows_value, shortcutRows), onClick = { go(SettingsPage.Shortcuts) })
             SettingRow(
                 stringResource(R.string.call_settings_appearance),
                 icon = Glyph.Palette,
+                iconTone = IconTone.Gray,
                 value = stringResource(
                     when (mode) {
                         ThemeMode.System -> R.string.look_follow_system
@@ -228,17 +226,74 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
             )
             SettingRow(
                 stringResource(R.string.settings_approval),
-                icon = Glyph.Lock,
+                icon = Glyph.Shield,
+                iconTone = IconTone.Gray,
                 value = stringResource(if (handsOff) R.string.approval_hands_off else R.string.approval_every),
                 last = true,
                 onClick = { go(SettingsPage.Approval) },
             )
         }
 
-        // About
+        Section(stringResource(R.string.ma_section_data)) {
+            SettingRow(
+                stringResource(R.string.settings_folders),
+                icon = Glyph.Document,
+                iconTone = IconTone.Gray,
+                value = if (folderCount == 0) stringResource(R.string.folders_none) else folderCount.toString(),
+                onClick = { go(SettingsPage.Folders) },
+            )
+            SettingRow(stringResource(R.string.settings_schedules), icon = Glyph.Clock, iconTone = IconTone.Gray, last = true, onClick = { go(SettingsPage.Schedules) })
+        }
+
         Section(stringResource(R.string.settings_section_about)) {
             SettingRow(stringResource(R.string.settings_welcome_again), icon = Glyph.Retry, iconTone = IconTone.Gray, onClick = onWelcome)
             SettingRow(stringResource(R.string.settings_about), icon = Glyph.Info, iconTone = IconTone.Gray, last = true, onClick = { go(SettingsPage.About) })
+        }
+    }
+}
+
+/** Today's runs and tokens from the usage book (read-only; the session writes it). */
+private fun todayNumbers(ctx: Context): Pair<Int, Int> = runCatching {
+    val book = dev.pocketagent.agent.usage.UsageBook(java.io.File(ctx.filesDir, "usage/usage.json"))
+    val zone = java.time.ZoneId.systemDefault()
+    val day = java.time.LocalDate.now(zone)
+    val runs = book.all().filter { java.time.Instant.ofEpochMilli(it.atMs).atZone(zone).toLocalDate() == day }
+        .mapNotNull { it.who.runId }.distinct().size
+    runs to book.summary(days = 1).today.tokens
+}.getOrDefault(0 to 0)
+
+internal fun compactCount(n: Int): String = when {
+    n >= 1_000_000 -> String.format(java.util.Locale.US, "%.1fM", n / 1_000_000.0)
+    n >= 1_000 -> String.format(java.util.Locale.US, "%.1fk", n / 1_000.0)
+    else -> n.toString()
+}
+
+/** The settings page's first card (Figma A): the mascot, whether it can work, and today's three numbers. */
+@Composable
+private fun StatusCard(title: String, sub: String, ready: Boolean, tiles: List<Pair<String, String>>, onProfile: () -> Unit, onClick: () -> Unit) {
+    val t = tint
+    Column(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(Radius.group)).background(t.card)
+        .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick).padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(48.dp).clip(CircleShape).background(t.portrait).clickable(onClick = onProfile), contentAlignment = Alignment.Center) {
+                PocketPicture(MascotState.Idle, 48.dp)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                BasicText(title, maxLines = 1, style = TextStyle(color = t.label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold))
+                BasicText(sub, Modifier.padding(top = 2.dp), maxLines = 1, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+            }
+            if (ready) StatusMark(ok = true)
+            else dev.pocketagent.appui.ui.kit.MiodoPill(text = stringResource(R.string.settings_status_fix), ink = t.amberInk, ground = t.amberSoft)
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            tiles.forEach { (label, value) ->
+                Column(Modifier.weight(1f).fillMaxHeight().clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(t.page).padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    BasicText(label, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
+                    BasicText(value, Modifier.padding(top = 3.dp), maxLines = 1, style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+                }
+            }
         }
     }
 }
