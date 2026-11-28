@@ -138,6 +138,6 @@ class DisplayPlannerChainTest {
         val factory = session.substringAfter("private fun modelDisplayPlanner(")
         assertTrue("the session passes its frozen reader", "models = models.snapshots," in factory)
         assertTrue("and its frozen snapshot", "snapshot = models.snapshot," in factory)
-        assertTrue("and the message's request id", "requestId = activeRequestId," in factory)
+        assertTrue("and the run's request id", "requestId = requestIdFor(runId)," in factory)
     }
 }

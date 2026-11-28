@@ -23,7 +23,7 @@ class EngineDisplayOrderTest {
 
     /** The loop body of [EngineSession.startEngine], from the coroutine that runs a task to its end. */
     private val loopBody: String =
-        session.substringAfter("loopJob = scope.launch(LoopDispatcher.single) {", "")
+        session.substringAfter("loopJob = scope.launch(loopDispatcher) {", "")
             .substringBefore("    /**\n     * Whether this task runs at all")
 
     @Test
