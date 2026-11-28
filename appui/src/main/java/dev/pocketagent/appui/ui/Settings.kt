@@ -81,7 +81,7 @@ fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boo
         states.SaveableStateProvider(p.name) { when (p) {
             SettingsPage.Main -> MainSettings(onClose, go, onWelcome)
             SettingsPage.Names -> NamesPage(back)
-            SettingsPage.Model -> ModelPage(back)
+            SettingsPage.Model -> ModelSettingsPage(back)
             SettingsPage.Voice -> VoicePage(back)
             SettingsPage.Call -> CallSettingsPage(back)
             // AUDIT-G: what the home page shows, and in what order. The editor is the home page's own card, so the
@@ -109,7 +109,9 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
     val ctx = LocalContext.current
     val names = LocalNames.current
     val missing = rememberMissing()
-    val llm = remember { ModelPrefs(ctx) }
+    // One source with the model page and the planner (SMC-M): the roles and accounts, not the old single key.
+    val models by rememberModelSettings().state.collectAsState()
+    val modelReady = ModelHub.ready(models)
     val voiceMode = remember { VoicePrefs(ctx).settings.mode }
     val callVoice = remember { CallPrefs(ctx) }.voice.id
     val shortcutRows = remember { ShortcutPrefs(ctx) }.rows
@@ -118,10 +120,10 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
     val runMode = remember { RunModePref.get(ctx) }
     val link = VdLink.port?.state?.collectAsState()?.value
     // Guarantee the top readiness card stays strictly honest with the live model & pairing rows shown below it.
-    val requiredMissing = remember(missing, llm.hasKey, link) {
+    val requiredMissing = remember(missing, modelReady, link) {
         buildList {
             addAll(missing.filter { it in checklist && it !in optionalNeeds })
-            if (!llm.hasKey && Need.Model !in this) add(Need.Model)
+            if (!modelReady && Need.Model !in this) add(Need.Model)
             if (link !is dev.pocketagent.m0c.display.DebugConnectionState.Ready && Need.Pairing !in this) add(Need.Pairing)
         }.sortedBy { checklist.indexOf(it) }
     }
@@ -176,10 +178,10 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
             SettingRow(
                 stringResource(R.string.settings_model),
                 icon = Glyph.Key,
-                iconTone = if (llm.hasKey) IconTone.Blue else IconTone.Amber,
-                value = if (llm.hasKey) llm.model else stringResource(R.string.settings_no_key),
-                valueColor = if (llm.hasKey) null else t.amberInk,
-                valueYields = llm.hasKey,
+                iconTone = if (modelReady) IconTone.Blue else IconTone.Amber,
+                value = models.roles.main?.modelId?.takeIf { modelReady } ?: stringResource(R.string.settings_no_key),
+                valueColor = if (modelReady) null else t.amberInk,
+                valueYields = modelReady,
                 onClick = { go(SettingsPage.Model) },
             )
             SettingRow(stringResource(R.string.run_mode), icon = Glyph.Screen, value = stringResource(runModeName(runMode)), onClick = { go(SettingsPage.RunMode) })

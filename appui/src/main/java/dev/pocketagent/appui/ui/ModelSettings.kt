@@ -1,0 +1,728 @@
+package dev.pocketagent.appui.ui
+
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.pocketagent.appui.R
+import dev.pocketagent.llm.probe.TestResult
+import dev.pocketagent.model.ApiFlavor
+import dev.pocketagent.model.CachedModel
+import dev.pocketagent.model.ModelFetch
+import dev.pocketagent.model.ModelRef
+import dev.pocketagent.model.ModelSettingsController
+import dev.pocketagent.model.ModelSettingsProblem
+import dev.pocketagent.model.ModelSettingsUiState
+import dev.pocketagent.model.ProbeFailure
+import dev.pocketagent.model.ProviderAccount
+import dev.pocketagent.model.ProviderCatalog
+import dev.pocketagent.model.ProviderCategory
+import dev.pocketagent.model.ProviderEntry
+import dev.pocketagent.model.RoleChoice
+import kotlinx.coroutines.launch
+
+/*
+ * Model settings, Figma A (tt 11-28): roles first (main, vision, two fallbacks), then the providers behind them.
+ * Every rule lives in SMC-M's [ModelSettingsController]; this file only draws its state and calls it. A key is never
+ * read back: the state carries "a key is stored" and nothing more.
+ */
+
+/** The app's one controller, built on the same store the planner reads, so the page draws the chain a run walks. */
+object ModelHub {
+    @Volatile private var made: ModelSettingsController? = null
+
+    fun of(context: Context): ModelSettingsController = made ?: synchronized(this) {
+        made ?: build(context.applicationContext).also { made = it }
+    }
+
+    // SMC-M's own factory: the same "model_providers" store the planner reads, with the legacy setup folded in.
+    private fun build(app: Context): ModelSettingsController = ModelSettingsController.forApp(app)
+
+    /** A main model is chosen and its account can be called (a key is stored, or the service needs none). */
+    fun ready(s: ModelSettingsUiState): Boolean {
+        val main = s.roles.main ?: return false
+        val account = s.account(main.accountId) ?: return false
+        return !account.needsKey || s.keyPresent[account.id] == true
+    }
+
+    fun ready(context: Context): Boolean = runCatching { ready(of(context).state.value) }.getOrDefault(false)
+}
+
+/** A test hands the page its own controller (memory stores, a fake probe); the app leaves it null. */
+val LocalModelSettings = staticCompositionLocalOf<ModelSettingsController?> { null }
+
+@Composable
+fun rememberModelSettings(): ModelSettingsController {
+    val given = LocalModelSettings.current
+    val ctx = LocalContext.current
+    return given ?: remember { ModelHub.of(ctx) }
+}
+
+private sealed interface MaPage {
+    data object Roles : MaPage
+    data class Pick(val role: Role4, val onlyAccount: String? = null) : MaPage
+    data object Providers : MaPage
+    data object Add : MaPage
+    data class AddForm(val providerId: String, val key: String = "") : MaPage
+    data class Detail(val accountId: String) : MaPage
+}
+
+/** The four roles the page sets. */
+enum class Role4 { Main, Vision, Fallback1, Fallback2 }
+
+@Composable
+fun ModelSettingsPage(onBack: () -> Unit) {
+    val c = rememberModelSettings()
+    val stack = remember { mutableStateListOf<MaPage>(MaPage.Roles) }
+    var forward by remember { mutableStateOf(true) }
+    val go: (MaPage) -> Unit = { s -> forward = true; stack.add(s) }
+    val pop: () -> Unit = { if (stack.size > 1) { forward = false; stack.removeAt(stack.lastIndex) } else onBack() }
+    val replaceTop: (MaPage) -> Unit = { s -> forward = true; stack[stack.lastIndex] = s }
+    // The settings tool writes behind the page's back: re-read on open, then refresh lists that are a day old.
+    LaunchedEffect(c) { c.reload(); runCatching { c.refreshIfStale() } }
+    val s by c.state.collectAsState()
+    PushContent(stack.last(), forward = forward, label = "model") { page ->
+        when (page) {
+            MaPage.Roles -> RolesPage(s, pop, go)
+            is MaPage.Pick -> PickPage(c, s, page.role, page.onlyAccount, pop, go)
+            MaPage.Providers -> ProvidersPage(s, pop, go)
+            MaPage.Add -> AddPage(c, pop, go)
+            is MaPage.AddForm -> AddFormPage(c, page.providerId, page.key, pop) { replaceTop(MaPage.Detail(it)) }
+            is MaPage.Detail -> DetailPage(c, s, page.accountId, pop, go)
+        }
+    }
+}
+
+// ------------------------------------------------------------------ roles
+
+@Composable
+private fun RolesPage(s: ModelSettingsUiState, onBack: () -> Unit, go: (MaPage) -> Unit) {
+    val t = tint
+    GroupedPage(stringResource(R.string.ma_title), onBack) {
+        Section(stringResource(R.string.ma_roles)) {
+            val main = s.roles.main
+            val mainAccount = s.account(main?.accountId)
+            SettingRow(
+                stringResource(R.string.ma_role_main),
+                value = main?.modelId ?: stringResource(R.string.ma_not_chosen),
+                valueColor = if (main == null) t.amberInk else null,
+                valueYields = main != null,
+                sub = mainAccount?.let { accountStatus(it, main!!.modelId, s) },
+                leading = { ProviderTile(mainAccount?.providerId, mainAccount?.name) },
+                onClick = { go(MaPage.Pick(Role4.Main)) },
+            )
+            SettingRow(
+                stringResource(R.string.ma_role_vision),
+                value = when (val v = s.roles.vision) {
+                    RoleChoice.Off -> stringResource(R.string.ma_vision_off)
+                    RoleChoice.SameAsMain -> stringResource(R.string.ma_vision_same)
+                    is RoleChoice.Model -> v.ref.modelId
+                },
+                valueYields = true,
+                icon = Glyph.Eye,
+                iconTone = IconTone.Gray,
+                onClick = { go(MaPage.Pick(Role4.Vision)) },
+            )
+            listOf(Role4.Fallback1, Role4.Fallback2).forEachIndexed { i, role ->
+                val ref = s.roles.mainFallbacks.getOrNull(i)
+                val acc = s.account(ref?.accountId)
+                SettingRow(
+                    stringResource(R.string.ma_role_fallback, i + 1),
+                    value = ref?.modelId ?: stringResource(R.string.ma_fallback_none),
+                    valueYields = ref != null,
+                    leading = { ProviderTile(acc?.providerId, acc?.name, dim = ref == null) },
+                    last = i == 1,
+                    onClick = { go(MaPage.Pick(role)) },
+                )
+            }
+        }
+        Section(footer = stringResource(R.string.ma_roles_footer)) {
+            SettingRow(
+                stringResource(R.string.ma_providers),
+                value = s.accounts.size.toString(),
+                sub = s.accounts.joinToString(" · ") { it.name }.takeIf { it.isNotEmpty() },
+                icon = Glyph.Layers,
+                iconTone = IconTone.Gray,
+                last = true,
+                onClick = { go(MaPage.Providers) },
+            )
+        }
+    }
+}
+
+/** "DeepSeek · 已测通" — which account answers for this role, and whether it was ever seen to answer. */
+@Composable
+private fun accountStatus(a: ProviderAccount, model: String, s: ModelSettingsUiState): String {
+    val state = when {
+        a.needsKey && s.keyPresent[a.id] != true -> stringResource(R.string.ma_status_no_key)
+        model in a.verifiedModels -> stringResource(R.string.ma_status_verified)
+        else -> stringResource(R.string.ma_status_untested)
+    }
+    return "${a.name} · $state"
+}
+
+// ------------------------------------------------------------------ picker
+
+@Composable
+private fun PickPage(
+    c: ModelSettingsController,
+    s: ModelSettingsUiState,
+    role: Role4,
+    onlyAccount: String?,
+    onBack: () -> Unit,
+    go: (MaPage) -> Unit,
+) {
+    val t = tint
+    val scope = rememberCoroutineScope()
+    var query by remember { mutableStateOf("") }
+    var problem by remember { mutableStateOf<String?>(null) }
+    val accounts = s.accounts.filter { onlyAccount == null || it.id == onlyAccount }
+    val chosen: ModelRef? = when (role) {
+        Role4.Main -> s.roles.main
+        Role4.Vision -> (s.roles.vision as? RoleChoice.Model)?.ref
+        Role4.Fallback1 -> s.roles.mainFallbacks.getOrNull(0)
+        Role4.Fallback2 -> s.roles.mainFallbacks.getOrNull(1)
+    }
+    val title = when (role) {
+        Role4.Main -> if (onlyAccount != null) accounts.firstOrNull()?.name ?: "" else stringResource(R.string.ma_role_main)
+        Role4.Vision -> stringResource(R.string.ma_role_vision)
+        Role4.Fallback1 -> stringResource(R.string.ma_role_fallback, 1)
+        Role4.Fallback2 -> stringResource(R.string.ma_role_fallback, 2)
+    }
+    val problemText = problemTexts()
+    fun choose(ref: ModelRef?) = scope.launch {
+        val p = when (role) {
+            Role4.Main -> ref?.let { c.setMainModel(it.accountId, it.modelId) }
+            Role4.Vision -> c.setVisionRole(ref?.let { RoleChoice.Model(it) } ?: RoleChoice.Off)
+            Role4.Fallback1 -> c.setFallback(0, ref)
+            Role4.Fallback2 -> c.setFallback(1, ref)
+        }
+        if (p == null) onBack() else problem = problemText(p)
+    }
+    val busy = accounts.any { s.fetch(it.id) == ModelFetch.Loading }
+    GroupedPage(title, onBack, action = {
+        TextAction(stringResource(if (busy) R.string.ma_refreshing else R.string.ma_refresh), Glyph.Retry, enabled = !busy) {
+            scope.launch { accounts.forEach { c.fetchModels(it.id) } }
+        }
+    }) {
+        val total = accounts.sumOf { it.knownModels.size }
+        if (onlyAccount != null) accounts.firstOrNull()?.let { FetchLine(s.fetch(it.id), it) }
+        SearchBox(query, { query = it }, stringResource(R.string.ma_search, total))
+        problem?.let { ProblemLine(it) }
+        if (role == Role4.Vision) Section {
+            RadioRow(stringResource(R.string.ma_vision_off), s.roles.vision == RoleChoice.Off) {
+                scope.launch { c.setVisionRole(RoleChoice.Off)?.let { problem = problemText(it) } ?: onBack() }
+            }
+            RadioRow(stringResource(R.string.ma_vision_same), s.roles.vision == RoleChoice.SameAsMain, last = true) {
+                scope.launch { c.setVisionRole(RoleChoice.SameAsMain)?.let { problem = problemText(it) } ?: onBack() }
+            }
+        }
+        if ((role == Role4.Fallback1 || role == Role4.Fallback2) && chosen != null) Section {
+            RadioRow(stringResource(R.string.ma_fallback_none), false, last = true) { choose(null) }
+        }
+        if (accounts.isEmpty()) Section {
+            SettingRow(stringResource(R.string.ma_add_provider), icon = Glyph.Plus, last = true, onClick = { go(MaPage.Add) })
+        }
+        accounts.forEach { a ->
+            val models = a.knownModels.filter { query.isBlank() || it.contains(query.trim(), ignoreCase = true) }
+                .filter { role == Role4.Main || role == Role4.Vision || ModelRef(a.id, it) != s.roles.main }
+            Section(if (onlyAccount == null) a.name else null) {
+                models.forEachIndexed { i, m ->
+                    val ref = ModelRef(a.id, m)
+                    ModelRow(a.cached(m), m, selected = ref == chosen, missing = a.missingFromList(m), last = false) { choose(ref) }
+                }
+                TypedModelRow(c, a.id) { problem = it }
+            }
+        }
+        Legend()
+    }
+}
+
+/** One model: its name, what it can do (sees images, calls tools, thinks, context), a radio on the right. */
+@Composable
+private fun ModelRow(cached: CachedModel?, id: String, selected: Boolean, missing: Boolean, last: Boolean, onClick: () -> Unit) {
+    val t = tint
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.RadioButton, onClick = onClick).semantics { this.selected = selected }
+            .padding(start = 16.dp, end = 16.dp, top = 11.dp, bottom = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            BasicText(id, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = FontWeight.Medium))
+            Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (cached?.vision == true) GlyphIcon(Glyph.Eye, t.tertiaryLabel, size = 13.dp, weight = 1.5.dp)
+                if (cached?.toolCalls == true) GlyphIcon(Glyph.Bolt, t.tertiaryLabel, size = 13.dp, weight = 1.5.dp)
+                if (!cached?.reasoningEfforts.isNullOrEmpty() || !cached?.thinkingTypes.isNullOrEmpty()) GlyphIcon(Glyph.Sparkle, t.tertiaryLabel, size = 13.dp, weight = 1.5.dp)
+                cached?.contextWindow?.let { BasicText(contextLabel(it), style = TextStyle(color = t.tertiaryLabel, fontSize = IosType.caption)) }
+                if (missing) BasicText(stringResource(R.string.ma_missing_from_list), style = TextStyle(color = t.amberInk, fontSize = IosType.caption))
+            }
+        }
+        Radio(selected)
+    }
+    if (!last) Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(t.line))
+}
+
+internal fun contextLabel(tokens: Int): String = when {
+    tokens >= 1_000_000 -> "${tokens / 1_000_000}M"
+    tokens >= 1_000 -> "${tokens / 1_000}k"
+    else -> tokens.toString()
+}
+
+@Composable
+private fun Radio(on: Boolean) {
+    val t = tint
+    Box(
+        Modifier.size(22.dp).clip(CircleShape).background(if (on) t.blue else Color.Transparent)
+            .then(if (on) Modifier else Modifier.background(Color.Transparent).border1(t.tertiaryLabel)),
+        contentAlignment = Alignment.Center,
+    ) { if (on) GlyphIcon(Glyph.Check, Color.White, size = 13.dp, weight = 2.2.dp) }
+}
+
+private fun Modifier.border1(c: Color) = this.border(1.5.dp, c, CircleShape)
+
+@Composable
+private fun RadioRow(label: String, on: Boolean, last: Boolean = false, onClick: () -> Unit) {
+    val t = tint
+    Row(Modifier.fillMaxWidth().clickable(role = Role.RadioButton, onClick = onClick).semantics { selected = on }
+        .padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+        BasicText(label, Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.body))
+        Radio(on)
+    }
+    if (!last) Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(t.line))
+}
+
+/** "手动输入模型名": a row that opens into a field; the name joins the account's list as the owner's own entry. */
+@Composable
+private fun TypedModelRow(c: ModelSettingsController, accountId: String, onProblem: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var open by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    val problemText = problemTexts()
+    if (!open) SettingRow(stringResource(R.string.ma_type_name), icon = Glyph.Pencil, iconTone = IconTone.Gray, last = true, onClick = { open = true })
+    else FieldRow(stringResource(R.string.ma_type_name), name, { name = it }, hint = stringResource(R.string.ma_type_hint), last = true, trailing = {
+        TextAction(stringResource(R.string.ma_add), null, enabled = name.isNotBlank()) {
+            scope.launch {
+                val p = c.addTypedModel(accountId, name)
+                if (p == null) { name = ""; open = false } else onProblem(problemText(p))
+            }
+        }
+    })
+}
+
+@Composable
+private fun Legend() {
+    val t = tint
+    Row(Modifier.padding(start = 16.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        listOf(Glyph.Eye to R.string.ma_cap_vision, Glyph.Bolt to R.string.ma_cap_tools, Glyph.Sparkle to R.string.ma_cap_think).forEach { (g, l) ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                GlyphIcon(g, t.tertiaryLabel, size = 12.dp, weight = 1.4.dp)
+                BasicText(stringResource(l), style = TextStyle(color = t.tertiaryLabel, fontSize = IosType.caption))
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ providers
+
+@Composable
+private fun ProvidersPage(s: ModelSettingsUiState, onBack: () -> Unit, go: (MaPage) -> Unit) {
+    GroupedPage(stringResource(R.string.ma_providers), onBack) {
+        if (s.accounts.isNotEmpty()) Section {
+            s.accounts.forEachIndexed { i, a ->
+                SettingRow(
+                    a.name,
+                    sub = listOfNotNull(hostOf(a.baseUrl), a.knownModels.size.takeIf { it > 0 }?.let { stringResource(R.string.ma_count, it) }).joinToString(" · "),
+                    value = if (a.needsKey && s.keyPresent[a.id] != true) stringResource(R.string.ma_status_no_key) else null,
+                    valueColor = tint.amberInk,
+                    leading = { ProviderTile(a.providerId, a.name) },
+                    last = i == s.accounts.lastIndex,
+                    onClick = { go(MaPage.Detail(a.id)) },
+                )
+            }
+        }
+        Section {
+            SettingRow(stringResource(R.string.ma_add_provider), icon = Glyph.Plus, last = true, onClick = { go(MaPage.Add) })
+        }
+    }
+}
+
+internal fun hostOf(url: String): String = runCatching { java.net.URI(url).host }.getOrNull()?.removePrefix("www.") ?: url
+
+/** A provider's mark: its initial on its brand colour (no bundled logos, and a letter never pretends to be one). */
+@Composable
+internal fun ProviderTile(providerId: String?, name: String?, dim: Boolean = false) {
+    val t = tint
+    val entry = ProviderCatalog.byId(providerId)
+    val brand = entry?.brandColor?.let { runCatching { Color(android.graphics.Color.parseColor(it)) }.getOrNull() } ?: t.secondaryLabel
+    val letter = (name ?: entry?.nameEn ?: "?").trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+    Box(Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(if (dim) t.tertiaryFill else brand), contentAlignment = Alignment.Center) {
+        BasicText(letter, style = TextStyle(color = if (dim) t.tertiaryLabel else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold))
+    }
+}
+
+// ------------------------------------------------------------------ add
+
+@Composable
+private fun AddPage(c: ModelSettingsController, onBack: () -> Unit, go: (MaPage) -> Unit) {
+    val t = tint
+    var custom by rememberSaveableBool(false)
+    var query by remember { mutableStateOf("") }
+    val clip = LocalClipboardManager.current
+    var hint by remember { mutableStateOf<String?>(null) }
+    GroupedPage(stringResource(R.string.ma_add_provider), onBack) {
+        Spacer(Modifier.height(Space.s))
+        Tabs(listOf(stringResource(R.string.ma_tab_pick), stringResource(R.string.ma_tab_custom)), if (custom) 1 else 0) { custom = it == 1 }
+        if (custom) { CustomForm(c, onDone = { go(MaPage.Detail(it)) }); return@GroupedPage }
+        SearchBox(query, { query = it }, stringResource(R.string.ma_search_providers))
+        Row(Modifier.padding(start = 4.dp, top = 6.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) {
+            val key = clip.getText()?.text?.trim().orEmpty()
+            val h = c.suggestProvider(key)
+            if (h != null) go(MaPage.AddForm(h.providerId, key)) else hint = if (key.isEmpty()) "empty" else "unknown"
+        }.padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            GlyphIcon(Glyph.Key, t.blueText, size = 14.dp, weight = 1.8.dp)
+            BasicText(stringResource(R.string.ma_paste_key), style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
+        }
+        hint?.let { ProblemLine(stringResource(if (it == "empty") R.string.ma_paste_empty else R.string.ma_paste_unknown)) }
+        val entries = c.catalog(query.takeIf { it.isNotBlank() }).filter { it.category != ProviderCategory.Custom }
+        listOf(ProviderCategory.Subscription, ProviderCategory.Official, ProviderCategory.Aggregator, ProviderCategory.Local).forEach { cat ->
+            val group = entries.filter { it.category == cat }
+            if (group.isNotEmpty()) Section(stringResource(categoryName(cat))) {
+                group.forEachIndexed { i, e ->
+                    SettingRow(entryName(e), leading = { ProviderTile(e.id, entryName(e)) }, last = i == group.lastIndex, onClick = { go(MaPage.AddForm(e.id)) })
+                }
+            }
+        }
+    }
+}
+
+private fun categoryName(c: ProviderCategory) = when (c) {
+    ProviderCategory.Subscription -> R.string.ma_cat_subscription
+    ProviderCategory.Official -> R.string.ma_cat_official
+    ProviderCategory.Aggregator -> R.string.ma_cat_aggregator
+    ProviderCategory.Local -> R.string.ma_cat_local
+    ProviderCategory.Custom -> R.string.ma_tab_custom
+}
+
+@Composable
+private fun entryName(e: ProviderEntry): String =
+    if (androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language == "zh") e.nameZh else e.nameEn
+
+@Composable
+private fun rememberSaveableBool(initial: Boolean) = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initial) }
+
+/** A catalogue provider: its address filled in (editable), the key, then save — which also fetches the list. */
+@Composable
+private fun AddFormPage(c: ModelSettingsController, providerId: String, pastedKey: String, onBack: () -> Unit, onSaved: (String) -> Unit) {
+    val entry = ProviderCatalog.byId(providerId) ?: return onBack()
+    val scope = rememberCoroutineScope()
+    var address by remember { mutableStateOf(entry.baseUrl) }
+    var key by remember { mutableStateOf(pastedKey) }
+    var saving by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    val problemText = problemTexts()
+    val bad = stringResource(R.string.ma_problem_address)
+    GroupedPage(entryName(entry), onBack) {
+        Section(footer = if (entry.needsKey) stringResource(R.string.ma_key_footer) else stringResource(R.string.ma_key_local)) {
+            FieldRow(stringResource(R.string.ma_address), address, { address = it }, hint = "https://…", keyboard = KeyboardType.Uri)
+            KeyField(key, { key = it }, optional = !entry.needsKey)
+        }
+        problem?.let { ProblemLine(it) }
+        Spacer(Modifier.height(Space.l))
+        MainButton(stringResource(if (saving) R.string.ma_saving else R.string.ma_save_fetch), Modifier.fillMaxWidth(), enabled = !saving && address.isNotBlank() && (!entry.needsKey || key.isNotBlank())) {
+            saving = true
+            scope.launch {
+                val r = c.addAccount(providerId, baseUrl = address, key = key.takeIf { it.isNotBlank() })
+                saving = false
+                r.fold({ onSaved(it.id) }, { e ->
+                    problem = (e as? dev.pocketagent.model.ModelSettingsRefusal)?.let { problemText(it.problem) } ?: bad
+                })
+            }
+        }
+    }
+}
+
+/** 完全自定义: name, protocol, address, key, whether it sees images, an optional first model. */
+@Composable
+private fun CustomForm(c: ModelSettingsController, onDone: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf("") }
+    var flavor by remember { mutableStateOf(ApiFlavor.OpenAi) }
+    var address by remember { mutableStateOf("") }
+    var key by remember { mutableStateOf("") }
+    var vision by remember { mutableStateOf(false) }
+    var model by remember { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    val problemText = problemTexts()
+    val bad = stringResource(R.string.ma_problem_address)
+    Section {
+        FieldRow(stringResource(R.string.ma_name), name, { name = it }, hint = stringResource(R.string.ma_name_hint))
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 12.dp)) {
+            BasicText(stringResource(R.string.ma_protocol), style = TextStyle(color = tint.secondaryLabel, fontSize = IosType.footnote))
+            Spacer(Modifier.height(6.dp))
+            Tabs(listOf(stringResource(R.string.ma_flavor_openai), "Anthropic", "Gemini"), flavor.ordinal) { flavor = ApiFlavor.entries[it] }
+        }
+        Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(tint.line))
+        FieldRow(stringResource(R.string.ma_address), address, { address = it }, hint = "https://llm.example.com/v1", keyboard = KeyboardType.Uri)
+        KeyField(key, { key = it }, optional = true)
+    }
+    Section {
+        SettingRow(stringResource(R.string.ma_sees_images), sub = stringResource(R.string.ma_sees_images_sub), icon = Glyph.Eye, iconTone = IconTone.Gray, chevron = false,
+            trailing = { SwitchDot(vision, stringResource(R.string.ma_sees_images)) { vision = !vision } }, onClick = { vision = !vision })
+        FieldRow(stringResource(R.string.ma_first_model), model, { model = it }, hint = stringResource(R.string.ma_first_model_hint), last = true)
+    }
+    problem?.let { ProblemLine(it) }
+    Spacer(Modifier.height(Space.l))
+    MainButton(stringResource(if (saving) R.string.ma_saving else R.string.ma_save_fetch), Modifier.fillMaxWidth(), enabled = !saving && address.isNotBlank()) {
+        saving = true
+        scope.launch {
+            val r = c.addAccount(ProviderCatalog.custom.id, name = name, baseUrl = address, flavor = flavor, visionDeclared = vision,
+                key = key.takeIf { it.isNotBlank() }, model = model.takeIf { it.isNotBlank() })
+            saving = false
+            r.fold({ onDone(it.id) }, { e -> problem = (e as? dev.pocketagent.model.ModelSettingsRefusal)?.let { problemText(it.problem) } ?: bad })
+        }
+    }
+}
+
+@Composable
+private fun KeyField(key: String, onChange: (String) -> Unit, optional: Boolean, stored: Boolean = false) {
+    val clip = LocalClipboardManager.current
+    FieldRow("Key", key, onChange, hint = when {
+        stored -> stringResource(R.string.ma_key_stored)
+        optional -> stringResource(R.string.ma_key_optional)
+        else -> stringResource(R.string.ma_key_hint)
+    }, secret = true, last = true, trailing = {
+        TextAction(stringResource(R.string.ma_paste), null) { clip.getText()?.text?.trim()?.let(onChange) }
+    })
+}
+
+// ------------------------------------------------------------------ detail
+
+@Composable
+private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, accountId: String, onBack: () -> Unit, go: (MaPage) -> Unit) {
+    val t = tint
+    val a = s.account(accountId) ?: run { LaunchedEffect(Unit) { onBack() }; return }
+    val scope = rememberCoroutineScope()
+    var editAddress by remember { mutableStateOf<String?>(null) }
+    var editKey by remember { mutableStateOf<String?>(null) }
+    var test by remember { mutableStateOf<TestResult?>(null) }
+    var testing by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val problemText = problemTexts()
+    val hasKey = s.keyPresent[a.id] == true
+    val testModel = s.roles.main?.takeIf { it.accountId == a.id }?.modelId ?: a.knownModels.firstOrNull().orEmpty()
+    GroupedPage(a.name, onBack) {
+        Section {
+            if (editAddress == null) SettingRow(stringResource(R.string.ma_address), value = hostOf(a.baseUrl), valueYields = true, onClick = { editAddress = a.baseUrl })
+            else FieldRow(stringResource(R.string.ma_address), editAddress!!, { editAddress = it }, keyboard = KeyboardType.Uri, trailing = {
+                TextAction(stringResource(R.string.ma_save), null) {
+                    scope.launch { c.updateAccount(a.id, baseUrl = editAddress)?.let { problem = problemText(it) } ?: run { editAddress = null } }
+                }
+            })
+            if (editKey == null) SettingRow("Key",
+                value = when { hasKey -> stringResource(R.string.ma_key_stored); !a.needsKey -> stringResource(R.string.ma_key_not_needed); else -> stringResource(R.string.ma_status_no_key) },
+                valueColor = if (!hasKey && a.needsKey) t.amberInk else null, last = true, onClick = { editKey = "" })
+            else KeyField(editKey!!, { editKey = it }, optional = !a.needsKey, stored = hasKey).also {
+                Row(Modifier.fillMaxWidth().padding(end = 8.dp, bottom = 6.dp), horizontalArrangement = Arrangement.End) {
+                    TextAction(stringResource(R.string.ma_save), null, enabled = editKey!!.isNotBlank()) {
+                        scope.launch { c.updateAccount(a.id, key = editKey)?.let { problem = problemText(it) } ?: run { editKey = null; test = null } }
+                    }
+                }
+            }
+        }
+        problem?.let { ProblemLine(it) }
+        // Whether it answers: one real request, timed. Not "the key looks valid".
+        Section {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    val (dot, line) = when (val r = test) {
+                        null -> (if (testModel in a.verifiedModels) t.green else t.tertiaryLabel) to
+                            stringResource(if (testModel in a.verifiedModels) R.string.ma_status_verified else R.string.ma_status_untested)
+                        is TestResult.Ok -> t.green to stringResource(R.string.ma_test_ok, r.latencyMs)
+                        else -> t.red to testText(r)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
+                        Spacer(Modifier.width(6.dp))
+                        BasicText(line, style = TextStyle(color = t.label, fontSize = IosType.subheadline))
+                    }
+                    BasicText(stringResource(R.string.ma_test_note, testModel), Modifier.padding(top = 3.dp),
+                        style = TextStyle(color = t.tertiaryLabel, fontSize = IosType.caption))
+                }
+                TextAction(stringResource(if (testing) R.string.ma_testing else if (test == null) R.string.ma_test else R.string.ma_test_again), null,
+                    enabled = !testing && testModel.isNotEmpty()) {
+                    testing = true
+                    scope.launch { test = c.testConnection(a.id, testModel); testing = false }
+                }
+            }
+        }
+        val fetch = s.fetch(a.id)
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = Space.xl, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            BasicText(stringResource(R.string.ma_models_header, a.knownModels.size), Modifier.weight(1f), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+            TextAction(stringResource(if (fetch == ModelFetch.Loading) R.string.ma_refreshing else R.string.ma_refresh), Glyph.Retry, enabled = fetch != ModelFetch.Loading) {
+                scope.launch { c.fetchModels(a.id) }
+            }
+        }
+        FetchLine(fetch, a)
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.group)).background(t.card)) {
+            SettingRow(stringResource(R.string.ma_auto_refresh), sub = stringResource(R.string.ma_auto_refresh_sub), icon = Glyph.Retry, iconTone = IconTone.Gray, chevron = false,
+                trailing = { SwitchDot(a.autoRefreshDaily, stringResource(R.string.ma_auto_refresh)) { scope.launch { c.updateAccount(a.id, autoRefreshDaily = !a.autoRefreshDaily) } } },
+                onClick = { scope.launch { c.updateAccount(a.id, autoRefreshDaily = !a.autoRefreshDaily) } })
+            a.knownModels.take(3).forEach { m ->
+                val ref = ModelRef(a.id, m)
+                val tag = when {
+                    s.roles.main == ref -> stringResource(R.string.ma_role_main)
+                    s.roles.usesVision(ref) -> stringResource(R.string.ma_role_vision)
+                    ref in s.roles.mainFallbacks -> stringResource(R.string.ma_role_fallback, s.roles.mainFallbacks.indexOf(ref) + 1)
+                    else -> null
+                }
+                SettingRow(m, value = tag, valueColor = t.blueText, chevron = false, onClick = { go(MaPage.Pick(Role4.Main, a.id)) })
+            }
+            SettingRow(stringResource(R.string.ma_see_all, a.knownModels.size), last = true, onClick = { go(MaPage.Pick(Role4.Main, a.id)) })
+        }
+        Spacer(Modifier.height(Space.xl))
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.group)).background(t.card).clickable(role = Role.Button) {
+            if (!confirmDelete) confirmDelete = true else scope.launch { if (c.removeAccount(a.id)) onBack() }
+        }.padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+            BasicText(stringResource(if (confirmDelete) R.string.ma_delete_confirm else R.string.ma_delete), style = TextStyle(color = t.red, fontSize = IosType.body))
+        }
+    }
+}
+
+@Composable
+private fun FetchLine(f: ModelFetch, a: ProviderAccount) {
+    val t = tint
+    val text = when (f) {
+        ModelFetch.Loading -> stringResource(R.string.ma_fetching)
+        is ModelFetch.Failed -> stringResource(R.string.ma_fetch_failed, failureText(f.cause), f.previousCount)
+        is ModelFetch.Ok -> stringResource(R.string.ma_fetched_now, f.count)
+        ModelFetch.Idle -> a.fetchedAtMs?.let { stringResource(R.string.ma_fetched_at, ago(it)) }
+    } ?: return
+    BasicText(text, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+        style = TextStyle(color = if (f is ModelFetch.Failed) t.amberInk else t.tertiaryLabel, fontSize = IosType.caption))
+}
+
+@Composable
+private fun ago(at: Long): String {
+    val min = ((System.currentTimeMillis() - at) / 60_000).coerceAtLeast(0)
+    return when {
+        min < 1 -> stringResource(R.string.ma_ago_now)
+        min < 60 -> stringResource(R.string.ma_ago_min, min.toInt())
+        min < 60 * 24 -> stringResource(R.string.ma_ago_hour, (min / 60).toInt())
+        else -> stringResource(R.string.ma_ago_day, (min / 60 / 24).toInt())
+    }
+}
+
+// ------------------------------------------------------------------ small parts
+
+@Composable
+private fun TextAction(label: String, glyph: Glyph?, enabled: Boolean = true, onClick: () -> Unit) {
+    val t = tint
+    val ink = if (enabled) t.blueText else t.tertiaryLabel
+    Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        .padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (glyph != null) GlyphIcon(glyph, ink, size = 14.dp, weight = 1.8.dp)
+        BasicText(label, style = TextStyle(color = ink, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium))
+    }
+}
+
+@Composable
+private fun SearchBox(value: String, onChange: (String) -> Unit, hint: String) {
+    val t = tint
+    Row(Modifier.padding(top = Space.m).fillMaxWidth().height(40.dp).clip(RoundedCornerShape(12.dp)).background(t.tertiaryFill).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        GlyphIcon(Glyph.Search, t.tertiaryLabel, size = 16.dp, weight = 1.8.dp)
+        Spacer(Modifier.width(8.dp))
+        SoftField(value, onChange, Modifier.weight(1f).semantics { contentDescription = hint }, hint = hint,
+            textStyle = TextStyle(color = t.label, fontSize = IosType.body),
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
+    }
+}
+
+/** A two- or three-way switch: the chosen one a white pill on a grey track. */
+@Composable
+internal fun Tabs(labels: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit) {
+    val t = tint
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(t.tertiaryFill).padding(2.dp)) {
+        labels.forEachIndexed { i, l ->
+            val on = i == selectedIndex
+            Box(Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(8.dp)).background(if (on) t.card else Color.Transparent)
+                .clickable(role = Role.Tab) { onSelect(i) }.semantics { selected = on }, contentAlignment = Alignment.Center) {
+                BasicText(l, maxLines = 1, style = TextStyle(color = if (on) t.label else t.secondaryLabel, fontSize = IosType.subheadline,
+                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProblemLine(text: String) {
+    BasicText(text, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp), style = TextStyle(color = tint.red, fontSize = IosType.footnote))
+}
+
+@Composable
+private fun problemTexts(): (ModelSettingsProblem) -> String {
+    val ctx = LocalContext.current
+    return { p ->
+        ctx.getString(when (p) {
+            ModelSettingsProblem.UnknownAccount -> R.string.ma_problem_account
+            ModelSettingsProblem.UnknownModel -> R.string.ma_problem_model
+            ModelSettingsProblem.BadAddress -> R.string.ma_problem_address
+            ModelSettingsProblem.BadName -> R.string.ma_problem_name
+            ModelSettingsProblem.KeyEmpty -> R.string.ma_problem_key_empty
+            ModelSettingsProblem.KeyBadCharacters -> R.string.ma_problem_key_chars
+            ModelSettingsProblem.KeyTooLong -> R.string.ma_problem_key_long
+            ModelSettingsProblem.KeyNotSaved, ModelSettingsProblem.NotSaved -> R.string.ma_problem_not_saved
+        })
+    }
+}
+
+@Composable
+private fun failureText(f: ProbeFailure): String = stringResource(when (f) {
+    ProbeFailure.BadKey -> R.string.ma_fail_key
+    ProbeFailure.NotFound -> R.string.ma_fail_not_found
+    ProbeFailure.RateLimited -> R.string.ma_fail_rate
+    ProbeFailure.NoCredit -> R.string.ma_fail_credit
+    ProbeFailure.Network -> R.string.ma_fail_network
+    ProbeFailure.Timeout -> R.string.ma_fail_timeout
+    ProbeFailure.Tls -> R.string.ma_fail_tls
+    ProbeFailure.Malformed -> R.string.ma_fail_malformed
+    is ProbeFailure.Unexpected -> R.string.ma_fail_other
+})
+
+@Composable
+private fun testText(r: TestResult): String = when (r) {
+    is TestResult.Ok -> stringResource(R.string.ma_test_ok, r.latencyMs)
+    TestResult.BadKey -> failureText(ProbeFailure.BadKey)
+    TestResult.NotFound -> failureText(ProbeFailure.NotFound)
+    TestResult.RateLimited -> failureText(ProbeFailure.RateLimited)
+    TestResult.NoCredit -> failureText(ProbeFailure.NoCredit)
+    TestResult.Network -> failureText(ProbeFailure.Network)
+    TestResult.Timeout -> failureText(ProbeFailure.Timeout)
+    TestResult.Tls -> failureText(ProbeFailure.Tls)
+    else -> failureText(ProbeFailure.Unexpected(0))
+}

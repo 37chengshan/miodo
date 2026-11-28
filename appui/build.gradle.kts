@@ -95,6 +95,8 @@ dependencies {
     // L1 UI gate (LOOP v2): Compose semantics checks on the JVM, no emulator.
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.18")
+    // The model settings gate answers the probe's HTTP in-process (an interceptor), so it needs the client type.
+    testImplementation("com.squareup.okhttp3:okhttp:4.12.1")
     testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("androidx.test:core-ktx:1.7.0")
     debugImplementation("androidx.compose.ui:ui-test-manifest")

@@ -1,0 +1,152 @@
+package dev.pocketagent.appui.gate
+
+import android.graphics.Bitmap
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import dev.pocketagent.appui.glass.Shaders
+import dev.pocketagent.appui.ui.LocalModelSettings
+import dev.pocketagent.appui.ui.LocalTint
+import dev.pocketagent.appui.ui.ModelSettingsPage
+import dev.pocketagent.appui.ui.Tint
+import dev.pocketagent.llm.probe.ModelProbe
+import dev.pocketagent.model.ModelRef
+import dev.pocketagent.model.ModelSettingsController
+import dev.pocketagent.model.ProviderSettingsStore
+import dev.pocketagent.secrets.CipherBlob
+import dev.pocketagent.secrets.KeyValueStore
+import dev.pocketagent.secrets.SecretCrypto
+import dev.pocketagent.secrets.SecretStore
+import kotlinx.coroutines.runBlocking
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * Model settings, Figma A (tt 11-28), drawn from SMC-M's real controller over memory stores and a probe whose HTTP
+ * is answered in-process — nothing leaves the JVM and no key is real. Shots: build/gate-shots/model-*.png.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "zh-w411dp-h891dp-xxhdpi")
+class ModelSettingsGateTest {
+    @get:Rule val compose = createComposeRule()
+    @Before fun noShaders() { Shaders.enabled = false }
+
+    private class MapStore : KeyValueStore {
+        private val values = java.util.concurrent.ConcurrentHashMap<String, String>()
+        override fun get(key: String): String? = values[key]
+        override fun put(key: String, value: String): Boolean { values[key] = value; return true }
+        override fun putAll(values: Map<String, String>): Boolean { this.values.putAll(values); return true }
+        override fun remove(key: String): Boolean = values.remove(key) != null
+        override fun clear(): Boolean { values.clear(); return true }
+    }
+
+    private class PlainCrypto : SecretCrypto {
+        override fun encrypt(plain: ByteArray): CipherBlob = CipherBlob(ByteArray(12), plain)
+        override fun decrypt(iv: ByteArray, ciphertext: ByteArray): ByteArray = ciphertext
+    }
+
+    /** A provider that lists five models and answers every chat request. */
+    private val fake = Interceptor { chain ->
+        val path = chain.request().url.encodedPath
+        val body = if (path.endsWith("/models")) {
+            """{"object":"list","data":[{"id":"deepseek-v4"},{"id":"deepseek-v4-flash"},{"id":"deepseek-r2"},{"id":"deepseek-v3.2"},{"id":"deepseek-coder-v3"}]}"""
+        } else {
+            """{"id":"x","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}"""
+        }
+        Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+            .body(body.toResponseBody("application/json".toMediaType())).build()
+    }
+
+    private fun controller(withAccount: Boolean): ModelSettingsController {
+        val store = ProviderSettingsStore(MapStore(), SecretStore(MapStore(), PlainCrypto()))
+        val c = ModelSettingsController(store, probe = ModelProbe(OkHttpClient.Builder().addInterceptor(fake).build()))
+        if (withAccount) runBlocking {
+            val a = c.addAccount("deepseek", key = "sk-test-not-real").getOrThrow()
+            c.setMainModel(a.id, "deepseek-v4")
+            c.setFallback(0, ModelRef(a.id, "deepseek-v4-flash"))
+        }
+        return c
+    }
+
+    private fun show(c: ModelSettingsController, dark: Boolean = false) {
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(dark), LocalModelSettings provides c) { ModelSettingsPage(onBack = {}) }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun shot(name: String) {
+        compose.waitForIdle()
+        java.io.File("build/gate-shots").mkdirs()
+        java.io.File("build/gate-shots/model-$name.png").outputStream().use {
+            compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+    }
+
+    @Test fun rolesShowTheChainThePlannerWalks() {
+        val c = controller(true)
+        show(c)
+        compose.onNodeWithText("deepseek-v4").assertExists()
+        compose.onNodeWithText("deepseek-v4-flash").assertExists()
+        shot("roles")
+    }
+
+    @Test fun pickingAModelSetsTheRole() {
+        val c = controller(true)
+        show(c)
+        compose.onNodeWithText("主模型").performClick()
+        compose.waitForIdle()
+        shot("pick")
+        compose.onNodeWithText("deepseek-r2").performClick()
+        compose.waitUntil(5_000) { c.state.value.roles.main?.modelId == "deepseek-r2" }
+        assertEquals("deepseek-r2", c.state.value.roles.main?.modelId)
+    }
+
+    @Test fun providerDetailAndItsTest() {
+        val c = controller(true)
+        show(c)
+        compose.onNodeWithText("服务商").performClick()
+        compose.waitForIdle()
+        shot("providers")
+        compose.onNodeWithText("DeepSeek").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("测一次").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("能用", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        shot("detail")
+    }
+
+    @Test fun addingStartsFromTheGroupedList() {
+        val c = controller(false)
+        show(c)
+        compose.onNodeWithText("服务商").performClick()
+        compose.onNodeWithText("添加服务商").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("官方 API").assertExists()
+        shot("add")
+        compose.onNodeWithText("完全自定义").performClick()
+        compose.waitForIdle()
+        shot("custom")
+    }
+
+    @Test fun darkRoles() {
+        show(controller(true), dark = true)
+        shot("roles-dark")
+    }
+}

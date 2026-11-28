@@ -52,6 +52,12 @@ enum class Glyph {
     Sparkle,
     /** A speaker with two waves: read aloud. */
     Speaker,
+    /** An eye: the model sees images. */
+    Eye,
+    /** A magnifier: search. */
+    Search,
+    /** Three stacked sheets: providers. */
+    Layers,
 }
 
 @Composable
@@ -220,6 +226,21 @@ fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier, size: D
                 moveTo(w * .56f, w * .1f); lineTo(w * .24f, w * .56f); lineTo(w * .48f, w * .56f)
                 lineTo(w * .42f, w * .9f); lineTo(w * .76f, w * .42f); lineTo(w * .52f, w * .42f); close()
             }, color, style = stroke)
+            Glyph.Eye -> {
+                drawPath(Path().apply {
+                    moveTo(w * .08f, w * .5f); quadraticTo(w * .5f, w * .1f, w * .92f, w * .5f); quadraticTo(w * .5f, w * .9f, w * .08f, w * .5f); close()
+                }, color, style = stroke)
+                drawCircle(color, w * .12f, Offset(w * .5f, w * .5f), style = stroke)
+            }
+            Glyph.Search -> {
+                drawCircle(color, w * .27f, Offset(w * .44f, w * .44f), style = stroke)
+                drawLine(color, Offset(w * .64f, w * .64f), Offset(w * .86f, w * .86f), stroke.width, cap = StrokeCap.Round)
+            }
+            Glyph.Layers -> {
+                drawPath(Path().apply { moveTo(w * .5f, w * .14f); lineTo(w * .9f, w * .34f); lineTo(w * .5f, w * .54f); lineTo(w * .1f, w * .34f); close() }, color, style = stroke)
+                drawPath(Path().apply { moveTo(w * .1f, w * .5f); lineTo(w * .5f, w * .7f); lineTo(w * .9f, w * .5f) }, color, style = stroke)
+                drawPath(Path().apply { moveTo(w * .1f, w * .66f); lineTo(w * .5f, w * .86f); lineTo(w * .9f, w * .66f) }, color, style = stroke)
+            }
             Glyph.Speaker -> {
                 drawPath(Path().apply {
                     moveTo(w * .14f, w * .38f); lineTo(w * .3f, w * .38f); lineTo(w * .5f, w * .2f)

@@ -517,7 +517,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         val ctxStatus = androidx.compose.ui.platform.LocalContext.current
         val statusWord = stringResource(when (mood) { Mood.Thinking, Mood.Working -> R.string.status_working; Mood.Waiting -> R.string.status_waiting; else -> if (blocking(missing).isNotEmpty()) R.string.status_not_ready else R.string.status_ready })
         val statusColor = when (mood) { Mood.Thinking, Mood.Working -> t.blue; Mood.Waiting -> t.amber; else -> if (blocking(missing).isNotEmpty()) t.amber else t.green }
-        val statusSub = "${remember(missing) { ModelPrefs(ctxStatus).model }} · ${stringResource(R.string.approval_every)}"
+        val statusSub = "${remember(missing) { ModelHub.of(ctxStatus).state.value.roles.main?.modelId.orEmpty() }} · ${stringResource(R.string.approval_every)}"
         TopBar(home, capsuleWanted, ui.busy, backdrop, onNew = { onNew(); draft = "" }, onRename = { renameAsk++ },
             topPlace = { topRaw = it }, bottom = { barBottom = it }, onMenu = onMenu, status = Triple(statusWord, statusColor, statusSub),
             onLook = { playDelight(dev.pocketagent.appui.mascot.DelightTrigger.OutfitTry) })

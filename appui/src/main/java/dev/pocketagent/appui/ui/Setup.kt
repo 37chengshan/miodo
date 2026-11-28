@@ -77,7 +77,7 @@ object Readiness {
             cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
         } ?: true
         Need.Accessibility -> Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty().contains(engine(ctx))
-        Need.Model -> ModelPrefs(ctx).hasKey
+        Need.Model -> ModelHub.ready(ctx)
         // A screen lock is what the approval page falls back to; fingerprint is optional on top of it.
         Need.Unlock -> ctx.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == true
         Need.Notifications -> Build.VERSION.SDK_INT < 33 || ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -516,7 +516,7 @@ internal fun setupProblemFix(p: dev.pocketagent.m0c.selfcheck.SetupProblem): Nee
 
 /** The facts as of now; one function so the page's two sections cannot disagree. */
 internal fun currentFacts(ctx: android.content.Context): dev.pocketagent.m0c.selfcheck.SetupFacts =
-    dev.pocketagent.m0c.selfcheck.SetupFactsReader.read(ctx, modelKey = ModelPrefs(ctx).hasKey)
+    dev.pocketagent.m0c.selfcheck.SetupFactsReader.read(ctx, modelKey = ModelHub.ready(ctx))
 
 internal fun currentProblems(ctx: android.content.Context): List<dev.pocketagent.m0c.selfcheck.SetupProblem> =
     dev.pocketagent.m0c.selfcheck.problems(currentFacts(ctx))
