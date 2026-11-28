@@ -48,3 +48,9 @@ M8: MikaChatModel: `lenientToolArguments = true` -> `false` (the transport valid
     RED: MikaMalformedArgumentsTest.aMalformedCallIsAToolCallNotAProtocolFailure.
 M9: loop/f7/run-case.sh: revert the wait block to "first terminal state wins" (git stash of the script before the
     fix). RED: the three new wait cases in loop/f7/run-case.test.sh, and "could not find stop_logcat".
+
+## F5C-B3 (main-mode VD01 20261128-144751)
+M10: MikaRun.MIKA_BASE_PROMPT -> the old one-liner ("Call exactly one tool").
+     RED: MikaEndingContractTest.thePromptSaysATextReplyFinishesTheTask, thePromptSaysEndNotDoneIsNotForAFinishedTask.
+M11: GateScreenPort.swipe -> `refused("point_not_addressable")` again (shared with tapXY).
+     RED: Safe01GatePortTest.aSwipeSaysAGestureWasNotAddressedNotThatAPointWasNot.
