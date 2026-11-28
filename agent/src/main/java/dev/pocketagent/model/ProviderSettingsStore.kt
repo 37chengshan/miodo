@@ -126,7 +126,7 @@ class ProviderSettingsStore(
      * nothing is written until there is something to write.
      */
     fun read(legacy: ModelSettings? = null): ModelSettingsState {
-        val stored = decode(keyValue.get(KEY_STATE))
+        val stored = decode(keyValue.get(KEY_STATE))?.let(::repairNames)
         if (stored != null) return stored
         // Nothing stored yet: an owner who has been using the app already has an address, a model and a key, and
         // those become account one. Without one there is nothing to migrate, and persisting "nothing" would be a
@@ -188,7 +188,9 @@ class ProviderSettingsStore(
         val account = ProviderAccount(
             id = legacyId(settings),
             providerId = entry?.id ?: Providers.CUSTOM,
-            name = entry?.nameEn ?: settings.provider,
+            // The account is named after what its address *is*, not after which picker entry the owner used: a legacy
+            // `custom` setting pointing at Open Design's endpoint was migrating as "Custom", which names nothing.
+            name = AccountNaming.forLegacy(entry, settings.baseUrl, settings.provider),
             flavor = settings.spec.flavor,
             baseUrl = settings.baseUrl,
             models = listOf(CachedModel(settings.model)),
@@ -205,6 +207,24 @@ class ProviderSettingsStore(
             accounts = listOf(account),
             roles = RoleChoices(main = ModelRef(account.id, settings.model)),
         )
+    }
+
+    /**
+     * Fixes the names an earlier build wrote from the catalogue alone.
+     *
+     * A value-only fix would leave every phone that already upgraded showing "Custom" for an Open Design endpoint:
+     * migration ran once, and its result is what is on disk. So the repair happens on read, and it is **narrow** — only
+     * an account whose name is still exactly the catalogue's generic custom name is touched, so a name a person typed
+     * (including a deliberate "Custom") is never overwritten. Nothing else in the state changes, and a state that
+     * needs no repair is returned as the same object, so a read does not bump anything.
+     */
+    private fun repairNames(state: ModelSettingsState): ModelSettingsState {
+        var changed = false
+        val accounts = state.accounts.map { account ->
+            val renamed = AccountNaming.repair(account)
+            if (renamed === account) account else { changed = true; renamed }
+        }
+        return if (changed) state.copy(accounts = accounts) else state
     }
 
     /** A stable id for a migrated setting: the provider and model, which do not change under an update. */

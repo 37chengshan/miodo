@@ -108,9 +108,15 @@ class LlmPlanner(
      * Defaulted to the app's own stores so a caller that used to pass only a config store keeps working: the snapshot
      * then folds the legacy single-provider setting in exactly as [ModelPair.state] did.
      */
-    private val snapshots: () -> dev.pocketagent.model.ModelSnapshots = {
-        dev.pocketagent.model.ModelSnapshots.fromLegacy(config, secrets)
-    },
+    /**
+     * The reader a plan uses, built once per planner.
+     *
+     * Deliberately **not** a constructor parameter default: it has to see [store] and [legacyOf], and a default that
+     * named another parameter cannot be evaluated before the instance exists. Built over this planner's own stores,
+     * and over the host's account store when it supplied one — otherwise a planner would plan with the legacy setting
+     * while the page shows accounts, which is the disagreement the snapshot exists to prevent.
+     */
+    private val snapshotsDelegate: (() -> dev.pocketagent.model.ModelSnapshots)? = null,
     /**
      * The accounts store for a host that has one, so the chain a run walks is the chain the model page draws.
      *
@@ -147,6 +153,20 @@ class LlmPlanner(
     private val createClient: (ModelSettings, dev.pocketagent.secrets.PlannerCredential) -> ChatClient =
         { settings, key -> ProviderClients.create(settings, key) },
 ) : Planner {
+
+    /**
+     * The reader a plan uses, built once.
+     *
+     * Deliberately **not** a constructor parameter default: it has to see [store] and [legacyOf], and a default that
+     * named another parameter cannot be evaluated before the instance exists. It is built over the host's account
+     * store when it has one — otherwise a planner would plan with the legacy setting while the page shows accounts,
+     * which is the disagreement the snapshot exists to prevent — and over this planner's own stores otherwise.
+     */
+    private val resolvedSnapshots: dev.pocketagent.model.ModelSnapshots by lazy {
+        snapshotsDelegate?.invoke()
+            ?: store()?.let { dev.pocketagent.model.ModelSnapshots(it, secrets, legacy = ::legacySetting) }
+            ?: dev.pocketagent.model.ModelSnapshots.fromLegacy(config, secrets)
+    }
 
     /** The configured legacy setting, or this planner's own [config] when the host supplied none. */
     private fun legacySetting(): dev.pocketagent.model.ModelSettings? =
@@ -243,7 +263,7 @@ class LlmPlanner(
         // Settings and key are one snapshot, resolved by the same reader the model page writes (M3/P0): never the new
         // address with the previous key, and never a model the page does not show. A role that cannot be called is a
         // typed reason here, not a default that quietly goes somewhere else.
-        val snapshots = this.snapshots()
+        val snapshots = resolvedSnapshots
         val snapshot = snapshots.snapshot()
         val main = snapshot.main as? dev.pocketagent.model.RoleBinding.Ready
             ?: throw PlannerUnavailable(
@@ -342,6 +362,10 @@ class LlmPlanner(
             ask()
         }
         dev.pocketagent.agent.display.DisplayPlanningView.logger("plan-ok ${pace.line()}")
+        // A model that answered *is* a working model, so the page stops calling it untested — which before this only a
+        // "test connection" press could do, for a model a run had already proven. Cheap by construction: the recorder
+        // writes at most once per (account, model) per process.
+        runCatching { snapshots.verified.note(main) }
         // A provider with no live pieces gets its row filled from the finished Turn, so an Anthropic
         // or Gemini plan still shows what the model thought. A streaming provider that delivered
         // nothing (a proxy that dropped them) is filled the same way; a streaming one that did

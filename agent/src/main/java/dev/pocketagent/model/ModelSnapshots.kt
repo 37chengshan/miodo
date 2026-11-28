@@ -23,8 +23,13 @@ import dev.pocketagent.secrets.SecretStore
 class ModelSnapshots(
     private val store: ProviderSettingsStore,
     private val secrets: SecretStore,
-    /** The legacy single-provider configuration, folded in on the first read — see [ProviderSettingsStore.read]. */
-    private val legacy: ModelSettings? = null,
+    /**
+     * The legacy single-provider configuration, folded in on the first read — see [ProviderSettingsStore.read].
+     *
+     * A function, not a value: the planner reads its settings on **every** plan so a saved key or address applies to
+     * the next message, and a captured object would keep planning against the one the process started with.
+     */
+    private val legacy: () -> ModelSettings? = { null },
     private val now: () -> Long = { System.currentTimeMillis() },
     /**
      * The thinking depth chosen for a role, when the depth store exists.
@@ -44,6 +49,29 @@ class ModelSnapshots(
 ) {
 
     /**
+     * Records a model that answered a real call, so the page stops calling it untested — at most once per (account,
+     * model) per process, because a run makes dozens of calls and a store write each would be needless.
+     */
+    val verified: VerifiedModelRecorder = VerifiedModelRecorder(store, VERIFIED, onChanged = ::republished)
+
+    /**
+     * What a page should do when a write happened behind its back.
+     *
+     * A lambda rather than a store subscription: this module has no UI, so "republish" is the page's business, and a
+     * recorder that kept a listener list would be a second event system beside the controller's own StateFlow.
+     */
+    private var onRepublish: (() -> Unit)? = null
+
+    /** Installs what to call after [verified] writes, for a page that wants to refresh. */
+    fun onVerified(onChange: () -> Unit) {
+        onRepublish = onChange
+    }
+
+    private fun republished() {
+        onRepublish?.invoke()
+    }
+
+    /**
      * The snapshot for a run starting now.
      *
      * **The legacy setting wins when it is the only configuration.** Resolving it as a migrated account would let a
@@ -52,9 +80,10 @@ class ModelSnapshots(
      */
     fun snapshot(): ModelRunSnapshot {
         val state = store.read()
-        if (state.accounts.isEmpty() && legacy != null) {
+        val legacyNow = legacy()
+        if (state.accounts.isEmpty() && legacyNow != null) {
             return ModelRunSnapshotFactory.resolveLegacy(
-                settings = legacy,
+                settings = legacyNow,
                 secret = runCatching { secrets.state(SecretStore.LLM) }.getOrDefault(SecretState.Absent),
                 configVersion = store.version(),
                 nowMs = now(),
@@ -65,7 +94,7 @@ class ModelSnapshots(
             )
         }
         return ModelRunSnapshotFactory.resolve(
-            state = store.readOrMigrate(legacy),
+            state = store.readOrMigrate(legacyNow),
             configVersion = store.version(),
             secrets = secrets,
             mainThinkingDepth = depthOf(ModelRole.Main),
@@ -105,7 +134,7 @@ class ModelSnapshots(
      * Exposed because a level on a fresh install is chosen *before* any account exists, and it is keyed by this form's
      * pair — the same pair [snapshot] reports for the first run.
      */
-    fun legacySettings(): ModelSettings? = legacy
+    fun legacySettings(): ModelSettings? = legacy()
 
     /** Accounts and roles exactly as stored, without the legacy fold that [snapshot] applies. */
     fun state(): ModelSettingsState = store.read()
@@ -144,6 +173,15 @@ class ModelSnapshots(
 
     companion object {
         /**
+         * The process-wide "already written" set, shared by every reader over one store.
+         *
+         * Per process on purpose: the *state* is what matters and it is persisted, so a restart re-writing one row per
+         * (account, model) is harmless — and a persisted set would be a second copy of `verifiedModels` to keep in
+         * step.
+         */
+        private val VERIFIED: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+        /**
          * The reader for a caller that only has the legacy stores — a planner built by hand, or a host that never
          * wired accounts.
          *
@@ -157,7 +195,7 @@ class ModelSnapshots(
         ): ModelSnapshots = ModelSnapshots(
             store = ProviderSettingsStore(MemoryOnly(), secrets),
             secrets = secrets,
-            legacy = config.takeIf { it.hasSaved() }?.let { runCatching { it.read() }.getOrNull() },
+            legacy = { config.takeIf { it.hasSaved() }?.let { runCatching { it.read() }.getOrNull() } },
             now = now,
         )
 
@@ -180,7 +218,7 @@ class ModelSnapshots(
             return ModelSnapshots(
                 store = ProviderSettingsStore.forApp(app),
                 secrets = secrets,
-                legacy = config?.takeIf { it.hasSaved() }?.let { runCatching { it.read() }.getOrNull() },
+                legacy = { config?.takeIf { it.hasSaved() }?.let { runCatching { it.read() }.getOrNull() } },
                 depthOf = { _ -> runCatching { config?.thinkingDepth() }.getOrNull() },
                 // One reader for the whole app: the model page and both engines ask this store, through this lambda.
                 reasoningLevelOf = { ref, role -> reasoning.level(ref, role) },
