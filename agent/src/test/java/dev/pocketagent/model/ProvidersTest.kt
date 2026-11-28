@@ -260,7 +260,14 @@ class ProvidersTest {
 
     @Test
     fun everyTableEntryIsUsable() {
-        assertEquals(listOf("deepseek", "openai", "anthropic", "gemini", "openrouter", "siliconflow", "custom"), Providers.all.map { it.id })
+        // M1: every advertised provider has an adapter, in the catalogue's own order, and custom is last.
+        assertEquals(ProviderCatalog.all.map { it.id }, Providers.all.map { it.id })
+        assertEquals("custom", Providers.all.last().id)
+        assertEquals(
+            listOf("deepseek", "openai", "anthropic", "gemini", "openrouter", "siliconflow"),
+            Providers.all.filter { !it.custom && it.id in setOf("deepseek", "openai", "anthropic", "gemini", "openrouter", "siliconflow") }
+                .map { it.id },
+        )
         for (spec in Providers.all) {
             val base = Providers.normalize(spec, spec.defaultBaseUrl)
             assertTrue("${spec.id} base must not end with /", !base.endsWith("/"))

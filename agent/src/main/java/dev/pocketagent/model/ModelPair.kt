@@ -40,16 +40,33 @@ class ModelPair internal constructor(
          * - a temporarily unreadable key means "do not send" (the ciphertext is kept).
          */
         fun state(config: ModelConfigStore, secrets: SecretStore): ModelPairState = synchronized(LOCK) {
-            val settings = config.read()
+            stateOf(config.read(), secrets.state(SecretStore.LLM))
+        }
+
+        /**
+         * The same decision for a settings object the caller already read, so an account-based caller (which knows
+         * *which* slot its key lives in) does not read a second, different slot.
+         *
+         * A provider that declares it needs no key — a local Ollama or LM Studio server — is **Ready with an empty
+         * credential** when its slot is absent: the adapters already send no `Authorization` header for a blank key,
+         * so "no key" is what such a server expects, not a reason to refuse. (M8: the pair used to demand a key,
+         * which made every local server unusable.)
+         */
+        fun stateOf(settings: ModelSettings, secret: SecretState): ModelPairState {
             if (settings.invalid) return ModelPairState.NeedsRepair
-            when (val secret = secrets.state(SecretStore.LLM)) {
-                SecretState.Absent -> ModelPairState.NoKey
+            val keyless = !ProviderCatalog.needsKey(settings.provider)
+            return when (secret) {
+                SecretState.Absent ->
+                    if (keyless) ModelPairState.Ready(ModelPair(settings, dev.pocketagent.secrets.PlannerCredential("")))
+                    else ModelPairState.NoKey
                 SecretState.Unreadable -> ModelPairState.NeedsRepair
                 is SecretState.Readable ->
-                    if (secret.value.isBlank()) ModelPairState.NoKey
-                    else ModelPairState.Ready(
-                        ModelPair(settings, dev.pocketagent.secrets.PlannerCredential(secret.value)),
-                    )
+                    if (secret.value.isBlank()) {
+                        if (keyless) ModelPairState.Ready(ModelPair(settings, dev.pocketagent.secrets.PlannerCredential("")))
+                        else ModelPairState.NoKey
+                    } else {
+                        ModelPairState.Ready(ModelPair(settings, dev.pocketagent.secrets.PlannerCredential(secret.value)))
+                    }
             }
         }
     }
