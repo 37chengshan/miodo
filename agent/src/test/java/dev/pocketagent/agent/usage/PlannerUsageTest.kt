@@ -90,7 +90,7 @@ class PlannerUsageTest {
     ) = LlmPlanner(
         config = dev.pocketagent.model.ModelConfigStore(kv),
         secrets = secrets,
-        snapshots = { dev.pocketagent.model.ModelSnapshots(store = store, secrets = secrets) },
+        snapshotsDelegate = { dev.pocketagent.model.ModelSnapshots(store = store, secrets = secrets) },
         store = { store },
         usage = { who, usage -> book.record(who, usage) },
         attempts = attempts,
