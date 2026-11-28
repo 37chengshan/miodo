@@ -64,6 +64,13 @@ tt 11-28 确认端点 `https://amr-link.open-design.ai/v1`（OpenAI 兼容），
 
 复现方式：`cp` 原文件 → 改一处 → `./gradlew :agent:testDebugUnitTest --tests <类> -Pmiodo.unseeded --offline` → 还原。
 
+## P0 收口（第三提交）
+
+| 审查 P0 条目 | 做法 | 测试 |
+| --- | --- | --- |
+| 3 测试连接：结果写明实际测的是谁 | `ModelProbeResult(accountId, modelId, baseUrl, result)`；`testConnection` 只能更新**发起时那个 configVersion** 的成功标记 | `aProbeRecordsTheModelThatAnswered`、`aProbeThatFinishesAfterTheKeyChangedProvesNothingAboutTheNewOne` |
+| 4 拉取列表：旧回答不能覆盖新状态 | `fetchOnce(account, startedAt)` 在同一把锁里比较 `store.version()`，不同则返回 `ProbeFailure.Stale` 且不写盘 | 同上（变异 #13） |
+
 ## 事实
 
 - `ModelRef.model` 改名 `modelId`，与审查 P0 的字段名一致；`ResolvedModel.model` → `modelId`。

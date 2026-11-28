@@ -251,8 +251,9 @@ class ModelSettingsController(
         val gate = MutableStateFlow<ModelFetch>(ModelFetch.Idle)
         synchronized(inFlight) { inFlight[accountId] = gate }
         publishFetch(accountId, ModelFetch.Loading)
+        val startedAt = store.version()
         val outcome = try {
-            fetchOnce(account)
+            fetchOnce(account, startedAt)
         } finally {
             synchronized(inFlight) { inFlight.remove(accountId) }
         }
@@ -261,7 +262,15 @@ class ModelSettingsController(
         return outcome
     }
 
-    private suspend fun fetchOnce(account: ProviderAccount): ModelFetch {
+    /**
+     * One list request, fenced by [startedAt].
+     *
+     * A response is only published when the configuration did not move while it was in flight: an answer that names
+     * an address, a key or an account that has since been replaced describes a setup that no longer exists, and
+     * writing it would show the owner a list for something they deleted. The check is inside the same lock as the
+     * write, so nothing can change between "the version still matches" and "the list is stored".
+     */
+    private suspend fun fetchOnce(account: ProviderAccount, startedAt: Long): ModelFetch {
         // A service the owner runs locally needs no key; anything else needs a readable one before a request is worth
         // sending, and "no key" is the answer the page shows rather than a network failure.
         val key = lock.withLock { store.key(account) }.orEmpty()
@@ -277,6 +286,7 @@ class ModelSettingsController(
             onSuccess = { listed ->
                 val at = clock()
                 lock.withLock {
+                    if (store.version() != startedAt) return ModelFetch.Failed(ProbeFailure.Stale, 0)
                     val current = store.read(legacy)
                     val latest = current.account(account.id) ?: return ModelFetch.Failed(ProbeFailure.NotFound, 0)
                     // The roles are read at write time, so the merge keeps a model a role still uses instead of
@@ -369,20 +379,28 @@ class ModelSettingsController(
      * The result is the probe's own table ([TestResult]), so the page's wording for "wrong key" and "no credit" is
      * the one `ModelPrefs` already uses — not a second vocabulary that could drift.
      */
-    suspend fun testConnection(accountId: String, model: String): TestResult {
-        val account = lock.withLock { store.read(legacy).account(accountId) } ?: return TestResult.NotFound
+    suspend fun testConnection(accountId: String, model: String): ModelProbeResult {
+        val startedAt = store.version()
+        val account = lock.withLock { store.read(legacy).account(accountId) }
+            ?: return ModelProbeResult(accountId = accountId, modelId = model, baseUrl = "", result = TestResult.NotFound)
         val key = lock.withLock { store.key(account) }.orEmpty()
-        if (account.needsKey && key.isBlank()) return TestResult.BadKey
-        val name = model.trim().ifEmpty { account.knownModels.firstOrNull() ?: return TestResult.NotFound }
+        val name = model.trim().ifEmpty { account.knownModels.firstOrNull() ?: "" }
+        // Naming what was actually asked is the point: a page that says "connected" while the run uses another model
+        // is the failure the review's P0 names.
+        fun outcome(result: TestResult) = ModelProbeResult(accountId, name, account.baseUrl, result)
+        if (name.isEmpty()) return outcome(TestResult.NotFound)
+        if (account.needsKey && key.isBlank()) return outcome(TestResult.BadKey)
         val result = try {
             probe.testConnection(account.wireId, account.baseUrl, name, key)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return TestResult.Unexpected(0)
+            return outcome(TestResult.Unexpected(0))
         }
-        if (result is TestResult.Ok) markVerified(accountId, name)
-        return result
+        // A success is recorded only for the configuration it was measured on; a probe that finished after the owner
+        // changed the key proves nothing about the new one.
+        if (result is TestResult.Ok && store.version() == startedAt) markVerified(accountId, name)
+        return outcome(result)
     }
 
     // ---------------------------------------------------------------- roles

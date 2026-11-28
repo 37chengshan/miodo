@@ -289,6 +289,41 @@ class ModelSettingsControllerTest {
         assertEquals("and not one request was made", before, server.requestCount)
     }
 
+    @Test(timeout = 60_000)
+    fun aProbeThatFinishesAfterTheKeyChangedProvesNothingAboutTheNewOne() = runBlocking {
+        // The review's P0 item 3: a probe's result belongs to the configuration it was started on.
+        val gate = CompletableDeferred<Unit>()
+        val arrived = CompletableDeferred<Unit>()
+        start(object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                when {
+                    request.path?.endsWith("/models") == true -> return modelList("m-one")
+                    else -> {
+                        arrived.complete(Unit)
+                        runBlocking { gate.await() }
+                        return MockResponse().setResponseCode(200)
+                            .setBody("""{"choices":[{"message":{"content":"pong"},"finish_reason":"stop"}]}""")
+                    }
+                }
+            }
+        })
+        val llm = controller()
+        val account = llm.addAccount("deepseek", baseUrl = url(), key = "sk-test-key").getOrThrow()
+        server.takeRequest(10, TimeUnit.SECONDS)
+
+        val flight = kotlin.concurrent.thread { runBlocking { llm.testConnection(account.id, "m-one") } }
+        withTimeout(5_000) { arrived.await() }
+        // The owner replaces the key while the probe is in flight: the answer describes the old credential.
+        llm.updateAccount(account.id, key = "sk-replaced")
+        gate.complete(Unit)
+        flight.join(10_000)
+
+        assertFalse(
+            "a success measured on the old key did not mark the new one verified",
+            llm.state.value.account(account.id)!!.verifiedModels.contains("m-one"),
+        )
+    }
+
     // ---------------------------------------------------------------- races
 
     @Test(timeout = 60_000)
@@ -423,7 +458,14 @@ class ModelSettingsControllerTest {
         val llm = controller()
         val account = llm.addAccount("deepseek", baseUrl = url(), key = "sk-test-key").getOrThrow()
         val result = llm.testConnection(account.id, "m-one")
-        assertTrue("expected Ok, got $result", result is TestResult.Ok)
+        assertTrue("expected Ok, got $result", result.ok)
+        assertEquals("the probe names the account it measured", account.id, result.accountId)
+        assertEquals("and the model", "m-one", result.modelId)
+        assertEquals(
+            "and the address a request would go to, so a reader can check it against the run",
+            url() + "/v1",
+            result.baseUrl,
+        )
         assertTrue("the probe's answer is recorded", llm.state.value.account(account.id)!!.verifiedModels.contains("m-one"))
     }
 }
