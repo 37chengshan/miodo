@@ -6,6 +6,7 @@ import dev.pocketagent.secrets.AesGcmCrypto
 import dev.pocketagent.secrets.MemoryKeyValueStore
 import dev.pocketagent.secrets.SecretStore
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
@@ -82,7 +83,7 @@ class ModelSettingsControllerTest {
 
     // ---------------------------------------------------------------- M2: fetch
 
-    @Test
+    @Test(timeout = 60_000)
     fun addingAnAccountFetchesItsModelsImmediately() = runBlocking {
         start()
         server.enqueue(modelList("deepseek-chat", "deepseek-reasoner"))
@@ -92,14 +93,14 @@ class ModelSettingsControllerTest {
         // "Add a provider, then pick a model" is one gesture: the list is already there.
         assertEquals(2, llm.state.value.account(created.id)?.models?.size)
         assertEquals(listOf("deepseek-chat", "deepseek-reasoner"), llm.state.value.account(created.id)?.knownModels)
-        val recorded = server.takeRequest()
-        assertEquals("GET", recorded.method)
-        assertTrue("the probe lists models off /v1/models: ${recorded.path}", recorded.path!!.endsWith("/models"))
-        assertTrue("and the account's key is what it sends", recorded.getHeader("Authorization") == "Bearer sk-test-key")
+        val recorded = server.takeRequest(10, TimeUnit.SECONDS)
+        assertEquals("GET", recorded?.method)
+        assertTrue("the probe lists models off /v1/models: ${recorded?.path}", recorded?.path?.endsWith("/models") == true)
+        assertTrue("and the account's key is what it sends", recorded?.getHeader("Authorization") == "Bearer sk-test-key")
         assertEquals(1, server.requestCount)
     }
 
-    @Test
+    @Test(timeout = 60_000)
     fun theFetchStateIsAFunctionOfWhatHappenedNotOfAHope() = runBlocking {
         start()
         server.enqueue(modelList("m-one"))
@@ -112,7 +113,7 @@ class ModelSettingsControllerTest {
         assertFalse("nothing is in flight after it answered", llm.state.value.busy)
     }
 
-    @Test
+    @Test(timeout = 60_000)
     fun aFailedRefreshKeepsThePreviousList() = runBlocking {
         // "The provider had a bad minute" must not empty the picker under the owner's finger.
         start()
@@ -130,7 +131,7 @@ class ModelSettingsControllerTest {
         assertEquals("the timestamp did not move", now, llm.state.value.account(account.id)?.fetchedAtMs)
     }
 
-    @Test
+    @Test(timeout = 60_000)
     fun aRefreshedListCarriesTheCapabilityHintsTheProviderSent() = runBlocking {
         start()
         server.enqueue(
@@ -157,7 +158,7 @@ class ModelSettingsControllerTest {
         assertEquals(listOf("reasoning"), cached.reasoningEfforts)
     }
 
-    @Test
+    @Test(timeout = 60_000)
     fun aTypedModelSurvivesEveryRefresh() = runBlocking {
         // The owner typed it because the list did not have it. Dropping it on refresh breaks their setup.
         start()
@@ -175,7 +176,7 @@ class ModelSettingsControllerTest {
         assertFalse("and it is not mistaken for a listed model", after.missingFromList("my-gateway-route"))
     }
 
-    @Test
+    @Test(timeout = 60_000)
     fun aModelARoleStillUsesSurvivesAndIsMarkedMissing() = runBlocking {
         // Deleting it would silently break that role, so the entry stays and the page marks it instead.
         start()
@@ -193,7 +194,7 @@ class ModelSettingsControllerTest {
         assertEquals("the role is untouched", ModelRef(account.id, "retiring"), llm.state.value.roles.main)
     }
 
-    @Test
+    @Test(timeout = 60_000)
     fun dailyRefreshIsPerAccountAndOnlyWhenTheListIsStale() = runBlocking {
         start()
         server.enqueue(modelList("m-one"))
@@ -223,7 +224,7 @@ class ModelSettingsControllerTest {
         assertTrue("the first account is still configured", llm.state.value.account(id) != null)
     }
 
-    @Test
+    @Test(timeout = 60_000)
     fun anAccountThatTurnedDailyChecksOffIsNeverFetchedByRefreshIfStale() = runBlocking {
         start()
         server.enqueue(modelList("m-one"))
@@ -240,7 +241,7 @@ class ModelSettingsControllerTest {
         assertEquals("the owner asked", before + 1, server.requestCount)
     }
 
-    @Test
+    @Test(timeout = 60_000)
     fun changingTheAddressOrKeyInvalidatesTheListAndFetchesAgain() = runBlocking {
         start()
         server.enqueue(modelList("from-a"))
@@ -254,13 +255,13 @@ class ModelSettingsControllerTest {
             assertNull(llm.updateAccount(account.id, baseUrl = other.url("/").toString().trimEnd('/'), key = "sk-new"))
             val after = llm.state.value.account(account.id)!!
             assertEquals("the list describes the new endpoint", listOf("from-b"), after.knownModels)
-            assertEquals("and the new key is what it sends", "Bearer sk-new", other.takeRequest().getHeader("Authorization"))
+            assertEquals("and the new key is what it sends", "Bearer sk-new", other.takeRequest(10, TimeUnit.SECONDS)?.getHeader("Authorization"))
         } finally {
             other.shutdown()
         }
     }
 
-    @Test
+    @Test(timeout = 60_000)
     fun aLocalAccountWithNoKeyIsStillFetched() = runBlocking {
         // M8: insisting on a key here is the defect that made Ollama unusable.
         start()
@@ -271,10 +272,10 @@ class ModelSettingsControllerTest {
         assertEquals("ollama", account.providerId)
         assertFalse("no key is required", account.needsKey)
         assertEquals(listOf("llama3.1"), account.knownModels)
-        assertNull("and nothing was sent as an Authorization header", server.takeRequest().getHeader("Authorization"))
+        assertNull("and nothing was sent as an Authorization header", server.takeRequest(10, TimeUnit.SECONDS)?.getHeader("Authorization"))
     }
 
-    @Test
+    @Test(timeout = 60_000)
     fun aKeyedAccountWithNoKeySaysSoWithoutASingleRequest() = runBlocking {
         start()
         val llm = controller()
@@ -287,33 +288,37 @@ class ModelSettingsControllerTest {
 
     // ---------------------------------------------------------------- races
 
-    @Test
+    @Test(timeout = 60_000)
     fun anAnswerForAnOlderConfigurationCannotOverwriteANewerOne() = runBlocking {
-        // The review's P0 item 4: an old address's response must not land on the new state.
+        // The review's P0 item 4: an old address's response must not land on the new state. The server holds the
+        // answer until the account is already gone, which is the exact interleaving a slow provider produces.
         val gate = CompletableDeferred<Unit>()
+        val arrived = CompletableDeferred<Unit>()
         start(object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
+                arrived.complete(Unit)
                 runBlocking { gate.await() }
                 return modelList("stale-model")
             }
         })
         val llm = controller()
         val account = llm.addAccount("deepseek", baseUrl = url(), key = "sk-test-key").getOrThrow()
-        val startedAt = store.version()
+        // The add already fetched once; drain that request so the next one is the held one.
+        server.takeRequest(5, TimeUnit.SECONDS)
 
-        // While the fetch is in flight the owner removes the account: its answer describes something else.
         val flight = kotlin.concurrent.thread { runBlocking { llm.fetchModels(account.id) } }
-        while (store.version() == startedAt && flight.isAlive) Thread.sleep(2)
-        llm.removeAccount(account.id)
+        withTimeout(5_000) { arrived.await() }
+        assertTrue(llm.removeAccount(account.id))
         gate.complete(Unit)
         flight.join(10_000)
 
         assertNull("the deleted account did not come back with a stale list", llm.state.value.account(account.id))
+        assertNull("and nothing was written under its id", store.read().account(account.id))
     }
 
     // ---------------------------------------------------------------- roles
 
-    @Test
+    @Test(timeout = 60_000)
     fun threeRolesCanBeSetAndReadBackWithTheirOwnAddresses() = runBlocking {
         val state = ModelSettingsState(
             accounts = listOf(
@@ -336,7 +341,7 @@ class ModelSettingsControllerTest {
         assertEquals("c:m-c", snapshot.fallbacks.single().let { "${it.accountId}:${it.modelId}" })
     }
 
-    @Test
+    @Test(timeout = 60_000)
     fun aFallbackChainHoldsTwoModelsAndNeverMain() = runBlocking {
         store.write(
             ModelSettingsState(
@@ -358,7 +363,7 @@ class ModelSettingsControllerTest {
         assertEquals(ModelSettingsProblem.NotSaved, llm.setFallback(2, ModelRef("a", "m")))
     }
 
-    @Test
+    @Test(timeout = 60_000)
     fun deletingAnAccountTakesItsRolesBackToTheirDefaults() = runBlocking {
         start()
         server.enqueue(modelList("m-a"))
@@ -379,7 +384,7 @@ class ModelSettingsControllerTest {
         assertNull("and its key went with it", secrets.get("llm.profile." + b.id))
     }
 
-    @Test
+    @Test(timeout = 60_000)
     fun deletingTheMainAccountLeavesNoRolePointingAtIt() = runBlocking {
         start()
         server.enqueue(modelList("m-a"))
@@ -395,7 +400,7 @@ class ModelSettingsControllerTest {
 
     // ---------------------------------------------------------------- key hints
 
-    @Test
+    @Test(timeout = 60_000)
     fun aPastedKeySuggestsItsProviderWithoutChangingAnything() = runBlocking {
         val llm = controller()
         val hint = llm.suggestProvider("sk-ant-api03-abcdefghijklmnop")!!
@@ -407,7 +412,7 @@ class ModelSettingsControllerTest {
 
     // ---------------------------------------------------------------- probe
 
-    @Test
+    @Test(timeout = 60_000)
     fun aProbeRecordsTheModelThatAnswered() = runBlocking {
         start()
         server.enqueue(modelList("m-one"))

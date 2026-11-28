@@ -144,6 +144,31 @@ class ModelSettingsController(
         visionDeclared: Boolean? = null,
         key: String? = null,
         autoRefreshDaily: Boolean? = null,
+    ): ModelSettingsProblem? {
+        val problem = lock.withLock { updateLocked(accountId, name, baseUrl, flavor, visionDeclared, key, autoRefreshDaily) }
+        if (problem == null) {
+            // Outside the lock: [refresh] takes it too, and a non-reentrant mutex would deadlock the page on itself.
+            refresh()
+            // A changed key or address invalidates the list; the caller asked for a working account, so fetch again.
+            if (key != null || baseUrl != null || flavor != null) fetchModels(accountId)
+        }
+        return problem
+    }
+
+    /**
+     * The write half of [updateAccount].
+     *
+     * Deliberately separate: a `Mutex` is not reentrant, so anything that takes the lock again — a refresh, a fetch —
+     * must happen after this returns. That is what keeps a single slow provider from wedging the whole page.
+     */
+    private suspend fun updateLocked(
+        accountId: String,
+        name: String?,
+        baseUrl: String?,
+        flavor: ApiFlavor?,
+        visionDeclared: Boolean?,
+        key: String?,
+        autoRefreshDaily: Boolean?,
     ): ModelSettingsProblem? = lock.withLock {
         val current = store.read()
         val account = current.account(accountId) ?: return ModelSettingsProblem.UnknownAccount
@@ -164,9 +189,6 @@ class ModelSettingsController(
         )
         key?.let { if (store.putKey(updated, it) != null) return ModelSettingsProblem.KeyNotSaved }
         store.write(current.let { state -> state.copy(accounts = state.accounts.map { if (it.id == accountId) updated else it }) })
-        // A changed key or address invalidates the list; the caller asked for a working account, so fetch again.
-        if (key != null || nextAddress != null || flavor != null) fetchModels(accountId)
-        refresh()
         null
     }
 
@@ -284,7 +306,7 @@ class ModelSettingsController(
     suspend fun addTypedModel(accountId: String, model: String): ModelSettingsProblem? {
         val name = model.trim()
         if (name.isEmpty()) return ModelSettingsProblem.UnknownModel
-        return lock.withLock {
+        val problem = lock.withLock {
             val current = store.read()
             val account = current.account(accountId) ?: return ModelSettingsProblem.UnknownAccount
             val listed = account.models.orEmpty()
@@ -294,11 +316,19 @@ class ModelSettingsController(
             )
             store.write(current.copy(accounts = current.accounts.map { if (it.id == accountId) next else it }))
             null
-        }.also { if (it == null) refresh() }
+        }
+        if (problem == null) refresh()
+        return problem
     }
 
     /** Forgets a typed model. Refused while a role uses it: that would leave the role pointing at nothing. */
-    suspend fun removeTypedModel(accountId: String, model: String): ModelSettingsProblem? = lock.withLock {
+    suspend fun removeTypedModel(accountId: String, model: String): ModelSettingsProblem? {
+        val problem = lock.withLock { removeTypedModelLocked(accountId, model) }
+        if (problem == null) refresh()
+        return problem
+    }
+
+    private suspend fun removeTypedModelLocked(accountId: String, model: String): ModelSettingsProblem? = lock.withLock {
         val current = store.read()
         val account = current.account(accountId) ?: return ModelSettingsProblem.UnknownAccount
         val ref = ModelRef(accountId, model)
@@ -310,7 +340,7 @@ class ModelSettingsController(
         )
         store.write(current.copy(accounts = current.accounts.map { if (it.id == accountId) next else it }))
         null
-    }.also { if (it == null) refresh() }
+    }
 
     /** Records that [model] answered a probe on this account ([ProviderAccount.verifiedModels]). */
     suspend fun markVerified(accountId: String, model: String) {
@@ -350,7 +380,13 @@ class ModelSettingsController(
     /** Sets the main model. Refused unless that account and that model name are real. */
     suspend fun setMainModel(accountId: String, model: String): ModelSettingsProblem? = chooseMain(ModelRef(accountId, model))
 
-    private suspend fun chooseMain(ref: ModelRef): ModelSettingsProblem? = lock.withLock {
+    private suspend fun chooseMain(ref: ModelRef): ModelSettingsProblem? {
+        val problem = lock.withLock { chooseMainLocked(ref) }
+        if (problem == null) refresh()
+        return problem
+    }
+
+    private suspend fun chooseMainLocked(ref: ModelRef): ModelSettingsProblem? = lock.withLock {
         val current = store.read()
         val account = current.account(ref.accountId) ?: return ModelSettingsProblem.UnknownAccount
         if (ref.modelId.isBlank()) return ModelSettingsProblem.UnknownModel
@@ -372,37 +408,45 @@ class ModelSettingsController(
         )
         store.write(current.copy(roles = roles))
         null
-    }.also { if (it == null) refresh() }
+    }
 
     /**
      * Sets the vision role. Off and "same as main" are the two cases the page offers first; a named model is the
      * third. Nothing here checks capabilities: the owner's choice is the decision.
      */
-    suspend fun setVisionRole(choice: RoleChoice): ModelSettingsProblem? = lock.withLock {
-        val current = store.read()
-        if (choice is RoleChoice.Model) {
-            val account = current.account(choice.ref.accountId) ?: return ModelSettingsProblem.UnknownAccount
-            if (choice.ref.modelId.isBlank()) return ModelSettingsProblem.UnknownModel
-            if (account.baseUrl.isBlank()) return ModelSettingsProblem.BadAddress
+    suspend fun setVisionRole(choice: RoleChoice): ModelSettingsProblem? {
+        val problem = lock.withLock {
+            val current = store.read()
+            if (choice is RoleChoice.Model) {
+                val account = current.account(choice.ref.accountId) ?: return ModelSettingsProblem.UnknownAccount
+                if (choice.ref.modelId.isBlank()) return ModelSettingsProblem.UnknownModel
+                if (account.baseUrl.isBlank()) return ModelSettingsProblem.BadAddress
+            }
+            store.write(current.copy(roles = current.roles.copy(vision = choice)))
+            null
         }
-        store.write(current.copy(roles = current.roles.copy(vision = choice)))
-        null
-    }.also { if (it == null) refresh() }
+        if (problem == null) refresh()
+        return problem
+    }
 
     /**
      * Sets a fallback slot. [slot] is 0 or 1 — [RoleChoices.MAX_FALLBACKS] is the rule, not a copy of it.
      */
-    suspend fun setFallback(slot: Int, ref: ModelRef?): ModelSettingsProblem? = lock.withLock {
-        val current = store.read()
-        if (ref != null) {
-            current.account(ref.accountId) ?: return ModelSettingsProblem.UnknownAccount
-            if (ref.modelId.isBlank()) return ModelSettingsProblem.UnknownModel
+    suspend fun setFallback(slot: Int, ref: ModelRef?): ModelSettingsProblem? {
+        val problem = lock.withLock {
+            val current = store.read()
+            if (ref != null) {
+                current.account(ref.accountId) ?: return ModelSettingsProblem.UnknownAccount
+                if (ref.modelId.isBlank()) return ModelSettingsProblem.UnknownModel
+            }
+            val roles = current.roles.withFallback(slot, ref) ?: return ModelSettingsProblem.NotSaved
+            if (roles == current.roles) return null
+            store.write(current.copy(roles = roles))
+            null
         }
-        val roles = current.roles.withFallback(slot, ref) ?: return ModelSettingsProblem.NotSaved
-        if (roles == current.roles) return null
-        store.write(current.copy(roles = roles))
-        null
-    }.also { if (it == null) refresh() }
+        if (problem == null) refresh()
+        return problem
+    }
 
     /** The provider a pasted key looks like it belongs to; a suggestion, never a change. */
     fun suggestProvider(key: String?): KeyHints.Hint? = KeyHints.suggest(key)
