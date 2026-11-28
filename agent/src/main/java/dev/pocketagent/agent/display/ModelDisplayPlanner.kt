@@ -11,6 +11,7 @@ import dev.pocketagent.llm.Part
 import dev.pocketagent.llm.ToolSpec
 import dev.pocketagent.llm.PendingTurn
 import dev.pocketagent.llm.Turn
+import dev.pocketagent.agent.usage.UsageAttempts
 import dev.pocketagent.model.ModelSettings
 import dev.pocketagent.model.RoleBinding
 import kotlinx.coroutines.CoroutineScope
@@ -63,6 +64,8 @@ internal class ModelDisplayPlanner(
     private val settings: ModelSettings? = null,
     /** The user message this run belongs to, carried from the send that started it. */
     private val requestId: String? = null,
+    /** The run this planner was built for; a late callback still books to it (never to the next active run). */
+    private val runId: String? = null,
     /**
      * The bundled guide for the app this task drives, or null when there is none.
      *
@@ -137,6 +140,13 @@ internal class ModelDisplayPlanner(
         val role: String = "main",
         /** The user message this call counts toward, for "requests today". */
         val requestId: String? = null,
+        /** The run frozen when this planner was built; null for a bare test client. */
+        val runId: String? = null,
+        /**
+         * The one book identity for this actual dispatch, minted before the request and reused by its terminal
+         * callback, so a success and a failure report of the same send can never become two rows.
+         */
+        val attemptId: String? = null,
     )
 
     interface ScreenThought {
@@ -448,6 +458,9 @@ internal class ModelDisplayPlanner(
             // M9: which logical attempt this send is. `askTwice` may send the same step twice, and a retry is a
             // second request that cost a second token block — the book counts attempts, not steps.
             val attemptNo = attempts.incrementAndGet()
+            // P1-3: unique per actual dispatch, and stable for this send's terminal callback. `UsageAttempts` is the
+            // process-wide issuer, so a second stage's planner starting at attempt 1 cannot collide with this one.
+            val dispatchId = UsageAttempts.current.next(runId, "screen-$phase-$step", attemptNo)
             val sample: (dev.pocketagent.llm.Turn?) -> UsageSample = { turn ->
                 UsageSample(
                     model = bound.settings?.model ?: model,
@@ -459,6 +472,8 @@ internal class ModelDisplayPlanner(
                     providerId = bound.binding?.providerId.orEmpty(),
                     role = bound.role,
                     requestId = requestId,
+                    runId = runId,
+                    attemptId = dispatchId,
                 )
             }
             try {
@@ -916,6 +931,8 @@ internal class ModelDisplayPlanner(
             snapshot: dev.pocketagent.model.ModelRunSnapshot? = null,
             /** The user message this run belongs to, for "requests today". */
             requestId: String? = null,
+            /** The run this loop is part of; a callback after Stop must still book to it. */
+            runId: String? = null,
         ): ModelDisplayPlanner {
             val snapshots = models ?: dev.pocketagent.model.ModelSnapshots.forApp(context)
             val snap = snapshot ?: snapshots.snapshot()
@@ -953,6 +970,7 @@ internal class ModelDisplayPlanner(
                 binding = main,
                 settings = pair.settings,
                 requestId = requestId,
+                runId = runId,
                 failover = failover,
                 attachments = attachments.filter { !it.isImage || dev.pocketagent.llm.ProviderClients.supportsImages(pair.settings) },
                 streams = dev.pocketagent.llm.ProviderClients.supportsStreaming(pair.settings),
