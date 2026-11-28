@@ -915,22 +915,22 @@ class EngineSession(
      * Deliberately fed by the same row the model trace gets ([MikaChatModel.onUsage]) rather than by a second counter
      * inside the adapter: the row is the evidence, and a book that disagreed with it would be two answers to one
      * question. A cancelled call (no reply, no error) is not recorded — the owner's Stop is not a bill.
+     *
+     * P1-3: [member] is the chain entry that made the request, frozen when the run started. The old body re-read the
+     * legacy single-provider `ModelPair` at record time, so every call was credited to the account the settings page
+     * currently showed — after a failover, or an account switch mid-run, that is the wrong service provider entirely.
      */
-    private fun recordMikaUsage(event: dev.pocketagent.agent.mika.MikaTraceEvent) {
-        val runId = activeRunId
-        val settings = runCatching {
-            val pair = dev.pocketagent.model.ModelPair.state(
-                dev.pocketagent.model.ModelStorage.config(context),
-                dev.pocketagent.model.ModelStorage.secrets(context),
-            )
-            (pair as? dev.pocketagent.model.ModelPairState.Ready)?.pair?.settings
-        }.getOrNull()
+    private fun recordMikaUsage(
+        event: dev.pocketagent.agent.mika.MikaTraceEvent,
+        member: dev.pocketagent.model.RoleBinding.Ready,
+        role: String,
+    ) {
         val entry = dev.pocketagent.agent.usage.MikaUsageRecord.of(
             event = event,
-            fallbackRunId = runId.orEmpty(),
-            accountId = settings?.provider.orEmpty(),
-            providerId = settings?.provider.orEmpty(),
-            role = "main",
+            fallbackRunId = activeRunId.orEmpty(),
+            accountId = member.accountId,
+            providerId = member.providerId,
+            role = role,
         ) ?: return
         usage.record(entry.first, entry.second)
     }
@@ -2904,17 +2904,15 @@ class EngineSession(
         return { userText, engine, displayId ->
             val ledger = dev.pocketagent.agent.runui.TaskRunHold.current()
                 ?: throw IllegalStateException("no card ledger installed")
-            // P0: one snapshot — the same accounts and roles the model page draws — and both the client and the
-            // credential come out of it, paired by account.
+            // P0: one snapshot — the same accounts and roles the model page draws — and every client and credential
+            // comes out of it, paired by account.
             val snapshots = dev.pocketagent.model.ModelSnapshots.forApp(context)
             val snapshot = snapshots.snapshot()
-            val main = snapshot.main as? dev.pocketagent.model.RoleBinding.Ready
-                ?: throw IllegalStateException("model settings are not usable: ${snapshot.blockedBy}")
+            if (snapshot.main !is dev.pocketagent.model.RoleBinding.Ready) {
+                throw IllegalStateException("model settings are not usable: ${snapshot.blockedBy}")
+            }
             // One recorder per run: the set is process-wide inside, so the write still happens once.
             val verification = snapshots.verified
-            val pair = snapshots.pairOf(main)
-                ?: throw IllegalStateException("model settings are not usable")
-            activeModelTrace?.redactCredential(pair.key.value)
             // F5C item 5: the trace's `turn` is the loop's real step, not a constant. The model is built before the
             // run (the run needs it), so the coordinates come from one object both sides hold: the run binds it to
             // the loop's own state before the first call, the model asks it for each row.
@@ -2923,24 +2921,35 @@ class EngineSession(
             // conversation). The model hands a snapshot of the text it has written so far and the row grows in place;
             // the run's ending then finalises that row through `publishAssistant`, exactly like the old engine.
             val replyToken = synchronized(replyGate) { sendToken }
-            val model = dev.pocketagent.agent.mika.MikaChatModel(
-                client = dev.pocketagent.llm.ProviderClients.create(pair.settings, pair.key),
-                name = pair.settings.model,
+            // P1-2: the snapshot's whole chain (main, then the owner's fallback slots), each member with its own
+            // address, credential slot and reasoning level. A 429 on main now reaches the backup the page configured;
+            // a 401 still stops the run, because the same key is wrong at every entry.
+            val model = dev.pocketagent.agent.mika.MikaModelChain.build(
+                snapshot = snapshot,
+                credentialOf = { binding -> snapshots.credentialOf(binding) },
                 caps = dev.pocketagent.agent.mika.MIKA_CAPABILITIES,
-                streams = dev.pocketagent.llm.ProviderClients.supportsStreaming(pair.settings),
+                redact = { key -> activeModelTrace?.redactCredential(key) },
                 context = { turns.context() },
                 // The turning model's own words; reasoning has its own channel (the card's reasoning activity).
-                onVisibleText = { snapshot -> publishReplySnapshot(snapshot, replyToken) },
-                onEvent = { event ->
+                onVisibleText = { text -> publishReplySnapshot(text, replyToken) },
+                // P1-3: the row names the member that produced it. A real call that came back with something is a
+                // working model — the **one that answered**, not the role's first entry — cheap: the recorder writes
+                // once per (account, model) per process.
+                onEvent = { member, event ->
                     activeModelTrace?.mika("call", event)
-                    // A real call that came back with something is a working model, exactly as a "test connection"
-                    // press would say — cheap: the recorder writes once per (account, model) per process.
                     if (event.error == null && (event.reply?.isNotEmpty() == true || event.toolCalls.isNotEmpty())) {
-                        runCatching { verification.note(main.accountId, event.model.ifEmpty { main.modelId }) }
+                        runCatching { verification.note(member.accountId, member.modelId) }
                     }
                 },
-                // M9: the book's half of M9. Only a callback — this class's error handling is untouched.
-                onUsage = { event -> recordMikaUsage(event) },
+                // M9: the book's half of M9. Only a callback — this class's error handling is untouched. The member
+                // is the chain entry frozen at run start, so a mid-run settings edit cannot move the charge.
+                onUsage = { member, event ->
+                    recordMikaUsage(
+                        event = event,
+                        member = member,
+                        role = dev.pocketagent.agent.mika.MikaModelChain.roleOf(member, snapshot),
+                    )
+                },
             )
             val run = dev.pocketagent.agent.mika.MikaRun(
                 options = dev.pocketagent.agent.mika.MikaRun.Options(

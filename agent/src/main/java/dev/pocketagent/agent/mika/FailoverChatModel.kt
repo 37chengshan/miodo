@@ -41,8 +41,16 @@ class FailoverChatModel(
     private val timeoutMs: Long = 60_000,
     /** Every non-empty visible text piece, for the UI's live line. */
     private val onVisibleText: ((String) -> Unit)? = null,
-    /** One row per logical call, so the trace says which model answered and whether it switched. */
-    private val onEvent: (MikaTraceEvent) -> Unit = {},
+    /**
+     * One row per logical call, **with the chain member that produced it**.
+     *
+     * The member is not decoration: the trace and the usage book must name the account and model that actually
+     * received the request, and after a failover that is not the role's first entry. Passing it here is what keeps the
+     * caller from re-reading the current configuration when the answer arrives (the P1-3 defect).
+     */
+    private val onEvent: (RoleBinding.Ready, MikaTraceEvent) -> Unit = { _, _ -> },
+    /** The same row for the book, after [onEvent]; see [MikaChatModel.onUsage]'s contract. */
+    private val onUsage: ((RoleBinding.Ready, MikaTraceEvent) -> Unit)? = null,
     private val context: () -> MikaRunContext = { MikaRunContext.NONE },
     private val now: () -> Long = System::currentTimeMillis,
 ) : StreamingChatModel {
@@ -109,7 +117,8 @@ class FailoverChatModel(
                 timeoutMs = timeoutMs,
                 streams = ProviderClients.supportsStreaming(member.asSettings(depth)),
                 onVisibleText = onVisibleText,
-                onEvent = onEvent,
+                onEvent = { event -> onEvent(member, event) },
+                onUsage = onUsage?.let { sink -> { event -> sink(member, event) } },
                 context = context,
                 now = now,
             )
@@ -149,11 +158,15 @@ internal fun RoleBinding.Ready.profile() = dev.pocketagent.model.ProviderProfile
     model = modelId,
 )
 
-/** The settings one call to this member is made with, carrying the owner's own vision declaration. */
+/** The settings one call to this member is made with, carrying the owner's own level and vision declaration. */
 internal fun RoleBinding.Ready.asSettings(depth: ThinkingDepth) = dev.pocketagent.model.ModelSettings(
     provider = providerId,
     baseUrl = baseUrl,
     model = modelId,
     thinkingDepth = depth,
     vision = vision,
+    // P1-2: each chain member carries its own role's chosen level. Reading the main level for every member (or none
+    // at all, as `asSettings` did before) silently dropped the fallback's chip on the exact request the owner set it
+    // for; the adapter bakes this value into the client, so it has to be here.
+    reasoningLevel = reasoningLevel,
 )

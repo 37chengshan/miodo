@@ -326,6 +326,95 @@ class ReasoningWiringTest {
     }
 
     @Test
+    fun aChosenLevelThatLeavesTheLadderIsCleared() {
+        // P2: the page can remove a level from the owner's manual ladder (or restore auto-detection). A chosen level
+        // for any role of that model that is no longer offered must be cleared — otherwise the chip row shows nothing
+        // selected while the request still carries the removed value, the silent disagreement this store exists to
+        // prevent. Runs on every role, because main and fallback are separate chips over one model.
+        twoAccounts()
+        keys()
+        val page = settings()
+        val main = page.forRole(ReasoningRole.Main)!!
+        val fallback = page.forRole(ReasoningRole.Fallback)!!
+
+        assertTrue(main.setCustom(listOf("low", "high", "max")) is ReasoningLadder.Checked.Ok)
+        assertTrue(main.writeLevel(ReasoningRole.Main, "high") is ReasoningStore.LevelWrite.Written)
+        assertTrue(fallback.setCustom(listOf("low", "high", "max")) is ReasoningLadder.Checked.Ok)
+        assertTrue(fallback.writeLevel(ReasoningRole.Fallback, "max") is ReasoningStore.LevelWrite.Written)
+
+        // Removing the level each role had chosen clears that role's stored value on the model it belongs to.
+        assertTrue(main.setCustom(listOf("low")) is ReasoningLadder.Checked.Ok)
+        assertNull(
+            "main's removed chip is no longer stored",
+            reasoning.level(main.ref, ReasoningRole.Main),
+        )
+        assertTrue(fallback.setCustom(listOf("low")) is ReasoningLadder.Checked.Ok)
+        assertNull(
+            "the fallback's removed chip is no longer stored",
+            reasoning.level(fallback.ref, ReasoningRole.Fallback),
+        )
+
+        // Restoring auto changes the ladder too: DeepSeek's preset has no "medium", so a level chosen under the owner's
+        // manual list cannot survive the switch to detection.
+        assertTrue(main.setCustom(listOf("low", "medium", "high")) is ReasoningLadder.Checked.Ok)
+        assertTrue(main.writeLevel(ReasoningRole.Main, "medium") is ReasoningStore.LevelWrite.Written)
+        assertEquals(
+            "the manual list offered it",
+            "medium",
+            main.level(ReasoningRole.Main),
+        )
+        assertTrue(main.clearCustom())
+        assertNull(
+            "auto-detection does not offer medium, so the stale choice is cleared",
+            reasoning.level(main.ref, ReasoningRole.Main),
+        )
+    }
+
+    @Test
+    fun twoFallbackSlotsWithDifferentModelsAreEditedSeparately() {
+        // P2: `forRole(Fallback)` answers slot zero, so a page drawing two fallback rows wrote slot zero's model when
+        // slot one's chip was pressed. The identity is per slot; the store key stays (account, model, role), so two
+        // slots naming different models cannot collide.
+        store.write(
+            ModelSettingsState(
+                accounts = listOf(
+                    ProviderAccount(
+                        id = "acc-main", providerId = Providers.DEEPSEEK, name = "main",
+                        flavor = ApiFlavor.OpenAi, baseUrl = "https://api.deepseek.com",
+                    ),
+                    ProviderAccount(
+                        id = "acc-f0", providerId = Providers.DEEPSEEK, name = "backup one",
+                        flavor = ApiFlavor.OpenAi, baseUrl = "https://api.deepseek.com",
+                    ),
+                    ProviderAccount(
+                        id = "acc-f1", providerId = Providers.DEEPSEEK, name = "backup two",
+                        flavor = ApiFlavor.OpenAi, baseUrl = "https://api.deepseek.com",
+                    ),
+                ),
+                roles = RoleChoices(
+                    main = ModelRef("acc-main", "m-main"),
+                    mainFallbacks = listOf(ModelRef("acc-f0", "m-f0"), ModelRef("acc-f1", "m-f1")),
+                ),
+            ),
+        )
+        for (account in listOf("acc-main", "acc-f0", "acc-f1")) {
+            secrets.put(ProviderCatalog.keySlot(account), "sk-test")
+        }
+
+        val page = settings()
+        assertEquals(ModelRef("acc-f0", "m-f0"), page.forFallback(0)!!.ref)
+        assertEquals(ModelRef("acc-f1", "m-f1"), page.forFallback(1)!!.ref)
+        assertNull("there is no third slot", page.forFallback(2))
+
+        assertTrue(page.forFallback(0)!!.writeLevel(ReasoningRole.Fallback, "low") is ReasoningStore.LevelWrite.Written)
+        assertTrue(page.forFallback(1)!!.writeLevel(ReasoningRole.Fallback, "high") is ReasoningStore.LevelWrite.Written)
+        assertEquals("low", reasoning.level(ModelRef("acc-f0", "m-f0"), ReasoningRole.Fallback))
+        assertEquals("high", reasoning.level(ModelRef("acc-f1", "m-f1"), ReasoningRole.Fallback))
+        assertEquals("low", page.forFallback(0)!!.level(ReasoningRole.Fallback))
+        assertEquals("high", page.forFallback(1)!!.level(ReasoningRole.Fallback))
+    }
+
+    @Test
     fun theAppsOneUsageBookIsOneInstancePerFile() {
         // M9: two books over one file each write the whole file, so the second's flush erases the first's entries. The
         // page and the engines must therefore share one instance; `forApp` and `shared` are the only way to get one.

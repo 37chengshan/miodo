@@ -1,0 +1,291 @@
+package dev.pocketagent.agent
+
+import dev.pocketagent.agent.usage.UsageBook
+import dev.pocketagent.agent.usage.UsageWho
+import dev.pocketagent.llm.ChatClient
+import dev.pocketagent.model.ApiFlavor
+import dev.pocketagent.model.ModelRef
+import dev.pocketagent.model.ModelSettings
+import dev.pocketagent.model.ModelSettingsState
+import dev.pocketagent.model.ProviderAccount
+import dev.pocketagent.model.ProviderCatalog
+import dev.pocketagent.model.ProviderSettingsStore
+import dev.pocketagent.model.Providers
+import dev.pocketagent.model.ReasoningRole
+import dev.pocketagent.model.ReasoningStore
+import dev.pocketagent.model.RoleChoices
+import dev.pocketagent.secrets.AesGcmCrypto
+import dev.pocketagent.secrets.MemoryKeyValueStore
+import dev.pocketagent.secrets.PlannerCredential
+import dev.pocketagent.secrets.SecretStore
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.concurrent.TimeUnit
+
+/**
+ * P1-1 of the closeout review: the derived chain the old planner walks.
+ *
+ * Three things were wrong at once, and each one is its own host-level claim because each has its own capture:
+ *
+ *  - **client reuse was decided by a legacy provider string** (`current.id == config.read().provider`). A derived id is
+ *    `accountId:modelId` and never equals a provider id, so the main client was *always* rebuilt for a derived entry —
+ *    and, worse, an entry whose key could not be read fell back to `firstClient`, sending the **fallback model name to
+ *    the main origin**.
+ *  - **the independent vision service joined the text chain**, so a main 429 tried the vision account next.
+ *  - **every derived entry read the Fallback level**, including entry one, so a normal run dropped the main level.
+ *
+ * The test is three fake origins with their own capturers: hosts, models and the native reasoning field each request
+ * carried are asserted, and nothing here needs a real key.
+ */
+class PlannerChainTest {
+
+    private val kv = MemoryKeyValueStore()
+    private val secrets = SecretStore(kv, AesGcmCrypto())
+    private val store = ProviderSettingsStore(kv, secrets)
+    private val reasoning = ReasoningStore(kv)
+
+    private fun origin(): MockWebServer = MockWebServer().also { it.start() }
+
+    /**
+     * Every request gets a 429.
+     *
+     * The transport retries 429 twice **inside one logical attempt** (three HTTP requests) before the planner sees the
+     * failure. A queue with one 429 and then an SSE would therefore let the retry succeed on main, and the failover
+     * being tested would never happen.
+     */
+    private fun MockWebServer.alwaysRateLimited() {
+        dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse().setResponseCode(429).setBody("""{"error":"slow down"}""")
+        }
+    }
+
+    /** One account pointing at [server], with a readable key unless [key] is false. */
+    private fun account(server: MockWebServer, id: String, readable: Boolean = true) {
+        val url = server.url("/").toString().trimEnd('/')
+        store.write(
+            store.read().let { state ->
+                state.copy(
+                    accounts = state.accounts + ProviderAccount(
+                        id = id,
+                        providerId = Providers.CUSTOM,
+                        name = id,
+                        flavor = ApiFlavor.OpenAi,
+                        baseUrl = url,
+                    ),
+                )
+            },
+        )
+        if (readable) secrets.put(ProviderCatalog.keySlot(id), "sk-$id")
+    }
+
+    private fun roles(main: String, vision: dev.pocketagent.model.RoleChoice = dev.pocketagent.model.RoleChoice.Off) {
+        store.setMain(main.substringBefore(':'), main.substringAfter(':'))
+        store.setVision(vision)
+    }
+
+    /** One SSE body a fake origin answers with; [input] distinguishes which origin answered in the book. */
+    private fun sse(input: Int, text: String = "{\"title\":\"t\",\"app\":\"a\",\"pkg\":\"p\"}") = MockResponse()
+        .setHeader("Content-Type", "text/event-stream")
+        .setBody(
+            // `JSONObject.quote` is the escaping: the content is itself a JSON plan, and interpolating its quotes raw
+            // made the SSE frame invalid — the transport then reported Malformed and plan() asked a second time.
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":" +
+                JSONObject.quote(text) + "},\"finish_reason\":null}]}\n\n" +
+                "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+                "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":$input,\"completion_tokens\":1}}\n\n" +
+                "data: [DONE]\n\n",
+        )
+
+    private fun planner(
+        book: UsageBook = UsageBook(file = java.io.File.createTempFile("chain", ".json")),
+        /** True when the snapshot carries the levels, as production's does; false leaves `activeFor` to fill them. */
+        levelsInSnapshot: Boolean = false,
+        /** Counts / wraps client construction, to observe whether the main entry was rebuilt or reused. */
+        create: ((ModelSettings, PlannerCredential) -> ChatClient)? = null,
+    ) = LlmPlanner(
+        config = dev.pocketagent.model.ModelConfigStore(kv),
+        secrets = secrets,
+        snapshotsDelegate = {
+            dev.pocketagent.model.ModelSnapshots(
+                store = store,
+                secrets = secrets,
+                reasoningLevelOf = if (levelsInSnapshot) reasoning::level else { _, _ -> null },
+            )
+        },
+        store = { store },
+        reasoning = reasoning,
+        usage = { who, usage -> book.record(who, usage) },
+        usageSource = { UsageWho() },
+        createClient = create ?: { settings, key -> dev.pocketagent.llm.ProviderClients.create(settings, key) },
+    )
+
+    @Test
+    fun theMainRequestCarriesTheMainLevelAndTheMainOrigin() {
+        // Entry one is the main account; its own chip has to be the one on the wire. Before the fix every derived entry
+        // read the Fallback level, so a normal run silently dropped the main level.
+        MockWebServer().use { main ->
+            account(main, "acc-main")
+            roles("acc-main:m-main")
+            reasoning.setLevel(ModelRef("acc-main", "m-main"), ReasoningRole.Main, "high")
+            reasoning.setLevel(ModelRef("acc-main", "m-main"), ReasoningRole.Fallback, "low")
+            main.enqueue(sse(input = 11))
+
+            runCatching { planner().plan("hi", PlanContext()) }
+            val body = JSONObject(main.takeRequest(5, TimeUnit.SECONDS)!!.body.readUtf8())
+            assertEquals("the main origin answered the first request", "m-main", body.getString("model"))
+            assertEquals("and it carried the main role's chip", "high", body.getString("reasoning_effort"))
+        }
+    }
+
+    @Test
+    fun aMainFourTwoNineMovesToTheFallbackAndNotToTheVisionService() {
+        val main = origin()
+        val vision = origin()
+        val backup = origin()
+        try {
+            account(main, "acc-main")
+            account(vision, "acc-vision")
+            account(backup, "acc-backup")
+            // The vision service is an *independent* model: it answers pictures, and joining it to the text chain made a
+            // main 429 spend a request on it (and, worse, marked it verified for text).
+            roles(
+                main = "acc-main:m-main",
+                vision = dev.pocketagent.model.RoleChoice.Model(ModelRef("acc-vision", "m-vision")),
+            )
+            store.setFallback(0, ModelRef("acc-backup", "m-backup"))
+            reasoning.setLevel(ModelRef("acc-main", "m-main"), ReasoningRole.Main, "high")
+            reasoning.setLevel(ModelRef("acc-backup", "m-backup"), ReasoningRole.Fallback, "max")
+
+            // The transport retries a 429 twice inside one logical attempt; a single queued 429 would let the retry
+            // consume the backup's SSE on the main origin and never fail over.
+            main.alwaysRateLimited()
+            backup.enqueue(sse(input = 22))
+            vision.enqueue(sse(input = 99))
+
+            runCatching { planner().plan("hi", PlanContext()) }
+            val fallbackBody = JSONObject(backup.takeRequest(5, TimeUnit.SECONDS)!!.body.readUtf8())
+            assertEquals("the fallback's own model", "m-backup", fallbackBody.getString("model"))
+            assertEquals("and the fallback's own chip", "max", fallbackBody.getString("reasoning_effort"))
+            assertEquals("the vision service was never asked for text", 0, vision.requestCount)
+        } finally {
+            for (server in listOf(main, vision, backup)) runCatching { server.shutdown() }
+        }
+    }
+
+    @Test
+    fun aFallbackWithoutAKeyNeverSendsItsModelToTheMainOrigin() {
+        // The third defect, and the worst one: `clientFor` returned null when the account's slot was empty, the loop
+        // fell back to `firstClient`, and `withModel` then rewrote the request to the *fallback's* model name — so the
+        // main origin (and the main account's key) was asked for a model it does not serve. A click through the page
+        // could therefore bill the wrong vendor; here it is one captured request.
+        MockWebServer().use { main ->
+            account(main, "acc-main")
+            // A fallback account with no credential at all.
+            store.write(
+                store.read().let { state ->
+                    state.copy(
+                        accounts = state.accounts + ProviderAccount(
+                            id = "acc-keyless",
+                            providerId = Providers.CUSTOM,
+                            name = "keyless",
+                            flavor = ApiFlavor.OpenAi,
+                            baseUrl = main.url("/").toString().trimEnd('/'),
+                        ),
+                    )
+                },
+            )
+            roles("acc-main:m-main")
+            store.setFallback(0, ModelRef("acc-keyless", "m-backup"))
+            // Main's one logical attempt is three HTTP requests (two transport retries); the keyless fallback must be
+            // skipped without ever sending its model name — to main or anywhere else.
+            main.alwaysRateLimited()
+
+            runCatching { planner().plan("hi", PlanContext()) }
+            val requests = (0 until main.requestCount).map {
+                main.takeRequest(5, TimeUnit.SECONDS)!!
+            }
+            assertTrue("main was attempted", requests.isNotEmpty())
+            val models = requests.map { JSONObject(it.body.readUtf8()).getString("model") }
+            assertTrue(
+                "every request stayed main's own model: $models",
+                models.all { it == "m-main" },
+            )
+            assertTrue(
+                "and every one carried main's own key",
+                requests.all { it.getHeader("Authorization") == "Bearer sk-acc-main" },
+            )
+        }
+    }
+
+    @Test
+    fun theMainEntryReusesTheOneClientTheSnapshotBuilt() {
+        // The old predicate compared a derived `account:model` id with a provider string, which can never be equal: a
+        // normal run built entry one a second time, from a fresh store read. Counting constructions pins the reuse —
+        // a request capture cannot, because both clients would send the same bytes.
+        var built = 0
+        MockWebServer().use { main ->
+            account(main, "acc-reuse")
+            roles("acc-reuse:m-reuse")
+            reasoning.setLevel(ModelRef("acc-reuse", "m-reuse"), ReasoningRole.Main, "high")
+            main.enqueue(sse(input = 12))
+
+            runCatching {
+                planner(
+                    levelsInSnapshot = true,
+                    create = { settings, key ->
+                        built++
+                        dev.pocketagent.llm.ProviderClients.create(settings, key)
+                    },
+                ).plan("hi", PlanContext())
+            }
+
+            assertEquals("plan()'s own snapshot pair is the one client: no derived entry rebuilt it", 1, built)
+        }
+    }
+
+    @Test
+    fun aFallbackOnTheSameOriginAndModelStillUsesItsOwnAccountKey() {
+        // Two accounts of one vendor can share an address and a model name and still be two credentials. Deciding reuse
+        // by address+model (let alone by provider string) would send the fallback's request with the main account's
+        // key — a charge to the wrong account, invisible in the body.
+        MockWebServer().use { server ->
+            account(server, "acc-main")
+            account(server, "acc-backup")
+            roles("acc-main:m-shared")
+            store.setFallback(0, ModelRef("acc-backup", "m-shared"))
+            reasoning.setLevel(ModelRef("acc-main", "m-shared"), ReasoningRole.Main, "high")
+            reasoning.setLevel(ModelRef("acc-backup", "m-shared"), ReasoningRole.Fallback, "high")
+            // Three 429s are one logical attempt on main (the transport retries twice); the fourth request is the
+            // fallback's. Both accounts share this origin and model name, so only the credential tells them apart.
+            val served = java.util.concurrent.atomic.AtomicInteger()
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse =
+                    if (served.incrementAndGet() <= 3) {
+                        MockResponse().setResponseCode(429).setBody("""{"error":"slow down"}""")
+                    } else {
+                        sse(input = 22)
+                    }
+            }
+
+            runCatching { planner(levelsInSnapshot = true).plan("hi", PlanContext()) }
+
+            val requests = (0 until server.requestCount).map {
+                server.takeRequest(5, TimeUnit.SECONDS)!!
+            }
+            val looks = requests.map { it.getHeader("Authorization") to JSONObject(it.body.readUtf8()).optString("model") }
+            assertEquals("main's logical attempt (3 HTTP requests), then the fallback's: $looks", 4, requests.size)
+            looks.dropLast(1).forEach { (key, _) ->
+                assertEquals("main's attempts used the main account's key: $looks", "Bearer sk-acc-main", key)
+            }
+            assertEquals("the fallback used the fallback account's key: $looks", "Bearer sk-acc-backup", looks.last().first)
+            assertEquals("both named the same model: $looks", "m-shared", looks.last().second)
+        }
+    }
+}
