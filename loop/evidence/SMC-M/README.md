@@ -71,6 +71,18 @@ tt 11-28 确认端点 `https://amr-link.open-design.ai/v1`（OpenAI 兼容），
 | 3 测试连接：结果写明实际测的是谁 | `ModelProbeResult(accountId, modelId, baseUrl, result)`；`testConnection` 只能更新**发起时那个 configVersion** 的成功标记 | `aProbeRecordsTheModelThatAnswered`、`aProbeThatFinishesAfterTheKeyChangedProvesNothingAboutTheNewOne` |
 | 4 拉取列表：旧回答不能覆盖新状态 | `fetchOnce(account, startedAt)` 在同一把锁里比较 `store.version()`，不同则返回 `ProbeFailure.Stale` 且不写盘 | 同上（变异 #13） |
 
+## 引擎接线（第四提交）
+
+| 位置 | 变化 |
+| --- | --- |
+| `ModelSnapshots`（新） | 一个读口：`snapshot()` 解析账户/角色/凭据；`pairOf(binding)` 把一条绑定配成 `ModelPair`；`credentialOf` 只在真正调用时读槽。`forApp(context)` 同 `model_providers` + `ModelStorage.secrets` + 老配置。 |
+| `LlmPlanner.plan` | 不再直接读 `ModelPair.state`，改读快照；不能用的角色按 `RoleUnavailable` 给出具体原因（未选 / 已关闭 / 账户已删 / 无地址 / 无 key / key 不可读）。备用链由 `ProviderListBridge` 从**页面同一份**角色派生。 |
+| `EngineSession.mikaRunFactory` / `ModelDisplayPlanner.from` | 主模型取自快照，客户端与凭据成对。 |
+| `EngineSession.visionFor` | 改读视觉角色（`VisionRoleAccess`），所以自定义服务商只要自己声明能看图就能用。 |
+| `ModelRunSnapshotFactory.resolveLegacy` | 老配置走**独立**分支：直接用 `SecretStore.LLM`，不经过「迁移出来的 per-account 槽」。测试发现迁移会复制 key，于是删掉的 key 仍能被规划器读到；老配置只认一个槽。`settings.invalid` 也在这里检查。 |
+
+`LlmPlannerTest` 的两条旧用例（轮换后的 key、不可用地址）正是上面两个缺陷的判据，接线后重新变绿。
+
 ## 事实
 
 - `ModelRef.model` 改名 `modelId`，与审查 P0 的字段名一致；`ResolvedModel.model` → `modelId`。

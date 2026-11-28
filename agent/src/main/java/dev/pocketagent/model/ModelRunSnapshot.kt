@@ -110,6 +110,12 @@ data class ModelRunSnapshot(
 
     override fun toString(): String =
         "ModelRunSnapshot(v$configVersion main=$main vision=$vision fallbacks=$fallbacks)"
+
+    /** One binding, by role — the same answer [resolve] gave, so a caller never re-derives it. */
+    fun bindingOf(role: ModelRole): RoleBinding = when (role) {
+        ModelRole.Main -> main
+        ModelRole.Vision -> vision
+    }
 }
 
 /**
@@ -148,6 +154,57 @@ object ModelRunSnapshotFactory {
         configVersion = configVersion,
         resolvedAtMs = nowMs,
     )
+
+    /**
+     * The snapshot for the **legacy** single-provider setting: one address, one model, one key in [SecretStore.LLM].
+     *
+     * Built directly rather than through a migrated account, for a reason a test found: a migration copies the chat
+     * slot into a per-account slot, so a key the owner *removed* would still be found in the copy the previous
+     * migration made — and the planner would keep planning with a credential the page shows as gone. This path reads
+     * the one slot the setting has, so "removed" is removed.
+     *
+     * [settings.invalid] is honoured here too: an unusable stored address is [RoleUnavailable.NoAddress], never a
+     * default that would carry this key to another host.
+     */
+    fun resolveLegacy(
+        settings: ModelSettings,
+        secret: SecretState,
+        configVersion: Long = 0L,
+        nowMs: Long = 0L,
+    ): ModelRunSnapshot {
+        val reason = when {
+            settings.invalid -> RoleUnavailable.NoAddress
+            settings.baseUrl.isBlank() -> RoleUnavailable.NoAddress
+            settings.model.isBlank() -> RoleUnavailable.NotChosen
+            secret is SecretState.Unreadable -> RoleUnavailable.KeyUnreadable
+            secret is SecretState.Readable && secret.value.isBlank() && ProviderCatalog.needsKey(settings.provider) ->
+                RoleUnavailable.NoKey
+            secret is SecretState.Absent && ProviderCatalog.needsKey(settings.provider) -> RoleUnavailable.NoKey
+            else -> null
+        }
+        val binding = if (reason != null) {
+            RoleBinding.Unavailable(reason)
+        } else {
+            RoleBinding.Ready(
+                accountId = LEGACY_ACCOUNT,
+                modelId = settings.model,
+                keySlot = if (ProviderCatalog.needsKey(settings.provider)) SecretStore.LLM else null,
+                providerId = settings.provider,
+                baseUrl = settings.baseUrl,
+                vision = settings.vision,
+                thinkingDepth = settings.thinkingDepth,
+            )
+        }
+        return ModelRunSnapshot(
+            main = binding,
+            vision = RoleBinding.Unavailable(RoleUnavailable.TurnedOff),
+            configVersion = configVersion,
+            resolvedAtMs = nowMs,
+        )
+    }
+
+    /** The account id a legacy snapshot is reported under; it is not an account the store knows. */
+    const val LEGACY_ACCOUNT = "legacy"
 
     /** One explicit account/model, for a probe or a test that names its target rather than reading a role. */
     fun bindingOf(

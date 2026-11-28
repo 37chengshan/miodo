@@ -1,0 +1,141 @@
+/*
+ * The "resolve once, then freeze" shape is P0 of `loop/reviews/GPT-SMC-PLAN-1.md`; the types it returns are
+ * [ModelRunSnapshot]'s. What this file adds is the part that needs the app's own stores.
+ */
+package dev.pocketagent.model
+
+import android.content.Context
+import dev.pocketagent.secrets.PlannerCredential
+import dev.pocketagent.secrets.SecretState
+import dev.pocketagent.secrets.SecretStore
+
+/**
+ * The one place a run's model configuration is read: accounts, roles and credentials, in one snapshot.
+ *
+ * Why one reader. `ModelPair.state`, `ProviderListStore`, the model page and `VisionAccess` each used to answer "what
+ * model do I call" from their own reading of their own store, and any two of them could disagree while each looked
+ * right. The failure is invisible — the page shows account B and the run keeps requesting account A — so the fix is
+ * not a check but a type: a run takes a [ModelRunSnapshot] and builds every client from it.
+ *
+ * A snapshot is frozen when the run starts. A run that switches provider halfway because the owner saved a different
+ * account is not a feature; it is a bug that looks like the provider misbehaving.
+ */
+class ModelSnapshots(
+    private val store: ProviderSettingsStore,
+    private val secrets: SecretStore,
+    /** The legacy single-provider configuration, folded in on the first read — see [ProviderSettingsStore.read]. */
+    private val legacy: ModelSettings? = null,
+    private val now: () -> Long = { System.currentTimeMillis() },
+    /**
+     * The thinking depth chosen for a role, when the depth store exists.
+     *
+     * A seam rather than a read: the depth store belongs to SMC-T (`ModelConfigStore.thinkingDepth()` today). Reading
+     * it here would be a second owner of the same preference, and the page's setting would stop reaching the run.
+     */
+    private val depthOf: (ModelRole) -> ThinkingDepth? = { null },
+) {
+
+    /**
+     * The snapshot for a run starting now.
+     *
+     * **The legacy setting wins when it is the only configuration.** Resolving it as a migrated account would let a
+     * per-account key copy outlive the chat slot the owner actually edits, so a removed key would still plan — which a
+     * test caught. With accounts present, those decide; that is what the model page writes.
+     */
+    fun snapshot(): ModelRunSnapshot {
+        val state = store.read()
+        if (state.accounts.isEmpty() && legacy != null) {
+            return ModelRunSnapshotFactory.resolveLegacy(
+                settings = legacy,
+                secret = runCatching { secrets.state(SecretStore.LLM) }.getOrDefault(SecretState.Absent),
+                configVersion = store.version(),
+                nowMs = now(),
+            )
+        }
+        return ModelRunSnapshotFactory.resolve(
+        state = store.readOrMigrate(legacy),
+        configVersion = store.version(),
+        secrets = secrets,
+        mainThinkingDepth = depthOf(ModelRole.Main),
+        visionThinkingDepth = depthOf(ModelRole.Vision),
+        nowMs = now(),
+        )
+    }
+
+    /**
+     * The credential a [RoleBinding.Ready] names, or null when it has none.
+     *
+     * Read at the moment of use, not from the snapshot: a key is a secret, and a snapshot is logged, written into a
+     * trace and shown in a report. The snapshot names the *slot*; this reads it.
+     */
+    fun credentialOf(binding: RoleBinding.Ready): PlannerCredential? {
+        val slot = binding.keySlot ?: return PlannerCredential("")
+        return when (val state = runCatching { secrets.state(slot) }.getOrDefault(SecretState.Absent)) {
+            is SecretState.Readable -> PlannerCredential(state.value)
+            // A provider that needs no key was already reported as Ready without a slot; anything else was too.
+            SecretState.Absent, SecretState.Unreadable -> null
+        }
+    }
+
+    /** The settings one request to [binding] is made with — address and protocol from the same object. */
+    fun settingsOf(binding: RoleBinding.Ready, depth: ThinkingDepth? = null): ModelSettings = ModelSettings(
+        provider = binding.providerId,
+        baseUrl = binding.baseUrl,
+        model = binding.modelId,
+        thinkingDepth = depth ?: binding.thinkingDepth ?: ThinkingDepth.Deep,
+        vision = binding.vision,
+    )
+
+    /** A pair a caller that has not moved to the snapshot API can use, with the same pairing guarantee. */
+    fun pairOf(binding: RoleBinding.Ready, depth: ThinkingDepth? = null): ModelPair? {
+        val credential = credentialOf(binding) ?: return null
+        return ModelPair(settingsOf(binding, depth), credential)
+    }
+
+    /** The chain a run walks: main first, then the owner's fallbacks, each paired with its own credential slot. */
+    fun chain(snapshot: ModelRunSnapshot): List<Pair<RoleBinding.Ready, PlannerCredential>> =
+        snapshot.chain.mapNotNull { binding -> credentialOf(binding)?.let { binding to it } }
+
+    companion object {
+        /**
+         * The reader for a caller that only has the legacy stores — a planner built by hand, or a host that never
+         * wired accounts.
+         *
+         * Deliberately memory-only: a caller in this position has no accounts to read, so a file for it would let a
+         * unit test write into the app's real settings.
+         */
+        fun fromLegacy(
+            config: ModelConfigStore,
+            secrets: SecretStore,
+            now: () -> Long = { System.currentTimeMillis() },
+        ): ModelSnapshots = ModelSnapshots(
+            store = ProviderSettingsStore(MemoryOnly(), secrets),
+            secrets = secrets,
+            legacy = config.takeIf { it.hasSaved() }?.let { runCatching { it.read() }.getOrNull() },
+            now = now,
+        )
+
+        /** A store that is empty at every read: this reader has no accounts, and must not invent a file for them. */
+        private class MemoryOnly : dev.pocketagent.secrets.KeyValueStore {
+            private val values = HashMap<String, String>()
+            override fun get(key: String): String? = values[key]
+            override fun put(key: String, value: String): Boolean { values[key] = value; return true }
+            override fun putAll(values: Map<String, String>): Boolean { this.values.putAll(values); return true }
+            override fun remove(key: String): Boolean { values.remove(key); return true }
+            override fun clear(): Boolean { values.clear(); return true }
+        }
+
+        /** The app's own reader: the same store, keystore and legacy configuration the model page uses. */
+        fun forApp(context: Context): ModelSnapshots {
+            val app = context.applicationContext
+            val config = runCatching { ModelStorage.config(app) }.getOrNull()
+            val secrets = ModelStorage.secrets(app)
+            return ModelSnapshots(
+                store = ProviderSettingsStore.forApp(app),
+                secrets = secrets,
+                legacy = config?.takeIf { it.hasSaved() }?.let { runCatching { it.read() }.getOrNull() },
+                depthOf = { _ -> runCatching { config?.thinkingDepth() }.getOrNull() },
+            )
+        }
+    }
+}
