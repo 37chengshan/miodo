@@ -1,5 +1,6 @@
 package dev.pocketagent.appui.gate
 
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.performTextClearance
@@ -241,13 +242,24 @@ class ModelSettingsGateTest {
         assertEquals(setOf("deepseek-v4"), c.state.value.accounts.single().verifiedModels)
         show(c)
         compose.onNodeWithText("工具已测通", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("DeepSeek · 已连通 · 工具未验证", substring = true).assertExists()
+        compose.onNodeWithText("DeepSeek · 已连通 · 工具未测", substring = true).assertExists()
         // Reopening the detail page shows no green mark either.
         compose.onNodeWithText("服务商").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("DeepSeek").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("工具已测通", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun levelChipsAreNamedRadioButtons() {
+        val c = controller(true)
+        show(c)
+        compose.onAllNodes(androidx.compose.ui.test.hasText("主模型"))[1].performScrollTo().performClick()
+        compose.waitForIdle()
+        for (word in listOf("默认", "关闭", "高")) {
+            compose.onNodeWithText(word).assert(androidx.compose.ui.test.SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.RadioButton))
+        }
+        compose.onNodeWithText("默认").assert(androidx.compose.ui.test.isSelected())
     }
 
     @Test fun deletingAProviderGoesBackOnePage() {

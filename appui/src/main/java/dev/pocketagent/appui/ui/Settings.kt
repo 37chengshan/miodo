@@ -1,5 +1,6 @@
 package dev.pocketagent.appui.ui
 
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.focus.focusRequester
@@ -187,9 +188,9 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
             ).joinToString(" · "),
             ready = requiredMissing.isEmpty(),
             tiles = listOf(
-                stringResource(R.string.ma_tile_today) to stringResource(R.string.ma_tile_runs, today.first),
+                stringResource(R.string.ma_tile_today) to pluralStringResource(R.plurals.ma_tile_runs, today.first, today.first),
                 stringResource(R.string.ma_tile_usage) to "${compactCount(today.second)} tokens",
-                stringResource(R.string.ma_tile_fallbacks) to stringResource(R.string.ma_tile_models, models.roles.mainFallbacks.size),
+                stringResource(R.string.ma_tile_fallbacks) to pluralStringResource(R.plurals.ma_tile_models, models.roles.mainFallbacks.size, models.roles.mainFallbacks.size),
             ),
             onProfile = { go(SettingsPage.Names) },
             onClick = if (requiredMissing.isEmpty()) ({ go(SettingsPage.Setup) }) else fixFirst,
@@ -203,12 +204,12 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
                 valueColor = if (modelReady) null else t.amberInk,
                 valueYields = modelReady,
                 sub = listOf(
-                    stringResource(R.string.ma_role_vision) + "：" + when (val v = models.roles.vision) {
+                    stringResource(R.string.ma_role_vision_is, when (val v = models.roles.vision) {
                         dev.pocketagent.model.RoleChoice.Off -> stringResource(R.string.ma_vision_off)
                         dev.pocketagent.model.RoleChoice.SameAsMain -> stringResource(R.string.ma_vision_same)
                         is dev.pocketagent.model.RoleChoice.Model -> v.ref.modelId
-                    },
-                    stringResource(R.string.ma_fallback_count, models.roles.mainFallbacks.size),
+                    }),
+                    pluralStringResource(R.plurals.ma_fallback_count, models.roles.mainFallbacks.size, models.roles.mainFallbacks.size),
                 ).joinToString(" · "),
                 leading = { ProviderTile(mainAccount?.providerId, mainAccount?.name, dim = !modelReady) },
                 last = true,
@@ -311,18 +312,29 @@ private fun StatusCard(title: String, sub: String, ready: Boolean, tiles: List<P
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                BasicText(title, maxLines = 1, style = TextStyle(color = t.label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold))
-                BasicText(sub, Modifier.padding(top = 2.dp), maxLines = 1, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+                BasicText(title, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = TextStyle(color = t.label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold))
+                BasicText(sub, Modifier.padding(top = 2.dp), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
             }
             if (ready) StatusMark(ok = true)
             else dev.pocketagent.appui.ui.kit.MiodoPill(text = stringResource(R.string.settings_status_fix), ink = t.amberInk, ground = t.amberSoft)
         }
         Spacer(Modifier.height(14.dp))
-        Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Three tiles side by side hold at most ~9 characters each; with large text they cut words ("Fallback/s") and
+        // drop the unit, so from 1.5x they become one line per number: label at the start, value at the end.
+        if (androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.5f) {
+            Column(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(t.page).padding(horizontal = 12.dp, vertical = 4.dp)) {
+                tiles.forEach { (label, value) ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        BasicText(label, Modifier.weight(1f), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
+                        BasicText(value, style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+                    }
+                }
+            }
+        } else Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             tiles.forEach { (label, value) ->
                 Column(Modifier.weight(1f).fillMaxHeight().clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(t.page).padding(horizontal = 12.dp, vertical = 10.dp)) {
-                    BasicText(label, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
-                    BasicText(value, Modifier.padding(top = 3.dp), maxLines = 1, style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+                    BasicText(label, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
+                    BasicText(value, Modifier.padding(top = 3.dp), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
                 }
             }
         }

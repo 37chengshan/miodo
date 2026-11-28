@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="ma_tile_runs">
+        <item quantity="one">%1$d request</item>
+        <item quantity="other">%1$d requests</item>
+    </plurals>
+    <plurals name="ma_tile_models">
+        <item quantity="one">%1$d model</item>
+        <item quantity="other">%1$d models</item>
+    </plurals>
+    <plurals name="ma_fallback_count">
+        <item quantity="one">%1$d fallback</item>
+        <item quantity="other">%1$d fallbacks</item>
+    </plurals>
+</resources>

@@ -96,11 +96,8 @@
     <string name="ma_phone_connected">phone control connected</string>
     <string name="ma_phone_not_connected">phone control not connected</string>
     <string name="ma_tile_today">Today</string>
-    <string name="ma_tile_runs">%1$d requests</string>
     <string name="ma_tile_usage">Usage</string>
     <string name="ma_tile_fallbacks">Fallbacks</string>
-    <string name="ma_tile_models">%1$d models</string>
-    <string name="ma_fallback_count">%1$d fallbacks</string>
     <string name="ma_section_phone">Phone control</string>
     <string name="ma_phone_sub">Accessibility · wireless debugging · live view</string>
     <string name="ma_section_data">Data</string>
@@ -143,4 +140,5 @@
     <string name="ma_test_bad_tools">Connected, but its tool calls are malformed</string>
     <string name="ma_address_needs_key">A different address needs the key again; the old key is never sent there</string>
     <string name="ma_status_connected">Connected · tools not checked</string>
+    <string name="ma_role_vision_is">Vision: %1$s</string>
 </resources>

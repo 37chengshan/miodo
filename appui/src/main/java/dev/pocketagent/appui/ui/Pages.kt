@@ -233,14 +233,28 @@ private fun TitleValue(modifier: Modifier, title: @Composable () -> Unit, value:
             }
             val room = c.maxWidth - titleW - gap
             val cap = (if (valueYields) minOf(180.dp.roundToPx(), room) else room).coerceAtLeast(0)
-            it.measure(androidx.compose.ui.unit.Constraints(maxWidth = cap))
+            // Large text (2x on a phone): beside the title the value would be cut to a few letters ("deepse…"), so it
+            // goes under the title at the row's full width instead.
+            if (fontScale >= 1.3f && cap < minOf(valueNat, 140.dp.roundToPx())) null to it.measure(androidx.compose.ui.unit.Constraints(maxWidth = c.maxWidth))
+            else it.measure(androidx.compose.ui.unit.Constraints(maxWidth = cap)) to null
         }
-        val valueW = vp?.let { it.width + gap } ?: 0
+        val under = vp?.second
+        if (under != null) {
+            val tp = tm.measure(c.copy(minWidth = 0))
+            val space = 2.dp.roundToPx()
+            val h = (tp.height + space + under.height).coerceIn(c.minHeight, c.maxHeight)
+            return@Layout layout(c.maxWidth, h) {
+                tp.place(0, 0)
+                under.place(0, tp.height + space)
+            }
+        }
+        val vp1 = vp?.first
+        val valueW = vp1?.let { it.width + gap } ?: 0
         val tp = tm.measure(c.copy(minWidth = 0, maxWidth = (c.maxWidth - valueW).coerceAtLeast(0)))
-        val h = maxOf(tp.height, vp?.height ?: 0).coerceIn(c.minHeight, c.maxHeight)
+        val h = maxOf(tp.height, vp1?.height ?: 0).coerceIn(c.minHeight, c.maxHeight)
         layout(c.maxWidth, h) {
             tp.place(0, (h - tp.height) / 2)
-            vp?.place(c.maxWidth - vp.width, (h - vp.height) / 2)
+            vp1?.place(c.maxWidth - vp1.width, (h - vp1.height) / 2)
         }
     }
 }

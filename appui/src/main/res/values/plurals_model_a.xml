@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="ma_tile_runs">
+        <item quantity="other">%1$d 次请求</item>
+    </plurals>
+    <plurals name="ma_tile_models">
+        <item quantity="other">%1$d 个模型</item>
+    </plurals>
+    <plurals name="ma_fallback_count">
+        <item quantity="other">备用 %1$d 个</item>
+    </plurals>
+</resources>
