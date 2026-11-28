@@ -97,6 +97,22 @@ class ProviderSettingsWriteTest {
         assertEquals(0L, store.version())
     }
 
+    @Test
+    fun aRefusedKeyClearIsNotReportedAsCleared() = runBlocking {
+        // SecretStore.remove now returns the device's answer; putKey must pass that through instead of claiming a
+        // blank key cleared the slot (review P0-1b).
+        val kv = MemoryKeyValueStore()
+        val secrets = secretStore(kv)
+        val store = ProviderSettingsStore(kv, secrets)
+        val controller = ModelSettingsController(store = store, newId = { "a" })
+        val account = addAccount(controller, store)
+
+        kv.refuseWrites = true
+        assertEquals(ModelSettingsProblem.KeyNotSaved, store.putKey(account, ""))
+        kv.refuseWrites = false
+        assertEquals("the ciphertext is still the one a request would send", "sk-origin-a", secrets.get(account.keySlot))
+    }
+
     /** An account on a fake origin, added through the page's controller with its own key. */
     private suspend fun addAccount(controller: ModelSettingsController, store: ProviderSettingsStore): ProviderAccount {
         val server = okhttp3.mockwebserver.MockWebServer().also { it.start() }

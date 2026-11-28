@@ -401,6 +401,17 @@ object ProviderCatalog {
      */
     fun keySlot(accountId: String): String = "${ProviderProfile.KEY_PREFIX}$accountId"
 
+    /**
+     * The slot for one **generation** of an account's credential.
+     *
+     * Generation 0 is the historical `llm.profile.<id>` slot every existing install already has. A key change is
+     * staged into the next generation's slot and the account's committed `credentialGeneration` is what points at it,
+     * so a crash between the two writes leaves readers on the old, still-complete pair (review P0-1b). Generations are
+     * monotonic per account and never reused.
+     */
+    fun keySlot(accountId: String, generation: Long): String =
+        if (generation <= 0L) keySlot(accountId) else "${keySlot(accountId)}#$generation"
+
     /** Every entry, or the ones a search box's text names. Blank means "everything". */
     fun search(query: String?): List<ProviderEntry> {
         val q = query.orEmpty()

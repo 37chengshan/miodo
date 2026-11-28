@@ -139,7 +139,9 @@ class ModelSnapshots(
     fun credentialOf(binding: RoleBinding.Ready): PlannerCredential? {
         if (binding.keySlot == null) return PlannerCredential("")
         if (binding.accountId != ModelRunSnapshotFactory.LEGACY_ACCOUNT) {
-            return store.credentialFor(binding.accountId, binding.providerId, binding.baseUrl)
+            // The binding's own slot generation is part of the identity: if the account's committed generation moved,
+            // this binding is stale even at the same origin (review P0-1b).
+            return store.credentialFor(binding.accountId, binding.providerId, binding.baseUrl, binding.keySlot)
         }
         // The old single-provider form writes its key and its address under ModelPair.LOCK; taking the same lock
         // means a frozen legacy binding can never be paired with a key typed for a different address.

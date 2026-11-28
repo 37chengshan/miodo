@@ -74,6 +74,35 @@ class LastAccountDeletionTest {
     }
 
     @Test
+    fun afterARestartThePageAndThePlannerSeeNeitherTheDeletedAccountNorTheLegacySetting() = runBlocking {
+        // The review's upgrade path, in one test: a legacy configuration is still on disk, only the migrated account
+        // is deleted, and then every object that read the old process is recreated over the same bytes. The page must
+        // show nothing, no run binding may resolve, and a real planner call must refuse without one request.
+        val fake = server()
+        val legacy = upgraded(url(fake))
+
+        val firstPage = ModelSettingsController(store = store, legacy = legacy, probe = probe(), newId = { "only" })
+        val migrated = store.read(legacy).accounts.single()
+        assertTrue("the migration created one account", firstPage.removeAccount(migrated.id))
+
+        // Restart: a new store, page and snapshot over the persisted empty list; the legacy key is still readable.
+        val reopened = ProviderSettingsStore(kv, secrets)
+        val page = ModelSettingsController(store = reopened, legacy = legacy, probe = probe(), newId = { "only" })
+        assertTrue("the page shows no account", page.state.value.accounts.isEmpty())
+        assertNull("and no main model", page.state.value.roles.main)
+        assertNull(
+            "the run reader resolves no binding",
+            ModelSnapshots(reopened, secrets, legacy = { legacy }).snapshot().main as? RoleBinding.Ready,
+        )
+
+        val planner = LlmPlanner(ModelConfigStore(MemoryKeyValueStore()), secrets, store = { reopened }, legacyOf = { legacy })
+        val thrown = runCatching { planner.plan("hi", PlanContext(language = "zh")) }.exceptionOrNull()
+        assertTrue("the real planner refuses after the restart: $thrown", thrown is dev.pocketagent.agent.PlannerUnavailable)
+        assertEquals("the fake origin saw no request", 0, fake.requestCount)
+        assertTrue("the legacy key stays on disk for a downgrade", secrets.get(SecretStore.LLM) == "sk-legacy")
+    }
+
+    @Test
     fun aSavedEmptyListIsAuthorityOverALegacySettingThatIsStillOnDisk() {
         // The compatibility copy stays readable for a downgrade; the current build must not choose it.
         val legacy = legacySetting("https://amr-link.open-design.ai/v1")

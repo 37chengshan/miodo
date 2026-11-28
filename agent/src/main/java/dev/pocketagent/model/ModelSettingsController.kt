@@ -187,27 +187,31 @@ class ModelSettingsController(
         key: String?,
         autoRefreshDaily: Boolean?,
     ): ModelSettingsProblem? = lock.withLock {
-        val current = store.read(legacy)
-        val account = current.account(accountId) ?: return ModelSettingsProblem.UnknownAccount
-        val nextAddress = baseUrl?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            if (!Providers.isUsable(it)) return ModelSettingsProblem.BadAddress
-            runCatching { Providers.normalize(account.settings(account.models?.firstOrNull()?.id.orEmpty()).spec, it) }
-                .getOrElse { return ModelSettingsProblem.BadAddress }
+        // The read and the save are inside one store transaction: another store instance cannot commit a cross-origin
+        // move between them and have this edit write the old address back (review P0-1b).
+        store.transaction {
+            val current = store.read(legacy)
+            val account = current.account(accountId) ?: return ModelSettingsProblem.UnknownAccount
+            val nextAddress = baseUrl?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                if (!Providers.isUsable(it)) return ModelSettingsProblem.BadAddress
+                runCatching { Providers.normalize(account.settings(account.models?.firstOrNull()?.id.orEmpty()).spec, it) }
+                    .getOrElse { return ModelSettingsProblem.BadAddress }
+            }
+            val updated = account.copy(
+                name = name?.trim()?.takeIf { it.isNotEmpty() } ?: account.name,
+                baseUrl = nextAddress ?: account.baseUrl,
+                flavor = flavor ?: account.flavor,
+                visionDeclared = visionDeclared ?: account.visionDeclared,
+                autoRefreshDaily = autoRefreshDaily ?: account.autoRefreshDaily,
+                // An address or protocol change makes the cached list describe something else.
+                models = if (nextAddress != null && nextAddress != account.baseUrl) null else account.models,
+                fetchedAtMs = if (nextAddress != null && nextAddress != account.baseUrl) null else account.fetchedAtMs,
+            )
+            // The store owns the origin rule as well as the credential write (P0-1): a save that moves the address to
+            // another scheme/host/port is refused unless a key came with it, and the credential and the new address land
+            // in one critical section. Checking here too would leave two rules that can drift.
+            store.saveAccount(updated, key)
         }
-        val updated = account.copy(
-            name = name?.trim()?.takeIf { it.isNotEmpty() } ?: account.name,
-            baseUrl = nextAddress ?: account.baseUrl,
-            flavor = flavor ?: account.flavor,
-            visionDeclared = visionDeclared ?: account.visionDeclared,
-            autoRefreshDaily = autoRefreshDaily ?: account.autoRefreshDaily,
-            // An address or protocol change makes the cached list describe something else.
-            models = if (nextAddress != null && nextAddress != account.baseUrl) null else account.models,
-            fetchedAtMs = if (nextAddress != null && nextAddress != account.baseUrl) null else account.fetchedAtMs,
-        )
-        // The store owns the origin rule as well as the credential write (P0-1): a save that moves the address to
-        // another scheme/host/port is refused unless a key came with it, and the credential and the new address land
-        // in one critical section. Checking here too would leave two rules that can drift.
-        store.saveAccount(updated, key)
     }
 
     /**
@@ -233,39 +237,44 @@ class ModelSettingsController(
     }
 
     private suspend fun removeAccountLocked(accountId: String): AccountRemoval = lock.withLock {
-        val current = store.read(legacy)
-        if (current.account(accountId) == null) return AccountRemoval(removed = false)
-        val account = current.account(accountId)!!
-        val accounts = current.accounts.filterNot { it.id == accountId }
-        val roles = current.roles.keepOnly { ref -> ref.accountId != accountId }
-        val visionReferenced = when (val choice = current.roles.vision) {
-            is RoleChoice.Model -> choice.ref.accountId == accountId
-            // "Same as main" only changed when main did.
-            RoleChoice.SameAsMain -> current.roles.main?.accountId == accountId
-            RoleChoice.Off -> false
+        store.transaction {
+            val current = store.read(legacy)
+            if (current.account(accountId) == null) return AccountRemoval(removed = false)
+            val account = current.account(accountId)!!
+            val accounts = current.accounts.filterNot { it.id == accountId }
+            val roles = current.roles.keepOnly { ref -> ref.accountId != accountId }
+            val visionReferenced = when (val choice = current.roles.vision) {
+                is RoleChoice.Model -> choice.ref.accountId == accountId
+                // "Same as main" only changed when main did.
+                RoleChoice.SameAsMain -> current.roles.main?.accountId == accountId
+                RoleChoice.Off -> false
+            }
+            // The row goes first: a refused write must not leave the key destroyed while the account is still there
+            // (review P2: "saved" is only what the store says landed).
+            if (!store.write(ModelSettingsState(accounts = accounts, roles = roles))) {
+                return AccountRemoval(removed = false)
+            }
+            // The encrypted key goes with the account: an orphaned secret with no reader is one more thing to leak.
+            // A refused delete leaves only an orphan; the row is already gone, so no request can name it.
+            store.forgetKey(account)
+            AccountRemoval(
+                removed = true,
+                mainCleared = current.roles.main?.accountId == accountId,
+                visionChange = if (visionReferenced) current.roles.vision else null,
+                fallbacksFreed = current.roles.mainFallbacks.count { it.accountId == accountId },
+            )
         }
-        // The row goes first: a refused write must not leave the key destroyed while the account is still there
-        // (review P2: "saved" is only what the store says landed).
-        if (!store.write(ModelSettingsState(accounts = accounts, roles = roles))) {
-            return AccountRemoval(removed = false)
-        }
-        // The encrypted key goes with the account: an orphaned secret with no reader is one more thing to leak.
-        store.forgetKey(account)
-        AccountRemoval(
-            removed = true,
-            mainCleared = current.roles.main?.accountId == accountId,
-            visionChange = if (visionReferenced) current.roles.vision else null,
-            fallbacksFreed = current.roles.mainFallbacks.count { it.accountId == accountId },
-        )
     }
 
     /** Stores or clears an account's key. A blank [key] clears it, which a local server legitimately has. */
     suspend fun setKey(accountId: String, key: String): ModelSettingsProblem? {
         val problem = lock.withLock {
-            val account = store.read(legacy).account(accountId) ?: return ModelSettingsProblem.UnknownAccount
-            // The same save as an edit: the key and the row's new epoch land together, so a fetch started before
-            // this change cannot be mistaken for one started after it.
-            store.saveAccount(account, key)
+            store.transaction {
+                val account = store.read(legacy).account(accountId) ?: return ModelSettingsProblem.UnknownAccount
+                // The same save as an edit: the key and the row's new epoch land together, so a fetch started before
+                // this change cannot be mistaken for one started after it.
+                store.saveAccount(account, key)
+            }
         }
         if (problem == null) {
             refresh()
@@ -353,9 +362,8 @@ class ModelSettingsController(
             inFlight[accountId] = flight
         }
         publishFetch(accountId, ModelFetch.Loading, flight)
-        val startedAt = store.version()
         val outcome = try {
-            fetchOnce(account, startedAt)
+            fetchOnce(account)
         } catch (e: CancellationException) {
             synchronized(inFlight) { if (inFlight[accountId] === flight) inFlight.remove(accountId) }
             throw e
@@ -377,11 +385,13 @@ class ModelSettingsController(
      * writing it would show the owner a list for something they deleted. The check and the write are one store
      * transaction, so no other writer can slip between them.
      */
-    private suspend fun fetchOnce(account: ProviderAccount, startedAt: Long): ModelFetch {
+    private suspend fun fetchOnce(account: ProviderAccount): ModelFetch {
         // One read for the address, its own credential and the version: never a pair assembled from two moments.
         val target = dispatchTarget(account.id)
             ?: return ModelFetch.Failed(ProbeFailure.NotFound, 0)
-        if (target.version != startedAt) return ModelFetch.Failed(ProbeFailure.Stale, 0)
+        // The account's own configuration is the fence, not the global version. Another account's save (or its own
+        // list) bumps the version but says nothing about this account, and must not discard this list (review R2 P2).
+        if (!target.account.sameDispatch(account)) return ModelFetch.Failed(ProbeFailure.Stale, 0)
         val current = target.account
         if (!target.usable) return ModelFetch.Failed(ProbeFailure.BadKey, current.models?.size ?: 0)
         val key = target.key.orEmpty()
@@ -399,14 +409,14 @@ class ModelSettingsController(
                 val at = clock()
                 var failure: ModelFetch? = null
                 store.transaction {
-                    if (store.version() != startedAt) {
-                        failure = ModelFetch.Failed(ProbeFailure.Stale, 0)
-                        return@transaction
-                    }
                     val state = store.read(legacy)
                     val latest = state.account(account.id)
                     if (latest == null) {
                         failure = ModelFetch.Failed(ProbeFailure.NotFound, 0)
+                        return@transaction
+                    }
+                    if (!latest.sameDispatch(current)) {
+                        failure = ModelFetch.Failed(ProbeFailure.Stale, 0)
                         return@transaction
                     }
                     // The roles are read at write time, so the merge keeps a model a role still uses instead of
@@ -451,17 +461,19 @@ class ModelSettingsController(
         val name = model.trim()
         if (name.isEmpty()) return ModelSettingsProblem.UnknownModel
         val problem = lock.withLock {
-            val current = store.read(legacy)
-            val account = current.account(accountId) ?: return ModelSettingsProblem.UnknownAccount
-            val listed = account.models.orEmpty()
-            val next = account.copy(
-                typedModels = account.typedModels + name,
-                models = if (listed.any { it.id == name }) listed else listed + CachedModel(name),
-            )
-            if (!store.write(current.copy(accounts = current.accounts.map { if (it.id == accountId) next else it }))) {
-                return ModelSettingsProblem.NotSaved
+            store.transaction {
+                val current = store.read(legacy)
+                val account = current.account(accountId) ?: return ModelSettingsProblem.UnknownAccount
+                val listed = account.models.orEmpty()
+                val next = account.copy(
+                    typedModels = account.typedModels + name,
+                    models = if (listed.any { it.id == name }) listed else listed + CachedModel(name),
+                )
+                if (!store.write(current.copy(accounts = current.accounts.map { if (it.id == accountId) next else it }))) {
+                    return ModelSettingsProblem.NotSaved
+                }
+                null
             }
-            null
         }
         if (problem == null) refresh()
         return problem
@@ -475,19 +487,21 @@ class ModelSettingsController(
     }
 
     private suspend fun removeTypedModelLocked(accountId: String, model: String): ModelSettingsProblem? = lock.withLock {
-        val current = store.read(legacy)
-        val account = current.account(accountId) ?: return ModelSettingsProblem.UnknownAccount
-        val ref = ModelRef(accountId, model)
-        if (ref in current.referenced) return ModelSettingsProblem.UnknownModel
-        val next = account.copy(
-            typedModels = account.typedModels - model,
-            models = account.models?.filterNot { it.id == model && account.models?.any { listed -> listed.id == model } == true }
-                ?.takeIf { it.isNotEmpty() || account.verifiedModels.isNotEmpty() },
-        )
-        if (!store.write(current.copy(accounts = current.accounts.map { if (it.id == accountId) next else it }))) {
-            return ModelSettingsProblem.NotSaved
+        store.transaction {
+            val current = store.read(legacy)
+            val account = current.account(accountId) ?: return ModelSettingsProblem.UnknownAccount
+            val ref = ModelRef(accountId, model)
+            if (ref in current.referenced) return ModelSettingsProblem.UnknownModel
+            val next = account.copy(
+                typedModels = account.typedModels - model,
+                models = account.models?.filterNot { it.id == model && account.models?.any { listed -> listed.id == model } == true }
+                    ?.takeIf { it.isNotEmpty() || account.verifiedModels.isNotEmpty() },
+            )
+            if (!store.write(current.copy(accounts = current.accounts.map { if (it.id == accountId) next else it }))) {
+                return ModelSettingsProblem.NotSaved
+            }
+            null
         }
-        null
     }
 
     /** Records that [model] answered a probe on this account ([ProviderAccount.verifiedModels]). */
@@ -518,7 +532,8 @@ class ModelSettingsController(
         val account = target.account
         val name = model.trim().ifEmpty { account.knownModels.firstOrNull() ?: "" }
         fun outcome(result: TestResult) = ModelProbeResult(
-            accountId = account.id, modelId = name, baseUrl = account.baseUrl, configVersion = target.version, result = result,
+            accountId = account.id, modelId = name, baseUrl = account.baseUrl,
+            configVersion = target.version, configEpoch = account.configEpoch, result = result,
         )
         if (name.isEmpty()) return outcome(TestResult.NotFound)
         if (!target.usable) return outcome(TestResult.BadKey)
@@ -535,7 +550,7 @@ class ModelSettingsController(
             ProbeVerdict.Fails(TestResult.Unexpected(0))
         }
         // Only a proven tool call marks the model: "connected but prose" is the opposite of what a task needs.
-        if (verdict is ProbeVerdict.Works) markVerifiedIfCurrent(accountId, name, target.version)
+        if (verdict is ProbeVerdict.Works) markVerifiedIfCurrent(accountId, name, account)
         return ModelProbeResult(
             accountId = account.id,
             modelId = name,
@@ -574,6 +589,7 @@ class ModelSettingsController(
             modelId = name,
             baseUrl = account.baseUrl,
             configVersion = startedAt,
+            configEpoch = account.configEpoch,
             result = result,
         )
         if (name.isEmpty()) return outcome(TestResult.NotFound)
@@ -588,7 +604,7 @@ class ModelSettingsController(
         // P1-5: the version check and the verification mark are **one** critical section. Split, a probe could pass
         // the check, the owner could save a different key, and the mark would then land on the new configuration —
         // the page showing "tested" for a pair nothing ever tested.
-        if (result is TestResult.Ok) markVerifiedIfCurrent(accountId, name, startedAt)
+        if (result is TestResult.Ok) markVerifiedIfCurrent(accountId, name, account)
         return outcome(result)
     }
 
@@ -599,15 +615,16 @@ class ModelSettingsController(
      * owner could save another key, and the mark would land on the new pair — a green light for something nothing
      * tested. The caller still reports its own result; this only decides whether *that result counts*.
      */
-    private suspend fun markVerifiedIfCurrent(accountId: String, model: String, measuredAt: Long) {
+    private suspend fun markVerifiedIfCurrent(accountId: String, model: String, measured: ProviderAccount) {
         var wrote = false
         // One store transaction for the comparison and the write (review P1-5): split, a probe could pass the check,
         // another writer could save a different key or role, and the mark would land on a configuration nothing
-        // tested. The gate is the store's own lock, so a settings-port write is excluded too, not only this controller.
+        // tested. The comparison is the account's own dispatch identity, not the global version: another account's
+        // write must not cancel a mark that belongs to this pair (review R2).
         store.transaction {
-            if (store.version() != measuredAt) return@transaction
             val current = store.read(legacy)
             val latest = current.account(accountId) ?: return@transaction
+            if (!latest.sameDispatch(measured)) return@transaction
             if (latest.verifiedModels.contains(model)) return@transaction
             val next = latest.copy(verifiedModels = latest.verifiedModels + model, savedUntested = false)
             wrote = store.write(current.copy(accounts = current.accounts.map { if (it.id == accountId) next else it }))
@@ -627,27 +644,29 @@ class ModelSettingsController(
     }
 
     private suspend fun chooseMainLocked(ref: ModelRef): ModelSettingsProblem? = lock.withLock {
-        val current = store.read(legacy)
-        val account = current.account(ref.accountId) ?: return ModelSettingsProblem.UnknownAccount
-        if (ref.modelId.isBlank()) return ModelSettingsProblem.UnknownModel
-        // A typed name is legitimate even when the list does not know it: the owner may be pointing at a gateway
-        // route that lists nothing. What is refused is naming *another* account's type-ahead.
-        val known = account.knownModels
-        if (known.isNotEmpty() && ref.modelId !in known && !account.needsKey) {
-            // A local server lists nothing until it is running; its models are still real. Keep the refusal narrow.
-            return ModelSettingsProblem.UnknownModel
+        store.transaction {
+            val current = store.read(legacy)
+            val account = current.account(ref.accountId) ?: return ModelSettingsProblem.UnknownAccount
+            if (ref.modelId.isBlank()) return ModelSettingsProblem.UnknownModel
+            // A typed name is legitimate even when the list does not know it: the owner may be pointing at a gateway
+            // route that lists nothing. What is refused is naming *another* account's type-ahead.
+            val known = account.knownModels
+            if (known.isNotEmpty() && ref.modelId !in known && !account.needsKey) {
+                // A local server lists nothing until it is running; its models are still real. Keep the refusal narrow.
+                return ModelSettingsProblem.UnknownModel
+            }
+            val roles = current.roles.copy(
+                main = ref,
+                // A chain entry equal to main would retry the provider that just failed.
+                mainFallbacks = current.roles.mainFallbacks.filter { it != ref },
+                vision = when (val choice = current.roles.vision) {
+                    RoleChoice.SameAsMain -> RoleChoice.SameAsMain
+                    else -> choice
+                },
+            )
+            if (!store.write(current.copy(roles = roles))) return ModelSettingsProblem.NotSaved
+            null
         }
-        val roles = current.roles.copy(
-            main = ref,
-            // A chain entry equal to main would retry the provider that just failed.
-            mainFallbacks = current.roles.mainFallbacks.filter { it != ref },
-            vision = when (val choice = current.roles.vision) {
-                RoleChoice.SameAsMain -> RoleChoice.SameAsMain
-                else -> choice
-            },
-        )
-        if (!store.write(current.copy(roles = roles))) return ModelSettingsProblem.NotSaved
-        null
     }
 
     /**
@@ -656,16 +675,18 @@ class ModelSettingsController(
      */
     suspend fun setVisionRole(choice: RoleChoice): ModelSettingsProblem? {
         val problem = lock.withLock {
-            val current = store.read(legacy)
-            if (choice is RoleChoice.Model) {
-                val account = current.account(choice.ref.accountId) ?: return ModelSettingsProblem.UnknownAccount
-                if (choice.ref.modelId.isBlank()) return ModelSettingsProblem.UnknownModel
-                if (account.baseUrl.isBlank()) return ModelSettingsProblem.BadAddress
+            store.transaction {
+                val current = store.read(legacy)
+                if (choice is RoleChoice.Model) {
+                    val account = current.account(choice.ref.accountId) ?: return ModelSettingsProblem.UnknownAccount
+                    if (choice.ref.modelId.isBlank()) return ModelSettingsProblem.UnknownModel
+                    if (account.baseUrl.isBlank()) return ModelSettingsProblem.BadAddress
+                }
+                if (!store.write(current.copy(roles = current.roles.copy(vision = choice)))) {
+                    return ModelSettingsProblem.NotSaved
+                }
+                null
             }
-            if (!store.write(current.copy(roles = current.roles.copy(vision = choice)))) {
-                return ModelSettingsProblem.NotSaved
-            }
-            null
         }
         if (problem == null) refresh()
         return problem
@@ -676,15 +697,17 @@ class ModelSettingsController(
      */
     suspend fun setFallback(slot: Int, ref: ModelRef?): ModelSettingsProblem? {
         val problem = lock.withLock {
-            val current = store.read(legacy)
-            if (ref != null) {
-                current.account(ref.accountId) ?: return ModelSettingsProblem.UnknownAccount
-                if (ref.modelId.isBlank()) return ModelSettingsProblem.UnknownModel
+            store.transaction {
+                val current = store.read(legacy)
+                if (ref != null) {
+                    current.account(ref.accountId) ?: return ModelSettingsProblem.UnknownAccount
+                    if (ref.modelId.isBlank()) return ModelSettingsProblem.UnknownModel
+                }
+                val roles = current.roles.withFallback(slot, ref) ?: return ModelSettingsProblem.NotSaved
+                if (roles == current.roles) return null
+                if (!store.write(current.copy(roles = roles))) return ModelSettingsProblem.NotSaved
+                null
             }
-            val roles = current.roles.withFallback(slot, ref) ?: return ModelSettingsProblem.NotSaved
-            if (roles == current.roles) return null
-            if (!store.write(current.copy(roles = roles))) return ModelSettingsProblem.NotSaved
-            null
         }
         if (problem == null) refresh()
         return problem
@@ -799,3 +822,12 @@ data class AccountRemoval(
 
 /** A refusal as an exception, for the callers that want [Result]. Carries the typed problem, never a value. */
 class ModelSettingsRefusal(val problem: ModelSettingsProblem) : Exception(problem.name)
+
+/**
+ * Whether two snapshots of one account describe the same dispatch configuration: the same epoch and every field a
+ * request is built from. A fetch or a verified mark is fenced by this, never by the global version — another
+ * account's write must not cancel a result that belongs to this pair (review R2 P2/P1-5).
+ */
+internal fun ProviderAccount.sameDispatch(other: ProviderAccount): Boolean =
+    configEpoch == other.configEpoch && keySlot == other.keySlot &&
+        baseUrl == other.baseUrl && wireId == other.wireId

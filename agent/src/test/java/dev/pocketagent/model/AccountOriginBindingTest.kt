@@ -178,16 +178,17 @@ class AccountOriginBindingTest {
 
     @Test
     fun aPairIsNeverBuiltFromAnAddressAndAKeyFromDifferentWrites() = runBlocking {
-        // The review's second half, made observable: the writer changes the key, then pauses before writing the new
-        // address. A reader of "account + own credential" must not be able to see the old address with the new key —
-        // that is the pair that would send B's credential to A. The store's lock is what excludes the reader until
-        // both writes are done; without it this test sees the mixed pair and fails.
+        // Review P0-1b: `forApp` builds a new store on every call, and the old lock was per instance. The writer and
+        // the reader here are **different store instances** over one backing store. The writer pauses after staging
+        // the new credential but before committing the address; the reader must not complete with the old address
+        // plus the new key (it is excluded until the commit, and the committed generation is what it reads).
         val gated = GatedKeyValueStore()
         val localSecrets = SecretStore(gated, AesGcmCrypto())
-        val localStore = ProviderSettingsStore(gated, localSecrets)
+        val writerStore = ProviderSettingsStore(gated, localSecrets)
+        val readerStore = ProviderSettingsStore(gated, localSecrets)
         val a = start()
         val b = start()
-        val llm = ModelSettingsController(store = localStore, newId = { "acc" })
+        val llm = ModelSettingsController(store = writerStore, newId = { "acc" })
         a.enqueue(modelList("m"))
         val account = llm.addAccount("custom", baseUrl = url(a), key = "sk-a", model = "m").getOrThrow()
         a.takeRequest(10, TimeUnit.SECONDS)
@@ -200,12 +201,14 @@ class AccountOriginBindingTest {
         }
         val observed = AtomicReference<AccountPair?>(null)
         val writer = kotlin.concurrent.thread {
-            runBlocking { localStore.saveAccount(account.copy(baseUrl = url(b) + "/v1"), "sk-b") }
+            runBlocking { writerStore.saveAccount(account.copy(baseUrl = url(b) + "/v1"), "sk-b") }
         }
         assertTrue("the writer reached the credential write", keyWritten.await(10, TimeUnit.SECONDS))
-        val reader = kotlin.concurrent.thread { observed.set(localStore.pair(account.id)) }
-        // The reader has had time to ask; the writer is still paused between key and address.
+        val reader = kotlin.concurrent.thread { observed.set(readerStore.pair(account.id)) }
+        // The reader has asked while the writer is paused between key and address. Every store in this process shares
+        // the pairing lock, so it cannot have completed — and so cannot have seen a half-written pair.
         Thread.sleep(150)
+        assertNull("another store's reader must not observe the write in progress", observed.get())
         releaseWriter.countDown()
         writer.join(10_000)
         reader.join(10_000)
@@ -217,6 +220,48 @@ class AccountOriginBindingTest {
             "sk-b",
             (pair.key as SecretState.Readable).value,
         )
+    }
+
+    @Test
+    fun aKeyStagedByAKilledSaveIsNeverUsedAfterRestart() = runBlocking {
+        // The restart half of P0-1b: the old code overwrote the account's fixed slot with the new key and then tried
+        // to commit the address. A process kill (and a refused rollback) left "old address + new key" on disk. The
+        // generation design stages the key at a slot nothing points at until the state commit lands, so a reopen
+        // reads the old generation's key with the old address.
+        val kv = CrashAfterSecretWriteStore()
+        val localSecrets = SecretStore(kv, AesGcmCrypto())
+        val store = ProviderSettingsStore(kv, localSecrets)
+        val a = start()
+        val b = start()
+        a.enqueue(modelList("m"))
+        val llm = ModelSettingsController(store = store, newId = { "acc" })
+        val account = llm.addAccount("custom", baseUrl = url(a), key = "sk-old", model = "m").getOrThrow()
+        a.takeRequest(10, TimeUnit.SECONDS)
+
+        kv.armed = true
+        val problem = llm.updateAccount(account.id, baseUrl = url(b), key = "sk-new")
+        assertEquals("the save reports the refused commit", ModelSettingsProblem.NotSaved, problem)
+        // Let the staged ciphertext survive, as a process kill after the key write would.
+        kv.armed = false
+        kv.blocked = false
+
+        val reopened = ProviderSettingsStore(kv, localSecrets)
+        val after = reopened.read().account(account.id)!!
+        assertEquals("the address never moved", url(a) + "/v1", after.baseUrl)
+        a.enqueue(modelList("after-restart"))
+        ModelSettingsController(store = reopened).fetchModels(account.id)
+        val sent = a.takeRequest(10, TimeUnit.SECONDS)!!
+        assertEquals(
+            "the reopened store uses the committed generation's key, not the staged one",
+            "Bearer sk-old",
+            sent.getHeader("Authorization"),
+        )
+        assertEquals(
+            "and the pair reports the old key",
+            "sk-old",
+            (reopened.pair(account.id)!!.key as SecretState.Readable).value,
+        )
+        assertEquals("nothing was sent to the abandoned origin", 0, b.requestCount)
     }
 
     @Test
@@ -324,6 +369,142 @@ class AccountOriginBindingTest {
             after.models?.any { it.id == "stale-from-a" } == true,
         )
     }
+
+    @Test(timeout = 60_000)
+    fun aRoleWriteThatReadAnOldDocumentCannotUndoACrossOriginMove() = runBlocking {
+        // Review P0-1b's negative control: a whole-document read-modify-write in one store instance, then a
+        // cross-origin move in another, then the stale writer writes. The move must survive and the role change must
+        // still land — the transaction patches the latest document.
+        val kv = HookedKeyValueStore()
+        val localSecrets = SecretStore(kv, AesGcmCrypto())
+        val roleStore = ProviderSettingsStore(kv, localSecrets)
+        val moveStore = ProviderSettingsStore(kv, localSecrets)
+        val a = start()
+        val b = start()
+        a.enqueue(modelList("m"))
+        val setup = ModelSettingsController(store = roleStore, newId = { "acc" })
+        val account = setup.addAccount("custom", baseUrl = url(a), key = "sk-a", model = "m").getOrThrow()
+        a.takeRequest(10, TimeUnit.SECONDS)
+
+        b.enqueue(modelList("m-b"))
+        val moved = CountDownLatch(1)
+        val fired = java.util.concurrent.atomic.AtomicBoolean(false)
+        kv.onStateRead = {
+            if (fired.compareAndSet(false, true)) {
+                // `thread {}` starts immediately; the move blocks on the store lock until this writer commits.
+                kotlin.concurrent.thread {
+                    runBlocking {
+                        ModelSettingsController(store = moveStore, newId = { "x" })
+                            .updateAccount(account.id, baseUrl = url(b), key = "sk-b")
+                    }
+                    moved.countDown()
+                }
+                // Under the shared lock the move cannot finish while this transaction holds it; under an instance
+                // lock it finishes now and this writer then puts the old address back.
+                moved.await(500, TimeUnit.MILLISECONDS)
+            }
+        }
+        val roleWriter = kotlin.concurrent.thread { runBlocking { roleStore.setAutoRefresh(false) } }
+        roleWriter.join(15_000)
+        assertTrue("the move completed", moved.await(15, TimeUnit.SECONDS))
+
+        val state = roleStore.read()
+        assertEquals("the cross-origin move was not undone", url(b) + "/v1", state.account(account.id)!!.baseUrl)
+        assertFalse("and the role write still landed", state.account(account.id)!!.autoRefreshDaily)
+    }
+
+    @Test(timeout = 60_000)
+    fun twoAccountsFetchingConcurrentlyBothKeepTheirLists() = runBlocking {
+        // Review R2 P2: the global version made one account's save discard another account's in-flight fetch. The
+        // fence is the account's own epoch, so both lists are kept even though B wrote while A was in flight.
+        val a = start()
+        val b = start()
+        a.enqueue(modelList("a-initial"))
+        b.enqueue(modelList("b-initial"))
+        val llm = controller()
+        val accA = llm.addAccount("custom", baseUrl = url(a), key = "sk-a").getOrThrow()
+        val accB = llm.addAccount("custom", baseUrl = url(b), key = "sk-b").getOrThrow()
+        a.takeRequest(10, TimeUnit.SECONDS)
+        b.takeRequest(10, TimeUnit.SECONDS)
+
+        val holdA = CountDownLatch(1)
+        val arrivedA = CountDownLatch(1)
+        val holdB = CountDownLatch(1)
+        val arrivedB = CountDownLatch(1)
+        a.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                arrivedA.countDown()
+                holdA.await(10, TimeUnit.SECONDS)
+                return modelList("a-new")
+            }
+        }
+        b.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                arrivedB.countDown()
+                holdB.await(10, TimeUnit.SECONDS)
+                return modelList("b-new")
+            }
+        }
+        val flightA = kotlin.concurrent.thread { runBlocking { llm.fetchModels(accA.id) } }
+        val flightB = kotlin.concurrent.thread { runBlocking { llm.fetchModels(accB.id) } }
+        assertTrue("A's fetch reached A", arrivedA.await(10, TimeUnit.SECONDS))
+        assertTrue("B's fetch reached B", arrivedB.await(10, TimeUnit.SECONDS))
+
+        holdB.countDown()
+        flightB.join(15_000)
+        assertEquals("B's list is stored", "b-new", llm.state.value.account(accB.id)!!.models!!.first().id)
+        holdA.countDown()
+        flightA.join(15_000)
+        assertEquals(
+            "A's list is kept even though B wrote before A's answer",
+            "a-new",
+            llm.state.value.account(accA.id)!!.models!!.first().id,
+        )
+    }
+}
+
+/**
+ * A store that lets a test run another edit **during** one whole-document read, so the stale-writer window is real
+ * rather than assumed.
+ */
+private class HookedKeyValueStore : MemoryKeyValueStore() {
+    @Volatile
+    var onStateRead: (() -> Unit)? = null
+
+    override fun get(key: String): String? {
+        val value = super.get(key)
+        if (key == "provider_settings_v1") {
+            val hook = onStateRead
+            if (hook != null) {
+                onStateRead = null
+                hook()
+            }
+        }
+        return value
+    }
+}
+
+/**
+ * A store that lets one secret write land, then refuses every later write — a process killed between the staged key
+ * and the account commit, with a rollback that could not land either.
+ */
+private class CrashAfterSecretWriteStore : MemoryKeyValueStore() {
+    @Volatile
+    var armed = false
+
+    @Volatile
+    var blocked = false
+
+    override fun put(key: String, value: String): Boolean {
+        if (blocked) return false
+        val stored = super.put(key, value)
+        if (armed && key.startsWith("secret.")) blocked = true
+        return stored
+    }
+
+    override fun putAll(values: Map<String, String>): Boolean = if (blocked) false else super.putAll(values)
+
+    override fun remove(key: String): Boolean = if (blocked) false else super.remove(key)
 }
 
 /**
