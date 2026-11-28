@@ -205,16 +205,44 @@ class ModelSettingsController(
      * The roles fall back to their defaults rather than keeping a dangling reference, and the encrypted key is
      * deleted with the account: an orphaned secret with no reader is one more thing to leak.
      */
-    suspend fun removeAccount(accountId: String): Boolean = lock.withLock {
+    suspend fun removeAccount(accountId: String): Boolean = removeAccountReporting(accountId).removed
+
+    /**
+     * The same deletion, saying what it did to the roles.
+     *
+     * P0 item 6 asks for this to be explicit rather than implicit: the page has to be able to say "main went back to
+     * unset, the vision role was turned off, and a fallback slot is free again", because the owner is about to find a
+     * run that no longer has a model. A running task keeps the snapshot it froze — that is the point of freezing one
+     * — and ends as a model failure on its next request rather than silently switching provider mid-task.
+     */
+    suspend fun removeAccountReporting(accountId: String): AccountRemoval {
+        val removed = removeAccountLocked(accountId)
+        if (removed.removed) refresh()
+        return removed
+    }
+
+    private suspend fun removeAccountLocked(accountId: String): AccountRemoval = lock.withLock {
         val current = store.read(legacy)
-        if (current.account(accountId) == null) return false
+        if (current.account(accountId) == null) return AccountRemoval(removed = false)
         val account = current.account(accountId)!!
+        // The encrypted key goes with the account: an orphaned secret with no reader is one more thing to leak.
         store.forgetKey(account)
         val accounts = current.accounts.filterNot { it.id == accountId }
         val roles = current.roles.keepOnly { ref -> ref.accountId != accountId }
+        val visionReferenced = when (val choice = current.roles.vision) {
+            is RoleChoice.Model -> choice.ref.accountId == accountId
+            // "Same as main" only changed when main did.
+            RoleChoice.SameAsMain -> current.roles.main?.accountId == accountId
+            RoleChoice.Off -> false
+        }
         store.write(ModelSettingsState(accounts = accounts, roles = roles))
-        true
-    }.also { if (it) refresh() }
+        AccountRemoval(
+            removed = true,
+            mainCleared = current.roles.main?.accountId == accountId,
+            visionChange = if (visionReferenced) current.roles.vision else null,
+            fallbacksFreed = current.roles.mainFallbacks.count { it.accountId == accountId },
+        )
+    }
 
     /** Stores or clears an account's key. A blank [key] clears it, which a local server legitimately has. */
     suspend fun setKey(accountId: String, key: String): ModelSettingsProblem? {
@@ -561,6 +589,17 @@ class ModelSettingsController(
     }
 
 }
+
+/** What one account deletion changed, in the page's own terms. */
+data class AccountRemoval(
+    val removed: Boolean,
+    /** True when the main role pointed at it; the role went back to unset. */
+    val mainCleared: Boolean = false,
+    /** The vision role before the deletion, when it referenced the account (a named model or "same as main"). */
+    val visionChange: RoleChoice? = null,
+    /** How many fallback slots were freed. */
+    val fallbacksFreed: Int = 0,
+)
 
 /** A refusal as an exception, for the callers that want [Result]. Carries the typed problem, never a value. */
 class ModelSettingsRefusal(val problem: ModelSettingsProblem) : Exception(problem.name)

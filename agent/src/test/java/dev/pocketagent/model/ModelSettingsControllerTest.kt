@@ -423,6 +423,39 @@ class ModelSettingsControllerTest {
     }
 
     @Test(timeout = 60_000)
+    fun aDeletionSaysWhichRolesItTookDown() = runBlocking {
+        // P0 item 6: the owner is about to discover a run with no model, so what the deletion changed is reported
+        // rather than inferred from a page that quietly stopped showing a model.
+        store.write(
+            ModelSettingsState(
+                accounts = listOf(
+                    ProviderAccount("a", "deepseek", "A", ApiFlavor.OpenAi, "https://a.example"),
+                    ProviderAccount("b", "deepseek", "B", ApiFlavor.OpenAi, "https://b.example"),
+                ),
+            ),
+        )
+        val llm = controller()
+        llm.setMainModel("a", "m-a")
+        llm.setVisionRole(RoleChoice.Model(ModelRef("a", "m-a")))
+        llm.setFallback(0, ModelRef("b", "m-b"))
+
+        val removed = llm.removeAccountReporting("a")
+        assertTrue(removed.removed)
+        assertTrue("main pointed at it", removed.mainCleared)
+        assertEquals("and so did the vision role", RoleChoice.Model(ModelRef("a", "m-a")), removed.visionChange)
+        assertEquals("no fallback slot referenced it", 0, removed.fallbacksFreed)
+
+        val again = llm.removeAccountReporting("a")
+        assertFalse("deleting twice is not an error, and changes nothing", again.removed)
+        assertFalse(again.mainCleared)
+
+        val fallbackGone = llm.removeAccountReporting("b")
+        assertTrue(fallbackGone.removed)
+        assertEquals("the fallback slot was freed", 1, fallbackGone.fallbacksFreed)
+        assertFalse("main was on another account", fallbackGone.mainCleared)
+    }
+
+    @Test(timeout = 60_000)
     fun deletingTheMainAccountLeavesNoRolePointingAtIt() = runBlocking {
         start()
         server.enqueue(modelList("m-a"))
