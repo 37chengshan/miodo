@@ -328,7 +328,9 @@ class MikaChatModel(
             is LlmError.Malformed -> ModelError.BadResponse(e.message.orEmpty())
             is LlmError.Truncated -> ModelError.StreamCut()
             is LlmError.Empty -> ModelError.BadResponse("empty response")
-            is LlmError.Timeout -> ModelError.Network(java.io.InterruptedIOException("timeout"))
+            // F5C item 2: keep *which* deadline expired. The trace showed `Network: timeout` for a 34.9 s call and
+            // there was no way to tell a whole-call budget from the provider going silent mid-body.
+            is LlmError.Timeout -> ModelError.Network(java.io.InterruptedIOException(e.message.orEmpty()))
             is LlmError.Tls -> ModelError.Network(e)
             is LlmError.Cancelled -> ModelError.StreamCut()
         }

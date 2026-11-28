@@ -92,7 +92,14 @@ sealed class LlmError(message: String) : Exception(message) {
     class Truncated(val detail: String) : LlmError("truncated: $detail")
     /** A finish_reason arrived but no content, no reasoning and no tool calls; or no choices at all. */
     class Empty : LlmError("empty response")
-    class Timeout : LlmError("timeout")
+    /**
+     * A deadline expired. [phase] says which one, because they are different facts to whoever reads the trace:
+     * `total` is the whole-call budget ([ChatRequest.timeoutMs]) running out, `backoff` is a retry that could not
+     * fit inside it, `idle` is the provider going silent mid-body, and `first-byte` is headers arriving long
+     * before any body. The type stays `Timeout` so every existing catch and retry decision is unchanged; only the
+     * message the evidence shows gets the distinction (`Network: timeout (idle)`).
+     */
+    class Timeout(val phase: String = "total") : LlmError(if (phase == "total") "timeout" else "timeout ($phase)")
     /** TLS handshake / certificate failure. Never retried, never downgraded. */
     class Tls(val detail: String) : LlmError("tls: $detail")
     class Cancelled : LlmError("cancelled")

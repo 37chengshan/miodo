@@ -28,6 +28,7 @@ import dev.pocketagent.contracts.WindowType
 import dev.pocketagent.engine.ApprovalEngine
 import dev.pocketagent.engine.EngineConfig
 import dev.pocketagent.journal.InMemoryJournalStore
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -138,6 +139,27 @@ class Safe01GatePortTest {
             observe = observe,
             latestStamp = { null },
         )
+
+    @Test
+    fun aSwipeSaysAGestureWasNotAddressedNotThatAPointWasNot() {
+        // F5C item 3: `phone_swipe` and `tapXY` shared one refusal string, and on VD01 20261128-144751 that cost a
+        // turn — the model had tapped a point, been told `point_not_addressable`, and wrote "scrolling failed
+        // earlier with point_not_addressable" before reaching for a swipe. A gesture that cannot be expressed and a
+        // point with nothing under it are different answers.
+        runBlocking {
+            val w = World(display)
+            w.current = screen()
+            val port = port(w)
+            port.snapshot()
+            val swipe = port.swipe(500, 850, 500, 650, 400)
+            assertTrue("the gesture is refused, not dispatched: $swipe", swipe is MikaActionResult.Failed)
+            assertEquals("gesture_not_addressable", (swipe as MikaActionResult.Failed).reason)
+            assertEquals("and nothing reached the device", 0, w.prepared.size)
+            // The point refusal keeps its own name, so the two are never confused again.
+            val tap = port.tapXY(5000, 5000)
+            assertEquals("point_not_addressable", (tap as MikaActionResult.Failed).reason)
+        }
+    }
 
     // ---- the snapshot the model sees comes from the host's own observation --------------------
 
