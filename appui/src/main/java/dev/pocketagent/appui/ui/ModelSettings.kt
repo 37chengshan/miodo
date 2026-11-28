@@ -715,7 +715,7 @@ private fun KeyField(key: String, onChange: (String) -> Unit, optional: Boolean,
         stored -> stringResource(R.string.ma_key_stored)
         optional -> stringResource(R.string.ma_key_optional)
         else -> stringResource(R.string.ma_key_hint)
-    }, secret = true, last = true, trailing = {
+    }, secret = true, last = true, keyboard = KeyboardType.Password, trailing = {
         TextAction(stringResource(R.string.ma_paste), null) { clip.getText()?.text?.trim()?.let(onChange) }
     })
 }
@@ -730,7 +730,9 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
     var editName by remember { mutableStateOf<String?>(null) }
     var editAddress by remember { mutableStateOf<String?>(null) }
     var editKey by remember { mutableStateOf<String?>(null) }
-    var test by remember { mutableStateOf<TestResult?>(null) }
+    // A result belongs to the address and key it was taken with: any change drops it (closeout review P1-5), so a
+    // green line from the old origin can never read as the new one's.
+    var test by remember(a.baseUrl, s.keyPresent[a.id]) { mutableStateOf<TestResult?>(null) }
     var testing by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -822,7 +824,8 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
         }
         Spacer(Modifier.height(Space.xl))
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.group)).background(t.card).clickable(role = Role.Button) {
-            if (!confirmDelete) confirmDelete = true else scope.launch { if (c.removeAccount(a.id)) onBack() }
+            // Removal pops the page once, from the missing-account check above; popping here too went back two pages.
+            if (!confirmDelete) confirmDelete = true else scope.launch { c.removeAccount(a.id) }
         }.padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
             BasicText(stringResource(if (confirmDelete) R.string.ma_delete_confirm else R.string.ma_delete), style = TextStyle(color = t.red, fontSize = IosType.body))
         }

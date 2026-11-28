@@ -74,7 +74,9 @@ fun SoftField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     onFocus: (Boolean) -> Unit = {},
 ) {
-    val state = rememberTextFieldState(value)
+    // A secret (an API key) lives in memory only: rememberTextFieldState is saveable, so a typed key went into the
+    // saved-instance bundle in plain text (closeout review P1-6). Non-secret fields keep surviving recreation.
+    val state = if (secret) remember { TextFieldState(value) } else rememberTextFieldState(value)
     val latest by rememberUpdatedState(value)
     val change by rememberUpdatedState(onValueChange)
     // Text put in from outside (a shortcut pill, "rename", a cap the caller applied): the caret goes to its end.

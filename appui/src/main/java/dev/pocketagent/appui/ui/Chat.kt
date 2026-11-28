@@ -225,6 +225,13 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     var pageNotice by remember { mutableStateOf<String?>(null) }
     var naming by remember { mutableStateOf(false) }
     val notices by session.notices.collectAsState()
+    // Read-aloud stops when the chat leaves the screen or the app goes to the background (closeout review).
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val watch = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) ReadAloud.stop() }
+        lifecycleOwner.lifecycle.addObserver(watch)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(watch); ReadAloud.stop() }
+    }
     val degrade by session.degrade.collectAsState()
     // A question needs the room the keyboard takes.
     LaunchedEffect(degrade?.asksMain) { if (degrade?.asksMain == true) runCatching { focusManager.clearFocus() } }
@@ -518,7 +525,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         val statusWord = stringResource(when (mood) { Mood.Thinking, Mood.Working -> R.string.status_working; Mood.Waiting -> R.string.status_waiting; else -> if (blocking(missing).isNotEmpty()) R.string.status_not_ready else R.string.status_ready })
         val statusColor = when (mood) { Mood.Thinking, Mood.Working -> t.blue; Mood.Waiting -> t.amber; else -> if (blocking(missing).isNotEmpty()) t.amber else t.green }
         val statusSub = "${remember(missing) { ModelHub.of(ctxStatus).state.value.roles.main?.modelId.orEmpty() }} · ${stringResource(R.string.approval_every)}"
-        TopBar(home, capsuleWanted, ui.busy, backdrop, onNew = { onNew(); draft = "" }, onRename = { renameAsk++ },
+        TopBar(home, capsuleWanted, ui.busy, backdrop, onNew = { ReadAloud.stop(); onNew(); draft = "" }, onRename = { renameAsk++ },
             topPlace = { topRaw = it }, bottom = { barBottom = it }, onMenu = onMenu, status = Triple(statusWord, statusColor, statusSub),
             onLook = { playDelight(dev.pocketagent.appui.mascot.DelightTrigger.OutfitTry) })
         // VD-UI-ALIGN v1 A: on the home page the three things VD needs show as one ready card; in a conversation

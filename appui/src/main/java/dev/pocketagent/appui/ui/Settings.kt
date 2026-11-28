@@ -166,7 +166,15 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
             }
         }
         val paired = link is dev.pocketagent.m0c.display.DebugConnectionState.Ready
-        val today = remember { todayNumbers(ctx) }
+        // Re-read whenever the page comes back (a run finished meanwhile, or the day turned): a remember with no key
+        // held the first numbers for as long as the page lived (closeout review).
+        var today by remember { mutableStateOf(todayNumbers(ctx)) }
+        val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+        androidx.compose.runtime.DisposableEffect(owner) {
+            val watch = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) today = todayNumbers(ctx) }
+            owner.lifecycle.addObserver(watch)
+            onDispose { owner.lifecycle.removeObserver(watch) }
+        }
         Spacer(Modifier.height(Space.m))
         StatusCard(
             title = if (requiredMissing.isEmpty()) stringResource(R.string.ma_ready_title, agentName()) else stringResource(R.string.ma_missing_title, agentName(), requiredMissing.size),

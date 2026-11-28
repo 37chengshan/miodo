@@ -362,18 +362,49 @@ internal fun ReplyActions(text: String, onAskAgain: (() -> Unit)?) {
 /** The phone's own text-to-speech, one engine for the app; a second tap on the same reply stops it. */
 internal object ReadAloud {
     private var tts: android.speech.tts.TextToSpeech? = null
-    private var speaking: String? = null
+    private var ready = false
+    /** What the owner last asked to hear; the engine's start-up callback reads this, not what was asked first. */
+    private var wanted: String? = null
 
     fun toggle(ctx: android.content.Context, raw: String) {
         val engine = tts
-        if (engine != null && engine.isSpeaking && speaking == raw) { engine.stop(); speaking = null; return }
-        val words = dev.pocketagent.appui.markdown.MarkdownModel.toPlainText(raw)
-        speaking = raw
-        if (engine != null) { engine.speak(words, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "reply"); return }
+        if (engine != null && ready && engine.isSpeaking && wanted == raw) { stop(); return }
+        wanted = raw
+        if (engine != null) { if (ready) speak(engine, raw); return }
         var made: android.speech.tts.TextToSpeech? = null
         made = android.speech.tts.TextToSpeech(ctx.applicationContext) { status ->
-            if (status == android.speech.tts.TextToSpeech.SUCCESS) made?.speak(words, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "reply")
+            ready = status == android.speech.tts.TextToSpeech.SUCCESS
+            // Only the latest request, and only if nothing stopped it while the engine was starting.
+            val now = wanted
+            if (ready && now != null) made?.let { speak(it, now) }
         }
         tts = made
+    }
+
+    /** Silence: leaving the chat, the app going to the background, or a new conversation (closeout review). */
+    fun stop() {
+        wanted = null
+        if (ready) tts?.stop()
+    }
+
+    private fun speak(engine: android.speech.tts.TextToSpeech, raw: String) {
+        val words = dev.pocketagent.appui.markdown.MarkdownModel.toPlainText(raw)
+        // The engine refuses text past its limit; a long reply is queued in pieces cut at sentence ends where it can.
+        val max = (android.speech.tts.TextToSpeech.getMaxSpeechInputLength() - 1).coerceAtLeast(200)
+        chunks(words, max).forEachIndexed { i, part ->
+            engine.speak(part, if (i == 0) android.speech.tts.TextToSpeech.QUEUE_FLUSH else android.speech.tts.TextToSpeech.QUEUE_ADD, null, "reply-$i")
+        }
+    }
+
+    internal fun chunks(text: String, max: Int): List<String> {
+        val out = ArrayList<String>()
+        var rest = text
+        while (rest.length > max) {
+            val cut = rest.substring(0, max).let { head -> maxOf(head.lastIndexOfAny(charArrayOf('。', '！', '？', '.', '!', '?', '\n')) + 1, 0) }
+                .takeIf { it > max / 2 } ?: max
+            out += rest.substring(0, cut); rest = rest.substring(cut)
+        }
+        if (rest.isNotBlank()) out += rest
+        return out
     }
 }

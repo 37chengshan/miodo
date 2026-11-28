@@ -1,5 +1,6 @@
 package dev.pocketagent.appui.ui
 
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -96,11 +97,15 @@ fun <T> PushContent(target: T, forward: Boolean, modifier: Modifier = Modifier, 
                 androidx.compose.animation.EnterExitState.PostExit -> if (fwd) 0.10f else 0f
             }
         }
-        Box(Modifier.fillMaxSize().background(background).drawWithContent {
-            drawContent()
-            val k = dim.value
-            if (k > 0f) drawRect(Color.Black.copy(alpha = k))
-        }) { content(page) }
+        // The page on its way out is still composed for the length of the slide; a screen reader must not land on it.
+        val leaving = transition.targetState == androidx.compose.animation.EnterExitState.PostExit
+        Box(Modifier.fillMaxSize().background(background)
+            .then(if (leaving) Modifier.semantics { hideFromAccessibility() } else Modifier)
+            .drawWithContent {
+                drawContent()
+                val k = dim.value
+                if (k > 0f) drawRect(Color.Black.copy(alpha = k))
+            }) { content(page) }
     }
 }
 

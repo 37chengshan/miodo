@@ -155,6 +155,22 @@ class ModelSettingsGateTest {
         assertEquals(null, reasoningStore.custom(main))
     }
 
+    @Test fun deletingAProviderGoesBackOnePage() {
+        val c = controller(true)
+        show(c)
+        compose.onNodeWithText("服务商").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("DeepSeek").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("删除这个服务商").performScrollTo().performClick()
+        compose.onNodeWithText("再点一次确认删除").performClick()
+        compose.waitUntil(5_000) { c.state.value.accounts.isEmpty() }
+        compose.waitForIdle()
+        // Back on the providers list, not two pages back on the roles.
+        compose.onNodeWithText("添加服务商").assertExists()
+        compose.onNodeWithText("角色").assertDoesNotExist()
+    }
+
     @Test fun pickingAModelSetsTheRole() {
         val c = controller(true)
         show(c)
