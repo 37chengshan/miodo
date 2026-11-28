@@ -116,6 +116,27 @@ echo "case=$CASE mode=$MODE serial=$SERIAL"
 
 # ------------------------------------------------------------------ the run
 
+# F5C-B3 item 3: stopping the logcat reader must never kill anything else.
+#
+# `kill "$(cat "$OUT/.logcat-pid" 2>/dev/null || echo 0)"` reads `.logcat-pid` **inside** the start branch, so on the
+# F7_SKIP_START re-pull path the file does not exist, the command becomes `kill 0`, and `kill 0` signals *the
+# caller's own process group*. A shebang-executed script is the leader of its group, so the script killed itself
+# right after printing "skip-start": exit 143 (144 with the shell's own +1), before a single artifact was copied.
+# Reproduced on a bare macOS shell: a shebang script with `pgid == $$` dies at `kill 0` with 143.
+#
+# Guarded on the pid itself rather than on the file: an empty or non-numeric file fails the same way, and
+# `[ -n "$pid" ] && [ "$pid" -gt 0 ]` cannot be satisfied by anything `kill` would interpret as a group.
+stop_logcat() {
+  local pid
+  pid=$(cat "$OUT/.logcat-pid" 2>/dev/null | tr -d '\r\n')
+  case "$pid" in
+    ''|*[!0-9]*) return 0 ;;
+  esac
+  [ "$pid" -gt 0 ] || return 0
+  kill "$pid" 2>/dev/null
+  return 0
+}
+
 # The debug entry this repo already has (MainActivity's intent surface): a real engine run of one sentence, with the
 # welcome and the gallery out of the way. Nothing here is new product behaviour - it is the same `--es draft` path the
 # BCD reports drive. A case that needs the replay planner (a run with no model key) sets it, because the device leg of
@@ -205,17 +226,31 @@ if [ "$F7_SKIP_START" != "1" ]; then
   LOGCAT_PID=$!
   echo "$LOGCAT_PID" > "$OUT/.logcat-pid"
 
-  start_run "$DRAFT" "$EXTRA" || { echo "start failed" >&2; kill "$LOGCAT_PID" 2>/dev/null; exit 5; }
+  start_run "$DRAFT" "$EXTRA" || { echo "start failed" >&2; stop_logcat; exit 5; }
 
   # Wait for the run to end: probe.txt is written by the debug entry with the task's state, and a terminal state means
   # the run this start began is over. A run that never terminates is the script's own timeout, not a pass.
+  #
+  # F5C-B3 item 2: the first terminal state is **not** this run's. The process restart reads the saved conversations
+  # back (B3), so until the new task row exists the probe describes the previous task — usually `Failed`. That is what
+  # ended 20261128-120705 at ~10 s while its run went on for another minute, and it also produced the 13-second
+  # 0-observation case. A terminal state therefore only counts once this run has been seen **alive**: the probe has
+  # reported a non-terminal state (`none` before the row exists, then the row's own `Running`) at least once.
+  #
+  # The first poll is immediate, not one sleep later, so a genuinely short run is still observed before it ends.
   deadline=$(( $(date +%s) * 1000 + F7_WAIT_MS ))
   state=""
   start_failure=""
+  seen_live=0
   while [ "$(date +%s)" -lt $(( deadline / 1000 )) ]; do
     state=$($A run-as "$F7_PKG" cat files/probe.txt 2>/dev/null | sed -n 's/^STATE=//p' | head -1)
+    # `none` is a live report too: it means the probe exists and no task row is current yet, which is the moment
+    # right after this start. Only the three terminal words mean "the run is over" — a `*` pattern here matched
+    # `none` as well and would have swallowed the case this fix exists for.
     case "$state" in
-      Succeeded|Failed|Cancelled) break ;;
+      Succeeded|Failed|Cancelled) [ "$seen_live" = "1" ] && break ;;
+      none|Running|"") [ -n "$state" ] && seen_live=1 ;;
+      *) seen_live=1 ;;
     esac
     # A run that never began is not a run that is still going: the debug entry logs `plan-failed` when the model is
     # not configured, and waiting five minutes for a state that can never arrive wastes the case's slot.
@@ -223,8 +258,15 @@ if [ "$F7_SKIP_START" != "1" ]; then
       start_failure=$(grep "plan-failed" "$OUT/.logcat-raw.txt" | tail -1)
       break
     fi
-    sleep 2
+    # The first read is immediate; only a read that has not already seen this run waits.
+    [ "$seen_live" = "1" ] && sleep 2
   done
+  if [ "$seen_live" = "0" ] && [ -z "$start_failure" ]; then
+    # The probe only ever reported a terminal state: this run never showed itself, so its state belongs to the
+    # previous task. `none` is what a case with no run reads as, which the verdict already treats as BLOCKED.
+    start_failure="probe never reported this run as live (terminal from the first read)"
+    state="none"
+  fi
   echo "$state" > "$OUT/.final-state"
   [ -n "$start_failure" ] && echo "$start_failure" > "$OUT/.start-failure"
 else
@@ -283,7 +325,7 @@ else
 fi
 
 # 6. the logcat slice for this case, filtered to the lines TEST-FLOW names
-kill "$(cat "$OUT/.logcat-pid" 2>/dev/null || echo 0)" 2>/dev/null
+stop_logcat
 if [ -s "$OUT/.logcat-raw.txt" ]; then
   # EngineSession / M0C / task-service lines plus every fatal: the slice TEST-FLOW describes.
   grep -E 'EngineSession|M0C|M0cService|TaskService|FATAL|AndroidRuntime|observe-trace|no-target' \

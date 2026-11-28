@@ -43,6 +43,18 @@ data class ChatRequest(
      * A request with no tools cannot carry the key at all, so this is only meaningful together with [tools].
      */
     val requireToolUse: Boolean = false,
+    /**
+     * F5C-B3: pass a tool call's arguments through **without** validating them as JSON (`tool_choice`-style leniency).
+     *
+     * Mika's loop owns argument validation in its tool layer ([com.wangzan101.mika.core.tool.ToolDispatcher] turns an
+     * unparsable `argsJson` into an `invalid_arguments` result the model reads and corrects on its next turn). A
+     * transport that refuses the whole reply instead kills the run on a recoverable mistake: the measured case is
+     * VD01 20261128-121033, screen turn 11 — `BadResponse: tool call … arguments: expected ':'` after ten good steps.
+     *
+     * Only the Mika path sets it; the old engine keeps the strict check (a malformed reply there is a provider fault
+     * this client reports as `Malformed`), and the 64 KiB ceiling applies either way.
+     */
+    val lenientToolArguments: Boolean = false,
 )
 
 sealed interface StopReason {
