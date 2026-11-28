@@ -253,6 +253,12 @@
     <string name="agent_settings_label_model_auto_refresh">daily model-list check</string>
     <string name="agent_settings_model_vision_off">off</string>
     <string name="agent_settings_model_vision_main">same as main</string>
+    <!-- M5: the level set the thinking row shows. -->
+    <string name="agent_settings_label_reasoning">thinking level</string>
+    <string name="agent_settings_reasoning_auto">provider default</string>
+    <!-- The fourth argument is agent_settings_usage_top's sentence, or "". -->
+    <string name="agent_settings_usage_line">%1$s tokens today (%2$s calls) · %3$s in the last 7 days%4$s.</string>
+    <string name="agent_settings_usage_top">, most by %1$s</string>
     <string name="agent_settings_value_on">on</string>
     <string name="agent_settings_value_off">off</string>
     <string name="agent_settings_asr_auto">automatic</string>

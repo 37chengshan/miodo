@@ -590,6 +590,22 @@ enum class TextKey {
     /** "Screen-derived sends always ask you to review them; that cannot be turned off." */
     SettingsPolicyLocked,
 
+    /**
+     * M9: "12 345 tokens today (12 calls) · 98 765 in the last 7 days%4$s."
+     *
+     * Args: today's tokens, today's calls, the window's tokens, and either [SettingsUsageTop]'s sentence or "".
+     */
+    SettingsUsageLine,
+
+    /** M9: ", most by %1$s" — appended to [SettingsUsageLine], or "" when nothing was spent yet. */
+    SettingsUsageTop,
+
+    /** M5: the owner-facing name of the reasoning level setting, used by the generic get/set sentences. */
+    SettingsLabelReasoning,
+
+    /** M5: "the provider's default" — no level was chosen, so no field is sent. */
+    SettingsReasoningAuto,
+
     /** The owner-facing names of the second-batch settings, used by the generic get/set sentences. */
     SettingsLabelAsr,
     SettingsLabelTtsVoice,

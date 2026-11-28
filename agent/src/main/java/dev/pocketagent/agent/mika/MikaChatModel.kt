@@ -75,6 +75,16 @@ class MikaChatModel(
     private val onVisibleText: ((String) -> Unit)? = null,
     /** One row per logical call; [MikaEvidenceBridge] writes it into the model trace. */
     private val onEvent: (MikaTraceEvent) -> Unit = {},
+    /**
+     * M9: the call's cost, for the usage book. Called exactly once per recorded row, after [onEvent], and given the
+     * same object — so an attempt is one entry even when a transport callback and a terminal callback both produced a
+     * row (the book deduplicates by attempt id).
+     *
+     * A separate callback rather than a write inside the adapter: this class's job is the wire translation, and the
+     * book is the session's to own (it knows the run and the account). Adding a write here would also give the
+     * adapter a store dependency it has no other reason to have.
+     */
+    private val onUsage: ((MikaTraceEvent) -> Unit)? = null,
     /** Which run, turn and attempt this call belongs to. */
     private val context: () -> MikaRunContext = { MikaRunContext.NONE },
     private val now: () -> Long = System::currentTimeMillis,
@@ -208,29 +218,29 @@ class MikaChatModel(
         httpAttempts: Int = 0,
     ) {
         val calls = reply?.parts.orEmpty().filterIsInstance<Part.ToolCall>()
-        onEvent(
-            MikaTraceEvent(
-                runId = where.runId,
-                turn = where.turn,
-                phase = where.phase,
-                attempt = where.attempt,
-                model = name,
-                // Relative to this call's own start, so a retry's row cannot borrow the previous attempt's clock.
-                firstTokenMs = attempt.firstEffectiveAt?.let { it - startedAt },
-                durationMs = now() - startedAt,
-                reasoning = reply?.parts.orEmpty().filterIsInstance<Part.Thinking>().joinToString("") { it.text }
-                    .takeIf { it.isNotEmpty() } ?: attempt.reasoning.toString().takeIf { it.isNotEmpty() },
-                reply = reply?.parts.orEmpty().filterIsInstance<Part.Text>().joinToString("") { it.text }
-                    .takeIf { it.isNotEmpty() } ?: attempt.text.toString().takeIf { it.isNotEmpty() },
-                toolCalls = calls.map { MikaToolCall(it.id, it.name, it.argsJson) },
-                callIds = calls.map { it.id },
-                usage = reply?.usage?.let {
-                    MikaUsage(it.inputTokens, it.outputTokens, it.cachedInputTokens, it.reasoningTokens)
-                },
-                error = failure?.let { describeFailure(it, cause) },
-                httpAttempts = turn?.attempts ?: httpAttempts,
-            ),
+        val event = MikaTraceEvent(
+            runId = where.runId,
+            turn = where.turn,
+            phase = where.phase,
+            attempt = where.attempt,
+            model = name,
+            // Relative to this call's own start, so a retry's row cannot borrow the previous attempt's clock.
+            firstTokenMs = attempt.firstEffectiveAt?.let { it - startedAt },
+            durationMs = now() - startedAt,
+            reasoning = reply?.parts.orEmpty().filterIsInstance<Part.Thinking>().joinToString("") { it.text }
+                .takeIf { it.isNotEmpty() } ?: attempt.reasoning.toString().takeIf { it.isNotEmpty() },
+            reply = reply?.parts.orEmpty().filterIsInstance<Part.Text>().joinToString("") { it.text }
+                .takeIf { it.isNotEmpty() } ?: attempt.text.toString().takeIf { it.isNotEmpty() },
+            toolCalls = calls.map { MikaToolCall(it.id, it.name, it.argsJson) },
+            callIds = calls.map { it.id },
+            usage = reply?.usage?.let {
+                MikaUsage(it.inputTokens, it.outputTokens, it.cachedInputTokens, it.reasoningTokens)
+            },
+            error = failure?.let { describeFailure(it, cause) },
+            httpAttempts = turn?.attempts ?: httpAttempts,
         )
+        onEvent(event)
+        onUsage?.invoke(event)
     }
 
     /** What this call actually produced before it finished. */

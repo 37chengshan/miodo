@@ -93,9 +93,30 @@ internal class ModelDisplayPlanner(
      * itself is still the only thing that touches a provider, and its approval seam is the owner's card.
      */
     private val files: dev.pocketagent.agent.files.FileTools? = null,
+    /**
+     * M9: one call's cost, after it finished, for the usage book.
+     *
+     * Here rather than in the loop because this is the one place a display step's request is made — a callback
+     * belongs to the seam that owns the request, and every caller (a run, a continuation, a fresh start) then
+     * records through the same path without its own copy of the bookkeeping.
+     *
+     * [step] is the loop's turn, [attempt] the logical attempt (`askTwice` may send one step twice), and [turn] the
+     * transport's own answer, or null when it failed. The book deduplicates on those coordinates, so a success and a
+     * terminal callback cannot be counted twice.
+     */
+    private val onUsage: ((UsageSample) -> Unit)? = null,
     // Reads a screen the tree could not describe (see `TextScreenPlanner`). Both capabilities on one planner:
     // the loop picks the vocabulary by what the view has, not by which implementation it holds.
 ) : DisplayPlanner, TextScreenPlanner, TurnAwarePlanner, VisionPlanner {
+
+    /** One model call, as the usage book wants it: who, which attempt, and what the provider said it cost. */
+    data class UsageSample(
+        val model: String,
+        val step: Int,
+        val attempt: Int,
+        val turn: dev.pocketagent.llm.Turn?,
+        val phase: String = "screen",
+    )
 
     interface ScreenThought {
         fun append(piece: String)
@@ -166,8 +187,8 @@ internal class ModelDisplayPlanner(
             // and three in a row end the run as MODEL_NO_ACTION (measured on 5560, `turn tool=NoAction`).
             requireToolUse = true,
         )
-        val turn = ask(request)
-        return turnToTool(turn, answered = request, nodes = nodes)
+        val turn = ask(request, step = context.turn, phase = "screen")
+        return turnToTool(turn, answered = request, nodes = nodes, step = context.turn, phase = "screen")
     }
 
     override suspend fun nextFromText(
@@ -194,10 +215,10 @@ internal class ModelDisplayPlanner(
             // and three in a row end the run as MODEL_NO_ACTION (measured on 5560, `turn tool=NoAction`).
             requireToolUse = true,
         )
-        val turn = ask(request)
+        val turn = ask(request, phase = "screen-text")
         // A page read from its picture can still ask which apps exist: the answer travels as text and the next turn
         // is planned against the same lines, so there is nothing to rebuild.
-        return turnToTool(turn, answered = request, nodes = null)
+        return turnToTool(turn, answered = request, nodes = null, phase = "screen-text")
     }
 
     /**
@@ -230,8 +251,8 @@ internal class ModelDisplayPlanner(
             // and three in a row end the run as MODEL_NO_ACTION (measured on 5560, `turn tool=NoAction`).
             requireToolUse = true,
         )
-        val turn = ask(request)
-        return turnToTool(turn)
+        val turn = ask(request, step = context.turn, phase = "vision")
+        return turnToTool(turn, step = context.turn, phase = "vision")
     }
 
     /**
@@ -283,6 +304,9 @@ internal class ModelDisplayPlanner(
          * makes "at most [MAX_IN_TURN_ASKS]" a fact about this function rather than about how it happens to call itself.
          */
         asks: Int = 0,
+        /** The loop's turn and the path it was read on, carried so a nested ask reports where it happened. */
+        step: Int = 0,
+        phase: String = "screen",
     ): DisplayTool {
         // The two app tools are questions about the phone, not actions on the screen: they are answered here and the
         // model is asked once more with the answer. One extra call per ask, capped, and the loop still sees one tool.
@@ -296,8 +320,8 @@ internal class ModelDisplayPlanner(
                 return DisplayTool.AppOpened(answer.name)
             }
             is AppAnswer.Continue -> {
-                val second = ask(answer.request)
-                return turnToTool(second, answer.request, nodes, asks + 1)
+                val second = ask(answer.request, step = step, phase = phase)
+                return turnToTool(second, answer.request, nodes, asks + 1, step, phase)
             }
             null -> Unit
         }
@@ -367,10 +391,11 @@ internal class ModelDisplayPlanner(
      * Answers one request, asking [whileWaiting] meanwhile: a display that went away stops the call in flight, and
      * nothing else is asked for it. [DisplayGoneWhileWaiting] is its own exception, so it is not a provider's failure.
      */
-    private suspend fun ask(request: ChatRequest): Turn {
+    private suspend fun ask(request: ChatRequest, step: Int = 0, phase: String = "screen"): Turn {
         val run = currentCoroutineContext()
         val gone = AtomicBoolean()
         val inFlight = AtomicReference<PendingTurn?>()
+        val attempts = java.util.concurrent.atomic.AtomicInteger(0)
         val watcher = whileWaiting?.let { watch ->
             CoroutineScope(Dispatchers.IO).launch {
                 while (true) {
@@ -396,6 +421,9 @@ internal class ModelDisplayPlanner(
                 override fun onText(piece: String) { attempt?.onText(piece) }
                 override fun onToolDelta() { attempt?.onToolDelta() }
             }
+            // M9: which logical attempt this send is. `askTwice` may send the same step twice, and a retry is a
+            // second request that cost a second token block — the book counts attempts, not steps.
+            val attemptNo = attempts.incrementAndGet()
             try {
                 client.start(asked, listener).let { pending ->
                     inFlight.set(pending)
@@ -404,9 +432,12 @@ internal class ModelDisplayPlanner(
                 }.also { turn ->
                     if (!reasoningSeen) turn.reasoning?.let { thought?.append(it) }
                     attempt?.finish(turn)
+                    onUsage?.invoke(UsageSample(model = model, step = step, attempt = attemptNo, turn = turn, phase = phase))
                 }
             } catch (failure: Throwable) {
                 attempt?.finish(null, failure)
+                // A failed request still happened: recorded with no token block, so the count of real calls is true.
+                onUsage?.invoke(UsageSample(model = model, step = step, attempt = attemptNo, turn = null, phase = phase))
                 throw failure
             } finally {
                 thought?.finish()
@@ -825,6 +856,8 @@ internal class ModelDisplayPlanner(
              * and nothing in the loop can reach a provider.
              */
             files: dev.pocketagent.agent.files.FileTools? = null,
+            /** M9: where each call's cost goes, when the host keeps a usage book. Null records nothing. */
+            onUsage: ((UsageSample) -> Unit)? = null,
         ): ModelDisplayPlanner {
             val snapshots = dev.pocketagent.model.ModelSnapshots.forApp(context)
             val snapshot = snapshots.snapshot()
@@ -864,6 +897,7 @@ internal class ModelDisplayPlanner(
                     }
                 },
                 files = files,
+                onUsage = onUsage,
             )
         }
 

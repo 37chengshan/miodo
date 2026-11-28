@@ -56,6 +56,15 @@ sealed interface RoleBinding {
         val vision: Boolean?,
         /** The thinking depth chosen for this role, or null when nothing was chosen yet. */
         val thinkingDepth: ThinkingDepth?,
+        /**
+         * The exact reasoning level chosen for this role, in [ReasoningCatalog.normalize] form (`high`, `none`,
+         * `budget:8192`), or null when nothing was chosen and the provider's own default applies.
+         *
+         * A second field rather than a wider [ThinkingDepth], because the three-way shortcut is one *product* choice
+         * (low/medium/high) while a protocol's own level may be a token budget that no enum can hold. The shortcut
+         * keeps its meaning; this is what a request actually carries when the owner picked a chip.
+         */
+        val reasoningLevel: String? = null,
     ) : RoleBinding {
         override fun toString(): String = "$accountId:$modelId"
     }
@@ -145,11 +154,19 @@ object ModelRunSnapshotFactory {
         mainThinkingDepth: ThinkingDepth? = null,
         visionThinkingDepth: ThinkingDepth? = null,
         nowMs: Long = 0L,
+        /**
+         * Where each role's chosen reasoning level is read from, asked per ref and role.
+         *
+         * A lambda rather than three values: a fallback is a list, and the store that answers (SMC-T's
+         * [ReasoningStore]) is keyed by exactly (account, model, role), so asking it here keeps this factory from
+         * needing to know which role a ref plays.
+         */
+        reasoningLevel: (ModelRef, ReasoningRole) -> String? = { _, _ -> null },
     ): ModelRunSnapshot = ModelRunSnapshot(
-        main = binding(state.roles.main, state, secrets, mainThinkingDepth),
-        vision = visionBinding(state, secrets, visionThinkingDepth),
+        main = binding(state.roles.main, state, secrets, mainThinkingDepth, reasoningLevel),
+        vision = visionBinding(state, secrets, visionThinkingDepth, reasoningLevel),
         fallbacks = state.roles.mainFallbacks.mapNotNull { ref ->
-            (binding(ref, state, secrets, mainThinkingDepth) as? RoleBinding.Ready)
+            (binding(ref, state, secrets, mainThinkingDepth, reasoningLevel, ReasoningRole.Fallback) as? RoleBinding.Ready)
         }.take(RoleChoices.MAX_FALLBACKS),
         configVersion = configVersion,
         resolvedAtMs = nowMs,
@@ -213,13 +230,16 @@ object ModelRunSnapshotFactory {
         state: ModelSettingsState,
         secrets: SecretStore,
         thinkingDepth: ThinkingDepth? = null,
-    ): RoleBinding = binding(ModelRef(accountId, modelId), state, secrets, thinkingDepth)
+        reasoningLevel: (ModelRef, ReasoningRole) -> String? = { _, _ -> null },
+    ): RoleBinding = binding(ModelRef(accountId, modelId), state, secrets, thinkingDepth, reasoningLevel, ReasoningRole.Main)
 
     private fun binding(
         ref: ModelRef?,
         state: ModelSettingsState,
         secrets: SecretStore,
         thinkingDepth: ThinkingDepth?,
+        reasoningLevel: (ModelRef, ReasoningRole) -> String? = { _, _ -> null },
+        role: ReasoningRole = ReasoningRole.Main,
     ): RoleBinding {
         if (ref == null) return RoleBinding.Unavailable(RoleUnavailable.NotChosen)
         val account = state.account(ref.accountId) ?: return RoleBinding.Unavailable(RoleUnavailable.AccountGone)
@@ -242,6 +262,7 @@ object ModelRunSnapshotFactory {
             baseUrl = account.baseUrl,
             vision = account.visionDeclared,
             thinkingDepth = thinkingDepth,
+            reasoningLevel = reasoningLevel(ref, role),
         )
     }
 
@@ -249,11 +270,13 @@ object ModelRunSnapshotFactory {
         state: ModelSettingsState,
         secrets: SecretStore,
         thinkingDepth: ThinkingDepth?,
+        reasoningLevel: (ModelRef, ReasoningRole) -> String?,
     ): RoleBinding = when (val choice = state.roles.vision) {
         RoleChoice.Off -> RoleBinding.Unavailable(RoleUnavailable.TurnedOff)
         // "Same as main" is the same binding as main, depth included: a role that follows main must not follow a
-        // stale copy of it.
-        RoleChoice.SameAsMain -> binding(state.roles.main, state, secrets, null)
-        is RoleChoice.Model -> binding(choice.ref, state, secrets, thinkingDepth)
+        // stale copy of it — and its level is asked for as Main, because that is the model it resolves to.
+        RoleChoice.SameAsMain -> binding(state.roles.main, state, secrets, null, reasoningLevel, ReasoningRole.Main)
+        is RoleChoice.Model ->
+            binding(choice.ref, state, secrets, thinkingDepth, reasoningLevel, ReasoningRole.Vision)
     }
 }

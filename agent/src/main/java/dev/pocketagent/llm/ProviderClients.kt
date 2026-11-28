@@ -93,6 +93,11 @@ object ProviderClients {
         val spec = settings.spec
         val base = Providers.normalize(spec, settings.baseUrl)
         val model = Providers.normalizeModel(spec, settings.model)
+        // M5: the level a request carries is one decision, made here. The owner's own choice for this (provider, model)
+        // wins; otherwise the three-way shortcut becomes an effort for the providers whose field is an effort, and
+        // nothing at all is sent where a protocol has a numeric field (Gemini keeps its family table, Anthropic sends
+        // no thinking field until the owner picks one — sending a guessed budget is a rejected request).
+        val explicit = settings.reasoningLevel
         return when (spec.flavor) {
             // DeepSeek takes reasoning_effort; the other OpenAI-compatible providers must not receive
             // an unknown field, so it is set from the provider id and the endpoint, not the flavor.
@@ -100,14 +105,23 @@ object ProviderClients {
                 base,
                 key,
                 http = wire ?: OkHttpChatClient.defaultHttpClient(),
-                reasoningEffort = settings.thinkingDepth.effort.takeIf {
+                // An explicit `none` is "off", and there is no such effort: the field is omitted so the provider's
+                // own default applies, which is what an owner who pressed 关 asked for.
+                reasoningEffort = (explicit?.let { dev.pocketagent.model.ReasoningWire.openAiEffort(it) }
+                    ?: settings.thinkingDepth.effort.takeIf { explicit == null }).takeIf {
                     wantsReasoningEffort(spec, base) || spec.id == Providers.CUSTOM
                 },
                 retryWithoutReasoningEffort = spec.id == Providers.CUSTOM,
                 idleTimeoutMs = STREAM_IDLE_TIMEOUT_MS,
             )
-            ApiFlavor.Anthropic -> AnthropicChatClient(base, key, maxTokens)
-            ApiFlavor.Gemini -> GeminiChatClient(base, key, maxTokens, thinkingDepth = settings.thinkingDepth)
+            ApiFlavor.Anthropic -> AnthropicChatClient(base, key, maxTokens, reasoningLevel = explicit)
+            ApiFlavor.Gemini -> GeminiChatClient(
+                base,
+                key,
+                maxTokens,
+                thinkingDepth = settings.thinkingDepth,
+                reasoningLevel = explicit,
+            )
         }
     }
 

@@ -1,0 +1,385 @@
+/*
+ * Derived from two upstreams, both permissive: see NOTICE.
+ *
+ *  - wangzan101/Mika, core/src/main/kotlin/com/wangzan101/mika/core/usage/{UsageLedger,UsageQuery}.kt and
+ *    app/src/main/java/com/wangzan101/mika/ui/UsageScreen.kt (Apache-2.0, commit
+ *    6408516c6639e474fbd9953be4c4bf7f0e21b763). Taken: the UTC-hour cell model, the atomic write-then-rename
+ *    flush, the keep-N-days prune read on both load and save, and "a provider that reported no usage is counted
+ *    separately rather than as zero".
+ *  - HKUDS/PhoneGo, phoneagent/usage.py (MIT, commit c46fc0b). Taken: the by-run and by-model summaries a task card
+ *    and a usage page show (total / today / by model / by provider), and the idea that every entry is attributed to
+ *    the request that caused it.
+ *
+ * Rewritten for this app: one flat JSON array of entries instead of Mika's bucketed rows (this app's totals per day
+ * and per model are small enough that a list of calls is the honest store, and it lets one attempt be found by its
+ * own id), an allow-list of fields on load, and the run summary the plan asks a task card to show.
+ */
+package dev.pocketagent.agent.usage
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Who and what one call belonged to.
+ *
+ * [attemptId] is what makes "the same attempt is not counted twice" checkable rather than asserted: a retry is a new
+ * attempt with a new id, and a call that both succeeded and ended is two records with one id — which [UsageBook]
+ * refuses to store.
+ */
+data class UsageWho(
+    /** The run this call was made for, or null for a call that belongs to no run (a probe, a model-list fetch). */
+    val runId: String? = null,
+    /** The account, as a store id (not a provider display name): two accounts of one vendor are two accounts. */
+    val accountId: String = "",
+    /** The provider id whose wire format was used, when the account is gone. */
+    val providerId: String = "",
+    val model: String = "",
+    /** Which role the call was for; the settings page's per-model ranking uses it. */
+    val role: String = "",
+    /** One logical attempt's identity: two records with the same id are the same attempt, not two. */
+    val attemptId: String = "",
+    /** True when the provider reported no token block at all; such a call is counted, and its tokens are not zero. */
+    val usageMissing: Boolean = false,
+)
+
+/**
+ * One call's cost. All fields are cumulative over a retry's HTTP requests, never per request.
+ *
+ * [reasoningTokens] and [cachedInputTokens] are subsets of [outputTokens] / [inputTokens] respectively — providers
+ * report them that way — so adding them to a total would count those tokens twice. The book keeps them for the page
+ * ("how much of this was thinking") and never folds them into a sum.
+ */
+data class UsageCost(
+    val inputTokens: Int = 0,
+    val outputTokens: Int = 0,
+    val cachedInputTokens: Int = 0,
+    val reasoningTokens: Int = 0,
+    val calls: Int = 0,
+    /** Which of [calls] the provider reported no usage for. */
+    val callsWithoutUsage: Int = 0,
+) {
+    /** What a person means by "tokens": the billable input plus output. */
+    val tokens: Int get() = inputTokens + outputTokens
+
+    /** The thinking share of the output; already inside [outputTokens]. */
+    val visibleOutputTokens: Int get() = (outputTokens - reasoningTokens).coerceAtLeast(0)
+
+    operator fun plus(other: UsageCost) = UsageCost(
+        inputTokens = inputTokens + other.inputTokens,
+        outputTokens = outputTokens + other.outputTokens,
+        cachedInputTokens = cachedInputTokens + other.cachedInputTokens,
+        reasoningTokens = reasoningTokens + other.reasoningTokens,
+        calls = calls + other.calls,
+        callsWithoutUsage = callsWithoutUsage + other.callsWithoutUsage,
+    )
+
+    companion object {
+        val ZERO = UsageCost()
+
+        /** The cost of one attempt; [usage] null means the provider sent no token block, which is not zero tokens. */
+        fun of(usage: dev.pocketagent.llm.Usage?, calls: Int = 1): UsageCost = UsageCost(
+            inputTokens = usage?.inputTokens ?: 0,
+            outputTokens = usage?.outputTokens ?: 0,
+            cachedInputTokens = usage?.cachedInputTokens ?: 0,
+            reasoningTokens = usage?.reasoningTokens ?: 0,
+            calls = calls.coerceAtLeast(0),
+            callsWithoutUsage = if (usage == null) 1 else 0,
+        )
+    }
+}
+
+/** One stored call. [atMs] is when it finished, epoch millis in UTC; the local day is derived on read (see [UsageBook]). */
+data class UsageEntry(val atMs: Long, val who: UsageWho, val cost: UsageCost)
+
+/** A total, plus the window it covers. */
+data class UsageTotals(val cost: UsageCost, val calls: Int = 0, val entries: Int = 0) {
+    val tokens: Int get() = cost.tokens
+}
+
+/** One row of a ranking, sorted by spend. */
+data class UsageRank(val key: String, val cost: UsageCost) {
+    val tokens: Int get() = cost.tokens
+}
+
+/** What one run cost: the two numbers a task card puts beside the run's own wall time. */
+data class RunUsage(
+    val runId: String,
+    val cost: UsageCost,
+    /** Wall time from the first to the last recorded call; the card's own timer is the run's, not this. */
+    val spanMs: Long,
+    val models: List<UsageRank> = emptyList(),
+) {
+    val tokens: Int get() = cost.tokens
+}
+
+/** The whole usage picture a page asks for: today, a window, and the rankings. */
+data class UsageSummary(
+    val today: UsageTotals,
+    /** The requested window's totals, inclusive of today. */
+    val window: UsageTotals,
+    val byModel: List<UsageRank>,
+    val byProvider: List<UsageRank>,
+    val byDay: List<Pair<LocalDate, UsageTotals>>,
+    /** Every call that reported no token block, so a page can say the total is a floor rather than a bill. */
+    val callsWithoutUsage: Int,
+)
+
+/**
+ * M9: the token book. Every call both engines make is written down here and added up per run, per day and per model.
+ *
+ * **Why a book and not a counter.** `ChatClient` has produced a `Usage` on every turn since M0-D (`ChatClient.kt:57`,
+ * `decodeUsage` :736) and nothing summed it, so "what did that task cost" was unanswerable from the app. This is the
+ * one place that answers it, for both engines, without either engine learning about the other.
+ *
+ * **Storage.** One JSON array in an app-private file, written whole by a background thread a couple of seconds after
+ * the last change (temp file + rename, so a crash cannot leave half a file). The array is capped by
+ * [keepDays], read and enforced on both load and save.
+ *
+ * **Counted once per attempt.** [record] refuses a second entry with the same [UsageWho.attemptId], because a
+ * transport reports a call's cost when it finishes and a loop reports it when it ends — recording both is the doubled
+ * total the review names as the failure signal.
+ *
+ * **Thread safe.** Every entry point synchronises on one lock; the flush runs on its own daemon thread and takes the
+ * same lock, so a read never sees a half-pruned list.
+ */
+class UsageBook(
+    private val file: File,
+    private val now: () -> Long = System::currentTimeMillis,
+    private val zone: () -> ZoneId = ZoneId::systemDefault,
+    /** Days of history kept; older entries are dropped on every load and save. */
+    private val keepDays: Int = KEEP_DAYS,
+    private val flushDelayMs: Long = 2_000L,
+) {
+    private val lock = Any()
+    private val writeLock = Any()
+    private val entries = ArrayList<UsageEntry>()
+
+    /** Every attempt id this book has seen; loaded from the file so a restart does not re-accept one. */
+    private val knownAttempts = HashSet<String>()
+
+    @Volatile
+    private var dirty = false
+    @Volatile
+    private var flushQueued = false
+
+    private val version = AtomicLong(0)
+
+    private val writer: ScheduledExecutorService by lazy {
+        Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "usage-book").apply { isDaemon = true } }
+    }
+
+    init {
+        load()
+    }
+
+    /**
+     * Writes one call down.
+     *
+     * @return false when this attempt id was already recorded — the caller may ignore it, and a test asserts it, so
+     * "the same attempt counted twice" cannot happen silently.
+     */
+    fun record(who: UsageWho, cost: UsageCost): Boolean {
+        if (cost.calls <= 0 && cost.tokens == 0 && cost.callsWithoutUsage == 0) {
+            // A call that was never made (a local build failure before any request) is not a call.
+            return false
+        }
+        val at = now()
+        val queue: Boolean
+        synchronized(lock) {
+            if (who.attemptId.isNotEmpty()) {
+                if (!knownAttempts.add(who.attemptId)) return false
+            }
+            val stored = UsageEntry(at, who.copy(usageMissing = who.usageMissing || cost.callsWithoutUsage > 0), cost)
+            entries += stored
+            dirty = true
+            queue = !flushQueued
+            flushQueued = true
+        }
+        version.incrementAndGet()
+        if (queue) writer.schedule({ runCatching { flush() } }, flushDelayMs, TimeUnit.MILLISECONDS)
+        return true
+    }
+
+    /** Convenience for the two engines: the transport's own [dev.pocketagent.llm.Usage], or null when it sent none. */
+    fun record(who: UsageWho, usage: dev.pocketagent.llm.Usage?, calls: Int = 1): Boolean =
+        record(who, UsageCost.of(usage, calls))
+
+    /** What one run cost, or null when the run made no recorded call. */
+    fun runUsage(runId: String): RunUsage? = synchronized(lock) {
+        val mine = entries.filter { it.who.runId == runId }
+        if (mine.isEmpty()) return null
+        RunUsage(
+            runId = runId,
+            cost = mine.fold(UsageCost.ZERO) { total, entry -> total + entry.cost },
+            spanMs = (mine.maxOf { it.atMs } - mine.minOf { it.atMs }).coerceAtLeast(0),
+            models = rank(mine) { it.who.model },
+        )
+    }
+
+    /** Today's totals in the local calendar, and the same information per day for [days] days including today. */
+    fun summary(days: Int = 7): UsageSummary = synchronized(lock) {
+        val z = zone()
+        val today = Instant.ofEpochMilli(now()).atZone(z).toLocalDate()
+        val firstDay = today.minusDays((days.coerceAtLeast(1) - 1).toLong())
+        val windowStart = firstDay.atStartOfDay(z).toInstant().toEpochMilli()
+
+        val todayStart = today.atStartOfDay(z).toInstant().toEpochMilli()
+        val tomorrow = today.plusDays(1).atStartOfDay(z).toInstant().toEpochMilli()
+
+        val inWindow = entries.filter { it.atMs >= windowStart }
+        fun totals(list: List<UsageEntry>) = UsageTotals(
+            cost = list.fold(UsageCost.ZERO) { total, entry -> total + entry.cost },
+            calls = list.sumOf { it.cost.calls },
+            entries = list.size,
+        )
+
+        val byDay = (0 until days.coerceAtLeast(1)).map { offset ->
+            val day = firstDay.plusDays(offset.toLong())
+            val start = day.atStartOfDay(z).toInstant().toEpochMilli()
+            val end = day.plusDays(1).atStartOfDay(z).toInstant().toEpochMilli()
+            day to totals(entries.filter { it.atMs in start until end })
+        }.reversed() // newest first, which is what a page lists
+
+        UsageSummary(
+            today = totals(entries.filter { it.atMs in todayStart until tomorrow }),
+            window = totals(inWindow),
+            byModel = rank(inWindow) { it.who.model },
+            byProvider = rank(inWindow) { it.who.providerId.ifEmpty { it.who.accountId } },
+            byDay = byDay,
+            callsWithoutUsage = inWindow.sumOf { it.cost.callsWithoutUsage },
+        )
+    }
+
+    /** Every entry loaded, oldest first; a page that wants detail asks for this rather than a summary. */
+    fun all(): List<UsageEntry> = synchronized(lock) { entries.toList() }
+
+    /** True when [who]'s attempt is already recorded. */
+    fun has(who: UsageWho): Boolean = synchronized(lock) { who.attemptId.isEmpty() || knownAttempts.contains(who.attemptId) }
+
+    /** Writes everything now; the scheduled writer calls this itself. A failure keeps the changes for the next try. */
+    fun flush() {
+        synchronized(writeLock) {
+            val text = synchronized(lock) {
+                flushQueued = false
+                if (!dirty) return
+                dirty = false
+                prune()
+                serialize()
+            }
+            try {
+                writeAtomically(text)
+            } catch (e: Exception) {
+                synchronized(lock) { dirty = true }
+                throw e
+            }
+        }
+    }
+
+    /** Drops entries older than [keepDays]. */
+    private fun prune() {
+        val cutoff = now() - keepDays.toLong() * DAY_MS
+        entries.removeAll { it.atMs < cutoff }
+    }
+
+    private fun serialize(): String = JSONArray().apply {
+        entries.forEach { entry ->
+            put(
+                JSONObject().apply {
+                    put("at", entry.atMs)
+                    put("run", entry.who.runId.orEmpty())
+                    put("account", entry.who.accountId)
+                    put("provider", entry.who.providerId)
+                    put("model", entry.who.model)
+                    put("role", entry.who.role)
+                    put("attempt", entry.who.attemptId)
+                    put("missing", entry.who.usageMissing)
+                    put("in", entry.cost.inputTokens)
+                    put("out", entry.cost.outputTokens)
+                    put("cached", entry.cost.cachedInputTokens)
+                    put("reasoning", entry.cost.reasoningTokens)
+                    put("calls", entry.cost.calls)
+                    put("noUsage", entry.cost.callsWithoutUsage)
+                },
+            )
+        }
+    }.toString()
+
+    private fun load() {
+        if (!file.isFile) return
+        runCatching {
+            val array = JSONArray(file.readText())
+            val cutoff = now() - keepDays.toLong() * DAY_MS
+            val loaded = ArrayList<UsageEntry>(array.length())
+            for (index in 0 until array.length()) {
+                val o = array.optJSONObject(index) ?: continue
+                val at = o.optLong("at", 0L)
+                if (at < cutoff) continue
+                loaded += UsageEntry(
+                    atMs = at,
+                    who = UsageWho(
+                        runId = o.optString("run").takeIf { it.isNotEmpty() },
+                        accountId = o.optString("account"),
+                        providerId = o.optString("provider"),
+                        model = o.optString("model"),
+                        role = o.optString("role"),
+                        attemptId = o.optString("attempt"),
+                        usageMissing = o.optBoolean("missing", false),
+                    ),
+                    cost = UsageCost(
+                        inputTokens = o.optInt("in"),
+                        outputTokens = o.optInt("out"),
+                        cachedInputTokens = o.optInt("cached"),
+                        reasoningTokens = o.optInt("reasoning"),
+                        calls = o.optInt("calls"),
+                        callsWithoutUsage = o.optInt("noUsage"),
+                    ),
+                )
+            }
+            synchronized(lock) {
+                entries.clear()
+                entries.addAll(loaded)
+                knownAttempts.clear()
+                loaded.map { it.who.attemptId }.filter { it.isNotEmpty() }.forEach { knownAttempts += it }
+            }
+        }.onFailure {
+            // A corrupt file is not a reason the app cannot start using the book; it starts from empty, and the bytes
+            // are kept under a name that will not be read again, because they are the evidence of the bug.
+            runCatching { file.renameTo(File(file.parentFile, "${file.name}.corrupt-${System.currentTimeMillis()}")) }
+            synchronized(lock) {
+                entries.clear()
+                knownAttempts.clear()
+            }
+        }
+    }
+
+    private fun writeAtomically(text: String) {
+        file.parentFile?.mkdirs()
+        val tmp = File(file.parentFile, "${file.name}.tmp")
+        tmp.writeText(text)
+        if (!tmp.renameTo(file)) {
+            file.delete()
+            check(tmp.renameTo(file)) { "cannot write ${file.name}" }
+        }
+    }
+
+    /** Ranks one field's totals, highest spend first; the page shows the top few and hides the rest behind "expand". */
+    private fun rank(list: List<UsageEntry>, key: (UsageEntry) -> String): List<UsageRank> =
+        list.groupBy { key(it).ifEmpty { "unknown" } }
+            .map { (name, group) -> UsageRank(name, group.fold(UsageCost.ZERO) { total, e -> total + e.cost }) }
+            .sortedWith(compareByDescending<UsageRank> { it.tokens }.thenByDescending { it.cost.calls }.thenBy { it.key })
+
+    companion object {
+        /** What the settings page asks for: a month of history, so a seven-day and a monthly question both answer. */
+        const val KEEP_DAYS = 30
+
+        private const val DAY_MS = 86_400_000L
+    }
+}

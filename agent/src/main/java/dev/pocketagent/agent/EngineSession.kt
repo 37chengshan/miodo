@@ -227,6 +227,14 @@ class EngineSession(
      */
     private val recordStore: dev.pocketagent.agent.display.RunRecordStore? = null,
     /**
+     * M9: where every model call's cost is written down, for both engines.
+     *
+     * Null keeps the book on the app's own file (`filesDir/usage/usage.json`), which is where production reads it;
+     * a test passes one over a temp directory so it never touches the phone's storage. One book for the process:
+     * a session is the app's only one, and two books would each show half the total.
+     */
+    private val usageBook: dev.pocketagent.agent.usage.UsageBook? = null,
+    /**
      * M04: the app's own settings store — names, theme and the live preview rate.
      *
      * A seam for the same reason as the others: the agent module must stay testable without the app's
@@ -856,6 +864,74 @@ class EngineSession(
     private var seq = 0L
     private var plan: AgentPlan? = null
     private var activeRunId: String? = null
+
+    /**
+     * M9: the usage book in force.
+     *
+     * Lazily created from the app's storage so a session that never calls a model (a preview, most tests) creates no
+     * file; an injected one wins, which is what keeps a unit test off the phone's storage.
+     */
+    private val usage: dev.pocketagent.agent.usage.UsageBook by lazy {
+        usageBook ?: dev.pocketagent.agent.usage.UsageBook(java.io.File(context.filesDir, "usage/usage.json"))
+    }
+
+    /** The usage book, for a host that shows a summary (the settings page's usage row). */
+    fun usageBook(): dev.pocketagent.agent.usage.UsageBook = usage
+
+    /**
+     * Records one old-engine call.
+     *
+     * The attempt id is `$runId/$phase/$step/$attempt`: a phase's step and attempt are unique within a run, and a
+     * retry inside one step is a real second request with its own token block, so it must be its own entry. The book
+     * refuses a repeat of the same id, which is what makes "one attempt, one entry" true even if a caller reports
+     * the same call twice.
+     */
+    private fun recordDisplayUsage(sample: dev.pocketagent.agent.display.ModelDisplayPlanner.UsageSample) {
+        val runId = activeRunId
+        val pair = runCatching { dev.pocketagent.model.ModelPair.state(
+            dev.pocketagent.model.ModelStorage.config(context),
+            dev.pocketagent.model.ModelStorage.secrets(context),
+        ) }.getOrNull()
+        val settings = (pair as? dev.pocketagent.model.ModelPairState.Ready)?.pair?.settings
+        usage.record(
+            dev.pocketagent.agent.usage.UsageWho(
+                runId = runId,
+                accountId = settings?.provider.orEmpty(),
+                providerId = settings?.provider.orEmpty(),
+                model = sample.model,
+                role = "main",
+                attemptId = "${runId ?: "no-run"}/${sample.phase}/${sample.step}/${sample.attempt}",
+                usageMissing = sample.turn?.usage == null,
+            ),
+            sample.turn?.usage,
+        )
+    }
+
+    /**
+     * Records one Mika-engine call from the trace row the adapter already produced.
+     *
+     * Deliberately fed by the same row the model trace gets ([MikaChatModel.onUsage]) rather than by a second counter
+     * inside the adapter: the row is the evidence, and a book that disagreed with it would be two answers to one
+     * question. A cancelled call (no reply, no error) is not recorded — the owner's Stop is not a bill.
+     */
+    private fun recordMikaUsage(event: dev.pocketagent.agent.mika.MikaTraceEvent) {
+        val runId = activeRunId
+        val settings = runCatching {
+            val pair = dev.pocketagent.model.ModelPair.state(
+                dev.pocketagent.model.ModelStorage.config(context),
+                dev.pocketagent.model.ModelStorage.secrets(context),
+            )
+            (pair as? dev.pocketagent.model.ModelPairState.Ready)?.pair?.settings
+        }.getOrNull()
+        val entry = dev.pocketagent.agent.usage.MikaUsageRecord.of(
+            event = event,
+            fallbackRunId = runId.orEmpty(),
+            accountId = settings?.provider.orEmpty(),
+            providerId = settings?.provider.orEmpty(),
+            role = "main",
+        ) ?: return
+        usage.record(entry.first, entry.second)
+    }
     /**
      * M02: which run may write [AgentUiState.progress].
      *
@@ -2162,6 +2238,16 @@ class EngineSession(
                 kind = SessionNoticeKind.SETTINGS_UNCLEAR
             }
             is SettingsRequest.Get -> {
+                // M5/M9: these two are answered here rather than by the port. The reasoning store and the usage book are
+                // this module's (the port is the app's adapter for Android preferences), and a value read through a
+                // second path is exactly how a sentence and a page come to disagree.
+                val local = localSettingValues(request.ids)
+                if (local != null) {
+                    reply = settingsReadLine(request.ids, local)
+                    mood = Mood.Done
+                    kind = SessionNoticeKind.SETTINGS_DONE
+                    return finishSettingsNotice(kind, reply, action)
+                }
                 val values = port?.let { runCatching { it.read(request.ids) }.getOrNull() }
                 if (values == null) {
                     reply = texts.text(TextKey.SettingsFailed)
@@ -2181,6 +2267,40 @@ class EngineSession(
                 kind = if (opened) SessionNoticeKind.SETTINGS_DONE else SessionNoticeKind.SETTINGS_FAILED
             }
             is SettingsRequest.Set -> {
+                // M5: a reasoning level belongs to the store this module owns; the port has no key for it.
+                if (request.change.id == SettingId.ReasoningLevel) {
+                    if (origin != OwnerInputOrigin.Owner) {
+                        reply = texts.text(TextKey.SettingsNotOwnTurn)
+                        mood = Mood.Done
+                        kind = SessionNoticeKind.SETTINGS_POLICY_LOCKED
+                    } else {
+                        when (val written = writeReasoningLevel(request.change)) {
+                            is SettingWriteResult.Written -> {
+                                reply = settingsWriteLine(request.change, written.value)
+                                mood = Mood.Done
+                                kind = SessionNoticeKind.SETTINGS_DONE
+                            }
+                            is SettingWriteResult.Failed -> {
+                                reply = texts.text(TextKey.SettingsFailed)
+                                mood = Mood.Tripped
+                                kind = SessionNoticeKind.SETTINGS_FAILED
+                            }
+                            else -> {
+                                reply = texts.text(TextKey.SettingsFailed)
+                                mood = Mood.Tripped
+                                kind = SessionNoticeKind.SETTINGS_FAILED
+                            }
+                        }
+                    }
+                    return finishSettingsNotice(kind, reply, action)
+                }
+                // M9: usage is a measurement, not a preference. A sentence cannot set it.
+                if (request.change.id == SettingId.UsageSummary) {
+                    reply = texts.text(TextKey.SettingsPolicyLocked)
+                    mood = Mood.Done
+                    kind = SessionNoticeKind.SETTINGS_POLICY_LOCKED
+                    return finishSettingsNotice(kind, reply, action)
+                }
                 if (port == null) {
                     reply = texts.text(TextKey.SettingsFailed)
                     mood = Mood.Tripped
@@ -2236,8 +2356,18 @@ class EngineSession(
                 }
             }
         }
-        // ENGINE-1124: a settings outcome is the app reporting on itself, not the model speaking.
-        mutable.update { it.copy(thinking = false, mood = mood, waiting = null) }
+        finishSettingsNotice(kind, reply, action)
+    }
+
+    /**
+     * Publishes one settings outcome, which is the app reporting on itself rather than the model speaking.
+     *
+     * Split out so a branch that answers locally (M5's level, M9's usage) and a branch that goes through the host's
+     * port end in exactly the same one notice: the wording, the dedupe key and "a scheduled window that only produced
+     * a settings request is interrupted" are one rule, not one per branch.
+     */
+    private fun finishSettingsNotice(kind: SessionNoticeKind, reply: String, action: SessionNoticeAction?) {
+        mutable.update { it.copy(thinking = false, mood = Mood.Ready, waiting = null) }
         // Two settings results are two events ("I'm 澄闪 now", then "I'll call you 澄闪"): deduped by the sentence,
         // not by the kind, and not `once`. The panel drops only an exact repeat of one still on screen.
         notice(kind, reply, action = action, dedupeKey = "settings:$reply")
@@ -2246,6 +2376,74 @@ class EngineSession(
         reportWindowInterrupted()
         drainQueue()
     }
+
+    /**
+     * M5/M9: the settings values this module answers itself, or null when at least one id belongs to the host's port.
+     *
+     * All-or-nothing on purpose: a screenshot of a mixed `get` would otherwise report the port's half and silently
+     * omit ours, and a page that shows "no answer" for a value it can read is the disagreement this whole change is
+     * about. The planner's `get` carries up to twelve ids, so a mixed request is a real case rather than a corner.
+     */
+    private fun localSettingValues(ids: Set<SettingId>): Map<SettingId, String?>? {
+        val local = setOf(SettingId.ReasoningLevel, SettingId.UsageSummary)
+        if (ids.none { it in local }) return null
+        val out = LinkedHashMap<SettingId, String?>()
+        for (id in ids) {
+            when (id) {
+                SettingId.ReasoningLevel -> out[id] = reasoningLevelInForce()
+                SettingId.UsageSummary -> out[id] = usageSummaryLine()
+                else -> {
+                    val value = settingsPort?.let { runCatching { it.read(setOf(id)) }.getOrNull() }
+                    // A host with no port (a preview, a test) cannot answer the rest; answering ours alone would be
+                    // the half-truth above, so the whole request goes back as unanswerable.
+                    if (value == null) return null
+                    out[id] = value[id]
+                }
+            }
+        }
+        return out
+    }
+
+    /** The level the main model in force carries, or [dev.pocketagent.model.ReasoningOptions.OFF]'s absence when unset. */
+    private fun reasoningLevelInForce(): String? = runCatching {
+        val config = dev.pocketagent.model.ModelStorage.config(context)
+        config.reasoningLevel()
+    }.getOrNull()
+
+    /** Writes [change] into the reasoning store for the model in force, with the protocol's own validation. */
+    private fun writeReasoningLevel(change: SettingChange): SettingWriteResult {
+        val config = dev.pocketagent.model.ModelStorage.config(context)
+        val settings = config.read()
+        return when (val written = config.reasoning.writeLevel(
+            ref = config.ref(settings.provider, settings.model),
+            role = dev.pocketagent.model.ReasoningRole.Main,
+            wire = change.value,
+            provider = settings.provider,
+            model = settings.model,
+        )) {
+            is dev.pocketagent.model.ReasoningStore.LevelWrite.Written -> SettingWriteResult.Written(written.value)
+            is dev.pocketagent.model.ReasoningStore.LevelWrite.Refused ->
+                SettingWriteResult.Failed(SettingProblem.InvalidValue)
+        }
+    }
+
+    /**
+     * M9: today's and the week's spend, as the one line a person or a page reads.
+     *
+     * Composed here rather than in a store so the sentence comes from the same resources every other settings answer
+     * uses, and so a test can assert the numbers rather than a formatting choice made in a screenshot.
+     */
+    private fun usageSummaryLine(): String = runCatching {
+        val summary = usage.summary(days = 7)
+        val top = summary.byModel.firstOrNull()?.key
+        texts.text(
+            TextKey.SettingsUsageLine,
+            summary.today.tokens.toString(),
+            summary.today.cost.calls.toString(),
+            summary.window.tokens.toString(),
+            top?.let { texts.text(TextKey.SettingsUsageTop, it) }.orEmpty(),
+        )
+    }.getOrElse { texts.text(TextKey.SettingsFailed) }
 
     /** What a successful write sounds like, per id, with the value that was read back. */
     private fun settingsWriteLine(change: SettingChange, value: String): String = when (change.id) {
@@ -2281,8 +2479,11 @@ class EngineSession(
         SettingId.ApprovalSendPreview, SettingId.LiveOverlay,
         // M-model: a written model choice reads back the same way as any other second-batch value.
         SettingId.ModelMain, SettingId.ModelVision, SettingId.ModelFallback1, SettingId.ModelFallback2,
-        SettingId.ModelAutoRefresh ->
+        SettingId.ModelAutoRefresh,
+        SettingId.ReasoningLevel ->
             texts.text(TextKey.SettingsSetLine, texts.text(settingsLabel(change.id)), settingsValueWord(change.id, value))
+        // M9: usage is read-only, so this sentence is only ever composed for the branch that refuses the write.
+        SettingId.UsageSummary -> texts.text(TextKey.SettingsPolicyLocked)
     }
 
     /** The read-back answer, one short sentence per requested id, in the enum's order so it is stable. */
@@ -2300,10 +2501,12 @@ class EngineSession(
                 SettingId.LiveFps -> texts.text(TextKey.SettingsGetFps, value ?: "60")
                 SettingId.DelightEnabled ->
                     texts.text(if (value == "on") TextKey.SettingsDelightOn else TextKey.SettingsDelightOff)
+                // M9: the usage answer already reads as a sentence; wrapping it in "current X: Y" would say nothing.
+                SettingId.UsageSummary -> value ?: texts.text(TextKey.SettingsFailed)
                 // M04b: the generic line; a missing answer falls back to the id's default, never an empty word.
                 SettingId.AsrMode, SettingId.TtsVoice, SettingId.TtsSystemFallback, SettingId.ApprovalMode,
                 SettingId.ApprovalSendPreview, SettingId.RunMode, SettingId.LiveOverlay, SettingId.KeepAwake,
-                SettingId.MuteTaskApp, SettingId.AccessibilityRepair,
+                SettingId.MuteTaskApp, SettingId.AccessibilityRepair, SettingId.ReasoningLevel,
                 SettingId.ModelMain, SettingId.ModelVision, SettingId.ModelFallback1, SettingId.ModelFallback2,
                 SettingId.ModelAutoRefresh ->
                     texts.text(
@@ -2331,7 +2534,9 @@ class EngineSession(
         SettingId.ModelFallback1 -> TextKey.SettingsLabelModelFallback1
         SettingId.ModelFallback2 -> TextKey.SettingsLabelModelFallback2
         SettingId.ModelAutoRefresh -> TextKey.SettingsLabelModelAutoRefresh
+        SettingId.ReasoningLevel -> TextKey.SettingsLabelReasoning
         // The first batch has its own sentences and never reaches the generic line.
+        SettingId.UsageSummary -> TextKey.SettingsLabelReasoning
         SettingId.AgentName, SettingId.OwnerName, SettingId.Theme, SettingId.LiveFps, SettingId.DelightEnabled -> TextKey.SettingsFailed
     }
 
@@ -2371,6 +2576,12 @@ class EngineSession(
         }
         SettingId.ModelAutoRefresh ->
             texts.text(if (value == "on") TextKey.SettingsValueOn else TextKey.SettingsValueOff)
+        // M5: a level is a protocol's own word (`high`, `budget:8192`); showing it as itself is the honest answer.
+        SettingId.ReasoningLevel -> when {
+            value.isEmpty() -> texts.text(TextKey.SettingsReasoningAuto)
+            value == dev.pocketagent.model.ReasoningOptions.OFF -> texts.text(TextKey.SettingsValueOff)
+            else -> value
+        }
         else -> value
     }
 
@@ -2382,6 +2593,8 @@ class EngineSession(
         SettingId.ModelMain, SettingId.ModelFallback1, SettingId.ModelFallback2 -> ""
         SettingId.ModelVision -> "off"
         SettingId.ModelAutoRefresh -> "on"
+        // An unset level is "no field sent", which reads as empty rather than as a named level.
+        SettingId.ReasoningLevel -> ""
         else -> "true"
     }
 
@@ -2702,6 +2915,8 @@ class EngineSession(
                 // The turning model's own words; reasoning has its own channel (the card's reasoning activity).
                 onVisibleText = { snapshot -> publishReplySnapshot(snapshot, replyToken) },
                 onEvent = { event -> activeModelTrace?.mika("call", event) },
+                // M9: the book's half of M9. Only a callback — this class's error handling is untouched.
+                onUsage = { event -> recordMikaUsage(event) },
             )
             val run = dev.pocketagent.agent.mika.MikaRun(
                 options = dev.pocketagent.agent.mika.MikaRun.Options(
@@ -3975,6 +4190,8 @@ class EngineSession(
             // object asks the grant store on every request, so a revoke mid-run takes effect on the next turn
             // rather than at the moment this planner happened to be built.
             files = folders?.takeIf { runStartedByOwner }?.tools(fileApproval()),
+            // M9: the old engine's per-call cost, through the one seam that owns a display step's request.
+            onUsage = { sample -> recordDisplayUsage(sample) },
         )
 
     /**

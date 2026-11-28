@@ -595,7 +595,9 @@ object ModelPrompts {
             "tts.voice（stella、tide）、tts.systemFallback（true、false）、approval.mode（every、hands_off）、" +
             "approval.sendPreview（true、false）、device.runMode（auto、virtual_only、foreground）、" +
             "live.overlay（true、false）、device.keepAwake（true、false）、device.muteTaskApp（true、false）、" +
-            "device.accessibilityRepair（ask_first、allowed）、delight.enabled（on、off，猫猫的小彩蛋）。" +
+            "device.accessibilityRepair（ask_first、allowed）、delight.enabled（on、off，猫猫的小彩蛋）、" +
+            "model.reasoningLevel（none、minimal、low、medium、high、xhigh、max，或 budget:数字；空字符串恢复服务商默认）。" +
+            "usage.summary 只能查，不能写。" +
             "名字的 value 为空字符串表示恢复默认；其它 id 不接受空值。" +
             "放宽审批、会占用主屏的运行模式、持续连接修复和悬浮窗权限这类改动由程序判断要不要主人亲手确认，" +
             "你只负责提出，不要说「已经改好了」。" +
@@ -626,7 +628,9 @@ object ModelPrompts {
             "tts.voice (stella, tide), tts.systemFallback (true, false), approval.mode (every, hands_off), " +
             "approval.sendPreview (true, false), device.runMode (auto, virtual_only, foreground), " +
             "live.overlay (true, false), device.keepAwake (true, false), device.muteTaskApp (true, false), " +
-            "device.accessibilityRepair (ask_first, allowed) and delight.enabled (on, off: the cat's little surprises). " +
+            "device.accessibilityRepair (ask_first, allowed), delight.enabled (on, off: the cat's little surprises) and " +
+            "model.reasoningLevel (none, minimal, low, medium, high, xhigh, max, or budget:<n>; an empty value restores " +
+            "the provider's own default). usage.summary is read-only. " +
             "An empty value on a name resets it to the default; the other ids take no empty value. " +
             "Loosening approval, a run mode that can take the main screen, persistent connection repair and the " +
             "overlay permission may need the owner's own confirmation: propose them, never claim they are done. " +

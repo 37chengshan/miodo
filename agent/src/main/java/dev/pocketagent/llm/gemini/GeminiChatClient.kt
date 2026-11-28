@@ -46,9 +46,16 @@ class GeminiChatClient(
     maxTokens: Int = GEMINI_DEFAULT_MAX_TOKENS,
     http: OkHttpClient = DEFAULT_WIRE_CLIENT,
     thinkingDepth: dev.pocketagent.model.ThinkingDepth? = null,
+    /**
+     * The owner's thinking level for this model ([dev.pocketagent.model.ReasoningCatalog.wire] form), or null to let
+     * the family table below choose (Mika's documented behaviour, and what every build before M5 did).
+     *
+     * A value here wins over [thinkingDepth]: it is the chip the settings page shows selected.
+     */
+    reasoningLevel: String? = null,
 ) : ChatClient {
 
-    private val inner = WireClient(baseUrl, GeminiProtocol(apiKey, maxTokens, thinkingDepth), http)
+    private val inner = WireClient(baseUrl, GeminiProtocol(apiKey, maxTokens, thinkingDepth, reasoningLevel), http)
 
     override fun start(request: ChatRequest): PendingTurn = inner.start(request)
 }
@@ -59,6 +66,8 @@ internal class GeminiProtocol(
     private val apiKey: String,
     private val maxTokens: Int = GEMINI_DEFAULT_MAX_TOKENS,
     private val thinkingDepth: dev.pocketagent.model.ThinkingDepth? = null,
+    /** The explicit level the owner picked, which wins over [thinkingDepth] when set. */
+    private val reasoningLevel: String? = null,
 ) : WireProtocol {
 
     init {
@@ -170,10 +179,41 @@ internal class GeminiProtocol(
      */
     private fun generationConfig(model: String): JSONObject {
         val config = JSONObject().put("maxOutputTokens", maxTokens)
-        thinkingBudget(model)?.let { budget ->
-            config.put("thinkingConfig", JSONObject().put("thinkingBudget", budget))
-        }
+        thinkingConfig(model)?.let { thinking -> config.put("thinkingConfig", thinking) }
         return config
+    }
+
+    /**
+     * The `thinkingConfig` this request carries, or null to omit the field.
+     *
+     * Two generations spell it two ways (Mika, GeminiModel.kt:91-100): 2.5 takes a numeric `thinkingBudget`, 3.x takes
+     * a named `thinkingLevel` (and `thinkingBudget: 0` for off). An explicit owner choice is honoured on both; the
+     * three-way shortcut only ever applied to 2.5, and that stays true so no build's existing requests move.
+     */
+    private fun thinkingConfig(model: String): JSONObject? {
+        val id = model.removePrefix("models/").lowercase()
+        val explicit = dev.pocketagent.model.ReasoningWire.geminiBudget(reasoningLevel)
+        if (id.startsWith("gemini-3")) {
+            if (explicit == null) return null
+            return if (explicit == 0) {
+                JSONObject().put("thinkingBudget", 0)
+            } else {
+                JSONObject().put("includeThoughts", true).put("thinkingLevel", levelName(reasoningLevel, explicit))
+            }
+        }
+        val budget = thinkingBudget(model) ?: return null
+        return JSONObject().put("thinkingBudget", budget)
+    }
+
+    /** A 3.x level name from the owner's choice; a numeric budget is ranked onto the documented five steps. */
+    private fun levelName(wire: String?, budget: Int): String {
+        val clean = wire?.trim()?.lowercase().orEmpty()
+        if (clean in LEVEL_NAMES) return clean.uppercase()
+        return when {
+            budget <= 1_024 -> "LOW"
+            budget <= 8_192 -> "MEDIUM"
+            else -> "HIGH"
+        }
     }
 
     private fun thinkingBudget(model: String): Int? {
@@ -184,6 +224,10 @@ internal class GeminiProtocol(
             id.contains("pro") -> THINKING_MIN_FOR_PRO
             else -> return null
         }
+        // M5: an explicit choice the owner made is what the request carries; the three-way shortcut below is only
+        // the default for a model nobody picked a level for.
+        val explicit = dev.pocketagent.model.ReasoningWire.geminiBudget(reasoningLevel)
+        if (explicit != null) return maxOf(minimum, explicit.coerceAtMost(MAX_THINKING_BUDGET))
         val extra = when (thinkingDepth) {
             dev.pocketagent.model.ThinkingDepth.Standard -> minOf(512, maxTokens / 4)
             dev.pocketagent.model.ThinkingDepth.Deep -> minOf(1536, maxTokens / 2)
@@ -296,5 +340,11 @@ internal class GeminiProtocol(
     private companion object {
         /** Gemini 2.5 Pro cannot disable thinking; 128 is the documented minimum budget. */
         const val THINKING_MIN_FOR_PRO = 128
+
+        /** The documented ceiling for one request's thinking budget on 2.5 models. */
+        const val MAX_THINKING_BUDGET = 24_576
+
+        /** The named levels 3.x documents for `thinkingLevel`. */
+        val LEVEL_NAMES = setOf("minimal", "low", "medium", "high", "max")
     }
 }
