@@ -8,6 +8,8 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performTextInput
+import org.junit.Assert.assertTrue
 import dev.pocketagent.appui.R
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -54,4 +56,25 @@ class ComposerGateTest {
     @Test fun theCapsuleAboveTheTextFocuses() = tapAndCheck("on the capsule above the text line") { f, _, dp -> Offset(f.left + 20 * dp, f.top - 6 * dp) }
 
     @Test fun theCapsuleBelowTheTextFocuses() = tapAndCheck("on the capsule below the text line") { f, _, dp -> Offset(f.center.x, f.bottom + 6 * dp) }
+
+    /**
+     * tt 11-28 (Figma A, GPT's box): with a draft the capsule is two rows — the text has the whole width and the
+     * send button sits under it, not beside it. Empty and unfocused it is one row again.
+     */
+    @Test fun aDraftMakesTwoRows() {
+        gate.launch("skipWelcome" to true)
+        gate.dropFocus()
+        val dp = gate.context.resources.displayMetrics.density
+        val oneRow = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
+        val plus = compose.onNode(hasContentDescription(gate.context.getString(R.string.cd_add))).fetchSemanticsNode().boundsInRoot
+        assertTrue("one row: the plus is beside the text", plus.right <= oneRow.left + 1)
+        compose.onNode(hasSetTextAction()).performTextInput("帮我把今天的截图都发到电脑上")
+        gate.settle(800)
+        val field = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
+        val send = compose.onNode(hasContentDescription(gate.context.getString(R.string.cd_send))).fetchSemanticsNode().boundsInRoot
+        val plus2 = compose.onNode(hasContentDescription(gate.context.getString(R.string.cd_add))).fetchSemanticsNode().boundsInRoot
+        assertTrue("two rows: send (top ${send.top}) sits under the text (bottom ${field.bottom})", send.top >= field.bottom - 2 * dp)
+        assertTrue("two rows: the text starts where the plus used to be, not after it", field.left < plus.right)
+        assertTrue("two rows: the plus is under the text too", plus2.top >= field.bottom - 2 * dp)
+    }
 }

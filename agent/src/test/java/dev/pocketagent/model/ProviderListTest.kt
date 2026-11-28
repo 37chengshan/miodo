@@ -229,13 +229,14 @@ class ProviderListTest {
     }
 
     @Test
-    fun openDesignShipsNoAddressAndStillTakesAKey() {
+    fun openDesignShipsItsEndpointAndStillTakesAKey() {
         val design = ProviderCatalog.byId("open-design")!!
         // The endpoint authenticates: a stored key must be accepted and sent (the emulator runs exactly this).
         assertTrue(design.needsKey)
-        // Its address is the owner's to fill in, and the catalogue does not pretend to know it.
-        assertEquals("", design.baseUrl)
-        assertTrue("an account of it must therefore be filled in by hand", !design.selfContained)
+        // Confirmed by tt 11-28; the model is still the owner's to pick from the service's own list.
+        assertEquals("https://amr-link.open-design.ai/v1", design.baseUrl)
+        assertEquals("", design.defaultModel)
+        assertEquals(ProviderCategory.Subscription, design.category)
     }
 
     @Test

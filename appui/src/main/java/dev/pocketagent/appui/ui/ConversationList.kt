@@ -1,0 +1,273 @@
+package dev.pocketagent.appui.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import dev.pocketagent.agent.AgentUiState
+import dev.pocketagent.agent.Row
+import dev.pocketagent.agent.WaitingForOwner
+import dev.pocketagent.appui.glass.rememberReducedMotion
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/*
+ * F9 P1/P2: extracted from Chat.kt — conversation list, row visibility filtering, scroll-to-bottom tracking,
+ * top edge scroll fade under the floating glass bar, and bubble/task/thought dispatch.
+ */
+
+/**
+ * What the conversation draws.
+ *
+ * A finished thought with nothing in it (a model that sends no reasoning) has no line to show: kept in the
+ * list it is an empty item plus the 10 dp the column puts between items, which reads as a hole between the
+ * user's line and the reply. It stays in the state (the row is real history), it is only not drawn — and the
+ * scroll indices are computed from this same list, so "the bottom" means the bottom of what is visible.
+ */
+internal fun shownRows(rows: List<Row>): List<Row> =
+    rows.filterNot { it is Row.Thought && it.endedAt != null && it.text.isBlank() }
+
+/**
+ * The user line a send just added: everything after [before], last user row.
+ *
+ * Not `rows.lastOrNull()`: a send appends the live thought row in the same state update, so the tail is a
+ * `Row.Thought` by the time the caller looks, and then a photo-only send would show no message at all
+ * (its text is blank, so the thumbnails were the whole message).
+ */
+internal fun sentUserRow(rows: List<Row>, before: Int): Row.User? =
+    rows.drop(before.coerceAtLeast(0)).filterIsInstance<Row.User>().lastOrNull()
+
+@Composable
+internal fun Conversation(
+    ui: AgentUiState,
+    pics: Map<Long, List<ImageBitmap>>,
+    topPad: Dp,
+    bottomPad: Dp,
+    /** Set while the list is away from its end; the button itself stands in the field's own row, over nothing (H13). */
+    jump: MutableState<Jump?>,
+    onReply: (Long, String) -> Unit = { _, _ -> },
+    modelQuestion: WaitingForOwner? = null,
+    onChoice: (Int, String) -> Unit = { _, _ -> },
+    /** F4: projected cards keyed by task row, and the run question that has pills under its own bubble. */
+    taskRuns: Map<Long, TaskRunCard> = emptyMap(),
+    runQuestion: RunQuestion? = null,
+    runQuestionEnabled: Boolean = false,
+    onRunAnswer: (String) -> Unit = {},
+    /** Ask the owner's sentence with this id again (C5); null hides the action. */
+    onAskAgain: ((Long) -> Unit)? = null,
+) {
+    val list = rememberLazyListState()
+    val rows = ui.rows
+    val shown = remember(rows) { shownRows(rows) }
+    val lastTaskId = rows.lastOrNull { it is Row.Task }?.id
+    val played = remember { HashSet<Long>().apply { rows.forEach { add(it.id) } } }
+    val fresh = remember { HashSet<Long>() }
+    run {
+        val new = rows.map { it.id }.filter { it !in played }
+        if (new.size > 2) played += new else { played += new; fresh += new }
+    }
+    val scope = rememberCoroutineScope()
+    var litRow by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(litRow) { if (litRow != null) { delay(900); litRow = null } } // clock: how long a row stays lit
+    var wasAtBottom by remember { mutableStateOf(true) }
+    fun jumpToQuote(id: Long) {
+        val i = rows.indexOfFirst { it.id == id }
+        if (i >= 0) {
+            wasAtBottom = false
+            scope.launch { list.animateScrollToItem(i); wasAtBottom = !list.canScrollForward }
+            litRow = id
+        }
+    }
+    val atBottom by remember { derivedStateOf { !list.canScrollForward } }
+    var unseen by remember { mutableStateOf(false) }
+    val dragged by list.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(atBottom, dragged) {
+        when {
+            atBottom -> { unseen = false; wasAtBottom = true }
+            dragged -> wasAtBottom = false
+            wasAtBottom && shown.isNotEmpty() && !list.isScrollInProgress -> list.animateScrollToItem(shown.size)
+        }
+    }
+    val stickToBottom = wasAtBottom
+    LaunchedEffect(bottomPad) { if (stickToBottom && shown.isNotEmpty()) list.scrollToItem(shown.size) }
+    val lastUserId = rows.lastOrNull { it is Row.User }?.id
+    var seenUserId by remember { mutableStateOf(lastUserId) }
+    var justSent by remember { mutableStateOf(false) }
+    var seenSize by remember { mutableIntStateOf(shown.size) }
+    LaunchedEffect(shown.size, ui.thinking, lastUserId) {
+        val sent = lastUserId != null && lastUserId != seenUserId
+        val batch = shown.size - seenSize > 2
+        seenUserId = lastUserId
+        seenSize = shown.size
+        justSent = sent
+        if (shown.isEmpty()) return@LaunchedEffect
+        if (batch && !sent) { list.scrollToItem(shown.size); wasAtBottom = true; return@LaunchedEffect }
+        if (sent || wasAtBottom) list.animateScrollToItem(shown.size) else unseen = true
+    }
+    val liveLen = (rows.lastOrNull { it is Row.Thought } as? Row.Thought)?.takeIf { it.endedAt == null }?.text?.length
+    val liveActivity = (rows.lastOrNull { it is Row.Task } as? Row.Task)?.activity?.lastOrNull()?.id
+    LaunchedEffect(liveLen, liveActivity) {
+        if ((liveLen != null || liveActivity != null) && shown.isNotEmpty() && (justSent || wasAtBottom)) {
+            justSent = false
+            list.animateScrollToItem(shown.size)
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        val reduce = rememberReducedMotion()
+        val sides = remember(shown) { shown.map { bubbleSide(it) } }
+        val statusTop = WindowInsets.statusBars.getTop(LocalDensity.current).toFloat()
+        LazyColumn(
+            Modifier.fillMaxSize()
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    val bar = (topPad.toPx() - Space.s.toPx()).coerceAtLeast(statusTop + 1f)
+                    drawRect(
+                        Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            (statusTop / bar) to Color.Transparent,
+                            ((statusTop + bar) / 2f / bar) to Color.Black.copy(alpha = .3f),
+                            1f to Color.Black,
+                            startY = 0f,
+                            endY = bar,
+                        ),
+                        blendMode = BlendMode.DstIn,
+                    )
+                },
+            state = list,
+            contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = Space.l, end = Space.l),
+        ) {
+            itemsIndexed(shown, key = { _, it -> it.id }) { i, row ->
+                val side = sides[i]
+                val joinAbove = side != null && sides.getOrNull(i - 1) == side
+                val joinBelow = side != null && sides.getOrNull(i + 1) == side
+                val gap = when {
+                    i == 0 -> 0.dp
+                    joinAbove -> GROUP_GAP
+                    row is Row.Assistant && shown[i - 1] is Row.Thought -> Space.s
+                    else -> BETWEEN_GROUPS
+                }
+                Box(
+                    Modifier
+                        .animateItem(
+                            fadeInSpec = null,
+                            fadeOutSpec = null,
+                            placementSpec = if (reduce) null else spring(0.86f, THREAD_STIFFNESS, IntOffset.VisibilityThreshold),
+                        )
+                        .padding(top = gap),
+                ) {
+                    when (row) {
+                        is Row.User -> Rising(row.id, fresh = System.currentTimeMillis() - row.at < 600) {
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                if (row.photos.isNotEmpty()) OutgoingPictures(row.photos)
+                                else pics[row.id]?.let { Pictures(it) }
+                                if (row.text.isNotBlank()) Bubble(
+                                    row.text,
+                                    outgoing = true,
+                                    joinAbove = joinAbove,
+                                    joinBelow = joinBelow,
+                                    quote = row.quote,
+                                    highlighted = litRow == row.id,
+                                    onReply = { onReply(row.id, row.text) },
+                                    onQuoteTap = { id -> jumpToQuote(id) },
+                                    onAskAgain = onAskAgain?.let { ask -> { ask(row.id) } },
+                                )
+                            }
+                        }
+                        is Row.Assistant -> Dropping(row.id, fresh = row.id in fresh) {
+                            // The newest reply while the session still works is arriving; every other one is final.
+                            val streaming = (ui.busy || ui.thinking) && row.id == rows.lastOrNull()?.id
+                            val asked = rows.subList(0, rows.indexOfFirst { it.id == row.id }.coerceAtLeast(0)).lastOrNull { it is Row.User }?.id
+                            val askAgain = if (onAskAgain != null && asked != null) ({ onAskAgain(asked) }) else null
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Bubble(
+                                    row.text,
+                                    outgoing = false,
+                                    streaming = streaming,
+                                    onAskAgain = askAgain,
+                                    joinAbove = joinAbove,
+                                    joinBelow = joinBelow,
+                                    quote = row.quote,
+                                    highlighted = litRow == row.id,
+                                    onReply = { onReply(row.id, row.text) },
+                                    onQuoteTap = { id -> jumpToQuote(id) },
+                                )
+                                if (runQuestion != null && row.id == runQuestion.askerRowId &&
+                                    row.text == runQuestion.modelWords
+                                ) {
+                                    ModelAnswerChoices(runQuestion.options, enabled = runQuestionEnabled, choose = onRunAnswer)
+                                } else if (modelQuestion != null && row.id == rows.lastOrNull { it is Row.Assistant }?.id &&
+                                    row.text == modelQuestion.detail?.trim()
+                                ) {
+                                    ModelAnswerChoices(modelQuestion.choices) { onChoice(modelQuestion.waitKey, it) }
+                                } else if (!streaming && shown.getOrNull(i + 1) !is Row.Assistant) {
+                                    // The last reply of a turn gets the action row; ask again goes back to the sentence it answered.
+                                    ReplyActions(row.text, onAskAgain = askAgain)
+                                }
+                            }
+                        }
+                        is Row.Task -> TaskCard(
+                            row,
+                            lastFrame = if (row.id == lastTaskId) LocalLiveFrame.current else null,
+                            fresh = row.id in fresh,
+                            projected = taskRuns[row.id],
+                        )
+                        is Row.Thought -> ThoughtRow(row.text, row.startedAt, row.endedAt)
+                    }
+                }
+            }
+            item(key = "thinking") {
+                val since = remember(ui.thinking) { System.currentTimeMillis() }
+                val ownRow = rows.any { it is Row.Thought && it.endedAt == null }
+                AnimatedVisibility(ui.thinking && !ownRow, enter = fadeIn(Physics.quick()), exit = fadeOut(Physics.quick())) {
+                    Box(Modifier.padding(top = BETWEEN_GROUPS)) { ThoughtRow("", since, null) }
+                }
+            }
+        }
+        val away = !atBottom && shown.isNotEmpty()
+        LaunchedEffect(away, unseen) {
+            jump.value = if (away) Jump(unseen) { scope.launch { list.animateScrollToItem(shown.size) } } else null
+        }
+    }
+}

@@ -226,7 +226,7 @@ fun FloatingLive(
 @Composable
 internal fun LiveMiniWindow(frame: LiveFrame?, status: LiveStatus, onOpen: () -> Unit, onCollapse: () -> Unit, stream: LiveStream? = null, caption: Boolean = true, enabled: Boolean = true) {
     val t = tint
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(Radius.choice)
     val ring = if (status.needsYou) t.amber else if (t.dark) Color.White.copy(alpha = .14f) else Color.Black.copy(alpha = .08f)
     val openLabel = stringResource(R.string.live_open)
     val needs = stringResource(R.string.live_needs_you)
@@ -417,37 +417,44 @@ fun LiveViewer(
                 style = TextStyle(color = Color.White, fontSize = IosType.body, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center))
             LiveBadge(Modifier.padding(end = 12.dp), amber = status.needsYou)
         }
-        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = Space.xl, vertical = Space.s), contentAlignment = Alignment.Center) {
             FramePicture(frame, stream = stream, modifier =
                 Modifier.fillMaxHeight().aspectRatio(frameAspect(frame, stream), matchHeightConstraintsFirst = true)
-                    .clip(RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(Radius.card))
                     .graphicsLayer { scaleX = scale; scaleY = scale; translationX = pan.x; translationY = pan.y }
                     .transformable(zoom)
                     .pointerInput(Unit) { detectTapGestures(onDoubleTap = { if (scale > 1f) { scale = 1f; pan = Offset.Zero } else scale = 2.5f }) })
         }
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = Space.xl).padding(bottom = Space.l), verticalArrangement = Arrangement.spacedBy(Space.m)) {
             if (status.needsYou) {
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(t.amber.copy(alpha = .16f)).padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.row)).background(t.amber.copy(alpha = .16f)).padding(start = Space.m, end = 6.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     BasicText(stringResource(R.string.live_needs_you), Modifier.weight(1f), style = TextStyle(color = t.amber, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
                     BasicText(stringResource(R.string.live_go_confirm), Modifier.heightIn(min = 40.dp).clip(CircleShape).background(t.amber)
-                        .clickable(role = Role.Button, onClick = onReview).padding(horizontal = 16.dp, vertical = 10.dp),
+                        .clickable(role = Role.Button, onClick = onReview).padding(horizontal = Space.l, vertical = 10.dp),
                         style = TextStyle(color = Color.Black, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
                 }
             } else if (!status.step.isNullOrBlank()) {
                 BasicText(status.step, maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Color.White.copy(alpha = .9f), fontSize = IosType.subheadline))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ViewerButton(stringResource(R.string.cd_stop), Modifier.weight(1f), ink = t.red, ground = Color.White.copy(alpha = .08f), onClick = onStop)
-                if (onTakeOver != null) ViewerButton(stringResource(R.string.live_takeover), Modifier.weight(1f), ink = Color.Black, ground = Color.White, onClick = onTakeOver)
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                dev.pocketagent.appui.ui.kit.MiodoButton(
+                    text = stringResource(R.string.cd_stop),
+                    onClick = onStop,
+                    modifier = Modifier.weight(1f).height(50.dp),
+                    shape = CircleShape,
+                    groundOverride = Color.White.copy(alpha = .08f),
+                    inkOverride = t.red,
+                )
+                if (onTakeOver != null) dev.pocketagent.appui.ui.kit.MiodoButton(
+                    text = stringResource(R.string.live_takeover),
+                    onClick = onTakeOver,
+                    modifier = Modifier.weight(1f).height(50.dp),
+                    shape = CircleShape,
+                    groundOverride = Color.White,
+                    inkOverride = Color.Black,
+                )
             }
         }
-    }
-}
-
-@Composable
-private fun ViewerButton(label: String, modifier: Modifier, ink: Color, ground: Color, onClick: () -> Unit) {
-    Box(modifier.height(50.dp).clip(CircleShape).background(ground).clickable(role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
-        BasicText(label, style = TextStyle(color = ink, fontSize = IosType.body, fontWeight = FontWeight.SemiBold))
     }
 }

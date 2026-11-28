@@ -223,8 +223,11 @@ private fun ModelForm(
             FieldRow(stringResource(R.string.model_name), model, onModel, hint = spec.defaultModel, last = true,
                 trailing = { SmallTinted(stringResource(R.string.mdl_pick), openModels) })
         }
-        if (preview != null) Footer(stringResource(R.string.mdl_request_to, preview))
-        else Footer(stringResource(R.string.mdl_bad_address), t.red)
+        when {
+            preview == null -> Footer(stringResource(R.string.mdl_bad_address), t.red)
+            url.isBlank() -> Footer(stringResource(R.string.mdl_request_default, providerName(spec), preview))
+            else -> Footer(stringResource(R.string.mdl_request_to, preview))
+        }
         Section {
             FieldRow(stringResource(R.string.model_key), key, onKey,
                 hint = stringResource(if (hasKey && !moved) R.string.model_key_saved else R.string.model_key_hint),

@@ -1,0 +1,268 @@
+package dev.pocketagent.appui.ui
+
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.pocketagent.agent.Row
+import dev.pocketagent.agent.StepKind
+import dev.pocketagent.agent.StepState
+import dev.pocketagent.agent.TaskActivity
+import dev.pocketagent.agent.ToolActivityState
+import dev.pocketagent.agent.runui.StepUiState
+import dev.pocketagent.agent.runui.TaskRunCard
+import dev.pocketagent.agent.runui.ToolOutcome
+import dev.pocketagent.appui.R
+import dev.pocketagent.appui.glass.rememberReducedMotion
+
+/**
+ * What a task card shows of a run (Figma A, tt 11-28), the same for both producers: the steps on a rail, and a log
+ * of what the model thought and which tools it called. Which thought belongs to which step is not known yet (that
+ * needs the process contract, GPT-SMC-PLAN-1 §4), so the log is never spread over the steps by guessing.
+ */
+internal data class ProcessStep(val text: String, val state: StepState?, val inserted: Boolean = false)
+
+internal sealed interface ProcessLog {
+    val at: Long
+
+    /** [timed]: [endedAt] is a real end, so the time is worth saying. A live thought ([endedAt] null) is always timed. */
+    data class Thought(val text: String, val startedAt: Long, val endedAt: Long?, val timed: Boolean) : ProcessLog {
+        override val at: Long get() = startedAt
+    }
+
+    data class Tool(val res: Int, val args: List<String>, override val at: Long, val running: Boolean) : ProcessLog
+}
+
+internal data class ProcessView(val steps: List<ProcessStep>, val log: List<ProcessLog>) {
+    /** Steps that really happened: done or failed. Not the plan's length, not the tool calls. */
+    val stepCount: Int get() = steps.count { it.state == StepState.Done || it.state == StepState.Failed }
+
+    /** Total thinking time, only from thoughts whose end is known; null when none is. */
+    val thinkMs: Long? get() = log.filterIsInstance<ProcessLog.Thought>().filter { it.timed && it.endedAt != null }
+        .takeIf { it.isNotEmpty() }?.sumOf { (it.endedAt!! - it.startedAt).coerceAtLeast(0) }
+
+    val thoughts: Boolean get() = log.any { it is ProcessLog.Thought && it.text.isNotBlank() }
+    val liveThought: ProcessLog.Thought? get() = (log.lastOrNull { it is ProcessLog.Thought } as ProcessLog.Thought?)?.takeIf { it.endedAt == null }
+    val latestTool: ProcessLog.Tool? get() = log.lastOrNull { it is ProcessLog.Tool } as ProcessLog.Tool?
+    val isEmpty: Boolean get() = steps.isEmpty() && log.isEmpty()
+}
+
+/** The old loop's row: its real steps then what is still to come; the model's plan only while nothing has run. */
+internal fun processOf(task: Row.Task): ProcessView {
+    val steps = if (task.steps.isNotEmpty() || task.upcoming.isNotEmpty()) {
+        task.steps.map { ProcessStep(it.text, it.state, it.kind == StepKind.Inserted) } + task.upcoming.map { ProcessStep(it, null) }
+    } else task.planSteps.map { ProcessStep(it, null) }
+    val log = task.activity.mapIndexed { i, e ->
+        when (e) {
+            is TaskActivity.Reasoning -> ProcessLog.Thought(e.thought.text, e.thought.startedAt, e.thought.endedAt, timed = true)
+            is TaskActivity.Tool -> ProcessLog.Tool(legacyToolLine(e.state), listOf(e.name), i.toLong(), e.state == ToolActivityState.Running)
+        }
+    }
+    return ProcessView(steps, log)
+}
+
+/**
+ * The projected run (F4 / Mika). A thought there carries only when it was first seen, so a finished one has no
+ * honest length: it is shown without seconds. A plan step not started is a step to come, not a wait on the owner.
+ */
+internal fun processOf(card: TaskRunCard): ProcessView {
+    val steps = card.plan.mapIndexed { i, line ->
+        ProcessStep(line, card.stepStates.getOrNull(i)?.takeIf { it != StepUiState.Pending }?.toStepState())
+    }
+    val thoughts = card.thoughts.map { ProcessLog.Thought(it.text, it.atMs, it.atMs.takeIf { _ -> it.done }, timed = false) }
+    val tools = card.tools.map { ProcessLog.Tool(toolLine(it.outcome), listOf(it.name, it.summary), it.atMs, it.outcome == ToolOutcome.Running) }
+    return ProcessView(steps, (thoughts + tools).sortedBy { it.at })
+}
+
+internal fun legacyToolLine(state: ToolActivityState): Int = when (state) {
+    ToolActivityState.Running -> R.string.task_tool_running
+    ToolActivityState.Completed -> R.string.task_tool_completed
+    ToolActivityState.Refused -> R.string.task_tool_refused
+    ToolActivityState.Uncertain -> R.string.task_tool_uncertain
+    ToolActivityState.Refresh -> R.string.task_tool_refresh
+    ToolActivityState.NeedsOwner -> R.string.task_tool_needs_owner
+    ToolActivityState.Ended -> R.string.task_tool_ended
+}
+
+/**
+ * Running: the rail (older finished steps folded into "N earlier steps"), what the current step is doing under it,
+ * and the live thought. Over and closed: one summary line, "✦ Thought 14s · 5 steps   View process ›".
+ * Over and open: the summary, every step on the rail, then the log with each thought folded.
+ */
+@Composable
+internal fun RunProcess(view: ProcessView, running: Boolean, over: Boolean, open: Boolean, tone: Tone) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (over) {
+            if (view.isEmpty) return@Column
+            ProcessSummary(view, open)
+            if (!open) return@Column
+        }
+        val detail = view.latestTool?.takeIf { running && it.running }?.let { stringResource(it.res, *it.args.toTypedArray()) }
+        StepRail(view.steps, tone, over = over, fold = running, detail = detail)
+        if (!over) view.liveThought?.let { th -> key(th.startedAt) { ThoughtRow(th.text, th.startedAt, null) } }
+        if (over) Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val t = tint
+            view.log.forEachIndexed { i, item ->
+                key(i) {
+                    when (item) {
+                        is ProcessLog.Thought -> if (item.text.isNotBlank()) ThoughtRow(item.text, item.startedAt, item.endedAt ?: item.startedAt, expandedByDefault = false, timed = item.timed)
+                        is ProcessLog.Tool -> BasicText(stringResource(item.res, *item.args.toTypedArray()), Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                            maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProcessSummary(view: ProcessView, open: Boolean) {
+    val t = tint
+    val parts = listOfNotNull(
+        view.thinkMs?.let { stringResource(R.string.process_think, ThinkText.seconds(0, it)) },
+        view.stepCount.takeIf { it > 0 }?.let { stringResource(R.string.process_steps, it) },
+    )
+    Row(Modifier.fillMaxWidth().heightIn(min = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (view.thoughts) GlyphIcon(Glyph.Sparkle, t.tertiaryLabel, Modifier.padding(end = 6.dp), size = 12.dp)
+        BasicText(parts.joinToString(" · "), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, fontFeatureSettings = "tnum"))
+        BasicText(stringResource(if (open) R.string.process_hide else R.string.process_view),
+            style = TextStyle(color = t.blue, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
+        GlyphIcon(Glyph.Chevron, t.blue, Modifier.padding(start = 2.dp).graphicsLayer { rotationZ = if (open) -90f else 0f }, size = 12.dp, weight = 1.8.dp)
+    }
+}
+
+private val MARK = 18.dp
+private val ROW_PAD = 5.dp
+
+/**
+ * Steps hang on one thin line through their marks (Mika's StepLine). While running, finished steps beyond the last
+ * two fold into one "N earlier steps" line, so the step under way stays in view.
+ */
+@Composable
+private fun StepRail(steps: List<ProcessStep>, tone: Tone, over: Boolean, fold: Boolean, detail: String?) {
+    if (steps.isEmpty()) return
+    val leadingDone = steps.indexOfFirst { it.state != StepState.Done }.let { if (it < 0) steps.size else it }
+    val hidden = if (fold) (leadingDone - 2).coerceAtLeast(0) else 0
+    val shown = steps.drop(hidden)
+    val rows = (if (hidden > 0) 1 else 0) + shown.size
+    Column {
+        if (hidden > 0) RailRow(first = true, last = rows == 1) {
+            BasicText(stringResource(R.string.process_earlier, hidden), style = TextStyle(color = tint.tertiaryLabel, fontSize = IosType.footnote))
+        }
+        shown.forEachIndexed { i, s ->
+            val index = i + (if (hidden > 0) 1 else 0)
+            key(hidden + i) {
+                RailRow(first = index == 0, last = index == rows - 1, inserted = s.inserted, mark = { StepMark(s.state, tone, over, s.inserted) }) {
+                    StepText(s, if (s.state == StepState.Current) detail else null)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RailRow(
+    first: Boolean,
+    last: Boolean,
+    inserted: Boolean = false,
+    mark: @Composable () -> Unit = { Canvas(Modifier.size(MARK)) { drawCircle(Color.Gray.copy(alpha = .35f), radius = 2.dp.toPx()) } },
+    content: @Composable () -> Unit,
+) {
+    val line = tint.line
+    val detour = stringResource(R.string.live_step_inserted)
+    Row(
+        Modifier.fillMaxWidth()
+            .drawBehind {
+                if (first && last) return@drawBehind
+                val x = MARK.toPx() / 2
+                val cy = (ROW_PAD + MARK / 2).toPx()
+                drawLine(line, Offset(x, if (first) cy else 0f), Offset(x, if (last) cy else size.height), strokeWidth = 1.5.dp.toPx())
+            }
+            .then(if (inserted) Modifier.semantics(mergeDescendants = true) { stateDescription = detour } else Modifier)
+            .padding(vertical = ROW_PAD),
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
+    ) {
+        Box(Modifier.size(MARK), contentAlignment = Alignment.Center) { mark() }
+        Box(Modifier.weight(1f).heightIn(min = MARK), contentAlignment = Alignment.CenterStart) { content() }
+    }
+}
+
+@Composable
+private fun StepText(s: ProcessStep, detail: String?) {
+    val t = tint
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        BasicText(s.text, style = TextStyle(
+            color = if (s.state == null || s.state == StepState.Done || s.inserted) t.secondaryLabel else if (s.state == StepState.Failed) t.red else t.label,
+            fontSize = if (s.inserted) IosType.footnote else IosType.subheadline,
+            fontWeight = if (s.state == StepState.Current || s.state == StepState.Waiting) FontWeight.Medium else FontWeight.Normal,
+        ))
+        if (detail != null) BasicText(detail, maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = t.tertiaryLabel, fontSize = IosType.footnote))
+    }
+}
+
+/**
+ * A tick when done, a cross when it failed, a breathing ring while under way, a small grey dot for a step to come
+ * (H5/H12: rings read as choices to pick). Once the run is over, the step it was on is a grey square, not a live dot.
+ * Every mark sits on the card's colour so the rail does not run through it.
+ */
+@Composable
+private fun StepMark(state: StepState?, tone: Tone, over: Boolean, inserted: Boolean) {
+    val t = tint
+    val accent = when (tone) { Tone.Blue -> t.blue; Tone.Amber -> t.amber; Tone.Plain -> t.green }
+    val size = if (inserted) 14.dp else MARK
+    val reduce = rememberReducedMotion()
+    Box(Modifier.size(size).clip(CircleShape).background(t.card), contentAlignment = Alignment.Center) {
+        when (state) {
+            StepState.Done -> Box(Modifier.fillMaxSize().clip(CircleShape).background(t.green), contentAlignment = Alignment.Center) {
+                GlyphIcon(Glyph.Check, Color.White, size = if (inserted) 10.dp else 12.dp, weight = 2.dp) }
+            StepState.Failed -> Box(Modifier.fillMaxSize().clip(CircleShape).background(t.red), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, Color.White, size = 10.dp) }
+            StepState.Current, StepState.Waiting -> if (over) GlyphIcon(Glyph.Stop, t.secondaryLabel, size = 12.dp, weight = 2.dp) else {
+                // Breathing ring with inner dot (Poki TaskStepRow geometry); static when reduced motion or covered.
+                val pulse = if (reduce) null else rememberInfiniteTransition(label = "now")
+                    .animateFloat(0.45f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "k") // ambient: "now" breathing
+                val c = if (state == StepState.Waiting) t.amber else accent
+                Canvas(Modifier.fillMaxSize()) {
+                    val k = pulse?.value ?: 1f
+                    val ringStroke = 1.8.dp.toPx()
+                    val ringRadius = (this.size.minDimension - ringStroke) / 2f
+                    drawCircle(c.copy(alpha = 0.35f + 0.65f * k), radius = ringRadius, style = Stroke(width = ringStroke))
+                    drawCircle(c, radius = 3.5.dp.toPx())
+                }
+            }
+            null -> Canvas(Modifier.fillMaxSize()) { drawCircle(t.secondaryLabel.copy(alpha = .45f), radius = 2.5.dp.toPx()) }
+        }
+    }
+}

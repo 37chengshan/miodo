@@ -133,6 +133,7 @@ BUILD SUCCESSFUL，commit `117bc24f`）：
 | `4ae63fca` | merge 前的 WIP 检查点（M5/M6 首版，仅供追溯） |
 | 本文件所在提交 | M5 + M6 + M9 全部实现、测试、证据（`git log -1 --format=%h`） |
 | `02036f01` | merge `37chengshan/smc-m` `aa1625d7`（accounts / roles / failover / 模型列表能力提示） |
+| 本提交 `git log -1 --format=%h` | merge `37chengshan/smc-m` `e6145c1c`（最终目标：含 `ui-smc` `8b5c58b3` 的 Markdown / 任务卡过程 / 模型页） |
 
 ## 与 SMC-M 的合并（9 处冲突）
 

@@ -173,34 +173,47 @@ private fun ScheduleList(tasks: ScheduledTasks?, apps: List<dev.pocketagent.trig
     }
 }
 
-/** No plans yet: say that this is normal and how one is made — in the conversation, by saying when. */
+/** No plans yet: unified empty state component. */
 @Composable
 private fun EmptySchedules(onNew: (() -> Unit)?) {
     val t = tint
-    Column(Modifier.fillMaxWidth().padding(top = 72.dp, start = 24.dp, end = 24.dp), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.size(56.dp).clip(CircleShape).background(t.blue.copy(alpha = .12f)), contentAlignment = Alignment.Center) {
-            ClockMark(t.blueText)
-        }
-        Spacer(Modifier.height(4.dp))
-        BasicText(stringResource(R.string.schedules_empty), style = TextStyle(color = t.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold))
-        BasicText(stringResource(R.string.schedules_empty_hint), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.subheadline, lineHeight = 20.sp,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center))
-        if (onNew != null) { Spacer(Modifier.height(16.dp)); MainButton(stringResource(R.string.plan_new), onClick = onNew) }
-    }
+    dev.pocketagent.appui.ui.kit.MiodoEmptyState(
+        title = stringResource(R.string.schedules_empty),
+        message = stringResource(R.string.schedules_empty_hint),
+        modifier = Modifier.padding(top = 72.dp),
+        leading = {
+            Box(Modifier.size(56.dp).clip(CircleShape).background(t.blue.copy(alpha = .12f)), contentAlignment = Alignment.Center) {
+                ClockMark(t.blueText)
+            }
+        },
+        actionLabel = if (onNew != null) stringResource(R.string.plan_new) else null,
+        onAction = onNew,
+    )
 }
 
 /** A clock face drawn with two hands: the glyph set has no clock, and a drawing this small does not need one. */
 @Composable
-private fun ClockMark(color: androidx.compose.ui.graphics.Color) {
-    androidx.compose.foundation.Canvas(Modifier.size(24.dp)) {
-        val r = size.minDimension / 2 - 1.5.dp.toPx()
+private fun ClockMark(color: androidx.compose.ui.graphics.Color, iconSize: androidx.compose.ui.unit.Dp = 24.dp) {
+    androidx.compose.foundation.Canvas(Modifier.size(iconSize)) {
+        val stroke = (iconSize / 12f).toPx().coerceAtLeast(1.5.dp.toPx())
+        val r = size.minDimension / 2 - stroke * 0.75f
         val c = center
-        val w = 2.dp.toPx()
-        drawCircle(color, r, c, style = androidx.compose.ui.graphics.drawscope.Stroke(w))
-        drawLine(color, c, c.copy(y = c.y - r * .55f), w, androidx.compose.ui.graphics.StrokeCap.Round)
-        drawLine(color, c, c.copy(x = c.x + r * .45f), w, androidx.compose.ui.graphics.StrokeCap.Round)
+        drawCircle(color, r, c, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+        drawLine(color, c, c.copy(y = c.y - r * .55f), stroke, androidx.compose.ui.graphics.StrokeCap.Round)
+        drawLine(color, c, c.copy(x = c.x + r * .45f), stroke, androidx.compose.ui.graphics.StrokeCap.Round)
     }
+}
+
+/**
+ * Resolves a human-readable app label for a scheduled task icon, consulting installed apps and [knownApps].
+ * Returns null when [pkg] is blank or only resolves to the raw package id so callers render a neutral icon
+ * rather than falling back to the package prefix (e.g. "c" from "com.xxx").
+ */
+internal fun scheduleAppLabel(pkg: String?, apps: List<dev.pocketagent.trigger.PlanApps.App>): String? {
+    if (pkg.isNullOrBlank()) return null
+    val installed = apps.firstOrNull { it.pkg == pkg }?.label?.takeIf { it.isNotBlank() && it != pkg }
+    if (installed != null) return installed
+    return knownApps.firstOrNull { it.pkg == pkg }?.app
 }
 
 @Composable
@@ -211,23 +224,43 @@ private fun PlanRow(
     val t = tint
     val ctx = LocalContext.current
     val lastWindow = snapshot.windows.filter { it.triggerId == plan.id }.maxByOrNull { it.dueAtMs }
+    val isOneShot = plan.calendarTime == null && plan.intervalMs == null
     val repeat = repeatLabel(ctx, plan)
-    val whenLine = if (plan.enabled) stringResource(R.string.schedules_next, repeat, at(ctx, plan.nextAtMs)) else repeat
+    val whenLine = when {
+        !plan.enabled -> repeat
+        isOneShot -> stringResource(R.string.schedules_once_at, at(ctx, plan.nextAtMs))
+        else -> stringResource(R.string.schedules_next, repeat, at(ctx, plan.nextAtMs))
+    }
     val sub = plan.conditionGoal?.let { stringResource(R.string.schedules_condition, it, whenLine) } ?: whenLine
     val result = lastWindow?.let { stringResource(R.string.schedules_last, at(ctx, it.dueAtMs), windowLabel(ctx, it)) }
+    val pkg = plan.targetPkg
+    val known = pkg?.let { p -> knownApps.firstOrNull { it.pkg == p } }
+    val appLabel = scheduleAppLabel(pkg, apps)
     Column(Modifier.fillMaxWidth()) {
         SettingRow(plan.reminderText ?: plan.goal, sub = listOfNotNull(sub, result).joinToString("\n"), chevron = false, last = last || expanded,
-            leading = plan.targetPkg?.let { pkg -> { AppIcon(pkg, dev.pocketagent.trigger.PlanApps.labelFor(pkg, apps) ?: pkg, 0xFF0177FD, 32.dp) } },
+            leading = {
+                if (pkg != null && appLabel != null) {
+                    AppIcon(pkg, appLabel, known?.brand ?: 0xFF0177FDL, 32.dp)
+                } else {
+                    Box(
+                        Modifier.size(32.dp).clip(RoundedCornerShape(8.dp))
+                            .background(if (plan.enabled) t.blueSoft else t.tertiaryFill),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        ClockMark(if (plan.enabled) t.blueText else t.secondaryLabel, iconSize = 18.dp)
+                    }
+                }
+            },
             trailing = { SwitchDot(plan.enabled, onClickLabel = stringResource(if (plan.enabled) R.string.schedules_pause else R.string.schedules_resume), onClick = onToggle) },
             onClick = onTap)
-        AnimatedVisibility(expanded, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
-            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        AnimatedVisibility(expanded, enter = fadeIn(Physics.quick()) + expandVertically(Physics.fold()), exit = fadeOut(Physics.quick()) + shrinkVertically(Physics.fold())) {
+            Column(Modifier.fillMaxWidth().padding(start = Space.l, end = Space.m, bottom = Space.m), verticalArrangement = Arrangement.spacedBy(Space.m)) {
                 val next = remember(plan) { upcoming() }
                 if (next.isNotEmpty()) Detail(stringResource(R.string.schedules_upcoming), next.joinToString("\n") { at(ctx, it) })
                 val history = remember(snapshot, plan.id) { snapshot.recentWindows(plan.id, 5) }
                 Detail(stringResource(R.string.schedules_history),
                     if (history.isEmpty()) stringResource(R.string.schedules_never) else history.joinToString("\n") { "${at(ctx, it.dueAtMs)}  ${windowLabel(ctx, it)}" })
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                     Pill(stringResource(R.string.schedules_run_now), t.blue.copy(alpha = .14f), t.blueText, onRunNow)
                     Pill(stringResource(R.string.plan_edit_short), t.tertiaryFill, t.label, onEdit)
                     Pill(stringResource(R.string.schedules_delete), t.tertiaryFill, t.red, onDelete)

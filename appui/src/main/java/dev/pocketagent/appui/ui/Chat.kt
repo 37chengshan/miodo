@@ -435,7 +435,9 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     // AUDIT C9: with the keyboard up on home the greeting gives way (the picture takes its seat in the bar, as when
     // a chat starts) and the pills stay over the field, where a tap fills the draft. Derived, so the keyboard's own
     // slide does not recompose the page every frame.
-    val ime = WindowInsets.ime
+    val simulatedIme = LocalSimulatedImeBottom.current
+    val ime = WindowInsets.ime.union(WindowInsets(bottom = simulatedIme))
+    val bottomStackInsets = WindowInsets.navigationBars.add(WindowInsets(bottom = FIELD_LIFT)).union(ime)
     val imeUp by remember(ime, density) { derivedStateOf { ime.getBottom(density) > 0 } }
     val flight = animateFloatAsState(if (home && !imeUp) 0f else 1f, if (reduce) snap() else HomeMotion.flight(), label = "flight")
     // feel: the pills come back once the picture is nearly home, and leave the moment a chat starts. Gated on the
@@ -458,8 +460,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         // Everything glass may sample: the light and the conversation. Glass controls are siblings of this layer.
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
             Box(Modifier.fillMaxSize().layerBackdrop(ground)) { HomeBackdrop(home = home, working = working, dark = t.dark) }
-            // composerH is the field alone; under it sit the gesture bar and 12 dp (C2), so the last row clears both.
-            CompositionLocalProvider(LocalCardBackdrop provides ground, LocalLiveFrame provides liveFrame, LocalFix provides fix, LocalRunProgress provides ui.progress) { Conversation(ui, pics, jump = jump, topPad = with(density) { (barBottom + noticeH).toDp() } + 8.dp, bottomPad = with(density) { (composerH + WindowInsets.navigationBars.union(WindowInsets.ime).getBottom(density)).toDp() } + FIELD_LIFT + 16.dp,
+            // composerH is the bottom stack's own height; bottomStackInsets unions gesture bar + lift with IME so the last row clears both without double-padding.
+            CompositionLocalProvider(LocalCardBackdrop provides ground, LocalLiveFrame provides liveFrame, LocalFix provides fix, LocalRunProgress provides ui.progress) { Conversation(ui, pics, jump = jump, topPad = with(density) { (barBottom + noticeH).toDp() } + Space.s, bottomPad = with(density) { (composerH + bottomStackInsets.getBottom(density)).toDp() } + Space.l,
                 onReply = { id, text -> replyTo = id to text },
                 // F4: a projected question owns its bubble; the session's own question card stays as the fallback.
                 modelQuestion = waitingOwner?.takeIf { it.modelQuestion && projected?.question == null },
@@ -469,6 +471,14 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 runQuestionEnabled = projected?.question?.let {
                     runProjection != null && TaskRunProjection.answerable(projected, it.requestId, runNow)
                 } == true,
+                onAskAgain = { id ->
+                    val r = session.retryFrom(id)
+                    if (r is dev.pocketagent.agent.RetryFrom.Refused) pageNotice = ctx.getString(when (r.reason) {
+                        dev.pocketagent.agent.RetryRefusal.Running -> R.string.retry_refused_running
+                        dev.pocketagent.agent.RetryRefusal.NotAnOwnerMessage -> R.string.retry_refused_not_owner
+                        dev.pocketagent.agent.RetryRefusal.Blank -> R.string.retry_refused_blank
+                    })
+                },
                 onRunAnswer = { answer ->
                     val q = projected?.question
                     if (q != null && runProjection != null) {
@@ -480,62 +490,28 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
 
         // Home page: greeting under the picture, pills over the message field.
         val rise = if (homePlace.isSpecified && topPlace.isSpecified) homePlace.y - topPlace.y else 0f
-        // Walkthrough 11-21 (recorded at 24 fps): sending swaps the home ready card for the one-line notice and empties
-        // the field, and following both moved the greeting (and the picture's starting point) a card's height in the
-        // first frame of the flight. The greeting leaves from the seat it had on home. A plain holder, not state: the
-        // reads below already recompose on home, and nothing should recompose for the seat itself.
-        val heroSeat = remember { floatArrayOf(0f, 0f) }
-        var homeHeroH by remember { mutableIntStateOf(0) }
-        var homePillsH by remember { mutableIntStateOf(0) }
-        if (home) { heroSeat[0] = barBottom + noticeH; heroSeat[1] = composerH.toFloat() }
-        BoxWithConstraints(Modifier.fillMaxSize().padding(top = with(density) { heroSeat[0].toDp() }, bottom = with(density) { heroSeat[1].toDp() })) {
-            val baseInset = (maxHeight.value * 0.29f - 72f).coerceIn(24f, 112f).dp
-            // F9 (2x text, emulator walk 11-27): a tall ready card and two thick pill rows left the greeting under the
-            // pills. The picture and greeting give up their top margin first, and the greeting hides only if even that
-            // is not enough. The pills' block is measured without the keyboard, so opening it never moves the greeting.
-            val pillsBlock = with(density) { (homePillsH + WindowInsets.navigationBars.getBottom(density)).toDp() } + FIELD_LIFT + 12.dp
-            val room = maxHeight - pillsBlock - with(density) { homeHeroH.toDp() } - 8.dp
-            val measured = pillsShown && homePillsH > 0 && homeHeroH > 0
-            val greetingFits = !measured || room >= 0.dp
-            // Without the greeting, the picture sits midway in the space left rather than against the card above.
-            val pictureRoom = maxHeight - pillsBlock - HomeMotion.homeAvatar - 4.dp
-            val inset = when {
-                !measured -> baseInset
-                greetingFits -> room.coerceIn(0.dp, baseInset)
-                else -> (pictureRoom / 2).coerceIn(12.dp, baseInset)
-            }
-            Box(Modifier.fillMaxSize()) {
-                Column(
-                    Modifier.align(Alignment.TopCenter).padding(top = inset, start = 24.dp, end = 24.dp).onSizeChanged { homeHeroH = it.height },
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    // The measuring box stays outside the moved layer: a position read through the layer that this
-                    // same read decides (rise -> translationY) settles into a two-value flip that recomposed this
-                    // whole page on every frame, for as long as the chat was open.
-                    Box(Modifier.padding(bottom = 4.dp).size(HomeMotion.homeAvatar).onGloballyPositioned { homeRaw = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f) })
-                    Box(Modifier.graphicsLayer { val k = flight.value; alpha = if (reopened[0] || !greetingFits) 0f else 1f - k; translationY = if (reduce) 0f else -rise * k }) { HomeGreeting() }
-                }
-
-                // Anchored to the bottom, not pushed down by the greeting: with the keyboard up there is no room for both.
-                // composerH is the field alone; with the keyboard up the field rides on it, so the pills do too. Only the
-                // pills: padding the whole page would move the greeting (and the picture's start) as the keyboard opens.
-                // Same space under it as the field has (gesture bar + 12 dp, or the keyboard), then 12 dp: about 20 dp of air
-                // above the capsule (tt 11-18: the pills sat on it).
-                if (pillsShown) Box(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars.add(WindowInsets(bottom = FIELD_LIFT)).union(WindowInsets.ime)).padding(bottom = 12.dp).graphicsLayer { val k = pills.value; alpha = k; translationY = if (reduce) 0f else (1f - k) * 14.dp.toPx() }.onSizeChanged { homePillsH = it.height }) {
-                    val examples = remember(lang) { shortcuts(lang) }
-                    // AUDIT-G: the owner's rows, per-row count, order, hidden set and the recommend switch.
-                    // `pills` (not `examples`) because the owner's own shortcuts and their edits live in the store;
-                    // `rank` is that same list reordered by use, which is the recommendation.
-                    val shown = remember(lang, shortcutsVersion, shortcutCfg) {
-                        val all = store.pills(examples, knownApps)
-                        arrangeShortcuts(all, effectiveOrder(shortcutCfg.order, all), shortcutCfg.hidden, shortcutCfg.autoSuggest, store.rank(examples, knownApps))
-                    }
-                    ShortcutRows(shown, backdrop, running = home && !reduce && editing == null, pick = { draft = mergeDraft(draft, it) },
-                        rows = shortcutCfg.rows, perRow = shortcutCfg.perRow,
-                        act = { s, edit -> if (edit) editing = s else { store.forget(s.key); shortcutsVersion++ } })
-                }
-            }
-        }
+        HomeHeroLayer(
+            home = home,
+            barBottom = barBottom,
+            noticeH = noticeH,
+            composerH = composerH,
+            rise = rise,
+            reopened = reopened[0],
+            reduce = reduce,
+            flight = flight,
+            pills = pills,
+            pillsShown = pillsShown,
+            bottomStackInsets = bottomStackInsets,
+            lang = lang,
+            store = store,
+            shortcutsVersion = shortcutsVersion,
+            shortcutCfg = shortcutCfg,
+            backdrop = backdrop,
+            editing = editing != null,
+            onHomeAnchor = { homeRaw = it },
+            onPickShortcut = { draft = mergeDraft(draft, it) },
+            onShortcutAction = { s, edit -> if (edit) editing = s else { store.forget(s.key); shortcutsVersion++ } },
+        )
 
         // The status card's words: what it is doing, the model, how sending is approved.
         val ctxStatus = androidx.compose.ui.platform.LocalContext.current
@@ -593,8 +569,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             })
         }
 
-        // AUDIT C2: 12 dp on top of the gesture bar (tt 11-18: sat too low next to it); a phone that hides the bar still gets 12 + 8.
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars.add(WindowInsets(bottom = FIELD_LIFT))).imePadding().onGloballyPositioned { composerH = it.size.height }) {
+        // AUDIT C2 + IME union: sits FIELD_LIFT above the gesture bar at rest, and flush above the keyboard when IME opens (no double gap).
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(bottomStackInsets).onGloballyPositioned { composerH = it.size.height }) {
             // The card keeps what it showed while it leaves (ui.waiting is already null by then).
             var shownWaiting by remember { mutableStateOf<Waiting?>(null) }
             if (ui.waiting != null) shownWaiting = ui.waiting
@@ -655,50 +631,11 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             QueueTray(queued, onCancel = { session.cancelQueued(it) }, onClear = session::clearQueue,
                 onEdit = { q -> if (session.cancelQueued(q.id)) { draft = if (draft.isBlank()) q.text else draft + "\n" + q.text; runCatching { focus.requestFocus() } } })
             // Memory was kept with nothing said about it (its notice is gone): the way back still stands here.
-            if (undoMemory != null && notices.none { it.kind == dev.pocketagent.agent.SessionNoticeKind.MEMORY_RESULT }) Box(
-                Modifier.padding(horizontal = COMPOSER_EDGE).heightIn(min = 48.dp).clip(CircleShape).background(t.card)
-                    .clickable(role = Role.Button, onClick = undoMemory).padding(horizontal = 14.dp),
-                contentAlignment = Alignment.Center,
-            ) { BasicText(stringResource(R.string.memory_undo_action), style = TextStyle(color = t.blueText, fontSize = IosType.footnote)) }
-            replyTo?.let { (id, text) ->
-                // AUDIT-H-FIX1 #3: the same width as the field (16 dp in, which is the Composer's own padding),
-                // a 3 dp brand bar instead of an arrow that read as "send", and a full 48 dp target for ×.
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = COMPOSER_EDGE).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-                        .background(t.card)
-                        .then(if (t.dark) Modifier else Modifier.border(1.dp, t.line, androidx.compose.foundation.shape.RoundedCornerShape(12.dp)))
-                        .heightIn(min = 48.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    // `fillMaxHeight` inside a Row with no bounded height measured as the *page*: the bar ran down
-                    // the whole screen. `matchParentSize` on a Box-backed strip is the same idea, bounded by the row.
-                    Box(Modifier.align(Alignment.CenterVertically).width(3.dp).height(36.dp).background(t.blue))
-                    Column(Modifier.weight(1f).padding(start = 12.dp, top = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        BasicText(stringResource(R.string.reply_to), style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
-                        BasicText(text.lines().first().take(80), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
-                    }
-                    Box(Modifier.size(48.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(role = Role.Button) { replyTo = null }
-                        .semantics { contentDescription = ctx.getString(R.string.reply_cancel) }, contentAlignment = Alignment.Center) {
-                        GlyphIcon(Glyph.Cross, t.secondaryLabel, size = 14.dp, weight = 2.2.dp)
-                    }
-                }
+            if (undoMemory != null && notices.none { it.kind == dev.pocketagent.agent.SessionNoticeKind.MEMORY_RESULT }) {
+                MemoryUndoPill(onClick = undoMemory)
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) {
-                    val label = when (screenStatus.actual) {
-                        dev.pocketagent.agent.ScreenActual.Virtual -> R.string.mode_now_virtual
-                        dev.pocketagent.agent.ScreenActual.Main -> R.string.mode_now_main
-                        else -> null
-                    }
-                    if (ui.busy && label != null) BasicText(stringResource(label),
-                        Modifier.padding(start = COMPOSER_EDGE, bottom = 4.dp),
-                        style = TextStyle(color = tint.secondaryLabel, fontSize = IosType.footnote))
-                }
-                JumpToBottom(visible = jump.value != null, unseen = jump.value?.unseen == true, modifier = Modifier.padding(end = COMPOSER_EDGE, bottom = 4.dp)) { jump.value?.go?.invoke() }
-            }
-            if (attachmentProblem) BasicText(stringResource(R.string.plus_read_failed),
-                Modifier.padding(horizontal = COMPOSER_EDGE), style = TextStyle(color = tint.red, fontSize = IosType.footnote))
+            replyTo?.let { (_, text) -> ReplyPreviewStrip(excerpt = text, onCancel = { replyTo = null }) }
+            BottomStatusStrip(busy = ui.busy, screenActual = screenStatus.actual, jump = jump.value, attachmentProblem = attachmentProblem)
             Composer(draft, { draft = it }, busy = ui.busy, canQueue = canQueue, backdrop = backdrop,
                 waiting = waitingOwner != null || ui.waiting != null || degrade?.asksMain == true,
                 hintOverride = waitingOwner?.takeIf { WaitingForOwner.Action.Answer in it.actions }?.let { stringResource(R.string.owner_answer_hint) },
@@ -761,7 +698,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             liveFrame, liveStream, liveStatus, onOpen = { viewerOpen = true },
             topInset = with(density) { (barBottom + if (missing.isEmpty()) 0 else issueH).toDp() } + 4.dp,
             // The field rides on the keyboard, and the window above it: over the field it covered Send and Stop.
-            bottomInset = with(density) { (composerH + WindowInsets.navigationBars.union(WindowInsets.ime).getBottom(density)).toDp() } + FIELD_LIFT,
+            bottomInset = with(density) { (composerH + bottomStackInsets.getBottom(density)).toDp() },
             compact = imeUp,
         )
         if (viewerOpen && liveStatus != null && liveTask != null) {
@@ -824,461 +761,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     }
 }
 
-@Composable
-private fun RoundGlassButton(glyph: Glyph, label: String, backdrop: Backdrop, dim: Boolean = false, onClick: () -> Unit) {
-    val t = tint
-    val source = remember { MutableInteractionSource() }
-    Box(
-        // iOS 26 glass buttons swell under the finger rather than sink (the glass's own press; a scale layer over it loses the lens).
-        Modifier.size(HomeMotion.button).liquidGlass(backdrop, CircleShape, film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, swell = 1.1f)
-            .chromeEdge(CircleShape)
-            .clickable(source, null, enabled = !dim, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) { GlyphIcon(glyph, t.label.copy(alpha = if (dim) .35f else 1f), size = 20.dp) }
-}
-
-/** iOS ChatTopBar: two round glass buttons at the sides, the picture and the name in a glass capsule between them. */
-@Composable
-private fun TopBar(home: Boolean, capsule: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -> Unit, onRename: () -> Unit, topPlace: (Offset) -> Unit, bottom: (Float) -> Unit,
-    onMenu: () -> Unit, status: Triple<String, Color, String>, onLook: () -> Unit = {}) {
-    val t = tint
-    val haptics = LocalHapticFeedback.current
-    val landing = animateFloatAsState(if (capsule) 1f else 0f, HomeMotion.landing(), label = "landing")
-    // Composed as soon as it starts arriving; the fade and scale are read while drawing.
-    val landed by remember { derivedStateOf { landing.value > 0.01f } }
-    Box(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 4.dp)
-        .onGloballyPositioned { bottom(it.positionInRoot().y + it.size.height) }) {
-        Row(Modifier.fillMaxWidth().padding(top = (HomeMotion.avatar - HomeMotion.button) / 2)) {
-            RoundGlassButton(Glyph.Menu, stringResource(R.string.cd_conversations), backdrop) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onMenu() }
-            Spacer(Modifier.weight(1f))
-            RoundGlassButton(Glyph.Compose, stringResource(R.string.new_chat), backdrop, dim = busy) {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onNew()
-            }
-        }
-        Column(Modifier.align(Alignment.TopCenter), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.size(HomeMotion.avatar).onGloballyPositioned { topPlace(it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f)) })
-            var menu by remember { mutableStateOf(false) }
-            Box(Modifier.heightIn(min = 24.dp).graphicsLayer { val k = landing.value; alpha = k; scaleX = 0.9f + 0.1f * k; scaleY = scaleX }) {
-                NameMenu(status, onDismiss = { menu = false }, rename = { menu = false; onRename() }, visible = menu, onLook = onLook, ctxApp = androidx.compose.ui.platform.LocalContext.current.applicationContext)
-                if (landed) BasicText(agentName(),
-                    Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.cd_names)) { menu = !menu }.liquidGlass(backdrop, RoundedCornerShape(50), film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false)
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                    style = TextStyle(color = t.label, fontSize = IosType.caption, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            }
-        }
-    }
-}
-
-/**
- * What the conversation draws.
- *
- * A finished thought with nothing in it (a model that sends no reasoning) has no line to show: kept in the
- * list it is an empty item plus the 10 dp the column puts between items, which reads as a hole between the
- * user's line and the reply. It stays in the state (the row is real history), it is only not drawn — and the
- * scroll indices are computed from this same list, so "the bottom" means the bottom of what is visible.
- */
-internal fun shownRows(rows: List<Row>): List<Row> =
-    rows.filterNot { it is Row.Thought && it.endedAt != null && it.text.isBlank() }
-
-/**
- * The user line a send just added: everything after [before], last user row.
- *
- * Not `rows.lastOrNull()`: a send appends the live thought row in the same state update, so the tail is a
- * `Row.Thought` by the time the caller looks, and then a photo-only send would show no message at all
- * (its text is blank, so the thumbnails were the whole message).
- */
-internal fun sentUserRow(rows: List<Row>, before: Int): Row.User? =
-    rows.drop(before.coerceAtLeast(0)).filterIsInstance<Row.User>().lastOrNull()
-
-@Composable
-private fun Conversation(
-    ui: AgentUiState, pics: Map<Long, List<androidx.compose.ui.graphics.ImageBitmap>>,
-    topPad: androidx.compose.ui.unit.Dp, bottomPad: androidx.compose.ui.unit.Dp,
-    /** Set while the list is away from its end; the button itself stands in the field's own row, over nothing (H13). */
-    jump: MutableState<Jump?>,
-    // AUDIT-H: the bubble's own actions come from the page (session, history), the list work stays here.
-    onReply: (Long, String) -> Unit = { _, _ -> },
-    modelQuestion: WaitingForOwner? = null,
-    onChoice: (Int, String) -> Unit = { _, _ -> },
-    /** F4: projected cards keyed by task row, and the run question that has pills under its own bubble. */
-    taskRuns: Map<Long, TaskRunCard> = emptyMap(),
-    runQuestion: RunQuestion? = null,
-    runQuestionEnabled: Boolean = false,
-    onRunAnswer: (String) -> Unit = {},
-) {
-    val list = rememberLazyListState()
-    val rows = ui.rows
-    // Rows that had their entrance (BCD-D D7). `played` used to be filled by the rows themselves, from a
-    // SideEffect inside the item, and an item that never got composed (it sat outside the viewport, or was
-    // scrolled out before its turn) was therefore never marked: scrolling back composed it from scratch and
-    // replayed its entrance, which reads as a jump to the end. The decision is made here, once, when a row id
-    // first arrives; each entrance keeps its Animatable per id, so a re-composition never replays either.
-    // What is drawn (and what "the bottom" is): see [shownRows].
-    val shown = remember(rows) { shownRows(rows) }
-    // Only the newest task can show the live window's last picture; older results in the chat have none.
-    val lastTaskId = rows.lastOrNull { it is Row.Task }?.id
-    val played = remember { HashSet<Long>().apply { rows.forEach { add(it.id) } } }
-    val fresh = remember { HashSet<Long>() }
-    run {
-        val new = rows.map { it.id }.filter { it !in played }
-        // A batch of new rows at once is a reopened chat, which is simply there.
-        if (new.size > 2) played += new else { played += new; fresh += new }
-    }
-    val scope = rememberCoroutineScope()
-    // AUDIT-H #2: which bubble was jumped to, lit for a moment so the eye can find it.
-    var litRow by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(litRow) { if (litRow != null) { kotlinx.coroutines.delay(900); litRow = null } } // clock: how long a row stays lit
-    var wasAtBottom by remember { mutableStateOf(true) }
-    fun jumpToQuote(id: Long) {
-        val i = rows.indexOfFirst { it.id == id }
-        // 11-22 (OCR): a jump that cannot leave the bottom (a short thread) must not stop following new rows.
-        if (i >= 0) { wasAtBottom = false; scope.launch { list.animateScrollToItem(i); wasAtBottom = !list.canScrollForward }; litRow = id }
-    }
-    // Follow new rows only while you are at the bottom or just sent something; reading back keeps its place
-    // and a "new message" button appears instead.
-    val atBottom by remember { derivedStateOf { !list.canScrollForward } }
-    var unseen by remember { mutableStateOf(false) }
-    // 11-22: only the owner's own drag leaves the bottom. A card folding in under the field grows bottomPad frame by
-    // frame; each frame pushed the list off the bottom for an instant, that was read as "reading back", and the
-    // rest of the fold left the newest row (the reason the card is there) under the card.
-    val dragged by list.interactionSource.collectIsDraggedAsState()
-    LaunchedEffect(atBottom, dragged) {
-        when {
-            atBottom -> { unseen = false; wasAtBottom = true }
-            dragged -> wasAtBottom = false
-            // Rows also grow in place (a bubble's text, a card's steps) with no new row and no padding change, so no
-            // other effect follows them: someone who was at the bottom is kept there.
-            wasAtBottom && shown.isNotEmpty() && !list.isScrollInProgress -> list.animateScrollToItem(shown.size)
-        }
-    }
-    // Walkthrough 11-20: the keyboard raises the floor (bottomPad follows it), and the newest reply was left under
-    // the field. Read before this frame's layout moves the list: someone at the bottom stays at the bottom.
-    val stickToBottom = wasAtBottom
-    LaunchedEffect(bottomPad) { if (stickToBottom && shown.isNotEmpty()) list.scrollToItem(shown.size) }
-    // A send is found by its own line, not by the tail of the list: the thought row is appended in the same
-    // state update, so `rows.last() is Row.User` is already false by the time the effect runs and the message
-    // you just sent would stay offscreen (and, with the thought filtered out, its photo with it).
-    val lastUserId = rows.lastOrNull { it is Row.User }?.id
-    // Seeded with the conversation as it is now, so reopening a chat is not mistaken for a send.
-    var seenUserId by remember { mutableStateOf(lastUserId) }
-    /** A send, until something else moves the view: the one event that scrolls even from further up. */
-    var justSent by remember { mutableStateOf(false) }
-    // A7 (vivo 11-23): a reopened chat (a batch of rows at once) lands at its end in one step; animating there scrolled
-    // the whole conversation past the eye, the "jolt" on opening.
-    var seenSize by remember { mutableIntStateOf(shown.size) }
-    LaunchedEffect(shown.size, ui.thinking, lastUserId) {
-        val sent = lastUserId != null && lastUserId != seenUserId
-        val batch = shown.size - seenSize > 2
-        seenUserId = lastUserId
-        seenSize = shown.size
-        justSent = sent
-        if (shown.isEmpty()) return@LaunchedEffect
-        if (batch && !sent) { list.scrollToItem(shown.size); wasAtBottom = true; return@LaunchedEffect }
-        // sent: always. A new row: only if you were already at the bottom.
-        if (sent || wasAtBottom) list.animateScrollToItem(shown.size) else unseen = true
-    }
-    // A live thought grows in place, which changes neither the row count nor `thinking`: without following its
-    // text the view would stop one line above what is being written, for someone watching it arrive.
-    val liveLen = (rows.lastOrNull { it is Row.Thought } as? Row.Thought)?.takeIf { it.endedAt == null }?.text?.length
-    val liveActivity = (rows.lastOrNull { it is Row.Task } as? Row.Task)?.activity?.lastOrNull()?.id
-    LaunchedEffect(liveLen, liveActivity) {
-        // Animate again for every new state of the same row: the effect is keyed on the text length.
-        if ((liveLen != null || liveActivity != null) && shown.isNotEmpty() && (justSent || wasAtBottom)) {
-            justSent = false
-            list.animateScrollToItem(shown.size)
-        }
-    }
-    Box(Modifier.fillMaxSize()) {
-    // vibedesign 012 §1: a run of bubbles from one sender is a group — 4 dp apart inside it, 16 dp between groups —
-    // and 012 §3 / 015 h: the thread moves as one, every row following its new place on its own spring when a row
-    // arrives, leaves or grows, so nothing jumps.
-    val reduce = rememberReducedMotion()
-    val sides = remember(shown) { shown.map { bubbleSide(it) } }
-    // tt 11-23: the picture and the glass buttons float over the thread, which scrolls on underneath them (it used to
-    // be faded out before it reached the bar, so the bar read as a wall). Only a soft top edge stays (iOS's scroll
-    // edge): gone under the status bar, half there behind the buttons, whole from the bar's lower edge. A mask, so
-    // the light behind shows through, and the glass refracts what passes under it.
-    val statusTop = WindowInsets.statusBars.getTop(LocalDensity.current).toFloat()
-    LazyColumn(Modifier.fillMaxSize()
-        .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
-        .drawWithContent {
-            drawContent()
-            val bar = (topPad.toPx() - 8.dp.toPx()).coerceAtLeast(statusTop + 1f)
-            drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(
-                0f to Color.Transparent, (statusTop / bar) to Color.Transparent, ((statusTop + bar) / 2f / bar) to Color.Black.copy(alpha = .3f), 1f to Color.Black,
-                startY = 0f, endY = bar), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
-        },
-        state = list, contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = 16.dp, end = 16.dp)) {
-        itemsIndexed(shown, key = { _, it -> it.id }) { i, row ->
-            val side = sides[i]
-            val joinAbove = side != null && sides.getOrNull(i - 1) == side
-            val joinBelow = side != null && sides.getOrNull(i + 1) == side
-            val gap = when {
-                i == 0 -> 0.dp
-                joinAbove -> GROUP_GAP
-                // A reply belongs to the thinking that produced it.
-                row is Row.Assistant && shown[i - 1] is Row.Thought -> 8.dp
-                else -> BETWEEN_GROUPS
-            }
-            Box(Modifier
-                .animateItem(fadeInSpec = null, fadeOutSpec = null,
-                    placementSpec = if (reduce) null else spring(0.86f, THREAD_STIFFNESS, androidx.compose.ui.unit.IntOffset.VisibilityThreshold))
-                .padding(top = gap)) {
-            when (row) {
-                is Row.User -> Rising(row.id, fresh = System.currentTimeMillis() - row.at < 600) {
-                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                        if (row.photos.isNotEmpty()) OutgoingPictures(row.photos)
-                        else pics[row.id]?.let { Pictures(it) }
-                        if (row.text.isNotBlank()) Bubble(
-                            row.text, outgoing = true, joinAbove = joinAbove, joinBelow = joinBelow,
-                            quote = row.quote, highlighted = litRow == row.id,
-                            onReply = { onReply(row.id, row.text) },
-                            onQuoteTap = { id -> jumpToQuote(id) },
-                        )
-                    }
-                }
-                is Row.Assistant -> Dropping(row.id, fresh = row.id in fresh) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Bubble(
-                            row.text, outgoing = false, joinAbove = joinAbove, joinBelow = joinBelow, quote = row.quote, highlighted = litRow == row.id,
-                            onReply = { onReply(row.id, row.text) },
-                            onQuoteTap = { id -> jumpToQuote(id) },
-                        )
-                        if (runQuestion != null && row.id == runQuestion.askerRowId &&
-                            row.text == runQuestion.modelWords) {
-                            // F4: the pills belong to the bubble that asked, and a closed question's pills do nothing.
-                            ModelAnswerChoices(runQuestion.options, enabled = runQuestionEnabled, choose = onRunAnswer)
-                        } else if (modelQuestion != null && row.id == rows.lastOrNull { it is Row.Assistant }?.id &&
-                            row.text == modelQuestion.detail?.trim()) {
-                            ModelAnswerChoices(modelQuestion.choices) { onChoice(modelQuestion.waitKey, it) }
-                        }
-                    }
-                }
-                is Row.Task -> TaskCard(
-                    row, lastFrame = if (row.id == lastTaskId) LocalLiveFrame.current else null, fresh = row.id in fresh,
-                    projected = taskRuns[row.id],
-                )
-                is Row.Thought -> ThoughtRow(row.text, row.startedAt, row.endedAt)
-            }
-            }
-        }
-        // A session that sends no thought row of its own still shows a live one with the time only (THINK).
-        item(key = "thinking") {
-            val since = remember(ui.thinking) { System.currentTimeMillis() }
-            val ownRow = rows.any { it is Row.Thought && it.endedAt == null }
-            AnimatedVisibility(ui.thinking && !ownRow, enter = fadeIn(Physics.quick()), exit = fadeOut(Physics.quick())) {
-                Box(Modifier.padding(top = BETWEEN_GROUPS)) { ThoughtRow("", since, null) }
-            }
-        }
-    }
-    val away = !atBottom && shown.isNotEmpty()
-    LaunchedEffect(away, unseen) { jump.value = if (away) Jump(unseen) { scope.launch { list.animateScrollToItem(shown.size) } } else null }
-    }
-}
-
-/** Going back to the newest row: whether something new is there, and how. */
-internal class Jump(val unseen: Boolean, val go: () -> Unit)
-
-/** A small round button over the field when you have scrolled up; a blue dot when something new arrived below. */
-@Composable
-private fun JumpToBottom(visible: Boolean, unseen: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val t = tint
-    // BCD-D D8: `unseen` clears the moment the list is back at the bottom — which is exactly when this button
-    // leaves — so the "new" label and its extra padding vanished first and the pill was still fading after that.
-    // What it showed when it was last visible is what it leaves with.
-    var label by remember { mutableStateOf(false) }
-    if (visible) label = unseen
-    AnimatedVisibility(visible, modifier, enter = fadeIn(Physics.quick()) + androidx.compose.animation.scaleIn(Physics.pop(), initialScale = .6f),
-        exit = fadeOut(Physics.quick()) + androidx.compose.animation.scaleOut(Physics.quick(), targetScale = .6f)) {
-        // FIX3 ③: an opaque ground (the card colour is fully opaque in both modes) plus a hairline, so the pill
-        // reads as a button even when it floats over a task card's text.
-        Row(Modifier.shadow(10.dp, CircleShape, ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f)).clip(CircleShape)
-            .background(if (t.dark) Color(0xFF2C2C2E) else Color.White).border(0.5.dp, t.line, CircleShape)
-            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.jump_bottom), onClick = onClick).padding(horizontal = if (label) 14.dp else 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            GlyphIcon(Glyph.ArrowUp, t.label, Modifier.graphicsLayer { rotationZ = 180f }, size = 18.dp)
-            if (label) { Spacer(Modifier.width(6.dp)); BasicText(stringResource(R.string.jump_new), style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold)) }
-        }
-    }
-}
-
-/**
- * Your words rise into place (vibedesign 012 §4, the solid material): from 40 dp below, scale 0.9 → 1 on the rise
- * spring (2.5 Hz, ζ 0.91), faded in over the first third of the way (alpha follows position, not time). Grown from the bubble's own bottom corner on your side, so it
- * reads as coming out of the field. Reduced motion keeps only the fade.
- */
-@Composable
-private fun Rising(id: Long, fresh: Boolean, content: @Composable () -> Unit) {
-    // Only a message just sent rises; one that scrolls back into view (or was there at launch) is simply there.
-    val p = remember(id) { Animatable(if (fresh) 0f else 1f) }
-    LaunchedEffect(id) { p.animateTo(1f, Physics.rise()) }
-    val reduce = rememberReducedMotion()
-    Box(Modifier.graphicsLayer {
-        val k = p.value
-        alpha = (k / FADE_IN_SHARE).coerceIn(0f, 1f)
-        if (!reduce) {
-            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f)
-            translationY = (1f - k) * 40.dp.toPx()
-            scaleX = 0.9f + 0.1f * k; scaleY = scaleX
-        }
-    }) { content() }
-}
-
-/**
- * A reply opens where the thinking was (012 §5): from its top corner on the cat's side to its full size on the smooth
- * spring (1.8 Hz, ζ 1, about half a second), faded in over the first third of the way. A scale, not a size change, so the text is laid out once
- * and never rewraps while it opens (spec MO4: not typed out letter by letter). Reduced motion keeps only the fade.
- */
-@Composable
-private fun Dropping(id: Long, fresh: Boolean, content: @Composable () -> Unit) {
-    val p = remember(id) { Animatable(if (fresh) 0f else 1f) }
-    LaunchedEffect(id) { p.animateTo(1f, Physics.smooth()) }
-    val reduce = rememberReducedMotion()
-    Box(Modifier.graphicsLayer {
-        val k = p.value
-        alpha = (k / FADE_IN_SHARE).coerceIn(0f, 1f)
-        if (!reduce) {
-            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
-            scaleX = 0.92f + 0.08f * k; scaleY = scaleX
-        }
-    }) { content() }
-}
-
-/** Who a row speaks for, for grouping: only bubbles group; a task card or a thought stands on its own. */
-private fun bubbleSide(row: Row): Boolean? = when (row) {
-    is Row.User -> if (row.text.isNotBlank()) true else null
-    is Row.Assistant -> false
-    else -> null
-}
-
-private val GROUP_GAP = 4.dp
-private val BETWEEN_GROUPS = 16.dp
-/** 012 §3, solid: response 0.42 s → stiffness (2π / 0.42)² ≈ 224, damping 0.86. */
-private const val THREAD_STIFFNESS = 224f
-/** A row is fully opaque once it has covered this share of its way in (was 120 ms of a 380 ms tween ≈ 0.32). */
-private const val FADE_IN_SHARE = 0.32f
-/** vibedesign 004: radii on the 4 dp grid. The outer corner, where a group's bubbles meet, and the tail. */
-private val BUBBLE_R = 20.dp
-private val JOIN_R = 8.dp
-private val TAIL_R = 4.dp
-
-/** MessageBubble: yours in the brand blue with the small corner bottom-right, the agent's in a white bubble with a soft shadow. */
-@Composable
-/**
- * One bubble (AUDIT-H #1/#2). A long press opens the menu (Reply / Copy / Select text / Share); a reply carries the
- * line it answers, which taps through to the original. A single tap is deliberately *not* clickable: it used to be
- * an empty `onClick`, a button that announced itself and did nothing.
- */
-private fun Bubble(
-    text: String, outgoing: Boolean,
-    /** 012 §1: the neighbours from the same sender, so the corners where they meet close and only the last has a tail. */
-    joinAbove: Boolean = false, joinBelow: Boolean = false,
-    quote: Quote? = null,
-    onReply: (() -> Unit)? = null,
-    onQuoteTap: ((Long) -> Unit)? = null,
-    highlighted: Boolean = false,
-) {
-    val t = tint
-    // The sender's side: closed to JOIN_R where the group continues, the tail (TAIL_R) only at the group's end; the far
-    // side stays fully round. Reshaped over 200 ms when a message joins or leaves the group (012 §1).
-    val near = if (joinAbove) JOIN_R else BUBBLE_R
-    val nearBottom = if (joinBelow) JOIN_R else TAIL_R
-    val topNear by androidx.compose.animation.core.animateDpAsState(near, Physics.quick(), label = "rTop")
-    val bottomNear by androidx.compose.animation.core.animateDpAsState(nearBottom, Physics.quick(), label = "rBottom")
-    val shape = if (outgoing) RoundedCornerShape(BUBBLE_R, topNear, bottomNear, BUBBLE_R) else RoundedCornerShape(topNear, BUBBLE_R, BUBBLE_R, bottomNear)
-    val haptics = LocalHapticFeedback.current
-    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
-    var menu by remember { mutableStateOf(false) }
-    // Held: the bubble sinks a little; let go after the long press and the bar and menu are there.
-    val sink by animateFloatAsState(if (menu) 0.96f else 1f, spring(0.6f, 700f), label = "sink")
-    val hl by animateFloatAsState(if (highlighted) 1f else 0f, if (highlighted) Physics.quick() else Physics.smooth(), label = "hl")
-    // The bubble's own rectangle, so the menu can align to it and the dim can leave it lit.
-    var bubbleAt by remember { mutableStateOf<androidx.compose.ui.unit.IntRect?>(null) }
-    val densityNow = LocalDensity.current
-    val dpPx: (androidx.compose.ui.unit.Dp) -> Int = { with(densityNow) { it.roundToPx() } }
-    val actions = remember(text, onReply) {
-        BubbleActions(
-            reply = onReply,
-            copy = { clip.setText(androidx.compose.ui.text.AnnotatedString(text)); haptics.performHapticFeedback(HapticFeedbackType.Confirm) },
-            selectText = onReply,   // the composer is the selection surface; Reply focuses it with the text quoted
-            share = { runCatching { val i = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, text); ctxStart(i) } },
-        )
-    }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start) {
-        if (outgoing) Spacer(Modifier.width(60.dp))
-        // Where the bubble is on screen, so the menu can align to it and the dim can leave exactly this bubble lit
-        // (AUDIT-H-FIX1 #1/#4).
-        Box(Modifier.onGloballyPositioned { c ->
-            // AUDIT-H-FIX2: the *window* coordinates, because the scrim is drawn inside a popup whose origin is the
-            // window's — page coordinates cut the hole at the wrong place and lifted a neighbour instead.
-            // Screen coordinates on both sides (see MenuScrim): the bubble's rect and the scrim's origin are then
-            // in the same frame whatever the window insets are.
-            val o = c.localToScreen(androidx.compose.ui.geometry.Offset.Zero)
-            bubbleAt = androidx.compose.ui.unit.IntRect(
-                o.x.toInt(), o.y.toInt(), (o.x + c.size.width).toInt(), (o.y + c.size.height).toInt(),
-            )
-        }) {
-        Box {
-        // The dim: everything but this bubble, at 8 % in light and 30 % in dark.
-        MenuScrim(menu, bubbleAt, cornerDp = BUBBLE_R.value, dark = t.dark) { menu = false }
-        // The menu below the bubble, same edge, content width.
-        if (onReply != null || actions.copy != null) MenuPopup(
-            visible = menu,
-            onDismissRequest = { menu = false },
-            origin = androidx.compose.ui.graphics.TransformOrigin(if (outgoing) 1f else 0f, 0f),
-            positioner = positionedAt { anchor, window, _, popup ->
-                val b = bubbleAt
-                val left = b?.left ?: anchor.left
-                val right = b?.right ?: anchor.right
-                val top = b?.top ?: anchor.top
-                val bottom = b?.bottom ?: anchor.bottom
-                val edge = if (outgoing) right - popup.width else left
-                val x = edge.coerceIn(dpPx(MENU_EDGE), (window.width - popup.width - dpPx(MENU_EDGE)).coerceAtLeast(dpPx(MENU_EDGE)))
-                // Under the bubble unless it would leave the screen, then above it.
-                val under = bottom + dpPx(8.dp)
-                val y = if (under + popup.height <= window.height) under else (top - popup.height - dpPx(8.dp)).coerceAtLeast(0)
-                IntOffset(x, y)
-            },
-        ) { BubbleMenu(actions, onDismiss = { menu = false }) }
-        Column(horizontalAlignment = if (outgoing) Alignment.End else Alignment.Start) {
-            // AUDIT-H #2: the quoted line, above the words it answers. A tap goes back to it.
-            if (quote != null) {
-                Row(
-                    Modifier.clip(RoundedCornerShape(8.dp)).background(if (outgoing) Color.White.copy(alpha = .22f) else t.fill)
-                        .then(if (onQuoteTap != null) Modifier.clickable(role = Role.Button) { onQuoteTap(quote.id) } else Modifier)
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    GlyphIcon(Glyph.ArrowUp, if (outgoing) Color.White.copy(alpha = .8f) else t.blueText, Modifier.graphicsLayer { rotationZ = 180f }, size = 11.dp, weight = 2.dp)
-                    BasicText(quote.excerpt, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        style = TextStyle(color = if (outgoing) Color.White.copy(alpha = .85f) else t.secondaryLabel, fontSize = IosType.footnote))
-                }
-                Spacer(Modifier.height(4.dp))
-            }
-            Box {
-                BasicText(if (outgoing) androidx.compose.ui.text.AnnotatedString(text) else formatAssistantText(text),
-                    Modifier.graphicsLayer { scaleX = sink; scaleY = sink }
-                        // TalkBack: the long press is an action, not a gesture to discover.
-                        .semantics { if (outgoing || onReply != null) customActions = accessibilityActions(actions, { menu = false }) }
-                        .combinedClickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null,
-                            onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = true }, onClick = {})
-                        .widthIn(max = if (outgoing) 320.dp else 600.dp)
-                        .then(if (outgoing) Modifier.clip(shape).background(t.blue) else Modifier.solidCard(shape))
-                        .then(if (hl > 0f) Modifier.background(t.blueSoft.copy(alpha = hl * .9f), shape) else Modifier)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    style = TextStyle(color = if (outgoing) Color.White else t.label, fontSize = IosType.body, lineHeight = IosType.body * 1.3f))
-            }
-        }
-        }
-        }
-        if (!outgoing) Spacer(Modifier.width(60.dp))
-    }
-}
-
-/** The capsule's own share sheet needs a context; kept here so the menu lambda stays short. */
-private var shareApp: ((android.content.Intent) -> Unit)? = null
-private fun ctxStart(i: android.content.Intent) { shareApp?.invoke(i) }
+// TopBar & RoundGlassButton extracted to ChatTopBar.kt; Conversation/shownRows/sentUserRow extracted to ConversationList.kt;
+// Jump/JumpToBottom extracted to ChatOverlays.kt; Bubble/Rising/Dropping extracted to MessageBubble.kt (F9 P1/P2).
 
 /** The name in a reply to "what should I call you": "叫我 tt" / "我是tt" / "Call me tt" / "tt". Null when it reads like a request instead. */
 /**
@@ -1296,137 +780,11 @@ internal fun mergeDraft(draft: String, picked: String): String {
 /** The page's own notice among the session's, whose ids count up from one. */
 private const val PAGE_NOTICE = -1L
 
-/** Photos sent with a message, over its bubble on the right: one large, or a row of squares. */
-@Composable
-private fun OutgoingPictures(photos: List<dev.pocketagent.agent.OutgoingAttachment>) {
-    val images by androidx.compose.runtime.produceState(
-        emptyList<androidx.compose.ui.graphics.ImageBitmap>(), photos,
-    ) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            photos.take(6).mapNotNull { photo ->
-                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
-                android.graphics.BitmapFactory.decodeByteArray(photo.bytes, 0, photo.bytes.size, opts)?.asImageBitmap()
-            }
-        }
-    }
-    if (images.isNotEmpty()) Pictures(images)
-}
-
-@Composable
-private fun Pictures(pics: List<androidx.compose.ui.graphics.ImageBitmap>) {
-    val shape = RoundedCornerShape(16.dp)
-    if (pics.size == 1) {
-        val p = pics[0]
-        androidx.compose.foundation.Image(p, null, Modifier.widthIn(max = 220.dp).heightIn(max = 280.dp).aspectRatio(p.width.toFloat() / p.height.coerceAtLeast(1)).clip(shape), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-    } else Column(verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.End) {
-        pics.chunked(3).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                row.forEach { thumb ->
-                    androidx.compose.foundation.Image(thumb, null,
-                        Modifier.size(if (pics.size == 2) 112.dp else 72.dp).clip(shape),
-                        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                }
-            }
-        }
-    }
-}
-
-/** Tapping the name: Edit Name (asks in the message field), Change Look (later). */
-@Composable
-private fun NameMenu(status: Triple<String, Color, String>, onDismiss: () -> Unit, rename: () -> Unit, visible: Boolean, ctxApp: android.content.Context, onLook: () -> Unit = {}) {
-    // AUDIT-H #4: the cat's look is a preference, so the picker reads it directly.
-    val look = remember { LookPrefs(ctxApp) }
-    val onPick = onLook
-    val t = tint
-    val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
-    MenuPopup(
-        visible = visible,
-        onDismissRequest = onDismiss,
-        // It hangs off the capsule's bottom edge: the panel grows out of the name, not out of its own middle.
-        origin = androidx.compose.ui.graphics.TransformOrigin(.5f, 0f),
-        positioner = positionedAt { anchor, _, _, popup -> IntOffset(anchor.center.x - popup.width / 2, anchor.bottom + gap) },
-    ) {
-        Column(Modifier.width(220.dp)
-            .shadow(18.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f))
-            .clip(RoundedCornerShape(20.dp)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f)).padding(vertical = 5.dp)) {
-            // Status card (merged spec #13): the state word, the model, how sending is approved. Nothing to tap.
-            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(status.second))
-                    Spacer(Modifier.width(8.dp))
-                    BasicText(status.first, style = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = FontWeight.SemiBold))
-                }
-                BasicText(status.third, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
-            }
-            Box(Modifier.padding(horizontal = 18.dp).fillMaxWidth().height(0.5.dp).background(t.line))
-            BasicText(stringResource(R.string.name_edit), Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = rename).padding(horizontal = 18.dp, vertical = 11.dp),
-                style = TextStyle(color = t.label, fontSize = IosType.body))
-            // AUDIT-H #4 (B5): 换形象 really changes the cat. It picks among the states this build already ships,
-            // so the choice is honest — no asset that is not here, and no "coming soon" chip.
-            Box {
-                var picking by remember { mutableStateOf(false) }
-                BasicText(stringResource(R.string.name_look), Modifier.fillMaxWidth().clickable(role = Role.Button) { picking = !picking }.padding(horizontal = 18.dp, vertical = 11.dp),
-                    style = TextStyle(color = t.label, fontSize = IosType.body))
-                if (picking) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp)) {
-                        LOCALE_LOOKS.forEach { s ->
-                            val on = look.look == s
-                            Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { look.look = s; onPick() }.padding(vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                PocketPicture(s, 24.dp)
-                                BasicText(lookName(s), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.subheadline))
-                                if (on) GlyphIcon(Glyph.Check, t.blue, size = 16.dp)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
- * The assistant's reply as shown: paired `**…**` becomes bold (M05 — "当前 Wi-Fi 是 **HBNU**" showed its asterisks).
- *
- * Only that one mark, on purpose: no links, no HTML, no tool markup. A `**` without a partner, an empty pair or
- * a pair spanning a line break stays literal, so a broken reply reads as typed. Copy uses the raw text, not this.
- */
-internal fun formatAssistantText(raw: String): androidx.compose.ui.text.AnnotatedString =
-    androidx.compose.ui.text.buildAnnotatedString {
-        var i = 0
-        while (i < raw.length) {
-            val open = raw.indexOf("**", i)
-            val close = if (open < 0) -1 else raw.indexOf("**", open + 2)
-            val inner = if (close < 0) null else raw.substring(open + 2, close)
-            if (open < 0 || close < 0 || inner.isNullOrBlank() || '\n' in inner) {
-                if (open < 0 || close < 0) { append(raw.substring(i)); break }
-                append(raw.substring(i, open + 2)); i = open + 2; continue
-            }
-            append(raw.substring(i, open))
-            withStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.SemiBold)) { append(inner) }
-            i = close + 2
-        }
-    }
-
 /** Gap between the gesture bar and the field (tt 2026-11-18: a little higher than the first 12 dp). */
-private val FIELD_LIFT = 24.dp
+internal val FIELD_LIFT = Space.xxl
 
 /** How the page saves the open conversation right away (a reply's quote), where the host has storage. */
 val LocalSaveChat = androidx.compose.runtime.compositionLocalOf<(() -> Unit)?> { null }
-
-/** The looks 换形象 offers: states this build already ships, so every entry really changes the cat. */
-val LOCALE_LOOKS = listOf(MascotState.Idle, MascotState.Peek, MascotState.Wave, MascotState.Thinking, MascotState.Sleep, MascotState.Working)
-
-private fun lookName(s: MascotState): String = when (s) {
-    MascotState.Idle -> "Idle"
-    MascotState.Peek -> "Peek"
-    MascotState.Wave -> "Wave"
-    MascotState.Thinking -> "Thinking"
-    MascotState.PhonePickup, MascotState.PhoneUse -> "Phone"
-    MascotState.Working -> "Working"
-    MascotState.Sleep -> "Sleep"
-    else -> s.name
-}
 
 /** The activity behind a Compose context, through any wrappers (a themed context is not the activity itself). */
 private tailrec fun android.content.Context.findActivity(): android.app.Activity? = when (this) {

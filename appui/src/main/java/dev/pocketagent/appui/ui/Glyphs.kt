@@ -48,6 +48,10 @@ enum class Glyph {
     Info,
     /** A lightning bolt: while a task runs. */
     Bolt,
+    /** A four-pointed star: the model thinking (Figma A thought block). */
+    Sparkle,
+    /** A speaker with two waves: read aloud. */
+    Speaker,
 }
 
 @Composable
@@ -216,6 +220,19 @@ fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier, size: D
                 moveTo(w * .56f, w * .1f); lineTo(w * .24f, w * .56f); lineTo(w * .48f, w * .56f)
                 lineTo(w * .42f, w * .9f); lineTo(w * .76f, w * .42f); lineTo(w * .52f, w * .42f); close()
             }, color, style = stroke)
+            Glyph.Speaker -> {
+                drawPath(Path().apply {
+                    moveTo(w * .14f, w * .38f); lineTo(w * .3f, w * .38f); lineTo(w * .5f, w * .2f)
+                    lineTo(w * .5f, w * .8f); lineTo(w * .3f, w * .62f); lineTo(w * .14f, w * .62f); close()
+                }, color, style = stroke)
+                drawArc(color, -45f, 90f, false, Offset(w * .44f, w * .34f), androidx.compose.ui.geometry.Size(w * .32f, w * .32f), style = stroke)
+                drawArc(color, -50f, 100f, false, Offset(w * .36f, w * .18f), androidx.compose.ui.geometry.Size(w * .6f, w * .64f), style = stroke)
+            }
+            Glyph.Sparkle -> drawPath(Path().apply {
+                val c = w * .5f
+                moveTo(c, w * .06f); quadraticTo(c, c, w * .94f, c); quadraticTo(c, c, c, w * .94f)
+                quadraticTo(c, c, w * .06f, c); quadraticTo(c, c, c, w * .06f); close()
+            }, color)
             Glyph.Cross -> { drawLine(color, Offset(w * .25f, w * .25f), Offset(w * .75f, w * .75f), s, StrokeCap.Round); drawLine(color, Offset(w * .75f, w * .25f), Offset(w * .25f, w * .75f), s, StrokeCap.Round) }
         }
     }

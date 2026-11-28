@@ -1,6 +1,7 @@
 package dev.pocketagent.appui.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -11,7 +12,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -186,25 +189,53 @@ private fun ShortcutSettingRow(
     onToggle: () -> Unit, onUp: () -> Unit, onDown: () -> Unit, onEdit: () -> Unit,
 ) {
     val t = tint
+    val pillShape = RoundedCornerShape(50)
+    val brandColor = Color(s.brand)
+    val editCd = stringResource(R.string.cd_edit)
     Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = Space.l, end = Space.m, top = Space.s, bottom = Space.s),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.m),
+        ) {
             SwitchDot(on = on, onClickLabel = stringResource(if (on) R.string.cd_turn_off else R.string.cd_turn_on), onClick = onToggle)
-            Box(Modifier.weight(1f).padding(start = 2.dp)) {
-                Row(Modifier.height(34.dp).brandCard(Color(s.brand), RoundedCornerShape(50)), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Box(Modifier.weight(1f)) {
+                Row(
+                    Modifier
+                        .testTag("shortcut_pill_${s.key}")
+                        .height(34.dp)
+                        .then(
+                            if (t.dark) Modifier.clip(pillShape)
+                                .background(brandColor.copy(alpha = .18f).compositeOver(t.tertiaryFill))
+                                .border(1.dp, brandColor.copy(alpha = .32f), pillShape)
+                            else Modifier.brandCard(brandColor, pillShape),
+                        )
+                        .clickable(role = Role.Button, onClickLabel = editCd, onClick = onEdit)
+                        .padding(start = 10.dp, end = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
                     if (s.pkg.isEmpty()) PocketPicture(MascotState.Idle, 18.dp) else AppIcon(s.pkg, s.app, s.brand, 18.dp)
-                    BasicText(listOf(s.app, s.action).filter { it.isNotEmpty() }.joinToString("  "), maxLines = 1,
+                    BasicText(
+                        listOf(s.app, s.action).filter { it.isNotEmpty() }.joinToString("  "),
+                        modifier = Modifier.testTag("shortcut_pill_text_${s.key}"),
+                        maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        style = TextStyle(color = t.label.copy(alpha = if (on) 1f else .45f), fontSize = IosType.subheadline))
+                        style = TextStyle(color = t.label.copy(alpha = if (on) 1f else .45f), fontSize = IosType.subheadline),
+                    )
                 }
             }
-            // The two moves, and Edit. Up/Down are the accessible form of a drag; both are 36 dp targets.
-            MoveButton(Glyph.ArrowUp, R.string.cd_move_up, enabled = !first, onClick = onUp)
-            MoveButton(Glyph.ArrowDown, R.string.cd_move_down, enabled = !last, onClick = onDown)
-            MoveButton(Glyph.Pencil, R.string.cd_edit, enabled = true, onClick = onEdit)
+            // Grouped reorder control (keeps accessible up/down actions while reducing row clutter; tapping the pill edits).
+            Row(
+                Modifier.clip(RoundedCornerShape(10.dp)).background(t.tertiaryFill),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MoveButton(Glyph.ArrowUp, R.string.cd_move_up, enabled = !first, onClick = onUp)
+                Box(Modifier.width(0.5.dp).height(16.dp).background(t.line))
+                MoveButton(Glyph.ArrowDown, R.string.cd_move_down, enabled = !last, onClick = onDown)
+            }
         }
-        if (!last) Box(Modifier.padding(start = 16.dp).fillMaxWidth().height(0.5.dp).background(t.line))
+        if (!last) Box(Modifier.padding(start = Space.l).fillMaxWidth().height(0.5.dp).background(t.line))
     }
 }
 
@@ -212,10 +243,10 @@ private fun ShortcutSettingRow(
 private fun MoveButton(glyph: Glyph, label: Int, enabled: Boolean, onClick: () -> Unit) {
     val t = tint
     val text = stringResource(label)
-    Box(Modifier.size(36.dp).clip(CircleShape)
+    Box(Modifier.size(width = 32.dp, height = 34.dp)
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .semantics { contentDescription = text },
         contentAlignment = Alignment.Center) {
-        GlyphIcon(glyph, if (enabled) t.blueText else t.tertiaryLabel, size = 14.dp, weight = 2.2.dp)
+        GlyphIcon(glyph, if (enabled) t.blueText else t.tertiaryLabel, size = 13.dp, weight = 2.2.dp)
     }
 }

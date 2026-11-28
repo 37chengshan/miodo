@@ -332,6 +332,18 @@ data class PlanContext(
     val openOnAgentScreen: String? = null,
     val attachments: List<OutgoingAttachment> = emptyList(),
     val modelTrace: ModelTrace? = null,
+    /**
+     * C1: the visible answer text this request has produced **so far** — a snapshot, not a piece.
+     *
+     * The plan request answers in one JSON document, so the answer the owner reads is a field of a document that is
+     * still arriving. The planner hands each snapshot here as it grows ([dev.pocketagent.agent.PartialPlanReply] is
+     * what turns the partial document into that text), and the session puts it on screen at once; the default ignores
+     * it, so every existing caller and test keeps working unchanged. An empty string means "this was not an answer".
+     *
+     * Deliberately **before** [reasoning]: that one is passed as a trailing lambda at several call sites, and a new
+     * parameter after it would silently capture those lambdas.
+     */
+    val reply: (String) -> Unit = {},
     val reasoning: (String) -> Unit = {},
 )
 

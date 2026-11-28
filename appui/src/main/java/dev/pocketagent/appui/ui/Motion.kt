@@ -88,6 +88,10 @@ object Physics {
     fun <T> rise(threshold: T? = null) = spring(0.91f, 241f, threshold)
     /** instant, 6 Hz · ζ 1: the caret gliding to a tapped spot: there in about 150 ms. */
     fun <T> instant(threshold: T? = null) = spring(1f, 1421f, threshold)
+    /** drawer & sheet settle: snappy low-overshoot spring matching Poki's tactile glide. */
+    fun <T> drawer(threshold: T? = null) = spring(0.86f, 380f, threshold)
+    /** floating sheets, approval cards, and modal popovers. */
+    fun <T> sheet(threshold: T? = null) = spring(0.86f, 380f, threshold)
 
     /**
      * Where a thrown thing would come to rest if nothing but its own drag stopped it: x + v·m/c with m = 1 and the
@@ -96,6 +100,21 @@ object Physics {
      * finger happened to stop. [v] is in units of [x] per second.
      */
     fun project(x: Float, v: Float, decelerationRate: Float = 0.998f) = x + v / 1000f * decelerationRate / (1f - decelerationRate)
+}
+
+/**
+ * Unified task & plan step motion tokens (F9 refactor): gives step entry, completion ticks,
+ * and multi-step stagger one coherent spring vocabulary instead of ad-hoc spring() literals.
+ */
+object PlanMotion {
+    /** New step sliding & fading into a task card. */
+    fun <T> stepEnter(threshold: T? = null) = spring(0.82f, 200f, threshold)
+    /** Step or card completion mark popping cleanly into place. */
+    fun <T> stepCheck(threshold: T? = null) = spring(0.78f, 300f, threshold)
+    /** Delay before a completed step's tick mark pops. */
+    const val StepCheckDelayMs = 100L
+    /** Per-step stagger interval when a plan reveals multiple steps at once. */
+    const val StepStaggerMs = 200L
 }
 
 object Motion {
@@ -189,7 +208,8 @@ fun MenuScrim(visible: Boolean, hole: IntRect?, cornerDp: Float, dark: Boolean, 
         var scrimAt by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
         Box(Modifier.requiredSize(full).onGloballyPositioned { scrimAt = it.localToScreen(androidx.compose.ui.geometry.Offset.Zero) }) {
             Canvas(Modifier.fillMaxSize()) {
-                val veil = if (dark) 0.30f else 0.08f
+                // tt 11-28 (Figma A): a firmer shade, so the page recedes and the lifted bubble and its menu read.
+                val veil = if (dark) 0.45f else 0.22f
                 val shade = Color.Black.copy(alpha = veil)
                 if (hole == null) { drawRect(shade); return@Canvas }
                 // FIX3: `boundsInWindow` is the *bubble's* window; the scrim draws inside a popup whose own window

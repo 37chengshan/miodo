@@ -45,6 +45,18 @@ enum class TextKey {
     BlockedApp,
     /** "I am still working on the previous task." */
     Busy,
+
+    /**
+     * "I cannot send that message again while this task is running" — C5's refusal.
+     *
+     * Its own sentence rather than [Busy]: the owner tapped a specific message, and "wait or tap stop" describes a
+     * conversation they are trying to start, not one they are in.
+     */
+    RetryWhileBusy,
+    /** "That is not one of your messages, so there is nothing to send again." */
+    RetryNotYours,
+    /** "That message has no words to send again." */
+    RetryBlank,
     PlannerUnconfigured,
     PlannerNetwork,
     PlannerAuth,

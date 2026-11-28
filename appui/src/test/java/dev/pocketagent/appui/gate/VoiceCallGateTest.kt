@@ -51,7 +51,7 @@ class VoiceCallGateTest {
     @Test fun eachStateSaysWhatItIsDoing() {
         var s by mutableStateOf<CallUi>(CallUi.Listening())
         compose.setContent { CompositionLocalProvider(LocalTint provides Tint(false)) { VoiceCallPanel(s, { 0f }, false, {}, {}, {}, {}, {}) } }
-        val expect = listOf(CallUi.Listening() to "Listening", CallUi.Thinking to "Thinking", CallUi.Speaking("Hi") to "Miodo is speaking",
+        val expect = listOf(CallUi.Listening() to "Listening", CallUi.Thinking to "Thinking", CallUi.Speaking("Hi") to "Momo is speaking",
             CallUi.Confirm(approve, true) to "Waiting for you", CallUi.Verifying to "Finish the system check", CallUi.Finished("Sent.") to "Done",
             CallUi.Problem("Lost it", true) to "Something went wrong")
         for ((state, word) in expect) {

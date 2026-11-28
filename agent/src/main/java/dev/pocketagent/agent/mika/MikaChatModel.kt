@@ -61,7 +61,17 @@ class MikaChatModel(
     private val timeoutMs: Long = 60_000,
     /** Whether this client's provider streams SSE. A non-streaming provider is asked for one whole reply. */
     private val streams: Boolean = false,
-    /** Every non-empty visible text piece, for the UI's live line. The loop never reads this. */
+    /**
+     * C1: every visible-text **snapshot** of this call, for the UI's live answer row.
+     *
+     * A snapshot and not a piece, because that is the contract of [StreamingChatModel.completeStreaming]'s `onText`
+     * and what the loop's own preview assigns: a delta here would show the owner only the newest fragment.
+     *
+     * Nothing is published for an empty piece: the transport delivers one for a `role`-only delta or an empty usage
+     * chunk, which is "nothing arrived", not "the text is now empty" (see this class's note on effective output). An
+     * abandoned attempt needs no reset either — the next attempt's first snapshot is its own whole text, and a reader
+     * that replaces the row's text per snapshot cannot show the two mixed.
+     */
     private val onVisibleText: ((String) -> Unit)? = null,
     /** One row per logical call; [MikaEvidenceBridge] writes it into the model trace. */
     private val onEvent: (MikaTraceEvent) -> Unit = {},
@@ -256,9 +266,12 @@ class MikaChatModel(
             override fun onText(piece: String) {
                 if (piece.isEmpty()) return
                 mark()
+                // The transport hands over pieces; this attempt keeps the whole text (the trace's fallback reply is
+                // built from it), and the callbacks get the snapshot their contract asks for.
                 text.append(piece)
-                onText?.invoke(piece)
-                onVisibleText?.invoke(piece)
+                val snapshot = text.toString()
+                onText?.invoke(snapshot)
+                onVisibleText?.invoke(snapshot)
             }
 
             // Deliberately not [mark]: see the class comment on tool-call fragments and empty packets.

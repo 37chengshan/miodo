@@ -1,0 +1,379 @@
+package dev.pocketagent.appui.ui
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import dev.pocketagent.appui.R
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.dp
+import dev.pocketagent.agent.OutgoingAttachment
+import dev.pocketagent.agent.Quote
+import dev.pocketagent.agent.Row
+import dev.pocketagent.appui.glass.rememberReducedMotion
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/*
+ * F9 P1/P2: extracted from Chat.kt — message bubbles, entrance physics, attachments, and reply formatting.
+ */
+
+internal val GROUP_GAP = Space.xs
+internal val BETWEEN_GROUPS = Space.l
+/** 012 §3, solid: response 0.42 s → stiffness (2π / 0.42)² ≈ 224, damping 0.86. */
+internal const val THREAD_STIFFNESS = 224f
+/** A row is fully opaque once it has covered this share of its way in. */
+private const val FADE_IN_SHARE = 0.32f
+/** Radii on the 4 dp grid: outer corner, joined group corner, and tail. */
+private val BUBBLE_R = 20.dp
+private val JOIN_R = Radius.icon
+private val TAIL_R = Space.xs
+
+/** Who a row speaks for, for grouping: only bubbles group; a task card or a thought stands on its own. */
+internal fun bubbleSide(row: Row): Boolean? = when (row) {
+    is Row.User -> if (row.text.isNotBlank()) true else null
+    is Row.Assistant -> false
+    else -> null
+}
+
+/**
+ * Your words rise into place: from 40 dp below, scale 0.9 → 1 on the rise spring (2.5 Hz, ζ 0.91),
+ * faded in over the first third of the way. Reduced motion keeps only the fade.
+ */
+@Composable
+internal fun Rising(id: Long, fresh: Boolean, content: @Composable () -> Unit) {
+    val p = remember(id) { Animatable(if (fresh) 0f else 1f) }
+    LaunchedEffect(id) { p.animateTo(1f, Physics.rise()) }
+    val reduce = rememberReducedMotion()
+    Box(Modifier.graphicsLayer {
+        val k = p.value
+        alpha = (k / FADE_IN_SHARE).coerceIn(0f, 1f)
+        if (!reduce) {
+            transformOrigin = TransformOrigin(1f, 1f)
+            translationY = (1f - k) * 40.dp.toPx()
+            scaleX = 0.9f + 0.1f * k
+            scaleY = scaleX
+        }
+    }) { content() }
+}
+
+/**
+ * A reply opens where the thinking was: from its top corner on the cat's side to its full size on
+ * the smooth spring (1.8 Hz, ζ 1), faded in over the first third. Reduced motion keeps only the fade.
+ */
+@Composable
+internal fun Dropping(id: Long, fresh: Boolean, content: @Composable () -> Unit) {
+    val p = remember(id) { Animatable(if (fresh) 0f else 1f) }
+    LaunchedEffect(id) { p.animateTo(1f, Physics.smooth()) }
+    val reduce = rememberReducedMotion()
+    Box(Modifier.graphicsLayer {
+        val k = p.value
+        alpha = (k / FADE_IN_SHARE).coerceIn(0f, 1f)
+        if (!reduce) {
+            transformOrigin = TransformOrigin(0f, 0f)
+            scaleX = 0.92f + 0.08f * k
+            scaleY = scaleX
+        }
+    }) { content() }
+}
+
+/**
+ * MessageBubble: yours in the brand blue with the small corner bottom-right, the agent's in a white bubble
+ * with a soft shadow. Long press opens BubbleMenu with a bubble-shaped scrim hole.
+ */
+@Composable
+internal fun Bubble(
+    text: String,
+    outgoing: Boolean,
+    joinAbove: Boolean = false,
+    joinBelow: Boolean = false,
+    quote: Quote? = null,
+    onReply: (() -> Unit)? = null,
+    onQuoteTap: ((Long) -> Unit)? = null,
+    highlighted: Boolean = false,
+    /** The reply is still arriving: its unfinished Markdown tail is closed for drawing only. */
+    streaming: Boolean = false,
+    /** Ask the owner's sentence (this one, or the one this reply answered) again; null leaves it off the menu. */
+    onAskAgain: (() -> Unit)? = null,
+) {
+    val t = tint
+    val near = if (joinAbove) JOIN_R else BUBBLE_R
+    val nearBottom = if (joinBelow) JOIN_R else TAIL_R
+    val topNear by animateDpAsState(near, Physics.quick(), label = "rTop")
+    val bottomNear by animateDpAsState(nearBottom, Physics.quick(), label = "rBottom")
+    val shape = if (outgoing) RoundedCornerShape(BUBBLE_R, topNear, bottomNear, BUBBLE_R)
+    else RoundedCornerShape(topNear, BUBBLE_R, BUBBLE_R, bottomNear)
+    val haptics = LocalHapticFeedback.current
+    val clip = LocalClipboardManager.current
+    var menu by remember { mutableStateOf(false) }
+    val sink by animateFloatAsState(if (menu) 0.96f else 1f, spring(0.6f, 700f), label = "sink")
+    val hl by animateFloatAsState(if (highlighted) 1f else 0f, if (highlighted) Physics.quick() else Physics.smooth(), label = "hl")
+    var bubbleAt by remember { mutableStateOf<IntRect?>(null) }
+    val densityNow = LocalDensity.current
+    val dpPx: (Dp) -> Int = { with(densityNow) { it.roundToPx() } }
+    val ctxNow = androidx.compose.ui.platform.LocalContext.current
+    val actions = remember(text, onReply, onAskAgain) {
+        BubbleActions(
+            reply = onReply,
+            copy = {
+                clip.setText(AnnotatedString(text))
+                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+            },
+            selectText = onReply,
+            askAgain = onAskAgain,
+            readAloud = if (outgoing) null else ({ ReadAloud.toggle(ctxNow, text) }),
+            share = {
+                runCatching {
+                    val i = android.content.Intent(android.content.Intent.ACTION_SEND)
+                        .setType("text/plain")
+                        .putExtra(android.content.Intent.EXTRA_TEXT, text)
+                    ctxStart(i)
+                }
+            },
+        )
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start) {
+        if (outgoing) Spacer(Modifier.width(60.dp))
+        Box(Modifier.onGloballyPositioned { c ->
+            val o = c.localToScreen(Offset.Zero)
+            bubbleAt = IntRect(
+                o.x.toInt(), o.y.toInt(), (o.x + c.size.width).toInt(), (o.y + c.size.height).toInt(),
+            )
+        }) {
+            Box {
+                MenuScrim(menu, bubbleAt, cornerDp = BUBBLE_R.value, dark = t.dark) { menu = false }
+                if (onReply != null || actions.copy != null) MenuPopup(
+                    visible = menu,
+                    onDismissRequest = { menu = false },
+                    origin = TransformOrigin(if (outgoing) 1f else 0f, 0f),
+                    positioner = positionedAt { anchor, window, _, popup ->
+                        val b = bubbleAt
+                        val left = b?.left ?: anchor.left
+                        val right = b?.right ?: anchor.right
+                        val top = b?.top ?: anchor.top
+                        val bottom = b?.bottom ?: anchor.bottom
+                        val edge = if (outgoing) right - popup.width else left
+                        val x = edge.coerceIn(dpPx(MENU_EDGE), (window.width - popup.width - dpPx(MENU_EDGE)).coerceAtLeast(dpPx(MENU_EDGE)))
+                        val under = bottom + dpPx(Space.s)
+                        val y = if (under + popup.height <= window.height) under else (top - popup.height - dpPx(Space.s)).coerceAtLeast(0)
+                        IntOffset(x, y)
+                    },
+                ) { BubbleMenu(actions, onDismiss = { menu = false }) }
+                Column(horizontalAlignment = if (outgoing) Alignment.End else Alignment.Start) {
+                    if (quote != null) {
+                        Row(
+                            Modifier.clip(RoundedCornerShape(Radius.icon))
+                                .background(if (outgoing) Color.White.copy(alpha = .22f) else t.fill)
+                                .then(if (onQuoteTap != null) Modifier.clickable(role = Role.Button) { onQuoteTap(quote.id) } else Modifier)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            GlyphIcon(Glyph.ArrowUp, if (outgoing) Color.White.copy(alpha = .8f) else t.blueText, Modifier.graphicsLayer { rotationZ = 180f }, size = 11.dp, weight = 2.dp)
+                            BasicText(
+                                quote.excerpt,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(color = if (outgoing) Color.White.copy(alpha = .85f) else t.secondaryLabel, fontSize = IosType.footnote),
+                            )
+                        }
+                        Spacer(Modifier.height(Space.xs))
+                    }
+                    Box {
+                        val chrome = Modifier.graphicsLayer { scaleX = sink; scaleY = sink }
+                            .semantics { if (outgoing || onReply != null) customActions = accessibilityActions(actions, { menu = false }) }
+                            .combinedClickable(
+                                remember { MutableInteractionSource() },
+                                null,
+                                onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = true },
+                                onClick = {},
+                            )
+                            .widthIn(max = if (outgoing) 320.dp else 600.dp)
+                            .then(if (outgoing) Modifier.clip(shape).background(t.blue) else Modifier.solidCard(shape))
+                            .then(if (hl > 0f) Modifier.background(t.blueSoft.copy(alpha = hl * .9f), shape) else Modifier)
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                        // Figma A (tt 11-28): the agent's reply is Markdown — lists, tables, code, links; yours stays plain.
+                        if (outgoing) BasicText(AnnotatedString(text), chrome,
+                            style = TextStyle(color = Color.White, fontSize = IosType.body, lineHeight = IosType.body * 1.3f))
+                        else MarkdownReply(text, streaming, chrome)
+                    }
+                }
+            }
+        }
+        if (!outgoing) Spacer(Modifier.width(60.dp))
+    }
+}
+
+private var shareApp: ((android.content.Intent) -> Unit)? = null
+private fun ctxStart(i: android.content.Intent) { shareApp?.invoke(i) }
+
+/** Photos sent with a message, over its bubble on the right: one large, or a row of squares. */
+@Composable
+internal fun OutgoingPictures(photos: List<OutgoingAttachment>) {
+    val images by produceState(emptyList<ImageBitmap>(), photos) {
+        value = withContext(Dispatchers.Default) {
+            photos.take(6).mapNotNull { photo ->
+                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
+                android.graphics.BitmapFactory.decodeByteArray(photo.bytes, 0, photo.bytes.size, opts)?.asImageBitmap()
+            }
+        }
+    }
+    if (images.isNotEmpty()) Pictures(images)
+}
+
+@Composable
+internal fun Pictures(pics: List<ImageBitmap>) {
+    val shape = RoundedCornerShape(Radius.group)
+    if (pics.size == 1) {
+        val p = pics[0]
+        Image(
+            p,
+            null,
+            Modifier.widthIn(max = 220.dp).heightIn(max = 280.dp)
+                .aspectRatio(p.width.toFloat() / p.height.coerceAtLeast(1))
+                .clip(shape),
+            contentScale = ContentScale.Crop,
+        )
+    } else Column(verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.End) {
+        pics.chunked(3).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { thumb ->
+                    Image(
+                        thumb,
+                        null,
+                        Modifier.size(if (pics.size == 2) 112.dp else 72.dp).clip(shape),
+                        contentScale = ContentScale.Crop,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The assistant's reply as shown: paired `**…**` becomes bold.
+ * Copy uses the raw text, not this formatted AnnotatedString.
+ */
+internal fun formatAssistantText(raw: String): AnnotatedString =
+    buildAnnotatedString {
+        var i = 0
+        while (i < raw.length) {
+            val open = raw.indexOf("**", i)
+            val close = if (open < 0) -1 else raw.indexOf("**", open + 2)
+            val inner = if (close < 0) null else raw.substring(open + 2, close)
+            if (open < 0 || close < 0 || inner.isNullOrBlank() || '\n' in inner) {
+                if (open < 0 || close < 0) { append(raw.substring(i)); break }
+                append(raw.substring(i, open + 2)); i = open + 2; continue
+            }
+            append(raw.substring(i, open))
+            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(inner) }
+            i = close + 2
+        }
+    }
+
+/**
+ * Under a finished reply (Figma A, tt 11-28): copy, read aloud, share, ask again — small glyphs, no labels; each says
+ * what it does to a screen reader. Copy and share use the raw text; reading aloud speaks it without the Markdown marks.
+ */
+@Composable
+internal fun ReplyActions(text: String, onAskAgain: (() -> Unit)?) {
+    val t = tint
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val clip = LocalClipboardManager.current
+    val haptics = LocalHapticFeedback.current
+    Row(Modifier.padding(start = 2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        @Composable fun act(glyph: Glyph, label: Int, run: () -> Unit) {
+            val cd = stringResource(label)
+            Box(Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = cd, onClick = run)
+                .semantics { contentDescription = cd }, contentAlignment = Alignment.Center) {
+                GlyphIcon(glyph, t.tertiaryLabel, size = 16.dp, weight = 1.7.dp)
+            }
+        }
+        act(Glyph.Copy2, R.string.bubble_copy) { clip.setText(AnnotatedString(text)); haptics.performHapticFeedback(HapticFeedbackType.Confirm) }
+        act(Glyph.Speaker, R.string.reply_read_aloud) { ReadAloud.toggle(ctx, text) }
+        act(Glyph.Share, R.string.bubble_share) {
+            runCatching {
+                ctx.startActivity(android.content.Intent.createChooser(
+                    android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, text), null,
+                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
+        if (onAskAgain != null) act(Glyph.Retry, R.string.reply_ask_again, onAskAgain)
+    }
+}
+
+/** The phone's own text-to-speech, one engine for the app; a second tap on the same reply stops it. */
+internal object ReadAloud {
+    private var tts: android.speech.tts.TextToSpeech? = null
+    private var speaking: String? = null
+
+    fun toggle(ctx: android.content.Context, raw: String) {
+        val engine = tts
+        if (engine != null && engine.isSpeaking && speaking == raw) { engine.stop(); speaking = null; return }
+        val words = dev.pocketagent.appui.markdown.MarkdownModel.toPlainText(raw)
+        speaking = raw
+        if (engine != null) { engine.speak(words, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "reply"); return }
+        var made: android.speech.tts.TextToSpeech? = null
+        made = android.speech.tts.TextToSpeech(ctx.applicationContext) { status ->
+            if (status == android.speech.tts.TextToSpeech.SUCCESS) made?.speak(words, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "reply")
+        }
+        tts = made
+    }
+}

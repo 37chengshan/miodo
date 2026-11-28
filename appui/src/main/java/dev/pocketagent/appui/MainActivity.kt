@@ -353,19 +353,14 @@ class MainActivity : ComponentActivity() {
                 })
             }
             LaunchedEffect(dark) {
-                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(if (dark) 0xFF05070D.toInt() else 0xFFF5F8FC.toInt()))
+                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(if (dark) 0xFF05070D.toInt() else 0xFFEDEFF3.toInt()))
                 // Nothing is recreated on a theme change any more, so the bar icons follow it here.
                 val bars = androidx.activity.SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark }
                 enableEdgeToEdge(bars, bars)
             }
             val names = rememberNames()
-            CompositionLocalProvider(
-                LocalTint provides t,
-                LocalNames provides names,
-                // tt 11-23: no press anywhere may show a grey square; every plain clickable shrinks and ticks instead.
-                androidx.compose.foundation.LocalIndication provides dev.pocketagent.appui.glass.PressIndication,
-                LocalGlassPalette provides GlassPalette(isDark = dark, card = t.card, ink = t.label, canvasGrouped = t.page, accent = t.blue, highlight = t.amber, tint = t.blueSoft),
-            ) {
+            MiodoTheme(dark = dark, tintOverride = t) {
+            CompositionLocalProvider(LocalNames provides names) {
                 val prefs = remember { getSharedPreferences("app", MODE_PRIVATE) }
                 var welcomed by remember { mutableStateOf(prefs.getBoolean("welcomed", false) || intent.getBooleanExtra("skipWelcome", false)) }
                 // F8-FILE: "folders" opens the granted-folder page directly (a notification or a debug deep link).
@@ -499,6 +494,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+            }
             }
         }
     }

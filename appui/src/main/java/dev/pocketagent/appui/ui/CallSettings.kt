@@ -65,7 +65,7 @@ internal fun CallSettingsPage(onBack: () -> Unit) {
     var previewing by remember { mutableStateOf(false) }
     var previewFailed by remember { mutableStateOf(false) }
     var playback by remember { mutableStateOf<dev.pocketagent.voice.Playback?>(null) }
-    val line = stringResource(R.string.call_settings_preview_line)
+    val line = stringResource(R.string.call_settings_preview_line, agentName())
     // Leaving the page stops the line; a preview has no business outliving the page that asked for it.
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { playback?.stop() } }
     LaunchedEffect(playback) {

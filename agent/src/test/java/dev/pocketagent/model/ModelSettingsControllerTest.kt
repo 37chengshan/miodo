@@ -281,9 +281,12 @@ class ModelSettingsControllerTest {
         val llm = controller()
         val account = llm.addAccount("deepseek", baseUrl = url(), key = "sk-test-key").getOrThrow()
         secrets.remove("llm.profile." + account.id)
+        // The add fetched once with the key; drain that, then prove that *without* a key nothing is sent.
+        server.takeRequest(10, TimeUnit.SECONDS)
+        val before = server.requestCount
         val fetch = llm.fetchModels(account.id)
         assertEquals("bad key is the page's word for it", ProbeFailure.BadKey, (fetch as ModelFetch.Failed).cause)
-        assertEquals("nothing was sent", 0, server.requestCount)
+        assertEquals("and not one request was made", before, server.requestCount)
     }
 
     // ---------------------------------------------------------------- races

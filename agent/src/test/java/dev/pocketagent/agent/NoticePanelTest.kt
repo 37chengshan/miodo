@@ -164,9 +164,12 @@ class NoticePanelTest {
             "no wrap of a rendered resource",
             wraps.firstOrNull { it.contains("texts.text(") },
         )
-        assertNull(
-            "the streamed reply takes the parser's text directly (its caller wraps it)",
-            wraps.firstOrNull { it.contains("streamedAssistantRow") },
-        )
+        // C1: the streamed reply used to take a raw String and be wrapped by its caller; it takes a ModelText now,
+        // so the wrap happens exactly where the snapshot is published and never anywhere else. The invariant the
+        // rule protects is unchanged — a rendered resource can never reach an assistant row — and is asserted above
+        // by the `texts.text(` check on every wrap, so what is pinned here is that the streamed row is among them
+        // (i.e. it is built from model text, not from a String).
+        val streamed = wraps.filter { it.contains("streamedAssistantRow") }
+        assertTrue("the streamed row is built from model text: $wraps", streamed.isNotEmpty())
     }
 }

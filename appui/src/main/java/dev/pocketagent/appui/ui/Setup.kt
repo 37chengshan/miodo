@@ -22,6 +22,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -134,7 +136,12 @@ object Readiness {
 
 /** What the app shows: the one shared answer, read where the screens already read state. */
 @Composable
-fun rememberMissing(): List<Need> = Readiness.missing.collectAsState().value
+fun rememberMissing(): List<Need> {
+    val ctx = LocalContext.current.applicationContext
+    remember(ctx) { Readiness.start(ctx) }
+    LaunchedEffect(ctx) { Readiness.refresh() }
+    return Readiness.missing.collectAsState().value
+}
 
 /** Opens the place that fixes a need. Notifications ask in place; the model opens our own page. */
 @Composable
@@ -246,24 +253,29 @@ private fun needWhy(n: Need) = stringResource(when (n) {
     Need.Pairing -> R.string.need_pairing_why; Need.Battery -> R.string.need_battery_why; Need.Overlay -> R.string.need_overlay_why
 })
 
-/** The checklist rows; each row says why, shows done or a button, and opens the fix. */
+/** The checklist rows; open rows carry only their action pill, completed rows show a subtle check + label (layout over labels). */
 @Composable
-fun NeedRows(missing: List<Need>, fix: (Need) -> Unit) {
+fun NeedRows(missing: List<Need>, fix: (Need) -> Unit, items: List<Need> = checklist) {
     val t = tint
     val link = vdLink()
-    checklist.forEachIndexed { i, n ->
+    items.forEachIndexed { i, n ->
         val ok = needOk(n, missing, link)
-        SettingRow(needTitle(n, link), sub = needWhy(n), last = i == checklist.lastIndex, chevron = false,
-            leading = { StatusMark(ok) },
+        val actionable = n in missing || !ok
+        SettingRow(needTitle(n, link), sub = needWhy(n), last = i == items.lastIndex, chevron = false,
             trailing = {
-                if (n in missing) BasicText(stringResource(needFix(n, link)), Modifier.padding(start = 8.dp).clip(CircleShape).background(t.blueSoft)
-                    .padding(horizontal = 12.dp, vertical = 6.dp), style = TextStyle(color = t.blueText, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+                if (ok) Row(Modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    GlyphIcon(Glyph.Check, t.green, size = 14.dp, weight = 2.2.dp)
+                    BasicText(stringResource(R.string.setup_item_enabled), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+                } else {
+                    BasicText(stringResource(needFix(n, link)), Modifier.padding(start = 8.dp).clip(CircleShape).background(t.blueSoft)
+                        .padding(horizontal = 12.dp, vertical = 6.dp), style = TextStyle(color = t.blueText, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+                }
             },
-            onClick = if (n in missing) ({ fix(n) }) else null)
+            onClick = if (actionable) ({ fix(n) }) else null)
     }
 }
 
-/** Settings → 连接与权限: the checklist, the three-step actual check, and every blocking state with its way out. */
+/** Settings → 连接与权限: required checklist with progress, optional items separated, three-step check with full-width action outside card. */
 @Composable
 fun SetupPage(onBack: () -> Unit, openModel: () -> Unit, openPairing: (() -> Unit)? = null) {
     val missing = rememberMissing()
@@ -278,8 +290,17 @@ fun SetupPage(onBack: () -> Unit, openModel: () -> Unit, openPairing: (() -> Uni
     LaunchedEffect(Unit) { problems = currentProblems(ctx) }
     val check by session.state.collectAsState()
     val unavailable by session.unavailable.collectAsState()
+    val required = remember { checklist.filterNot { it in optionalNeeds } }
+    val optional = remember { checklist.filter { it in optionalNeeds } }
+    val requiredLeft = required.count { !needOk(it, missing, link) }
     GroupedPage(stringResource(R.string.setup_title), onBack) {
-        Section(footer = stringResource(if (checklist.all { it in optionalNeeds || needOk(it, missing, link) }) R.string.setup_all_ok else R.string.setup_footer)) { NeedRows(missing, fix) }
+        Section(
+            header = if (requiredLeft == 0) stringResource(R.string.settings_all_set) else stringResource(R.string.settings_missing, requiredLeft),
+            footer = stringResource(if (requiredLeft == 0) R.string.setup_all_ok else R.string.setup_footer),
+        ) { NeedRows(missing, fix, required) }
+        if (optional.isNotEmpty()) {
+            Section(header = stringResource(R.string.setup_optional_section)) { NeedRows(missing, fix, optional) }
+        }
         SetupCheckCard(check, unavailable, running = session.busy) { session.start() }
         ProblemRows(problems, fix, onRepair = { problems = currentProblems(ctx) })
         AutoRepairRows(ctx) { problems = currentProblems(ctx) }
@@ -313,13 +334,12 @@ private fun SetupCheckCard(state: dev.pocketagent.m0c.selfcheck.SetupCheckState,
                 },
             )
         }
-        Spacer(Modifier.height(10.dp))
-        MainButton(
-            stringResource(if (state.ended) R.string.setup_check_again else R.string.setup_check_run),
-            Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp),
-            enabled = !running,
-        ) { run() }
     }
+    Spacer(Modifier.height(Space.m))
+    MainButton(
+        stringResource(if (state.ended) R.string.setup_check_again else R.string.setup_check_run),
+        enabled = !running,
+    ) { run() }
 }
 
 @Composable
@@ -544,18 +564,18 @@ fun IssueNotice(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = M
         val fill by androidx.compose.animation.animateColorAsState(if (fixed) t.green.copy(alpha = .16f) else t.amberSoft, Physics.quick(), label = "fill")
         val ink = if (fixed) t.green else t.amberInk
         Row(
-            Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(fill)
-                .clickable(enabled = !fixed, role = Role.Button) { fix(need) }.padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+            Modifier.padding(horizontal = Space.l).fillMaxWidth().clip(RoundedCornerShape(Radius.row)).background(fill)
+                .clickable(enabled = !fixed, role = Role.Button) { fix(need) }.padding(start = Space.m, end = Space.m, top = Space.s, bottom = Space.s),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // 11-22: the mark sits on the first line's centre; centred on the block it floated beside line two of three.
             val firstLine = Modifier.align(Alignment.Top).padding(top = with(androidx.compose.ui.platform.LocalDensity.current) { ((18.sp.toPx() - (if (fixed) 14 else 8).dp.toPx()) / 2).coerceAtLeast(0f).toDp() })
-            if (fixed) GlyphIcon(Glyph.Check, t.green, firstLine, size = 14.dp, weight = 2.2.dp) else Box(firstLine.size(8.dp).clip(CircleShape).background(t.amber))
-            Spacer(Modifier.width(10.dp))
+            if (fixed) GlyphIcon(Glyph.Check, t.green, firstLine, size = 14.dp, weight = 2.2.dp) else Box(firstLine.size(Space.s).clip(CircleShape).background(t.amber))
+            Spacer(Modifier.width(Space.m))
             BasicText(stringResource(if (fixed) R.string.issue_fixed else when (need) {
                 Need.Network -> R.string.issue_network; Need.Accessibility -> R.string.issue_access; Need.Model -> R.string.issue_model; else -> R.string.issue_unlock }),
                 Modifier.weight(1f), style = TextStyle(color = ink, fontSize = IosType.subheadline, lineHeight = 18.sp))
-            if (!fixed) BasicText(stringResource(R.string.need_fix), Modifier.padding(start = 8.dp), style = TextStyle(color = ink, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+            if (!fixed) BasicText(stringResource(R.string.need_fix), Modifier.padding(start = Space.s), style = TextStyle(color = ink, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
         }
     }
 }
@@ -583,8 +603,8 @@ fun Welcome(onDone: () -> Unit, openModel: () -> Unit) {
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     Column(Modifier.fillMaxSize().background(t.page).statusBarsPadding().navigationBarsPadding()) {
         Box(Modifier.fillMaxWidth().height(52.dp)) {
-            if (!last) BasicText(stringResource(R.string.names_skip), Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).clip(CircleShape)
-                .clickable(role = Role.Button, onClick = onDone).padding(horizontal = 12.dp, vertical = 10.dp),
+            if (!last) BasicText(stringResource(R.string.names_skip), Modifier.align(Alignment.CenterEnd).padding(end = Space.s).clip(CircleShape)
+                .clickable(role = Role.Button, onClick = onDone).padding(horizontal = Space.m, vertical = 10.dp),
                 style = TextStyle(color = t.secondaryLabel, fontSize = IosType.body))
         }
         HorizontalPager(pager, Modifier.weight(1f)) { i ->
@@ -592,32 +612,46 @@ fun Welcome(onDone: () -> Unit, openModel: () -> Unit) {
                 val p = pages[i]
                 // Each page settles in as it arrives: the picture lifts a little, the words follow.
                 val near = 1f - kotlin.math.abs(pager.currentPage - i + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
-                Column(Modifier.fillMaxSize().padding(horizontal = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    PocketPicture(p.face, 148.dp, Modifier.graphicsLayer { translationY = (1f - near) * 24.dp.toPx(); alpha = .4f + .6f * near })
-                    Spacer(Modifier.height(28.dp))
+                Column(Modifier.fillMaxSize().padding(horizontal = Space.x3), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    // Full-body companion artwork with soft ambient glow (no circular crop on large hero visual).
+                    Box(
+                        Modifier.size(216.dp)
+                            .graphicsLayer { translationY = (1f - near) * 24.dp.toPx(); alpha = .4f + .6f * near }
+                            .drawBehind {
+                                val r = size.minDimension / 2f
+                                drawCircle(
+                                    Brush.radialGradient(listOf(t.blue.copy(alpha = if (t.dark) 0.22f else 0.14f), t.blue.copy(alpha = 0f)), center, r),
+                                    radius = r,
+                                )
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        dev.pocketagent.appui.mascot.Mascot(p.face, Modifier.size(176.dp), description = agentName())
+                    }
+                    Spacer(Modifier.height(Space.xl))
                     BasicText(stringResource(p.title, agentName()), style = TextStyle(color = t.label, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center))
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(Space.m))
                     BasicText(stringResource(p.body), Modifier.graphicsLayer { alpha = near },
                         style = TextStyle(color = t.secondaryLabel, fontSize = IosType.body, lineHeight = 22.sp, textAlign = TextAlign.Center))
                 }
             } else {
-                Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.Center) {
-                    BasicText(stringResource(R.string.welcome_4_title), Modifier.padding(horizontal = 16.dp),
+                Column(Modifier.fillMaxSize().padding(horizontal = Space.l), verticalArrangement = Arrangement.Center) {
+                    BasicText(stringResource(R.string.welcome_4_title), Modifier.padding(horizontal = Space.l),
                         style = TextStyle(color = t.label, fontSize = 22.sp, fontWeight = FontWeight.SemiBold))
-                    Spacer(Modifier.height(6.dp))
-                    BasicText(stringResource(R.string.welcome_4_body), Modifier.padding(horizontal = 16.dp),
+                    Spacer(Modifier.height(Space.s))
+                    BasicText(stringResource(R.string.welcome_4_body), Modifier.padding(horizontal = Space.l),
                         style = TextStyle(color = t.secondaryLabel, fontSize = IosType.body, lineHeight = 21.sp))
                     Section { NeedRows(missing, fix) }
                 }
             }
         }
-        Row(Modifier.align(Alignment.CenterHorizontally).padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        Row(Modifier.align(Alignment.CenterHorizontally).padding(vertical = Space.l), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
             repeat(pages.size + 1) { i ->
-                val on by animateFloatAsState(if (pager.currentPage == i) 1f else 0f, spring(1f, 500f), label = "dot")
+                val on by animateFloatAsState(if (pager.currentPage == i) 1f else 0f, Physics.press(), label = "dot")
                 Box(Modifier.height(7.dp).width((7 + 11 * on).dp).clip(CircleShape).background(if (on > .5f) t.label else t.tertiaryLabel))
             }
         }
-        MainButton(stringResource(if (last) R.string.welcome_start else R.string.welcome_next), Modifier.padding(horizontal = 24.dp).padding(bottom = 12.dp)) {
+        MainButton(stringResource(if (last) R.string.welcome_start else R.string.welcome_next), Modifier.padding(horizontal = Space.xxl).padding(bottom = Space.m)) {
             if (last) { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm); onDone() } else scope.launch { pager.animateScrollToPage(pager.currentPage + 1, animationSpec = Physics.page()) }
         }
     }

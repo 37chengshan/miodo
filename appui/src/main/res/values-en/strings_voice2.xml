@@ -32,7 +32,7 @@
     <string name="call_settings_play">Play</string>
     <string name="call_settings_previewing">Playing…</string>
     <string name="call_settings_preview_footer">Reads one line in the chosen voice, the way a call sounds.</string>
-    <string name="call_settings_preview_line">Hi, I\'m Miodo. Just say the word.</string>
+    <string name="call_settings_preview_line">Hi, I\'m %1$s. Just say the word.</string>
     <string name="call_settings_preview_failed">Couldn\'t play it — check the voice key or the network</string>
     <string name="call_settings_fallback">Fallback</string>
     <string name="call_settings_system_voice">Use the system voice</string>

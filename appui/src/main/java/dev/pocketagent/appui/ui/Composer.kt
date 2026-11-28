@@ -1,5 +1,6 @@
 package dev.pocketagent.appui.ui
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 
@@ -180,31 +181,23 @@ fun Composer(
         val radius = 24.dp // (40 + 2 x 4) / 2: a pill on one line
         val sheet = RoundedCornerShape(radius)
         // VOICE-UI2 #1: while the bar is open the field becomes the bar in place — same sheet, same height, so the
-        // messages above never jump. The row itself is fixed at 44 dp either way.
+        // messages above never jump.
         val barPhase = voiceBar?.phase
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            Modifier.weight(1f)
-                .liquidGlass(backdrop, sheet, film = if (t.dark) Color.White.copy(alpha = .04f) else Color.White.copy(alpha = .92f), rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false, lensHeight = Chrome.softLensHeight, lensAmount = Chrome.softLensAmount)
-                .chromeEdge(sheet).flowingEdge(sheet, t.dark, when { busy && !waiting -> EdgeLight.Run; typing -> EdgeLight.Glow; else -> EdgeLight.Off })
-                // AUDIT C1: the whole capsule is the text field's target. The plus and send consume their own taps,
-                // so only the rest of the glass gets here; a gesture, not a clickable, so no extra a11y node.
-                .pointerInput(Unit) { detectTapGestures { runCatching { field.requestFocus() }; keyboard?.show() } }
-                .padding(4.dp),
-            verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (barPhase != null) {
-                RecordingBar(
-                    phase = barPhase,
-                    onDelete = { voiceBar?.delete { restored -> onDraft(restored) } },
-                    onStop = { voiceBar?.stop(send = false) },
-                    onSend = { voiceBar?.stop(send = true) },
-                    onSettings = { voiceBar?.openMicSettings() },
-                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
-                )
-            } else {
+        // tt 11-28 (Figma A, as GPT's box): while typing the capsule grows to two rows — the text gets the whole width
+        // and the plus, microphone and main button sit under it. The field keeps its place in the first row so focus
+        // and the caret survive the change.
+        val expanded = barPhase == null && (typing || draft.isNotEmpty())
+        val canSend = draft.isNotBlank() || attachments.isNotEmpty()
+        // FIX1 #9: the primary action becomes Send once there is something to send, and dictation must not
+        // disappear with it — otherwise typing a word first makes the microphone unreachable, and a second take
+        // after "stop" (which puts the first take into the draft) is impossible too.
+        // While a task runs the button is Stop, unless there is a line to queue behind it (Mika's follow-up rule):
+        // clearing the field brings Stop back, so stopping is never more than one gesture away.
+        val mode = when { busy && !(canQueue && canSend) -> 2; canSend -> 1; else -> 0 }
+        // iOS parity (tt 2026-11-18): dictation is a plain microphone right of the field, before the main button,
+        // and hidden while a task runs. Words go into the draft; nothing is sent until Send.
+        val plus: @Composable () -> Unit = {
             // Plus: a plain fill (label at 12 % / 16 % dark), no glass on glass.
-            if (!canAttach) Spacer(Modifier.width(4.dp))
             if (canAttach) Box {
                 val plusSource = remember { MutableInteractionSource() }
                 val turn by animateFloatAsState(
@@ -237,28 +230,17 @@ fun Composer(
                     camera = { menu = false; cameraOpen = true },
                     files = { menu = false; files.launch(arrayOf("image/*", "application/pdf", "text/plain", "text/markdown", "application/json")) })
             }
-            Box(Modifier.weight(1f).heightIn(min = 40.dp).padding(vertical = 9.dp), contentAlignment = Alignment.CenterStart) {
-                // Text put in from outside (a pill, "rename") leaves the caret at its end (SoftField).
-                SoftField(draft, onDraft, Modifier.fillMaxWidth().heightIn(max = 140.dp).onFocusChanged { typing = it.isFocused }.focusRequester(field),
-                    hint = hintOverride ?: if (attachments.isEmpty()) stringResource(R.string.composer_hint, agentName()) else stringResource(R.string.composer_hint_add),
-                    hintColor = t.homePlaceholder, singleLine = false, maxLines = 6,
-                    textStyle = TextStyle(color = t.label, fontSize = IosType.body, lineHeight = IosType.body * 1.25f))
-            }
-            val canSend = draft.isNotBlank() || attachments.isNotEmpty()
-            // FIX1 #9: the primary action becomes Send once there is something to send, and dictation must not
-            // disappear with it — otherwise typing a word first makes the microphone unreachable, and a second take
-            // after "stop" (which puts the first take into the draft) is impossible too.
-            // While a task runs the button is Stop, unless there is a line to queue behind it (Mika's follow-up rule):
-            // clearing the field brings Stop back, so stopping is never more than one gesture away.
-            val mode = when { busy && !(canQueue && canSend) -> 2; canSend -> 1; else -> 0 }
-            // iOS parity (tt 2026-11-18): dictation is a plain microphone right of the field, before the main button,
-            // and hidden while a task runs. Words go into the draft; nothing is sent until Send.
+            else Spacer(Modifier.width(4.dp))
+        }
+        val mic: @Composable () -> Unit = {
             if (!busy) Box(Modifier.size(40.dp).clip(CircleShape)
                 .clickable(role = Role.Button, onClickLabel = ctx.getString(R.string.cd_talk), onClick = talk)
                 .semantics { contentDescription = ctx.getString(R.string.cd_talk) },
                 contentAlignment = Alignment.Center) {
                 GlyphIcon(Glyph.Mic, t.label, size = 19.dp, weight = 2.dp)
             }
+        }
+        val main: @Composable () -> Unit = {
             // One main button, as on iOS: stop while running, send when there is something to send, and otherwise the
             // waveform, which opens the spoken conversation. While the recording bar holds the microphone the waveform
             // cannot start a call and says why.
@@ -281,9 +263,47 @@ fun Composer(
                     when (m) { 2 -> GlyphIcon(Glyph.Stop, t.onSolid, size = 17.dp); 1 -> GlyphIcon(Glyph.ArrowUp, Color.White, size = 16.dp, weight = 2.3.dp); else -> GlyphIcon(Glyph.Wave, Color.White, size = 18.dp) }
                 }
             }
+        }
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = COMPOSER_FIELD_INSET)
+                .then(if (reducedMotion) Modifier else Modifier.animateContentSize(spring(1f, 700f)))
+                // Clear glass (tt 11-28): the chat shows through, no frosted sheet; the same film as the top bar.
+                .liquidGlass(backdrop, sheet, film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false, lensHeight = Chrome.softLensHeight, lensAmount = Chrome.softLensAmount)
+                .chromeEdge(sheet) // tt 11-28: no edge light for now (flowingEdge kept for a later redesign)
+                // AUDIT C1: the whole capsule is the text field's target. The plus and send consume their own taps,
+                // so only the rest of the glass gets here; a gesture, not a clickable, so no extra a11y node.
+                .pointerInput(Unit) { detectTapGestures { runCatching { field.requestFocus() }; keyboard?.show() } }
+                .padding(4.dp),
+        ) {
+            if (barPhase != null) {
+                RecordingBar(
+                    phase = barPhase,
+                    onDelete = { voiceBar?.delete { restored -> onDraft(restored) } },
+                    onStop = { voiceBar?.stop(send = false) },
+                    onSend = { voiceBar?.stop(send = true) },
+                    onSettings = { voiceBar?.openMicSettings() },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                )
+            } else {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!expanded) plus()
+            Box(Modifier.weight(1f).heightIn(min = 40.dp).padding(start = if (expanded) 12.dp else 0.dp, end = if (expanded) 8.dp else 0.dp, top = if (expanded) 12.dp else 9.dp, bottom = 9.dp), contentAlignment = Alignment.CenterStart) {
+                // Text put in from outside (a pill, "rename") leaves the caret at its end (SoftField).
+                SoftField(draft, onDraft, Modifier.fillMaxWidth().heightIn(max = 140.dp).onFocusChanged { typing = it.isFocused }.focusRequester(field),
+                    hint = hintOverride ?: if (attachments.isEmpty()) stringResource(R.string.composer_hint, agentName()) else stringResource(R.string.composer_hint_add),
+                    hintColor = t.homePlaceholder, singleLine = false, maxLines = 6,
+                    textStyle = TextStyle(color = t.label, fontSize = IosType.body, lineHeight = IosType.body * 1.25f))
+            }
+                    if (!expanded) { mic(); main() }
+                }
+                if (expanded) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    plus()
+                    Spacer(Modifier.weight(1f))
+                    mic()
+                    main()
+                }
             }
         }
-        } // the field's Row
     }
     }
 }
@@ -291,15 +311,16 @@ fun Composer(
 @Composable
 private fun AttachmentTile(a: Attachment, remove: () -> Unit) {
     val t = tint
+    val removeCd = stringResource(R.string.cd_remove_attachment)
     Box {
-        val shape = RoundedCornerShape(12.dp)
+        val shape = RoundedCornerShape(Radius.image)
         if (a.thumb != null) Image(a.thumb, a.name, Modifier.height(72.dp).aspectRatio((a.thumb.width.toFloat() / a.thumb.height.coerceAtLeast(1)).coerceIn(.5f, 1.8f)).clip(shape), contentScale = ContentScale.Crop)
         else Column(Modifier.height(64.dp).widthIn(min = 96.dp, max = 160.dp).clip(shape).background(t.fill).padding(10.dp), verticalArrangement = Arrangement.Center) {
             BasicText(a.name, maxLines = 1, style = TextStyle(color = t.label, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
             BasicText(a.kind.name.lowercase(), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
         }
         Box(Modifier.align(Alignment.TopEnd).offset(6.dp, (-6).dp).size(22.dp).clip(CircleShape).background(t.solid.copy(alpha = .75f)).clickable(role = Role.Button, onClick = remove)
-            .semantics { contentDescription = "remove" }, contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, t.onSolid, size = 10.dp, weight = 1.6.dp) }
+            .semantics { contentDescription = removeCd }, contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, t.onSolid, size = 10.dp, weight = 1.6.dp) }
     }
 }
 
@@ -447,11 +468,15 @@ fun Modifier.flowingEdge(shape: androidx.compose.ui.graphics.Shape, dark: Boolea
     val glowState = animateFloatAsState(if (mode == EdgeLight.Glow) 1f else 0f, if (mode == EdgeLight.Glow) Physics.smooth() else Physics.quick(), label = "edgeGlow")
     val run by runState
     val glow by glowState
-    // The ring drifts only while the run really works; a light for typing stands still. An unlit edge asks for no frames.
+    // The ring drifts only while the run really works and the host is visible & foregrounded;
+    // covered (LocalCovered via rememberReducedMotion) or backgrounded (ON_STOP) spends 0 frames.
+    var inForeground by remember { mutableStateOf(true) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { inForeground = true }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { inForeground = false }
     val drifting by remember { androidx.compose.runtime.derivedStateOf { runState.value > 0f } }
     var turn by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    androidx.compose.runtime.LaunchedEffect(drifting, reduce) {
-        if (reduce || !drifting) return@LaunchedEffect
+    androidx.compose.runtime.LaunchedEffect(drifting, reduce, inForeground) {
+        if (reduce || !drifting || !inForeground) return@LaunchedEffect
         var last = 0L
         while (true) withFrameNanos { now -> // ambient: edge light clock
             if (last != 0L) turn = (turn + (now - last) / 1e9f * 36f) % 360f
@@ -494,6 +519,9 @@ fun Modifier.flowingEdge(shape: androidx.compose.ui.graphics.Shape, dark: Boolea
 
 /** AUDIT-H-FIX1: the field's own side margin. The reply card sits at the same width, so it reads as part of it. */
 val COMPOSER_EDGE = 16.dp
+
+/** The text capsule sits this much further in than the cards above it: 16 + 18 = 34 dp, the narrower Figma A composer (tt 11-28). */
+val COMPOSER_FIELD_INSET = 18.dp
 
 /**
  * A menu row's entrance as a slice of one body: the menu's own progress runs 0 → 1 on the pop spring, and row [order]

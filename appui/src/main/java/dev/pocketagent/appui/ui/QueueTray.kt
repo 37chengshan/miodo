@@ -53,22 +53,22 @@ import dev.pocketagent.appui.R
 @Composable
 fun QueueTray(items: List<QueuedFollowUp>, onCancel: (String) -> Unit, onClear: () -> Unit, onEdit: (QueuedFollowUp) -> Unit = {}) {
     val waiting = items.filterNot { it.claimed }
-    AnimatedVisibility(waiting.isNotEmpty(), enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+    AnimatedVisibility(waiting.isNotEmpty(), enter = fadeIn(Physics.quick()) + expandVertically(Physics.fold()), exit = fadeOut(Physics.quick()) + shrinkVertically(Physics.fold())) {
         val t = tint
         val ctx = LocalContext.current
-        val shape = RoundedCornerShape(12.dp)
+        val shape = RoundedCornerShape(Radius.group)
         Row(
             Modifier.fillMaxWidth().padding(horizontal = COMPOSER_EDGE).clip(shape).background(t.card)
                 .then(if (t.dark) Modifier else Modifier.border(1.dp, t.line, shape))
-                .animateContentSize(spring(1f, 500f)),
+                .animateContentSize(Physics.fold()),
         ) {
-            Column(Modifier.weight(1f).padding(start = 14.dp, top = 8.dp)) {
+            Column(Modifier.weight(1f).padding(start = 14.dp, top = Space.s)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     BasicText(stringResource(R.string.queue_title, waiting.size), Modifier.weight(1f).semantics { heading() },
                         style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
                     if (waiting.size > 1) BasicText(stringResource(R.string.queue_clear),
-                        Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onClear)
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        Modifier.heightIn(min = Space.x3).clip(RoundedCornerShape(Radius.icon)).clickable(role = Role.Button, onClick = onClear)
+                            .padding(horizontal = 10.dp, vertical = Space.s),
                         style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
                 }
                 Column(Modifier.heightIn(max = 144.dp).verticalScroll(rememberScrollState())) {

@@ -56,7 +56,8 @@ class ProviderCatalogTest {
         // Three of them, each for its own reason: the owner's endpoint, a subscription whose address is unconfirmed,
         // and one whose protocol the owner picks.
         val unset = ProviderCatalog.all.filter { it.baseUrl.isEmpty() }.map { it.id }
-        assertTrue("the owner's own endpoint and the unconfirmed subscriptions: $unset", unset.contains("open-design"))
+        // Open Design's endpoint is confirmed (tt 11-28); Command Code's is not, so that one must not be invented.
+        assertTrue("an unconfirmed subscription: $unset", unset.contains("command-code"))
         assertTrue("the escape hatch never has an address of its own", unset.contains("custom"))
         for (entry in ProviderCatalog.all.filter { it.baseUrl.isEmpty() }) {
             assertFalse("${entry.id} cannot be added in one tap without an address", entry.selfContained)
@@ -158,7 +159,8 @@ class ProviderCatalogTest {
     fun theDefaultAddressAndModelComeFromTheEntryNotFromACopy() {
         assertEquals("https://api.deepseek.com", ProviderCatalog.defaultBaseUrl("deepseek"))
         assertEquals("deepseek-chat", ProviderCatalog.defaultModel("deepseek"))
-        assertEquals("", ProviderCatalog.defaultBaseUrl("open-design"))
+        assertEquals("https://amr-link.open-design.ai/v1", ProviderCatalog.defaultBaseUrl("open-design"))
+        assertEquals("", ProviderCatalog.defaultBaseUrl("command-code"))
         assertEquals("an unknown provider needs a key: refusing is the safe way", true, ProviderCatalog.needsKey("nope"))
         assertFalse("and is assumed not to see a picture", ProviderCatalog.declaresVision("nope"))
     }

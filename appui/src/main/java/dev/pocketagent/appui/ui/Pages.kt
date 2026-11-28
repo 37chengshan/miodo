@@ -108,11 +108,11 @@ fun <T> PushContent(target: T, forward: Boolean, modifier: Modifier = Modifier, 
 @Composable
 fun Section(header: String? = null, footer: String? = null, rows: @Composable ColumnScope.() -> Unit) {
     val t = tint
-    Spacer(Modifier.height(if (header != null) 20.dp else 12.dp))
-    if (header != null) BasicText(header, Modifier.padding(start = 16.dp, bottom = 6.dp),
+    Spacer(Modifier.height(if (header != null) Space.xl else Space.m))
+    if (header != null) BasicText(header, Modifier.padding(start = Space.l, bottom = 6.dp),
         style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(t.card), content = rows)
-    if (footer != null) BasicText(footer, Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp),
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.group)).background(t.card), content = rows)
+    if (footer != null) BasicText(footer, Modifier.padding(start = Space.l, end = Space.l, top = 6.dp),
         style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 17.sp))
 }
 
@@ -146,7 +146,7 @@ fun SettingRow(
     // tt 11-23: no grey row any more. While held only the row's own words and marks fade (as an iOS text button
     // does); the card behind them never changes colour.
     // The same crisp spring as every press (PressFX): words fade under the finger and come back without a timer.
-    val ink by androidx.compose.animation.core.animateFloatAsState(if (pressed) .45f else 1f, androidx.compose.animation.core.spring(0.92f, 570f), label = "row")
+    val ink by androidx.compose.animation.core.animateFloatAsState(if (pressed) .45f else 1f, Physics.press(), label = "row")
     Column(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(src, null, role = Role.Button) { dev.pocketagent.appui.glass.tick(view); onClick() } else Modifier)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).graphicsLayer { alpha = ink }.padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -271,7 +271,7 @@ fun ConfirmCard(
     val t = tint
     androidx.compose.ui.window.Dialog(onDismissRequest = onCancel) {
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(t.card).padding(20.dp),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.card)).background(t.card).padding(Space.xl),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             BasicText(title, style = TextStyle(color = t.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold))

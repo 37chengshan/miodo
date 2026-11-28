@@ -56,6 +56,8 @@ import dev.pocketagent.agent.WaitingForOwner.Action
 import dev.pocketagent.agent.WaitingForOwner.Kind
 import dev.pocketagent.appui.R
 import dev.pocketagent.appui.glass.pressableScale
+import dev.pocketagent.appui.ui.kit.MiodoButton
+import dev.pocketagent.appui.ui.kit.miodoSheetSurface
 
 /**
  * The run is frozen inside the task and needs the owner (W2a; PORT-BACKLOG UI #1, after Mika's takeover card).
@@ -81,13 +83,13 @@ fun OwnerCard(
     AnimatedVisibility(waiting != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
         val w = waiting ?: return@AnimatedVisibility
         val t = tint
-        val shape = RoundedCornerShape(16.dp)
+        val shape = RoundedCornerShape(Radius.group)
         Column(
             Modifier.fillMaxWidth().padding(horizontal = COMPOSER_EDGE).clip(shape).background(t.card)
                 .then(if (t.dark) Modifier else Modifier.border(1.dp, t.line, shape))
-                .animateContentSize(spring(1f, 500f))
+                .animateContentSize(Physics.fold())
                 .semantics { liveRegion = LiveRegionMode.Polite }
-                .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 12.dp),
+                .padding(start = Space.l, end = Space.m, top = 14.dp, bottom = Space.m),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -221,10 +223,10 @@ internal fun ApprovalAskCard(
     val expired = approval.expiresAtMs?.let { now >= it } == true
     val left = approval.expiresAtMs?.let { ((it - now).coerceAtLeast(0)) / 1000 }
     Column(
-        Modifier.fillMaxWidth().solidCard(RoundedCornerShape(26.dp))
-            .then(if (expired) Modifier else Modifier.border(1.dp, t.amberLine, RoundedCornerShape(26.dp)))
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.fillMaxWidth().padding(horizontal = COMPOSER_EDGE)
+            .miodoSheetSurface(highlightAmber = !expired)
+            .padding(Space.l),
+        verticalArrangement = Arrangement.spacedBy(Space.m),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             BasicText(
@@ -275,23 +277,7 @@ private fun ApprovalButton(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    val source = remember { MutableInteractionSource() }
-    Box(
-        modifier.heightIn(min = 48.dp).pressableScale(source, shape = RoundedCornerShape(21.dp))
-            .clip(RoundedCornerShape(21.dp)).background(if (enabled) ground else ground.copy(alpha = .4f))
-            .clickable(source, null, enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        BasicText(
-            text,
-            style = TextStyle(
-                color = if (enabled) ink else ink.copy(alpha = .6f),
-                fontSize = IosType.body, fontWeight = FontWeight.SemiBold,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            ),
-        )
-    }
+    MiodoButton(text = text, onClick = onClick, modifier = modifier, enabled = enabled, groundOverride = ground, inkOverride = ink)
 }
 
 @Composable

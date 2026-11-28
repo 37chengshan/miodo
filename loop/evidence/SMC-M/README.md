@@ -41,6 +41,20 @@ ANDROID_HOME=/Users/cc/Library/Android/sdk ./gradlew :mika-loop-core:test :agent
 | `VisionRoleAccessTest` | 9 | 声明能看图的 custom 端点变 Ready（M3 的正题）；声明不能看则拒绝；目录说不能看的即使被角色选中也拒绝；关掉角色 ≠ 没配置；视觉角色可指向另一个账户并用它自己的 key；指向已删账户 → `AccountGone`；`SameAsMain` 用主账户的槽；无 key 的本地看图端也 Ready；**每个服务商 × 声明三态**下 `supportsImages` 与 `VisionAccess` 结论一致 |
 | `FailoverChatModelTest` | 8 | 429 切到备用并记下 `a:m-a -> b:m-b rate_limited`（不含 URL）；401 只报告不遍历；402 不重试；5xx 遍历后交出真实失败；全链失败交**第一个**原因；成员无 key 是配置问题、不试别人；每角色思考档位来自快照；工具定义不被重建 |
 
+## 集成回归（ui-smc `8b5c58b3` 合入后）
+
+| 现象 | 根因 | 修法 |
+| --- | --- | --- |
+| `appui AttachmentEngineWiringTest`：发一张图给引擎，`attachments` 变成 `[]`，图片静默消失 | `Providers.CUSTOM` 的目录条目 `vision = false`，而 `ProviderClients.supportsImages` 以前对 custom 恒为 `true`；`EngineSession.attachmentsForModel` 因此把图过滤掉 | custom 条目的默认改回「能看图」（一个由 owner 自己配置的兼容端点应假设接受图片）；每账户仍可用 `visionDeclared` 覆盖为「不能」。新增 `VisionRoleAccessTest.anOwnerSelectedCompatibilityEndpointAcceptsAPictureByDefault` 固定这条规则，并断言显式 `false` 与文本模型仍然拒绝 |
+| 同一提交暴露的 P0：`ProviderSettingsStore.read(legacy=null)` 会把**空状态**写盘，之后任何读者都看不到老配置 | 升级后的 owner（含带 seed 模型的测试 APK）打开模型页或设置工具先于第一个 plan 时，那次「空迁移」永久挡住真正的迁移 | 空结果不再写盘；新增 `readOrMigrate`，并给 `ProviderSettingsStore.forApp(context)` / `ModelSettingsController.forApp(context)` 一个把老配置一起带上的入口；控制器与设置端口的所有 `read` 都传 legacy。新增 `ProviderSettingsStoreMigrationTest`（5 项） |
+
+变异：把 `read` 改回「空也写盘」→ `ProviderSettingsStoreMigrationTest` 2 项变红（已还原）。
+
+## Open Design 预设
+
+tt 11-28 确认端点 `https://amr-link.open-design.ai/v1`（OpenAI 兼容），已填入目录的 订阅 分组；
+`defaultModel` 仍留空（由其模型列表决定）。Command Code 的地址仍无可靠来源，保留 `needsVerification = true`。
+
 ## Mutation（把改动去掉，测试必须变红）
 
 | # | 改动 | 结果 |
