@@ -18,6 +18,9 @@ import dev.pocketagent.secrets.AesGcmCrypto
 import dev.pocketagent.secrets.MemoryKeyValueStore
 import dev.pocketagent.secrets.PrefsKeyValueStore
 import dev.pocketagent.secrets.SecretStore
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -96,6 +99,72 @@ class AttachmentVisionTest {
         await(seen)
 
         assertEquals("the new main's own declaration wins", 1, captured.get().count { it.isImage })
+    }
+
+    @Test
+    fun aPresetGeminiPlannerRequestCarriesTheImage() {
+        val server = MockWebServer().also { it.start() }
+        try {
+            val kv = MemoryKeyValueStore()
+            val secrets = SecretStore(kv, AesGcmCrypto())
+            val store = ProviderSettingsStore(kv, secrets)
+            val account = ProviderAccount(
+                id = "gemini", providerId = Providers.GEMINI, name = "Gemini",
+                flavor = ApiFlavor.Gemini, baseUrl = server.url("/tenant-a").toString().trimEnd('/'),
+            )
+            store.write(ModelSettingsState(accounts = listOf(account), roles = RoleChoices(main = ModelRef("gemini", "gemini-2.5-flash"))))
+            secrets.put(ProviderCatalog.keySlot("gemini"), "sk-test")
+            val snapshots = ModelSnapshots(store, secrets)
+            val planner = LlmPlanner(
+                config = ModelConfigStore(kv),
+                secrets = secrets,
+                snapshotsDelegate = { snapshots },
+                store = { store },
+            )
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """{"candidates":[{"content":{"role":"model","parts":[{"text":"not a plan"}]},"finishReason":"STOP"}]}""",
+                ),
+            )
+
+            runCatching { planner.plan("look", PlanContext(attachments = listOf(image()))) }
+            val request = server.takeRequest(5, TimeUnit.SECONDS)!!
+            assertEquals("the request keeps the tenant prefix", "/tenant-a/v1beta/models/gemini-2.5-flash:generateContent", request.path)
+            val body = JSONObject(request.body.readUtf8())
+            assertTrue(
+                "the first Gemini request carries the image bytes",
+                body.toString().contains("\"inline_data\""),
+            )
+        } finally {
+            runCatching { server.shutdown() }
+        }
+    }
+
+    @Test
+    fun aPresetWithoutADeclarationFallsBackToTheCatalogVision() {
+        // R6 P1-3: official Gemini/OpenAI presets leave visionDeclared null. Reading the raw declaration treated
+        // "not declared" as "cannot see images" and stripped the attachment before any request.
+        val kv = MemoryKeyValueStore()
+        val secrets = SecretStore(kv, AesGcmCrypto())
+        val store = ProviderSettingsStore(kv, secrets)
+        val account = ProviderAccount(
+            id = "gemini", providerId = Providers.GEMINI, name = "Google Gemini",
+            flavor = ApiFlavor.Gemini, baseUrl = "https://generativelanguage.googleapis.com", visionDeclared = null,
+        )
+        store.write(ModelSettingsState(accounts = listOf(account), roles = RoleChoices(main = ModelRef("gemini", "gemini-2.5-flash"))))
+        secrets.put(ProviderCatalog.keySlot("gemini"), "sk-test")
+
+        val snapshots = ModelSnapshots(store, secrets)
+        val main = snapshots.snapshot().main as dev.pocketagent.model.RoleBinding.Ready
+        assertTrue("the preset resolves its catalogue vision", main.vision == true)
+
+        val captured = AtomicReference<List<OutgoingAttachment>>(emptyList())
+        val seen = CountDownLatch(1)
+        session({ snapshots }, planner(captured, seen))
+            .send("what is this", RunOptions(attachments = listOf(image())))
+        await(seen)
+
+        assertEquals("the first planner request carries the image", 1, captured.get().count { it.isImage })
     }
 
     @Test

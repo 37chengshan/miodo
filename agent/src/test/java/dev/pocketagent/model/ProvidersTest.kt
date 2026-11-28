@@ -335,12 +335,16 @@ class ProvidersTest {
             "http://192.168.1.20/v1",
             "http://172.16.0.9/v1",
             "http://172.31.255.1/v1",
-            "http://ollama.local/v1",
         )) {
             assertTrue("local transport: $url", Providers.isCredentialSafe(url))
         }
         for (url in listOf(
             "http://api.example.com/v1",
+            // A DNS name that merely starts with a private prefix is not a literal address.
+            "http://10.evil.com/v1",
+            "http://192.168.evil.com/v1",
+            "http://172.16.evil.com/v1",
+            "http://ollama.local/v1",
             "http://172.32.0.1/v1",
             "http://8.8.8.8/v1",
             "ftp://127.0.0.1",
@@ -349,5 +353,17 @@ class ProvidersTest {
             assertFalse("not local transport: $url", Providers.isCredentialSafe(url))
         }
         assertTrue("https is always allowed", Providers.isCredentialSafe("https://api.example.com/v1"))
+    }
+
+    @Test
+    fun anEndpointMustStayUnderTheBasePath() {
+        val base = "https://gateway.example/team-a"
+        assertTrue(Providers.endpointWithinBase(base, "$base/v1beta/models/gemini-2.5:generateContent"))
+        assertTrue(Providers.endpointWithinBase(base, base))
+        assertTrue(Providers.endpointWithinBase(base, "$base/"))
+        assertFalse(Providers.endpointWithinBase(base, "https://gateway.example/team-b/v1beta/models/x"))
+        assertFalse(Providers.endpointWithinBase(base, "https://gateway.example/team-aa/v1beta"))
+        assertFalse(Providers.endpointWithinBase(base, "https://other.example/team-a/v1beta"))
+        assertTrue("an origin-bound base accepts any path", Providers.endpointWithinBase("https://gateway.example", "https://gateway.example/x"))
     }
 }

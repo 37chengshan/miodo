@@ -139,9 +139,17 @@ class ProviderSettingsStore(
     private val keyValue: KeyValueStore,
     private val secrets: SecretStore,
 ) {
+    /**
+     * A refused delete whose record write also failed.
+     *
+     * Memory is the only remaining pointer after a failed durable write; the next [readLocked] retries it, so a
+     * transient prefs failure does not leave ciphertext with nobody naming it (review R6 optional item).
+     */
+    private val pendingOrphans = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     init {
         // A deletion or generation replacement that the device refused leaves unreferenced ciphertext behind. It is
-        // recorded instead of forgotten, and this retry runs on the next store open (review risk route D).
+        // recorded instead of forgotten, and this retry runs on the next store open (review R6 P1-1 / optional).
         sweepOrphans()
     }
 
@@ -158,6 +166,8 @@ class ProviderSettingsStore(
         synchronized(STORE_LOCK) { readLocked(legacy) }
 
     private fun readLocked(legacy: ModelSettings?): ModelSettingsState {
+        // A failed orphan-record write is retried on the next read, not only on a new process.
+        sweepOrphans()
         val stored = decode(keyValue.get(KEY_STATE))?.let(::repairNames)
         if (stored != null) return stored
         // Nothing stored yet: an owner who has been using the app already has an address, a model and a key, and
@@ -229,8 +239,11 @@ class ProviderSettingsStore(
         // server can be protected by one, and the key typed for it must be sent (review P1-5).
         when (val state = keyState(account)) {
             is SecretState.Readable ->
-                if (state.value.isNotBlank()) PlannerCredential(state.value)
-                else if (account.needsKey) null else PlannerCredential("")
+                if (state.value.isNotBlank()) {
+                    // A stored key on a public plain-HTTP address must not become a credentialed request, even when
+                    // the document predates the save rule (review R6 P1-1). A blank/absent key sends no credential.
+                    if (!Providers.isCredentialSafe(account.baseUrl)) null else PlannerCredential(state.value)
+                } else if (account.needsKey) null else PlannerCredential("")
             SecretState.Absent -> if (account.needsKey) null else PlannerCredential("")
             // An entry that exists but cannot be read is not a credential to send; callers must ask for the key.
             SecretState.Unreadable -> null
@@ -557,24 +570,41 @@ class ProviderSettingsStore(
     }
 
     /** Slots whose ciphertext outlived the account or generation that named them. */
-    private fun orphanSlots(): List<String> =
-        keyValue.get(KEY_ORPHANS).orEmpty().split('\n').filter { it.isNotBlank() }
+    private fun orphanSlots(): List<String> {
+        val stored = keyValue.get(KEY_ORPHANS).orEmpty().split('\n').filter { it.isNotBlank() }
+        return (stored + pendingOrphans).distinct()
+    }
 
     private fun rememberOrphan(slot: String) {
         synchronized(STORE_LOCK) {
-            val slots = orphanSlots().toMutableSet()
-            if (slots.add(slot)) keyValue.put(KEY_ORPHANS, slots.joinToString("\n"))
+            pendingOrphans.add(slot)
+            persistOrphans()
         }
     }
 
-    /** Best effort: a slot that still refuses stays recorded for the next open. */
+    /** Writes the current set; a refused write leaves it in [pendingOrphans] for the next retry. */
+    private fun persistOrphans() {
+        val slots = orphanSlots()
+        if (slots.isEmpty()) {
+            pendingOrphans.clear()
+            return
+        }
+        if (keyValue.put(KEY_ORPHANS, slots.joinToString("\n"))) pendingOrphans.clear()
+    }
+
+    /** Removes what the device allows; retries the record itself when an earlier write was refused. */
     private fun sweepOrphans() {
         synchronized(STORE_LOCK) {
             val slots = orphanSlots()
             if (slots.isEmpty()) return
             val remaining = slots.filterNot { removeSlot(it) }
-            if (remaining.isEmpty()) keyValue.remove(KEY_ORPHANS)
-            else if (remaining.size != slots.size) keyValue.put(KEY_ORPHANS, remaining.joinToString("\n"))
+            pendingOrphans.retainAll(remaining.toSet())
+            if (remaining.isEmpty()) {
+                pendingOrphans.clear()
+                keyValue.remove(KEY_ORPHANS)
+            } else {
+                persistOrphans()
+            }
         }
     }
 

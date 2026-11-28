@@ -198,15 +198,26 @@ object Providers {
         val url = rawUrl?.toHttpUrlOrNull() ?: return false
         if (url.scheme == "https") return true
         if (url.scheme != "http") return false
-        val host = url.host.lowercase()
-        if (host == "localhost" || host == "::1" || host.startsWith("127.")) return true
-        // 10.0.2.2 (the Android emulator's host loopback) is inside 10/8.
-        if (host.startsWith("10.") || host.startsWith("192.168.")) return true
-        if (host.startsWith("172.")) {
-            val second = host.removePrefix("172.").substringBefore('.').toIntOrNull() ?: return false
-            return second in 16..31
-        }
-        return host.endsWith(".local")
+        // Strict literal IP parsing only: `10.evil.com` is a DNS name, not a private address. `localhost` and
+        // `::1` are the documented exceptions; a `.local` name is DNS and does not qualify.
+        return isPrivateHost(url.host.lowercase())
+    }
+
+    /**
+     * Whether [endpoint] is still inside the path [baseUrl] bound.
+     *
+     * A base URL may be a tenant prefix (`https://gateway/team-a`), and the endpoint is built by appending a
+     * protocol path. Before any credential is attached, the resolved URL must have the same scheme/host/port and
+     * a path equal to or below that prefix. `base.resolve` alone is not enough: a relative `..` segment can leave
+     * the prefix while staying on the same host (review R6 P0-1).
+     */
+    fun endpointWithinBase(baseUrl: String?, endpoint: String?): Boolean {
+        val base = baseUrl?.toHttpUrlOrNull() ?: return false
+        val target = endpoint?.toHttpUrlOrNull() ?: return false
+        if (base.scheme != target.scheme || base.host != target.host || base.port != target.port) return false
+        val prefix = base.encodedPath.trimEnd('/')
+        val path = target.encodedPath
+        return prefix.isEmpty() || path == prefix || path.startsWith("$prefix/")
     }
 
     /** Gemini wants a bare id in the path; people (and the models list) often include `models/`. */

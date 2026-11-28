@@ -150,8 +150,10 @@ class ModelSnapshots(
             if (now.baseUrl != binding.baseUrl || now.provider != binding.providerId) return@synchronized null
             when (val state = runCatching { secrets.state(SecretStore.LLM) }.getOrDefault(SecretState.Absent)) {
                 is SecretState.Readable ->
-                    if (state.value.isNotBlank()) PlannerCredential(state.value)
-                    else if (ProviderCatalog.needsKey(binding.providerId)) null else PlannerCredential("")
+                    if (state.value.isNotBlank()) {
+                        // The legacy document can predate the save checks too; no key crosses public plain HTTP.
+                        if (!Providers.isCredentialSafe(binding.baseUrl)) null else PlannerCredential(state.value)
+                    } else if (ProviderCatalog.needsKey(binding.providerId)) null else PlannerCredential("")
                 SecretState.Absent ->
                     if (ProviderCatalog.needsKey(binding.providerId)) null else PlannerCredential("")
                 SecretState.Unreadable -> null

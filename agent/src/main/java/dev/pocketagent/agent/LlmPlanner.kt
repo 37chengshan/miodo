@@ -276,7 +276,9 @@ class LlmPlanner(
         // address with the previous key, and never a model the page does not show. A role that cannot be called is a
         // typed reason here, not a default that quietly goes somewhere else.
         val snapshots = resolvedSnapshots
-        val snapshot = snapshots.snapshot()
+        // The session judged attachments against this exact snapshot; dispatch the same one instead of reading a
+        // second time (review R6 P1-3). A planner called by an embedder still resolves its own.
+        val snapshot = context.modelSnapshot ?: snapshots.snapshot()
         val main = snapshot.main as? dev.pocketagent.model.RoleBinding.Ready
             ?: throw PlannerUnavailable(
                 when (snapshot.blockedBy) {
@@ -429,6 +431,9 @@ class LlmPlanner(
         listener: TurnListener,
         trace: ModelTrace?,
     ): AttemptedTurn {
+        val carriesImages = request.messages.filterIsInstance<dev.pocketagent.llm.Message.User>().any { message ->
+            message.parts.any { it is dev.pocketagent.llm.Part.Image }
+        }
         val mainAttempt = AttemptWho(main.accountId, main.providerId, main.modelId, "main", main)
         // The single-provider path has no chain: the request the caller already built (snapshot settings and key) is
         // the one attempt, and it is attributed to the binding that built it.
@@ -436,7 +441,9 @@ class LlmPlanner(
             return AttemptedTurn(startOn(firstClient, request, listener, trace, mainAttempt, usageBase), mainAttempt)
         }
         if (chain != null) {
-            return planWithSnapshotChain(chain, snapshots, mainAttempt, usageBase, firstClient, request, listener, trace)
+            return planWithSnapshotChain(
+                chain, snapshots, mainAttempt, usageBase, firstClient, request, listener, trace, carriesImages,
+            )
         }
         return planWithProviderList(providerList!!, mainAttempt, usageBase, firstClient, request, listener, trace)
     }
@@ -460,13 +467,25 @@ class LlmPlanner(
         request: ChatRequest,
         listener: TurnListener,
         trace: ModelTrace?,
+        /** True when the request carries a picture; a text-only chain member must be skipped, never sent one. */
+        carriesImages: Boolean,
     ): AttemptedTurn {
         // Start where the task already is: a task that failed over to slot 1 must not re-fail on main next step.
         val start = chain.indexOfFirst { it.fingerprint() == preferredBinding }.let { if (it < 0) 0 else it }
+        if (carriesImages && chain.drop(start).none { it.vision == true }) {
+            throw ImageAttachmentsUnsupported()
+        }
         var request = request
         var lastFailure: Throwable? = null
+        var skippedForImages = false
         for (index in start until chain.size) {
             val binding = chain[index]
+            // A picture is data, not a hint: sending it to a model the catalogue says is text-only is the silent
+            // fallback defect. Skip it and try the next slot; if none can see, the check above already refused.
+            if (carriesImages && binding.vision != true) {
+                skippedForImages = true
+                continue
+            }
             val who: AttemptWho
             val client: ChatClient
             if (index == 0) {
@@ -507,6 +526,9 @@ class LlmPlanner(
                 }
             }
         }
+        // If a text-only slot was skipped after the vision-capable ones failed, the owner's outcome is still "no
+        // selected model can read images"; do not disguise it as the last provider's rate-limit error.
+        if (carriesImages && skippedForImages) throw ImageAttachmentsUnsupported()
         throw lastFailure ?: PlannerUnavailable("no provider in the list has a usable credential")
     }
 
