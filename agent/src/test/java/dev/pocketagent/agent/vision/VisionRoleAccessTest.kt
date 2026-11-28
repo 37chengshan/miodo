@@ -233,6 +233,17 @@ class VisionRoleAccessTest {
     }
 
     @Test
+    fun theSessionBuildsVisionFromItsFrozenSnapshotNotAFreshAccountTable() {
+        // Source wiring: `visionFor` needs an Android Context to run, so what it must not do is asserted at the seam
+        // that regressed before — a fresh store read and a raw-slot pair on every picture.
+        val session = java.io.File("src/main/java/dev/pocketagent/agent/EngineSession.kt").readText()
+        val visionFor = session.substringAfter("private fun visionFor(")
+        assertTrue("the run's frozen reader", "visionAccessFor(models.snapshots, models.snapshot)" in visionFor)
+        assertFalse("the account-table read is gone", "ProviderSettingsStore.forApp(context)" in visionFor)
+        assertFalse("the raw-slot resolver is gone", "VisionRoleAccess" in visionFor)
+    }
+
+    @Test
     fun theVisionRoleCarriesItsOwnReasoningLevelAndDepth() {
         // P1: the old entry point built settings with ThinkingDepth.Deep and no level, so a vision chip the owner
         // chose never reached a screenshot request. The snapshot's vision binding carries both.

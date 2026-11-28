@@ -56,7 +56,7 @@ internal class ModelDisplayPlanner(
      * The frozen main binding this planner's client was built from, or null for a test/replay with a bare client.
      *
      * It is what the usage row and a verified mark name, so a screen step is attributed to the account that actually
-     * received it (review P1, "Old screen 账单"). The fallback bindings live in [failover].
+     * received it (review P1, Old-screen billing). The fallback bindings live in [failover].
      */
     private val binding: RoleBinding.Ready? = null,
     /** The settings (address, model, level) the main client was built from; null for a bare test client. */
@@ -483,7 +483,10 @@ internal class ModelDisplayPlanner(
         // One member's logical call: `askTwice` owns the retry rule, and the failover hands each member its own
         // retargeted request and client.
         val call = { bound: BoundDisplayModel, asked: ChatRequest ->
-            askTwice(asked, run, gone) { next -> send(next, bound) }
+            // A fallback's own adapter decides whether it streams; carrying the main planner's flag into it would
+            // send stream=true to a provider that only speaks whole replies (a Malformed before any HTTP).
+            val streamsHere = bound.settings?.let { dev.pocketagent.llm.ProviderClients.supportsStreaming(it) } ?: streams
+            askTwice(asked, run, gone, streamsHere) { next -> send(next, bound) }
         }
         try {
             return failover?.send(request, primary, call) ?: call(primary, request)
@@ -503,10 +506,11 @@ internal class ModelDisplayPlanner(
         request: ChatRequest,
         run: kotlin.coroutines.CoroutineContext,
         gone: AtomicBoolean,
+        streamsHere: Boolean = streams,
         send: (ChatRequest) -> Turn,
     ): Turn = try {
         // Without a stream a hang looks like a long thought: half the time, so it is asked again while the owner waits.
-        send(if (streams) streamed(request) else request.copy(timeoutMs = request.timeoutMs / 2))
+        send(if (streamsHere) streamed(request) else request.copy(timeoutMs = request.timeoutMs / 2))
     } catch (e: LlmError) {
         // The kind and the rule it broke, up to the first thing quoted: what follows can be what the provider sent.
         DisplayPlanningView.logger(
@@ -517,7 +521,7 @@ internal class ModelDisplayPlanner(
         if (e !is LlmError.Malformed && e !is LlmError.Empty && e !is LlmError.Truncated && e !is LlmError.Timeout) throw e
         if (gone.get()) throw e
         run.ensureActive()
-        send(if (streams) streamed(request) else request)
+        send(if (streamsHere) streamed(request) else request)
     }
 
     private fun streamed(request: ChatRequest) =

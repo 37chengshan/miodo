@@ -121,4 +121,23 @@ class DisplayPlannerChainTest {
         assertEquals("fallback", answered.role)
         assertEquals("and carries the message's request id", "req-test", answered.requestId)
     }
+
+    @Test
+    fun theProductionFactoryWalksTheSnapshotsChain() {
+        // Source wiring, the repo's pattern for EngineSession/factory seams that need an Android Context to run:
+        // a factory that builds one client and leaves `failover` null compiles and passes every behavioral test that
+        // constructs the planner by hand, while a real run keeps asking main after a 429.
+        val source = java.io.File("src/main/java/dev/pocketagent/agent/display/ModelDisplayPlanner.kt").readText()
+        val from = source.substringAfter("internal fun from(")
+        assertTrue("the fallbacks come from the snapshot", "val rest = snap.chain.drop(1)" in from)
+        assertTrue("they are wired into the planner", "failover = failover," in from)
+        assertTrue("the main binding is passed", "binding = main," in from)
+        assertTrue("and so is the request id", "requestId = requestId," in from)
+
+        val session = java.io.File("src/main/java/dev/pocketagent/agent/EngineSession.kt").readText()
+        val factory = session.substringAfter("private fun modelDisplayPlanner(")
+        assertTrue("the session passes its frozen reader", "models = models.snapshots," in factory)
+        assertTrue("and its frozen snapshot", "snapshot = models.snapshot," in factory)
+        assertTrue("and the message's request id", "requestId = activeRequestId," in factory)
+    }
 }

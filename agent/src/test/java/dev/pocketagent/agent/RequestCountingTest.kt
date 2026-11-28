@@ -147,6 +147,12 @@ class RequestCountingTest {
                 planner(book).plan("again", PlanContext(requestId = secondRequest))
             }
 
+            val runRow = book.all().first { it.who.runId == "m1-run" }
+            assertEquals("the run row names the member that ran", "acc-backup", runRow.who.accountId)
+            assertEquals("its wire format", Providers.CUSTOM, runRow.who.providerId)
+            assertEquals("its model", "m-backup", runRow.who.model)
+            assertEquals("its chain role", "fallback", runRow.who.role)
+
             assertEquals("four attempts across the two messages", 4, book.all().size)
             assertEquals("two user messages", 2, book.distinctRequests(days = 1))
             assertEquals(
