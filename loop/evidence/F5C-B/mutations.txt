@@ -63,3 +63,9 @@ M13: LeakedToolMarkup.hasMarkup: drop the KEY_THEN_ANGLE / PARAMETER_TAG arms (o
 M14: GateScreenPort.afterTask -> null (the state before this commit).
      COMPILE ERROR in MikaAfterTaskTest, which dereferences the table: the tool needs it to exist. Stronger than a
      red test, and recorded as such.
+
+## F5C (main-mode VD01 20261128-170544, PASS)
+M15: loop/f7/run-case.sh: `total_ms` from `now - .logcat-from` again (the harness's own elapsed time).
+     RED: run-case.test.sh "the run's wall time comes from the engine's own end" (306271 instead of 35647).
+M16: the engine-ended regex anchored at `^` (logcat -v time prefixes the date, so it never matches).
+     RED: the same case, which then falls back to `harness`.
