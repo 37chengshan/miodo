@@ -127,19 +127,32 @@ class AccountOriginBindingTest {
     }
 
     @Test
-    fun changingOnlyThePathOnTheSameOriginKeepsTheKey() = runBlocking {
-        // A gateway moved from /v1 to /v2 is the owner's own server; refusing that would make the page unusable.
+    fun changingOnlyThePathAsksForTheKeyToo() = runBlocking {
+        // Review risk route B: one host can route /team-a/v1 and /team-b/v1 to different upstreams, so a path edit
+        // moves the credential just like a host edit.
         val a = start()
-        a.enqueue(modelList("m-two"))
         val account = accountOn(a)
 
         val problem = controller().updateAccount(account.id, baseUrl = url(a) + "/v2")
 
+        assertEquals(ModelSettingsProblem.KeyEmpty, problem)
+        assertEquals("the path did not move", account.baseUrl, store.read().account(account.id)!!.baseUrl)
+        assertEquals("and the old key is still stored for that path", "sk-origin-a", secrets.get(account.keySlot))
+        assertEquals("nothing was sent to the new path", 1, a.requestCount)
+    }
+
+    @Test
+    fun changingThePathWithANewKeyInTheSameSaveIsAllowed() = runBlocking {
+        val a = start()
+        a.enqueue(modelList("m-two"))
+        val account = accountOn(a)
+
+        val problem = controller().updateAccount(account.id, baseUrl = url(a) + "/v2", key = "sk-for-v2")
+
         assertNull(problem)
-        assertEquals("sk-origin-a", secrets.get(store.read().account(account.id)!!.keySlot))
         val sent = a.takeRequest(10, TimeUnit.SECONDS)!!
         assertTrue("the path really moved", sent.path!!.startsWith("/v2/"))
-        assertEquals("and the same key was sent to the same origin", "Bearer sk-origin-a", sent.getHeader("Authorization"))
+        assertEquals("and the new key is what was sent", "Bearer sk-for-v2", sent.getHeader("Authorization"))
     }
 
     @Test
@@ -155,6 +168,70 @@ class AccountOriginBindingTest {
         assertNull(controller().updateAccount(account.id, baseUrl = url(b)))
         assertEquals(url(b) + "/v1", store.read().account(account.id)!!.baseUrl)
         assertEquals("no credential exists, so nothing can leak", null, secrets.get(account.keySlot))
+    }
+
+    @Test
+    fun aNoKeyProviderSendsAStoredKeyAndAPathMoveAsksForIt() = runBlocking {
+        // P1-5: needsKey false means "a key is optional", not "a stored key is ignored". A reverse-proxied Ollama
+        // with a key must send it; moving its path then needs a key like any other credential move.
+        val a = start()
+        a.enqueue(modelList("llama3.1"))
+        val llm = controller()
+        val account = llm.addAccount("ollama", baseUrl = url(a), key = "proxy-key", model = "llama3.1").getOrThrow()
+        assertEquals("the local provider sent its stored key", "Bearer proxy-key", a.takeRequest(10, TimeUnit.SECONDS)?.getHeader("Authorization"))
+        assertEquals("proxy-key", llm.dispatchTarget(account.id)!!.key)
+        assertEquals(
+            "a snapshot binding names the stored slot, not no slot",
+            "proxy-key",
+            store.credentialFor(account.id, account.wireId, account.baseUrl, account.keySlot)?.value,
+        )
+
+        val moved = llm.updateAccount(account.id, baseUrl = url(a) + "/v2")
+        assertEquals("the path move asks for a key", ModelSettingsProblem.KeyEmpty, moved)
+        assertEquals("the old key is still stored", "proxy-key", secrets.get(account.keySlot))
+    }
+
+    @Test
+    fun aNoKeyProviderWithNoStoredKeyMovesFreely() = runBlocking {
+        val a = start()
+        val b = start()
+        b.enqueue(modelList("m-b"))
+        a.enqueue(modelList("m-a"))
+        val account = controller().addAccount("ollama", baseUrl = url(a)).getOrThrow()
+        a.takeRequest(10, TimeUnit.SECONDS)
+
+        assertNull("nothing to leak", controller().updateAccount(account.id, baseUrl = url(b)))
+        assertEquals(url(b) + "/v1", store.read().account(account.id)!!.baseUrl)
+    }
+
+    @Test
+    fun aKeyBearingAccountCannotBeSavedOnPublicPlainHttp() = runBlocking {
+        // Review risk route A: addAccount auto-fetches, so accepting this pair would put the key on a clear-text wire.
+        val refused = controller().addAccount(
+            "custom", baseUrl = "http://api.example.com/v1", key = "sk-plain", model = "m",
+        )
+        assertTrue("the save is refused before any request", refused.isFailure)
+        assertEquals(
+            ModelSettingsProblem.BadAddress,
+            (refused.exceptionOrNull() as? ModelSettingsRefusal)?.problem,
+        )
+        assertTrue("no half-created account", store.read().accounts.isEmpty())
+    }
+
+    @Test
+    fun aKeyedFetchOnPublicPlainHttpIsRefusedWithoutARequest() = runBlocking {
+        val account = ProviderAccount(
+            id = "plain", providerId = ProviderCatalog.custom.id, name = "plain", flavor = ApiFlavor.OpenAi,
+            baseUrl = "http://api.example.com/v1", models = listOf(CachedModel("m")),
+        )
+        store.write(ModelSettingsState(accounts = listOf(account)))
+        secrets.put(account.keySlot, "sk-plain")
+
+        val fetch = controller().fetchModels(account.id)
+
+        assertTrue("the fetch failed at the guard: $fetch", fetch is ModelFetch.Failed)
+        // The guard's own answer, not a DNS/TLS/network classification: no request was attempted.
+        assertEquals(ProbeFailure.Unexpected(0), (fetch as ModelFetch.Failed).cause)
     }
 
     @Test

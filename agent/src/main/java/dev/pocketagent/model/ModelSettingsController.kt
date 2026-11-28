@@ -192,20 +192,25 @@ class ModelSettingsController(
         store.transaction {
             val current = store.read(legacy)
             val account = current.account(accountId) ?: return ModelSettingsProblem.UnknownAccount
+            val nextFlavor = flavor ?: account.flavor
             val nextAddress = baseUrl?.trim()?.takeIf { it.isNotEmpty() }?.let {
                 if (!Providers.isUsable(it)) return ModelSettingsProblem.BadAddress
-                runCatching { Providers.normalize(account.settings(account.models?.firstOrNull()?.id.orEmpty()).spec, it) }
-                    .getOrElse { return ModelSettingsProblem.BadAddress }
+                // Normalise with the protocol being saved, not the one being replaced: an Anthropic address must
+                // lose the OpenAI `/v1` tail (review P2-2).
+                val spec = Providers.spec(account.providerId).copy(flavor = nextFlavor)
+                runCatching { Providers.normalize(spec, it) }.getOrElse { return ModelSettingsProblem.BadAddress }
             }
+            val movedAddress = nextAddress != null && nextAddress != account.baseUrl
+            val changedFlavor = nextFlavor != account.flavor
             val updated = account.copy(
                 name = name?.trim()?.takeIf { it.isNotEmpty() } ?: account.name,
                 baseUrl = nextAddress ?: account.baseUrl,
-                flavor = flavor ?: account.flavor,
+                flavor = nextFlavor,
                 visionDeclared = visionDeclared ?: account.visionDeclared,
                 autoRefreshDaily = autoRefreshDaily ?: account.autoRefreshDaily,
                 // An address or protocol change makes the cached list describe something else.
-                models = if (nextAddress != null && nextAddress != account.baseUrl) null else account.models,
-                fetchedAtMs = if (nextAddress != null && nextAddress != account.baseUrl) null else account.fetchedAtMs,
+                models = if (movedAddress || changedFlavor) null else account.models,
+                fetchedAtMs = if (movedAddress || changedFlavor) null else account.fetchedAtMs,
             )
             // The store owns the origin rule as well as the credential write (P0-1): a save that moves the address to
             // another scheme/host/port is refused unless a key came with it, and the credential and the new address land
@@ -298,14 +303,20 @@ class ModelSettingsController(
         /**
          * The credential read with [account]'s own address, or null when that slot holds nothing readable.
          *
-         * A keyless provider reports `""` — "send no credential" is a legitimate answer, and refusing it made a local
-         * server unusable.
+         * A no-key provider normally reports `""` — "send no credential" is a legitimate answer, and refusing it made
+         * a local server unusable. If the owner stored a key for such a provider anyway (a reverse proxy in front of
+         * Ollama), that key is read and sent (review P1-5). A present but unreadable entry is null for both kinds.
          */
         val key: String?,
         val version: Long,
     ) {
-        /** Whether this target may be dialled at all: a keyed account needs a readable key. */
-        val usable: Boolean get() = !account.needsKey || !key.isNullOrBlank()
+        /**
+         * Whether this target may be dialled at all.
+         *
+         * A keyed account needs a readable key; a no-key account may carry `""`. Null means the owner stored a key
+         * that cannot be read right now, so sending no credential would silently bypass it.
+         */
+        val usable: Boolean get() = if (account.needsKey) !key.isNullOrBlank() else key != null
 
         /** The settings one request to this target is made with — address, protocol and model from the same read. */
         fun settings(model: String? = null): ModelSettings = account.settings(model ?: account.knownModels.firstOrNull().orEmpty())
@@ -320,15 +331,12 @@ class ModelSettingsController(
      */
     suspend fun dispatchTarget(accountId: String): DispatchTarget? {
         val pair = store.pair(accountId, legacy) ?: return null
-        val key = if (pair.account.needsKey) {
-            when (val state = pair.key) {
-                is dev.pocketagent.secrets.SecretState.Readable -> state.value
-                // An unreadable key keeps its ciphertext, but it is not a credential that can be sent.
-                dev.pocketagent.secrets.SecretState.Unreadable -> null
-                dev.pocketagent.secrets.SecretState.Absent -> null
-            }
-        } else {
-            ""
+        val key = when (val state = pair.key) {
+            is dev.pocketagent.secrets.SecretState.Readable -> state.value
+            // An unreadable key keeps its ciphertext, but it is not a credential that can be sent.
+            dev.pocketagent.secrets.SecretState.Unreadable -> null
+            // "No key" is legitimate only when the provider says a key is optional.
+            dev.pocketagent.secrets.SecretState.Absent -> if (pair.account.needsKey) null else ""
         }
         return DispatchTarget(account = pair.account, key = key, version = pair.version)
     }
@@ -365,6 +373,9 @@ class ModelSettingsController(
         val outcome = try {
             fetchOnce(account)
         } catch (e: CancellationException) {
+            // Leaving Loading behind made the page's refresh control permanently disabled after a cancelled
+            // fetch (review P2-1). Publish before dropping ownership, so this flight can still clear its row.
+            publishFetch(accountId, ModelFetch.Idle, flight)
             synchronized(inFlight) { if (inFlight[accountId] === flight) inFlight.remove(accountId) }
             throw e
         } catch (e: Exception) {
@@ -395,6 +406,11 @@ class ModelSettingsController(
         val current = target.account
         if (!target.usable) return ModelFetch.Failed(ProbeFailure.BadKey, current.models?.size ?: 0)
         val key = target.key.orEmpty()
+        // A stored account could predate the save rule; never put a credential on a public plain-HTTP wire
+        // (review risk route A).
+        if (key.isNotBlank() && !Providers.isCredentialSafe(current.baseUrl)) {
+            return ModelFetch.Failed(ProbeFailure.Unexpected(0), current.models?.size ?: 0)
+        }
         val result = try {
             // The address, protocol and key all come from [target], the one pair resolved above — not from the
             // account value read before it.
@@ -541,6 +557,9 @@ class ModelSettingsController(
         )
         if (name.isEmpty()) return outcome(TestResult.NotFound)
         if (!target.usable) return outcome(TestResult.BadKey)
+        if (target.key.orEmpty().isNotBlank() && !Providers.isCredentialSafe(account.baseUrl)) {
+            return outcome(TestResult.Unexpected(0))
+        }
         val verdict = try {
             dev.pocketagent.llm.probe.verifyToolCall(
                 toolProbe, account.wireId, account.baseUrl, name, target.key.orEmpty(),
@@ -560,6 +579,9 @@ class ModelSettingsController(
             modelId = name,
             baseUrl = account.baseUrl,
             configVersion = target.version,
+            // The page drops a result whose epoch is not the account's current one (review P1-1). Leaving this at
+            // the type's 0 default made every edited account's result invisible.
+            configEpoch = account.configEpoch,
             result = when (val v = verdict) {
                 is ProbeVerdict.Works -> TestResult.Ok(v.latencyMs)
                 is ProbeVerdict.ToolsFailed -> TestResult.Ok(v.latencyMs)
@@ -598,6 +620,9 @@ class ModelSettingsController(
         )
         if (name.isEmpty()) return outcome(TestResult.NotFound)
         if (!target.usable) return outcome(TestResult.BadKey)
+        if (key.isNotBlank() && !Providers.isCredentialSafe(account.baseUrl)) {
+            return outcome(TestResult.Unexpected(0))
+        }
         val result = try {
             probe.testConnection(account.wireId, account.baseUrl, name, key)
         } catch (e: CancellationException) {

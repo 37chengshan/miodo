@@ -2064,7 +2064,10 @@ class EngineSession(
         activeRequestId = requestId
         val trace = ModelTrace.forRun(context, runId)
         activeModelTrace = trace
-        val attachments = attachmentsForModel(options.attachments)
+        // The one multi-provider configuration, not the legacy single-provider form: the image capability that
+        // matters is the main model this send will be planned with (Gemini P1-3).
+        val attachmentModels = snapshotsFactory(context)
+        val attachments = attachmentsForModel(options.attachments, attachmentModels)
         if (text.isBlank() && attachments.isEmpty()) return
         val prompt = plannerInput.ifBlank { context.getString(R.string.attachment_only_prompt) }
         // Only a line that starts something: an answer or a queued line must not move the run that is planning.
@@ -2319,7 +2322,7 @@ class EngineSession(
                 mutable.update { it.copy(thinking = false, mood = Mood.Tripped) }
                 endTaskWithReason(line)
                 if (attachments.any { it.isImage } && imageRequestRefused(t)) {
-                    notice(SessionNoticeKind.PLANNER_PARSE, context.getString(R.string.attachment_vision_unavailable))
+                    notice(SessionNoticeKind.PLANNER_PARSE, texts.text(TextKey.AttachmentVision))
                 } else {
                     notice(plannerNoticeKind(t), line)
                 }
@@ -4374,14 +4377,34 @@ class EngineSession(
      * for *that* app is what goes into the prompt: knowledge for a different app would describe a screen the
      * loop is not looking at, which is worse than no guide at all.
      */
-    private fun attachmentsForModel(attachments: List<OutgoingAttachment>): List<OutgoingAttachment> {
+    private fun attachmentsForModel(
+        attachments: List<OutgoingAttachment>,
+        /** The models this send will use; the main model is the one the planner request goes to. */
+        models: dev.pocketagent.model.ModelSnapshots,
+    ): List<OutgoingAttachment> {
         if (attachments.none { it.isImage }) return attachments
-        val settings = dev.pocketagent.model.ModelStorage.config(context).read()
-        if (dev.pocketagent.llm.ProviderClients.supportsImages(settings)) return attachments
-        notice(SessionNoticeKind.TERMINAL_FAILED, context.getString(R.string.attachment_vision_unavailable))
+        if (mainModelSeesImages(models)) return attachments
+        notice(SessionNoticeKind.TERMINAL_FAILED, texts.text(TextKey.AttachmentVision))
         return attachments.filterNot { it.isImage }
     }
 
+    /**
+     * Whether the configured main model accepts pictures, even when it cannot be called right now (a missing key
+     * makes the binding unavailable, but the capability is still the owner's declaration — and the planner will
+     * report the missing key itself).
+     */
+    private fun mainModelSeesImages(models: dev.pocketagent.model.ModelSnapshots): Boolean {
+        val snapshot = models.snapshot()
+        (snapshot.main as? dev.pocketagent.model.RoleBinding.Ready)?.let { return it.vision == true }
+        val state = runCatching { models.state() }.getOrNull()
+        val ref = state?.roles?.main
+        if (ref != null) {
+            return state.account(ref.accountId)?.seesImages == true
+        }
+        // No account yet: the legacy form is the pair the first planner request would use.
+        val legacy = runCatching { models.legacySettings() }.getOrNull() ?: return false
+        return legacy.vision ?: dev.pocketagent.model.ProviderCatalog.declaresVision(legacy.provider)
+    }
 
     private fun takeCrossAppAttachments(): List<OutgoingAttachment> {
         val pending = crossAppAttachments?.takeIf { it.first == activeRunId } ?: return emptyList()

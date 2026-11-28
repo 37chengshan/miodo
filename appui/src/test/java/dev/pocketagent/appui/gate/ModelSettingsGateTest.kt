@@ -200,6 +200,30 @@ class ModelSettingsGateTest {
         assertTrue("prose is not a verified model", c.state.value.accounts.single().verifiedModels.isEmpty())
     }
 
+    @Test fun testingAfterAnEditShowsTheFreshVerdict() {
+        // The green-test audit's epoch case: the page drops a result whose configEpoch is not the account's. Press
+        // "test" after a key edit (epoch >= 1), so the result must carry the edit's epoch or disappear.
+        proseOnly = true
+        val c = controller(true)
+        show(c)
+        compose.onNodeWithText("服务商").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("DeepSeek").performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Key").performClick()
+        compose.waitForIdle()
+        field("Key").performTextClearance()
+        field("Key").performTextInput("sk-replaced-not-real")
+        compose.onAllNodesWithText("保存")[0].performClick()
+        compose.waitUntil(5_000) { c.state.value.accounts.single().configEpoch >= 1 }
+
+        compose.onNodeWithText("测试").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("连上了，但它不调用工具，没法执行任务").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
     @Test fun movingTheAddressToAnotherOriginAsksForTheKeyInTheSameSave() {
         val c = controller(true)
         show(c)

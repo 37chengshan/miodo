@@ -6,6 +6,10 @@ import dev.pocketagent.secrets.AesGcmCrypto
 import dev.pocketagent.secrets.MemoryKeyValueStore
 import dev.pocketagent.secrets.SecretStore
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -13,6 +17,7 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -287,6 +292,47 @@ class ModelSettingsControllerTest {
         val fetch = llm.fetchModels(account.id)
         assertEquals("bad key is the page's word for it", ProbeFailure.BadKey, (fetch as ModelFetch.Failed).cause)
         assertEquals("and not one request was made", before, server.requestCount)
+    }
+
+    @Test(timeout = 60_000)
+    fun aCancelledFetchIsNotLeftLoading() = runBlocking {
+        // Review P2-1: leaving the page while /models is in flight cancels the fetch. The old catch dropped the
+        // flight but never cleared ModelFetch.Loading, so re-entering showed "loading" and disabled refresh forever.
+        start()
+        server.enqueue(modelList("m-one"))
+        val llm = controller()
+        val account = llm.addAccount("deepseek", baseUrl = url(), key = "sk-test-key").getOrThrow()
+        server.takeRequest(10, TimeUnit.SECONDS)
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+
+        val flight = launch(Dispatchers.IO) {
+            runCatching { llm.fetchModels(account.id) }
+        }
+        withTimeout(10_000) {
+            while (llm.state.value.fetch(account.id) !is ModelFetch.Loading) delay(10)
+        }
+        flight.cancelAndJoin()
+
+        assertFalse("a cancelled fetch must not stay Loading", llm.state.value.fetch(account.id) is ModelFetch.Loading)
+        assertFalse("so the page is not left busy", llm.state.value.busy)
+    }
+
+    @Test(timeout = 60_000)
+    fun aFlavorChangeNormalisesWithTheNewProtocolAndDropsTheOldList() = runBlocking {
+        // Review P2-2: updateLocked normalised with the OLD flavor and kept the model list when only the flavor moved.
+        start()
+        server.enqueue(modelList("m-one"))
+        val llm = controller()
+        val account = llm.addAccount("custom", baseUrl = url(), key = "sk-test-key", model = "m-one").getOrThrow()
+        server.takeRequest(10, TimeUnit.SECONDS)
+        server.enqueue(MockResponse().setResponseCode(404))
+
+        // An Anthropic base URL must not keep OpenAI's '/v1': its adapter adds /v1/messages itself.
+        assertNull(llm.updateAccount(account.id, baseUrl = url() + "/v1", flavor = ApiFlavor.Anthropic, key = "sk-new"))
+        val after = llm.state.value.account(account.id)!!
+        assertEquals("the new protocol normalised the address", url(), after.baseUrl)
+        assertEquals(ApiFlavor.Anthropic, after.flavor)
+        assertNull("the old protocol's list describes another endpoint", after.models)
     }
 
     @Test(timeout = 60_000)

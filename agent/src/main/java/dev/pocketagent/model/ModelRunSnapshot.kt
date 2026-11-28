@@ -214,7 +214,11 @@ object ModelRunSnapshotFactory {
             RoleBinding.Ready(
                 accountId = LEGACY_ACCOUNT,
                 modelId = settings.model,
-                keySlot = if (ProviderCatalog.needsKey(settings.provider)) SecretStore.LLM else null,
+                // Same rule as an account: a keyed provider always names its slot; an optional-key provider names
+                // it only when a usable key is actually stored.
+                keySlot = if (ProviderCatalog.needsKey(settings.provider) ||
+                    (secret is SecretState.Readable && secret.value.isNotBlank())
+                ) SecretStore.LLM else null,
                 providerId = settings.provider,
                 baseUrl = settings.baseUrl,
                 vision = settings.vision,
@@ -258,6 +262,7 @@ object ModelRunSnapshotFactory {
         if (ref.modelId.isBlank()) return RoleBinding.Unavailable(RoleUnavailable.NotChosen)
         if (account.baseUrl.isBlank()) return RoleBinding.Unavailable(RoleUnavailable.NoAddress)
         val slot = runCatching { secrets.state(account.keySlot) }.getOrDefault(SecretState.Absent)
+        val storedCredential = slot is SecretState.Readable && slot.value.isNotBlank()
         when (slot) {
             is SecretState.Readable -> if (slot.value.isBlank() && account.needsKey) {
                 return RoleBinding.Unavailable(RoleUnavailable.NoKey)
@@ -268,8 +273,9 @@ object ModelRunSnapshotFactory {
         return RoleBinding.Ready(
             accountId = account.id,
             modelId = ref.modelId,
-            // A keyless provider carries no slot at all: there is no secret to pair with the address.
-            keySlot = if (account.needsKey) account.keySlot else null,
+            // A no-key provider carries no slot when it has no secret: "send no credential". If the owner did store
+            // one (a protected local proxy), the binding must name it so a request sends it (review P1-5).
+            keySlot = if (account.needsKey || storedCredential) account.keySlot else null,
             providerId = account.wireId,
             baseUrl = account.baseUrl,
             vision = account.visionDeclared,

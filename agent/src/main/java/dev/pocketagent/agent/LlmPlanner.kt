@@ -268,6 +268,10 @@ class LlmPlanner(
     }
 
     override fun plan(userText: String, context: PlanContext): AgentPlan {
+        // A new message starts at the top of the owner's chain again. The preference below belongs to one task's
+        // retries, not to the process: one transient 429 on main must not make every later message run on the fallback
+        // (and never retry index 0) until the app is killed (Gemini P1-2).
+        beginPlan(context.requestId)
         // Settings and key are one snapshot, resolved by the same reader the model page writes (M3/P0): never the new
         // address with the previous key, and never a model the page does not show. A role that cannot be called is a
         // typed reason here, not a default that quietly goes somewhere else.
@@ -701,9 +705,21 @@ class LlmPlanner(
     @Volatile
     private var preferred: dev.pocketagent.model.ProviderProfile? = null
 
-    /** The chain entry that answered last, for the hand-over between steps of one task. */
+    /** The chain entry that answered last, for the hand-over between retries of one message. */
     @Volatile
     private var preferredBinding: String? = null
+
+    /** The request id the two preferences above belong to; null means "no session", so each call is its own message. */
+    @Volatile
+    private var preferredRequestId: String? = null
+
+    private fun beginPlan(requestId: String?) {
+        if (requestId == null || requestId != preferredRequestId) {
+            preferred = null
+            preferredBinding = null
+        }
+        preferredRequestId = requestId
+    }
 
     /**
      * The account:model pair a chain entry is named by, matching [preferredBinding]'s stored form.

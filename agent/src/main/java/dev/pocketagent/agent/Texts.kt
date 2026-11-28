@@ -64,6 +64,8 @@ enum class TextKey {
     PlannerRateLimited,
     /** "The model account is out of credit…" — HTTP 402. */
     PlannerNoCredit,
+    /** "The current model cannot read image attachments." */
+    AttachmentVision,
     EngineUnreachable,
     /** "The engine rejected this task: %1$s" */
     Rejected,

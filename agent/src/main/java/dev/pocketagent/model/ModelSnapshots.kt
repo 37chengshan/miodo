@@ -149,8 +149,12 @@ class ModelSnapshots(
             val now = legacy() ?: return@synchronized null
             if (now.baseUrl != binding.baseUrl || now.provider != binding.providerId) return@synchronized null
             when (val state = runCatching { secrets.state(SecretStore.LLM) }.getOrDefault(SecretState.Absent)) {
-                is SecretState.Readable -> state.value.takeIf { it.isNotBlank() }?.let(::PlannerCredential)
-                SecretState.Absent, SecretState.Unreadable -> null
+                is SecretState.Readable ->
+                    if (state.value.isNotBlank()) PlannerCredential(state.value)
+                    else if (ProviderCatalog.needsKey(binding.providerId)) null else PlannerCredential("")
+                SecretState.Absent ->
+                    if (ProviderCatalog.needsKey(binding.providerId)) null else PlannerCredential("")
+                SecretState.Unreadable -> null
             }
         }
     }
