@@ -86,6 +86,12 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.4.1")
     implementation("androidx.camera:camera-view:1.4.1")
 
+    // C2: reply Markdown parsing (BSD-2-Clause). Three artifacts, one version: the parser, GFM tables (the chat
+    // renders them as a scrollable table) and GFM strikethrough. See NOTICE and loop/evidence/SMC-C/README.md.
+    implementation("org.commonmark:commonmark:0.30.1")
+    implementation("org.commonmark:commonmark-ext-gfm-tables:0.30.1")
+    implementation("org.commonmark:commonmark-ext-gfm-strikethrough:0.30.1")
+
     // L1 UI gate (LOOP v2): Compose semantics checks on the JVM, no emulator.
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.18")

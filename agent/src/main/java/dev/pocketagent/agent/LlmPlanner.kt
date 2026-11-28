@@ -199,6 +199,10 @@ class LlmPlanner(
         )
         var deliveredLive = false
         val pace = ReplyPace()
+        // What this request has written so far, for the answer field's visible text (C1). Appended on the transport's
+        // worker thread and read by nobody else until the turn finishes, so no lock is needed.
+        val replySoFar = StringBuilder()
+        var lastVisible: String? = null
         val listener = object : TurnListener {
             override fun onReasoning(piece: String) {
                 deliveredLive = true
@@ -206,7 +210,18 @@ class LlmPlanner(
                 context.reasoning(piece)
             }
 
-            override fun onText(piece: String) = pace.wrote(piece)
+            override fun onText(piece: String) {
+                replySoFar.append(piece)
+                pace.wrote(piece)
+                // C1: the answer the owner will read is a field of a document that is still arriving, so the visible
+                // text is taken from everything received so far — not from this piece. A task's JSON yields nothing
+                // here, which is why a task plan never flashes a sentence.
+                val visible = dev.pocketagent.agent.PartialPlanReply.visible(replySoFar.toString())
+                if (visible != null && visible != lastVisible) {
+                    lastVisible = visible
+                    runCatching { context.reply(visible) }
+                }
+            }
         }
         val ask = {
             try {

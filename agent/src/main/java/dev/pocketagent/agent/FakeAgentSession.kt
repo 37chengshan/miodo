@@ -97,6 +97,21 @@ class FakeAgentSession(
         mutable.update { it.copy(rows = quoteLastUser(it.rows, quote)) }
     }
 
+    /**
+     * C5 in the demo and previews: the same sentence a second time, by the same rules the real session uses.
+     *
+     * The script is not involved on purpose — a preview has no model, and answering again is exactly the script's
+     * "you said this" plus a waiting turn, which is what the gallery shows.
+     */
+    override fun retryFrom(userRowId: Long): RetryFrom = when (val plan = RetryFromRules.plan(userRowId, state.value)) {
+        is RetryFromPlan.Ask -> {
+            // The rows keep everything: the retry is an ordinary send of the same words.
+            send(plan.row.text)
+            RetryFrom.Asked
+        }
+        is RetryFromPlan.Refused -> RetryFrom.Refused(plan.reason)
+    }
+
 
     override fun close() = Unit
 
