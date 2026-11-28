@@ -41,11 +41,17 @@ object ProviderClients {
      */
     fun supportsStreaming(settings: ModelSettings): Boolean = settings.spec.flavor == ApiFlavor.OpenAi
 
-    fun supportsImages(settings: ModelSettings): Boolean = when (settings.provider) {
-        Providers.CUSTOM -> true // An owner-selected compatibility endpoint declares support by accepting the image.
-        else -> dev.pocketagent.model.ProviderPresets.byId(settings.provider)?.vision == true ||
-            settings.spec.flavor != ApiFlavor.OpenAi
-    }
+    /**
+     * Whether a picture may be sent to this settings' model.
+     *
+     * The owner's own declaration wins ([ModelSettings.vision]): a custom or self-hosted endpoint is exactly the case
+     * the catalogue cannot know, and the owner is the only one who can say. With nothing declared, the catalogue's
+     * per-provider flag answers — including for a custom entry, which defaults to "no" rather than to a guess.
+     * (M3: a custom provider used to answer `true` here while [VisionAccess] answered "no vision provider", so the
+     * planner offered the feature and the fallback then refused every picture.)
+     */
+    fun supportsImages(settings: ModelSettings): Boolean =
+        settings.vision ?: dev.pocketagent.model.ProviderCatalog.declaresVision(settings.provider)
 
     /**
      * Whether the request may carry `reasoning_effort`.

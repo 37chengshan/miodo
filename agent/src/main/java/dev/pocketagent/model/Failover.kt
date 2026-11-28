@@ -110,28 +110,43 @@ object Failover {
  * A **suggestion**, never an action: the owner may be pasting a key for a proxy that accepts the same prefix, and
  * silently rewriting their provider would send a request to a host they did not choose. So this only ever returns
  * text the settings page can show next to the field.
+ *
+ * The prefix table is the catalogue's ([ProviderEntry.keyPrefixes]) rather than a second list here — the two
+ * diverging is how a provider gains an account form and loses its hint.
  */
 object KeyHints {
 
     /** One suggestion: what the prefix looks like it is, and where that usually goes. */
-    data class Hint(val providerId: String, val label: String, val baseUrl: String?, val confident: Boolean)
+    data class Hint(
+        val providerId: String,
+        /** The catalogue's English name: a hint is a diagnostic, the page draws its own localized one. */
+        val label: String,
+        val baseUrl: String?,
+        val confident: Boolean,
+    )
 
     /**
-     * Prefixes that are unambiguous enough to suggest a provider for.
+     * Prefixes that are unambiguous enough to suggest a provider for, longest first.
      *
-     * Order matters: the longest prefix wins, so an `sk-ant-` key is never mistaken for an `sk-` one.
+     * Order matters: the longest prefix wins, so an `sk-ant-` key is never mistaken for an `sk-proj-` or `sk-` one.
+     * `sk-` alone is shared by OpenAI, DeepSeek, OpenRouter and most proxies, so a match on it is reported as a
+     * guess — telling someone their proxy key is an OpenAI key would send them to the wrong host.
      */
-    private val PREFIXES = listOf(
-        // Anthropic's keys are the one case where the shape alone is conclusive.
-        "sk-ant-" to ("anthropic" to "Anthropic"),
-        // OpenAI's own keys and every OpenAI-compatible proxy share `sk-`; the suggestion is a guess and is marked
-        // as one, because telling someone their proxy key is an OpenAI key would send them to the wrong host.
-        "sk-proj-" to ("openai" to "OpenAI"),
-        "sk-" to ("openai" to "OpenAI"),
-        "AIza" to ("gemini" to "Google Gemini"),
-        "gsk_" to ("groq" to "Groq"),
-        "xai-" to ("xai" to "xAI"),
-    )
+    private val PREFIXES: List<Pair<String, String>> by lazy {
+        ProviderCatalog.all
+            .flatMap { entry -> entry.keyPrefixes.map { prefix -> Triple(prefix, entry.id, prefix) } }
+            .sortedByDescending { it.first.length }
+            .map { it.first to it.second }
+    }
+
+    /**
+     * Prefixes several providers share, and who to name when one matches anyway.
+     *
+     * `sk-` alone belongs to OpenAI, DeepSeek, OpenRouter and every proxy in between, so the suggestion is a guess
+     * rather than a shape — and it names the one it named before the catalogue existed, because an owner who sees a
+     * *different* guess each release has been given less information, not more.
+     */
+    private val SHARED_PREFIXES = mapOf("sk-" to "openai")
 
     /**
      * The suggestion for [key], or null when the shape says nothing useful.
@@ -143,15 +158,13 @@ object KeyHints {
         val k = key?.trim().orEmpty()
         if (k.length < 8) return null
         val match = PREFIXES.firstOrNull { k.startsWith(it.first) } ?: return null
-        val (id, label) = match.second
-        // `sk-` alone is shared by OpenAI, DeepSeek, OpenRouter and most proxies, so it is a weak hint; the
-        // distinctive prefixes are the ones worth stating plainly.
-        val confident = match.first != "sk-"
+        val shared = SHARED_PREFIXES[match.first]
+        val entry = ProviderCatalog.byId(shared ?: match.second) ?: return null
         return Hint(
-            providerId = id,
-            label = label,
-            baseUrl = ProviderPresets.byId(id)?.baseUrl,
-            confident = confident,
+            providerId = entry.id,
+            label = entry.nameEn,
+            baseUrl = entry.baseUrl.takeIf { it.isNotEmpty() },
+            confident = shared == null,
         )
     }
 }

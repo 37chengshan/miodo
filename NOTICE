@@ -632,3 +632,28 @@ Third-party libraries fetched at build time (not included in this repository)
   org.commonmark:commonmark-ext-gfm-strikethrough:0.30.1
   Licence:  BSD-2-Clause (https://github.com/commonmark/commonmark-java)
   Used by:  appui/src/main/java/dev/pocketagent/appui/markdown/ — reply Markdown parsing (C2)
+
+Model settings data layer (Apache-2.0)
+--------------------------------------
+
+The account/role storage shape, the provider catalogue fields and the failover-chain rule are derived from:
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Files:    app/src/main/java/com/wangzan101/mika/settings/ProviderStore.kt (Provider, CachedModel's
+            fields, RoleChoice, RoleChoices, MAX_FALLBACKS = 2, connect/rememberModels/markVerified)
+            app/src/main/java/com/wangzan101/mika/settings/ProviderPresets.kt (the preset fields:
+            label, kind, baseUrl, capabilities.vision, sessionHeader, selfHosted, familyTokens,
+            reasoningLevels)
+            core/src/main/kotlin/com/wangzan101/mika/core/model/ModelError.kt (the error variants
+            `MikaFailover` maps)
+  Licence:  Apache License 2.0
+  Text:     third_party/mika/LICENSE
+
+Re-typed, not translated: the stores are this repo's `KeyValueStore` / `SecretStore`, a role names an
+(accountId, modelId) pair directly instead of Mika's internal per-model `ProviderConfig` layer, and the
+decision table is this repo's `Failover.kt` — Mika ships its own `core/agent/Failover.kt`, which switches on a
+401 and is deliberately not used, because this app reports a wrong key rather than spending the owner's quota
+on every provider to reach the same error. Changes made to the derived data: the preset list gains categories,
+a Chinese display name, logo/brand-colour names, key prefixes and a `needsVerification` flag, and drops the
+entries this app does not talk to; `MAX_FALLBACKS` is kept at 2 because it is the page's two slots.

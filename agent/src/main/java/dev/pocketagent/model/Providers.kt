@@ -30,6 +30,9 @@ data class ProviderSpec(
     val custom: Boolean = false,
 )
 
+/** The catalogue entry this spec was built from, when it came from the table. */
+fun ProviderSpec.entry(): ProviderEntry? = ProviderCatalog.byId(id)
+
 /**
  * The built-in provider table and the one place that turns what a user pasted into a base URL.
  *
@@ -48,53 +51,20 @@ object Providers {
     const val SILICONFLOW = "siliconflow"
     const val CUSTOM = "custom"
 
-    val deepSeek = ProviderSpec(
-        id = DEEPSEEK,
-        label = "DeepSeek",
-        flavor = ApiFlavor.OpenAi,
-        defaultBaseUrl = "https://api.deepseek.com",
-        defaultModel = "deepseek-chat",
-    )
-
-    val openAi = ProviderSpec(
-        id = OPENAI,
-        label = "OpenAI",
-        flavor = ApiFlavor.OpenAi,
-        defaultBaseUrl = "https://api.openai.com",
-        defaultModel = "gpt-4o-mini",
-    )
-
-    val anthropic = ProviderSpec(
-        id = ANTHROPIC,
-        label = "Anthropic",
-        flavor = ApiFlavor.Anthropic,
-        defaultBaseUrl = "https://api.anthropic.com",
-        defaultModel = "claude-sonnet-4-5",
-    )
-
-    val gemini = ProviderSpec(
-        id = GEMINI,
-        label = "Google Gemini",
-        flavor = ApiFlavor.Gemini,
-        defaultBaseUrl = "https://generativelanguage.googleapis.com",
-        defaultModel = "gemini-2.5-flash",
-    )
-
-    val openRouter = ProviderSpec(
-        id = OPENROUTER,
-        label = "OpenRouter",
-        flavor = ApiFlavor.OpenAi,
-        defaultBaseUrl = "https://openrouter.ai/api",
-        defaultModel = "openai/gpt-4o-mini",
-    )
-
-    val siliconFlow = ProviderSpec(
-        id = SILICONFLOW,
-        label = "SiliconFlow",
-        flavor = ApiFlavor.OpenAi,
-        defaultBaseUrl = "https://api.siliconflow.cn",
-        defaultModel = "Qwen/Qwen2.5-7B-Instruct",
-    )
+    /**
+     * The adapter table, built from [ProviderCatalog] so a provider cannot exist in the picker without a wire format
+     * or the other way around.
+     *
+     * Two entries share an id with a catalogue entry but not its address ([openAi] keeps the bare host: `normalize`
+     * appends `/v1`), so the table is derived rather than copied field by field — the ic here is that the *set* of
+     * ids is the catalogue's.
+     */
+    val deepSeek = specOf("deepseek")
+    val openAi = specOf("openai")
+    val anthropic = specOf("anthropic")
+    val gemini = specOf("gemini")
+    val openRouter = specOf("openrouter")
+    val siliconFlow = specOf("siliconflow")
 
     val custom = ProviderSpec(
         id = CUSTOM,
@@ -106,8 +76,22 @@ object Providers {
         custom = true,
     )
 
-    /** Display order; [custom] is last because it is the escape hatch. */
-    val all: List<ProviderSpec> = listOf(deepSeek, openAi, anthropic, gemini, openRouter, siliconFlow, custom)
+    /**
+     * One catalogue entry as an adapter spec: same id, same flavour, the catalogue's address and default model.
+     *
+     * An entry with no address of its own falls back to the custom endpoint's shape — the owner supplies one, and the
+     * flavour still decides the wire format.
+     */
+    internal fun specOf(id: String): ProviderSpec =
+        (ProviderCatalog.byId(id) ?: error("no catalogue entry '$id'")).spec
+
+    /**
+     * Display order: the catalogue's own order, so the picker and the adapter table cannot disagree.
+     *
+     * Built from [ProviderEntry.spec], which is self-contained on purpose — this object's initializer must not read
+     * back into [Providers] through the catalogue.
+     */
+    val all: List<ProviderSpec> = ProviderCatalog.all.filter { it.id != CUSTOM }.map { it.spec } + custom
 
     val default: ProviderSpec = deepSeek
 

@@ -14,6 +14,14 @@ data class ModelSettings(
      */
     val invalid: Boolean = false,
     val thinkingDepth: ThinkingDepth = ThinkingDepth.Deep,
+    /**
+     * Whether this endpoint may be shown a picture, when the owner's account declared it.
+     *
+     * Null means "ask the catalogue" ([ProviderCatalog.declaresVision]) — which is what a legacy setting and any
+     * account created before the declaration existed get. It is carried on the settings because a *client* is built
+     * from this object, and the planner must not have to reach back into a store to learn one flag.
+     */
+    val vision: Boolean? = null,
 ) {
     val spec: ProviderSpec get() = Providers.spec(provider)
 
