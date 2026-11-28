@@ -44,12 +44,28 @@ class VerifiedModelRecorder(
             val known = store.read().account(binding.accountId)
             if (known != null && binding.modelId in known.verifiedModels) return false
         }
-        val current = store.read()
-        val account = current.account(binding.accountId) ?: return false
-        if (binding.modelId in account.verifiedModels) return false
+        var wrote = false
+        // One store transaction: the mark is compared and written against the latest document, so a stale copy can
+        // never write old addresses or a previous key generation back (review P0-1b), and another account's change
+        // does not cancel it (review R2).
+        store.transaction {
+            val current = store.read()
+            val account = current.account(binding.accountId) ?: return@transaction
+            // A normal answered request proves only the pair it ran on. When the binding names that pair (the run
+            // chain always does), the current account must still be it — a moved origin, a new protocol or a newer
+            // credential generation is a different configuration the answer did not test (review R2 P1).
+            if (binding.keySlot != null && binding.keySlot != account.keySlot) return@transaction
+            if (binding.providerId.isNotEmpty() &&
+                (account.wireId != binding.providerId || !Providers.sameOrigin(account.baseUrl, binding.baseUrl))
+            ) {
+                return@transaction
+            }
+            if (binding.modelId in account.verifiedModels) return@transaction
+            val next = account.copy(verifiedModels = account.verifiedModels + binding.modelId, savedUntested = false)
+            wrote = store.write(current.copy(accounts = current.accounts.map { if (it.id == account.id) next else it }))
+        }
+        if (!wrote) return false
         seen += key
-        val next = account.copy(verifiedModels = account.verifiedModels + binding.modelId, savedUntested = false)
-        store.write(current.copy(accounts = current.accounts.map { if (it.id == account.id) next else it }))
         onChanged()
         return true
     }

@@ -189,6 +189,24 @@ class ConnectionTestVerdictTest {
         assertEquals("the address", url(s) + "/v1", result.baseUrl)
         assertEquals("the model", "m", result.modelId)
         assertEquals("and the version it applies to", before, result.configVersion)
+        assertEquals("and the account epoch the pair was on", account.configEpoch, result.configEpoch)
+    }
+
+    @Test
+    fun aResultCarriesTheAccountEpochItWasTakenOnAndASaveMovesIt() = runBlocking {
+        // Review R2: the page's stale-result check must be the account's own epoch, not the global version (another
+        // account's save bumps that without saying anything about this pair).
+        val s = server()
+        val account = accountOn(s)
+        s.enqueue(reply())
+        val measured = controller().testConnection(account.id, "m")
+
+        s.enqueue(replyTextOnly())
+        controller().updateAccount(account.id, key = "sk-replaced")
+        val now = store.read().account(account.id)!!.configEpoch
+
+        assertTrue("the key change moved the account's epoch", now != measured.configEpoch)
+        assertTrue("so the old result no longer names the stored pair", measured.configEpoch != now)
     }
 
     @Test

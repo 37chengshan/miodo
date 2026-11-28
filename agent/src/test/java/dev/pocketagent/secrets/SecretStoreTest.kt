@@ -49,6 +49,30 @@ class SecretStoreTest {
     }
 
     @Test
+    fun aRefusedDeleteIsReportedAndTheCiphertextStays() {
+        // Review P0-1b: a delete that did not land must not be reported as done — the old ciphertext is still the
+        // one a request would send.
+        store.put(SecretStore.LLM, "sk-test-keep")
+        prefs.refuseWrites = true
+        assertFalse("the device refused the delete", store.remove(SecretStore.LLM))
+        prefs.refuseWrites = false
+        assertEquals("sk-test-keep", store.get(SecretStore.LLM))
+    }
+
+    @Test
+    fun aRefusedRestoreIsReportedAndTheSameSnapshotCanRetry() {
+        store.put(SecretStore.LLM, "sk-test-old")
+        val snapshot = store.snapshot(SecretStore.LLM)
+        store.put(SecretStore.LLM, "sk-test-new")
+        prefs.refuseWrites = true
+        assertFalse("the rollback did not land", store.restore(SecretStore.LLM, snapshot))
+        prefs.refuseWrites = false
+        assertEquals("the newer value is still what is stored", "sk-test-new", store.get(SecretStore.LLM))
+        assertTrue("once the device accepts writes the snapshot restores", store.restore(SecretStore.LLM, snapshot))
+        assertEquals("sk-test-old", store.get(SecretStore.LLM))
+    }
+
+    @Test
     fun blankSecretRemovesInsteadOfStoring() {
         store.put(SecretStore.LLM, "sk-test-1")
         store.put(SecretStore.LLM, "   ")

@@ -140,9 +140,6 @@ class ProviderSettingsStore(
     private val secrets: SecretStore,
 ) {
 
-    /** Serialises state reads and the state+version pair against every write, so no reader sees half of one. */
-    private val VERSION_LOCK = Any()
-
     /**
      * Accounts and roles, with a legacy single-provider configuration folded in on first read.
      *
@@ -153,7 +150,7 @@ class ProviderSettingsStore(
      * nothing is written until there is something to write.
      */
     fun read(legacy: ModelSettings? = null): ModelSettingsState =
-        synchronized(VERSION_LOCK) { readLocked(legacy) }
+        synchronized(STORE_LOCK) { readLocked(legacy) }
 
     private fun readLocked(legacy: ModelSettings?): ModelSettingsState {
         val stored = decode(keyValue.get(KEY_STATE))?.let(::repairNames)
@@ -173,7 +170,7 @@ class ProviderSettingsStore(
      * 5's fence would drop the wrong responses. Deliberately no legacy fold here — [snapshot] decides that from
      * [stored] and the legacy value, and a read must not be what migrates (review P0-2).
      */
-    fun stateRead(): ModelStoreRead = synchronized(VERSION_LOCK) {
+    fun stateRead(): ModelStoreRead = synchronized(STORE_LOCK) {
         val raw = keyValue.get(KEY_STATE)
         val stored = decode(raw)?.let(::repairNames)
         ModelStoreRead(
@@ -190,7 +187,7 @@ class ProviderSettingsStore(
      * verified), and an interleaved write in that gap is exactly the race the review found (P1-5). Reentrant, so the
      * store's own [read]/[write] are safe to call inside it.
      */
-    fun <T> transaction(block: () -> T): T = synchronized(VERSION_LOCK) { block() }
+    inline fun <T> transaction(block: () -> T): T = synchronized(STORE_LOCK) { block() }
 
     /**
      * The account, its own credential's state and the version, read as one pair.
@@ -198,7 +195,7 @@ class ProviderSettingsStore(
      * [legacy] is folded in for a first reader exactly as [read] does; a caller that already read with it can omit
      * it because the document exists by then.
      */
-    fun pair(accountId: String, legacy: ModelSettings? = null): AccountPair? = synchronized(VERSION_LOCK) {
+    fun pair(accountId: String, legacy: ModelSettings? = null): AccountPair? = synchronized(STORE_LOCK) {
         val state = readLocked(legacy)
         val account = state.account(accountId) ?: return@synchronized null
         AccountPair(account = account, key = keyState(account), version = versionLocked())
@@ -207,22 +204,28 @@ class ProviderSettingsStore(
     /**
      * The credential a frozen binding may use, or null when its pair no longer describes the stored account.
      *
-     * A run freezes an address and a protocol; the key is read at the moment of use. Without this check, moving an
-     * account A→B (and typing B's key) would leave an already-frozen binding reading B's key for A's address — the
-     * credential sent to the host it was not typed for. Same origin (scheme, host, port) is enough: a path edit on
-     * the owner's own server keeps the key valid, while a protocol change does not, because the wire format moved.
+     * A run freezes an address, a protocol and a **slot generation**; the key is read at the moment of use. Without
+     * this check, moving an account A→B (and typing B's key) would leave an already-frozen binding reading B's key
+     * for A's address — the credential sent to the host it was not typed for. Same origin (scheme, host, port) is
+     * enough for a path edit on the owner's own server, while a protocol change is not. [expectedKeySlot] is the
+     * binding's own slot: if the account's committed generation moved, the binding is stale even at the same origin.
      */
-    fun credentialFor(accountId: String, providerId: String, baseUrl: String): PlannerCredential? =
-        synchronized(VERSION_LOCK) {
-            val account = readLocked(null).account(accountId) ?: return@synchronized null
-            if (account.wireId != providerId) return@synchronized null
-            if (!Providers.sameOrigin(account.baseUrl, baseUrl)) return@synchronized null
-            if (!account.needsKey) return@synchronized PlannerCredential("")
-            when (val state = keyState(account)) {
-                is SecretState.Readable -> state.value.takeIf { it.isNotBlank() }?.let(::PlannerCredential)
-                SecretState.Absent, SecretState.Unreadable -> null
-            }
+    fun credentialFor(
+        accountId: String,
+        providerId: String,
+        baseUrl: String,
+        expectedKeySlot: String? = null,
+    ): PlannerCredential? = synchronized(STORE_LOCK) {
+        val account = readLocked(null).account(accountId) ?: return@synchronized null
+        if (expectedKeySlot != null && account.keySlot != expectedKeySlot) return@synchronized null
+        if (account.wireId != providerId) return@synchronized null
+        if (!Providers.sameOrigin(account.baseUrl, baseUrl)) return@synchronized null
+        if (!account.needsKey) return@synchronized PlannerCredential("")
+        when (val state = keyState(account)) {
+            is SecretState.Readable -> state.value.takeIf { it.isNotBlank() }?.let(::PlannerCredential)
+            SecretState.Absent, SecretState.Unreadable -> null
         }
+    }
 
     /**
      * The fold for a caller that may not have thought about legacy at all.
@@ -230,7 +233,7 @@ class ProviderSettingsStore(
      * Reads through [read] and, when the result is empty and [legacy] would produce one, migrates — the same order
      * the page and the planner must see, whoever asks first.
      */
-    fun readOrMigrate(legacy: ModelSettings?): ModelSettingsState = synchronized(VERSION_LOCK) {
+    fun readOrMigrate(legacy: ModelSettings?): ModelSettingsState = synchronized(STORE_LOCK) {
         val current = readLocked(null)
         // An empty list is only a reason to look at the legacy setting when **this store never took over** — that is,
         // nothing was ever written. "The owner deleted their one account" *saved* an empty list, and that is authority:
@@ -248,7 +251,7 @@ class ProviderSettingsStore(
      * owner it landed (review P2). `commit(false)` may still have updated the in-memory map, so the previous bytes are
      * put back when the store says it failed.
      */
-    fun write(state: ModelSettingsState): Boolean = synchronized(VERSION_LOCK) {
+    fun write(state: ModelSettingsState): Boolean = synchronized(STORE_LOCK) {
         val previousState = keyValue.get(KEY_STATE)
         val previousVersion = keyValue.get(KEY_VERSION)
         val nextVersion = (versionLocked() + 1).toString()
@@ -269,7 +272,7 @@ class ProviderSettingsStore(
      * Not a cache key and not a timestamp: two writes in the same millisecond are two versions, which is exactly
      * what a racing fetch needs to tell its result apart from the state it was started for.
      */
-    fun version(): Long = synchronized(VERSION_LOCK) { versionLocked() }
+    fun version(): Long = synchronized(STORE_LOCK) { versionLocked() }
 
     private fun versionLocked(): Long = keyValue.get(KEY_VERSION)?.toLongOrNull() ?: 0L
 
@@ -287,7 +290,7 @@ class ProviderSettingsStore(
      * would send the old credential to a host it was not typed for.
      */
     fun saveAccount(account: ProviderAccount, typedKey: String?, legacy: ModelSettings? = null): ModelSettingsProblem? =
-        synchronized(VERSION_LOCK) {
+        synchronized(STORE_LOCK) {
             val current = readLocked(legacy)
             val existing = current.account(account.id)
             if (existing != null && typedKey == null && hasKey(existing) &&
@@ -304,8 +307,29 @@ class ProviderSettingsStore(
         typedKey: String?,
     ): ModelSettingsProblem? {
         val existing = current.account(account.id)
-        val slot = account.keySlot
+        // Generation 0 is the historical slot every install has. A credential change is written into the **next**
+        // generation's slot, and the account's pointer moves in the same putAll as the address: a crash before that
+        // commit leaves readers on the old generation's key with the old address (a complete old pair), never the new
+        // key with the old address (review P0-1b).
+        val stagedSlot: String
+        val committed: ProviderAccount
+        when {
+            existing == null -> {
+                stagedSlot = account.keySlot
+                committed = account
+            }
+            typedKey != null -> {
+                val generation = existing.credentialGeneration + 1
+                stagedSlot = ProviderCatalog.keySlot(account.id, generation)
+                committed = account.copy(credentialGeneration = generation)
+            }
+            else -> {
+                stagedSlot = existing.keySlot
+                committed = account
+            }
+        }
         var before: SecretSnapshot? = null
+        var staged = false
         if (typedKey != null) {
             val trimmed = typedKey.trim()
             if (trimmed.isNotEmpty()) {
@@ -316,23 +340,30 @@ class ProviderSettingsStore(
                     null -> Unit
                 }
             }
-            before = secrets.snapshot(slot)
+            before = secrets.snapshot(stagedSlot)
             // An entry we cannot read right now may come back; replacing or deleting it now would destroy it.
             if (before is SecretSnapshot.Unreadable) return ModelSettingsProblem.KeyNotSaved
+            staged = true
             try {
-                if (trimmed.isEmpty()) secrets.remove(slot) else secrets.put(slot, trimmed)
+                if (trimmed.isEmpty()) {
+                    // A clear still moves to a fresh generation: the old slot must stop being the committed one.
+                    if (!secrets.remove(stagedSlot)) return ModelSettingsProblem.KeyNotSaved
+                } else {
+                    secrets.put(stagedSlot, trimmed)
+                }
             } catch (e: SecretStoreException) {
                 return ModelSettingsProblem.KeyNotSaved
             }
         }
         val configChanged = existing != null &&
-            (existing.baseUrl != account.baseUrl || existing.flavor != account.flavor || typedKey != null)
+            (existing.baseUrl != committed.baseUrl || existing.flavor != committed.flavor ||
+                existing.credentialGeneration != committed.credentialGeneration || typedKey != null)
         val next = if (configChanged) {
             // A model that answered for A's address (or A's key) proves nothing about B: the green mark is part of
             // the configuration pair, so a change that moves either clears it (review P1-5).
-            account.copy(configEpoch = existing.configEpoch + 1, verifiedModels = emptySet())
+            committed.copy(configEpoch = existing.configEpoch + 1, verifiedModels = emptySet())
         } else {
-            account
+            committed
         }
         val accounts = if (existing == null) {
             current.accounts + next
@@ -340,9 +371,14 @@ class ProviderSettingsStore(
             current.accounts.map { if (it.id == next.id) next else it }
         }
         if (!write(current.copy(accounts = accounts))) {
-            if (typedKey != null) runCatching { secrets.restore(slot, before) }
+            // The commit did not land, so readers still use the old generation. The staged slot is unreferenced; put
+            // its previous bytes back where possible, and a refused rollback is never reported as a saved edit.
+            if (staged) secrets.restore(stagedSlot, before)
             return ModelSettingsProblem.NotSaved
         }
+        // The pointer moved. The previous generation is unreachable now; deleting it is best-effort — a refused
+        // delete leaves an orphan ciphertext that no request can be built from, never a pair the account names.
+        if (existing != null && existing.keySlot != next.keySlot) secrets.remove(existing.keySlot)
         return null
     }
 
@@ -417,49 +453,56 @@ class ProviderSettingsStore(
      *
      * Each returns the typed problem, or null when it was written.
      */
-    fun setMain(accountId: String, modelId: String): ModelSettingsProblem? {
-        val current = read()
-        if (current.account(accountId) == null) return ModelSettingsProblem.UnknownAccount
-        if (modelId.isBlank()) return ModelSettingsProblem.UnknownModel
+    fun setMain(accountId: String, modelId: String): ModelSettingsProblem? = transaction {
+        val current = readLocked(null)
+        if (current.account(accountId) == null) return@transaction ModelSettingsProblem.UnknownAccount
+        if (modelId.isBlank()) return@transaction ModelSettingsProblem.UnknownModel
         val ref = ModelRef(accountId, modelId)
         val roles = current.roles.copy(
             main = ref,
             // An entry equal to main would retry the provider that just failed.
             mainFallbacks = current.roles.mainFallbacks.filter { it != ref },
         )
-        if (!write(current.copy(roles = roles))) return ModelSettingsProblem.NotSaved
-        return null
+        if (!write(current.copy(roles = roles))) return@transaction ModelSettingsProblem.NotSaved
+        null
     }
 
-    fun setVision(choice: RoleChoice): ModelSettingsProblem? {
-        val current = read()
+    fun setVision(choice: RoleChoice): ModelSettingsProblem? = transaction {
+        val current = readLocked(null)
         if (choice is RoleChoice.Model) {
-            if (current.account(choice.ref.accountId) == null) return ModelSettingsProblem.UnknownAccount
-            if (choice.ref.modelId.isBlank()) return ModelSettingsProblem.UnknownModel
+            if (current.account(choice.ref.accountId) == null) return@transaction ModelSettingsProblem.UnknownAccount
+            if (choice.ref.modelId.isBlank()) return@transaction ModelSettingsProblem.UnknownModel
         }
-        if (!write(current.copy(roles = current.roles.copy(vision = choice)))) return ModelSettingsProblem.NotSaved
-        return null
+        if (!write(current.copy(roles = current.roles.copy(vision = choice)))) {
+            return@transaction ModelSettingsProblem.NotSaved
+        }
+        null
     }
 
-    fun setFallback(slot: Int, ref: ModelRef?): ModelSettingsProblem? {
-        val current = read()
+    fun setFallback(slot: Int, ref: ModelRef?): ModelSettingsProblem? = transaction {
+        val current = readLocked(null)
         if (ref != null) {
-            if (current.account(ref.accountId) == null) return ModelSettingsProblem.UnknownAccount
-            if (ref.modelId.isBlank()) return ModelSettingsProblem.UnknownModel
+            if (current.account(ref.accountId) == null) return@transaction ModelSettingsProblem.UnknownAccount
+            if (ref.modelId.isBlank()) return@transaction ModelSettingsProblem.UnknownModel
         }
-        val roles = current.roles.withFallback(slot, ref) ?: return ModelSettingsProblem.NotSaved
-        if (roles == current.roles) return null
-        if (!write(current.copy(roles = roles))) return ModelSettingsProblem.NotSaved
-        return null
+        val roles = current.roles.withFallback(slot, ref) ?: return@transaction ModelSettingsProblem.NotSaved
+        if (roles == current.roles) return@transaction null
+        if (!write(current.copy(roles = roles))) return@transaction ModelSettingsProblem.NotSaved
+        null
     }
 
-    /** The daily check switch. Applied to every account, because the settings id has one value. */
-    fun setAutoRefresh(on: Boolean): ModelSettingsProblem? {
-        val current = read()
+    /**
+     * The daily check switch. Applied to every account, because the settings id has one value.
+     *
+     * Reads the latest document inside the same transaction: a stale copy written back would undo another save's
+     * address or generation (review P0-1b's negative control).
+     */
+    fun setAutoRefresh(on: Boolean): ModelSettingsProblem? = transaction {
+        val current = readLocked(null)
         if (!write(current.copy(accounts = current.accounts.map { it.copy(autoRefreshDaily = on) }))) {
-            return ModelSettingsProblem.NotSaved
+            return@transaction ModelSettingsProblem.NotSaved
         }
-        return null
+        null
     }
 
     // ---------------------------------------------------------------- keys
@@ -482,8 +525,8 @@ class ProviderSettingsStore(
     fun putKey(account: ProviderAccount, key: String): ModelSettingsProblem? {
         val trimmed = key.trim()
         if (trimmed.isEmpty()) {
-            secrets.remove(account.keySlot)
-            return null
+            // A refused delete is not a cleared key: the old ciphertext is still the one a request would send.
+            return if (secrets.remove(account.keySlot)) null else ModelSettingsProblem.KeyNotSaved
         }
         when (ApiKey.problem(trimmed)) {
             ApiKey.Problem.Empty -> return ModelSettingsProblem.KeyEmpty
@@ -499,9 +542,8 @@ class ProviderSettingsStore(
         return null
     }
 
-    fun forgetKey(account: ProviderAccount) {
-        secrets.remove(account.keySlot)
-    }
+    /** Deletes the account's current credential; false when the device refused (review P0-1b). */
+    fun forgetKey(account: ProviderAccount): Boolean = secrets.remove(account.keySlot)
 
     // ---------------------------------------------------------------- encoding
 
@@ -528,6 +570,17 @@ class ProviderSettingsStore(
     }
 
     companion object {
+        /**
+         * One lock for every store in this process, because [forApp] builds a new store on each call.
+         *
+         * An instance lock let a reader in one store observe a writer's half-finished pair in another (review
+         * P0-1b); the committed credential generation is what covers a process kill, but the in-process layer still
+         * needs one lock. A `KeyValueStore` has no file identity to key a finer lock by, so this is the coarsest
+         * correct lock — contention only, never a wrong answer.
+         */
+        @PublishedApi
+        internal val STORE_LOCK = Any()
+
         /** Bumped only when the stored shape changes in a way an older build cannot read. */
         private const val VERSION = 1
 

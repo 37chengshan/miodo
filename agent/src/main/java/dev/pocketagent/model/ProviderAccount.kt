@@ -113,6 +113,14 @@ data class ProviderAccount(
      */
     val staleModels: Set<String> = emptySet(),
     /**
+     * Which generation of the credential slot this account's committed reference points at.
+     *
+     * 0 is the historical `llm.profile.<id>` slot. A key change is written into the next generation's slot and this
+     * field is committed in the same `putAll` as the address, so a reader always holds a complete pair: the slot it
+     * reads is the one the account it read points at (review P0-1b).
+     */
+    val credentialGeneration: Long = 0L,
+    /**
      * Which dispatch configuration (address, protocol, credential) this row is on.
      *
      * Bumped by every save that can change where a request goes or what it is authorised with. A fetch or a
@@ -123,8 +131,8 @@ data class ProviderAccount(
     val configEpoch: Long = 0L,
 ) {
 
-    /** The secret-store slot for this account's key. Derived, never stored in this object. */
-    val keySlot: String get() = ProviderCatalog.keySlot(id)
+    /** The secret-store slot for this account's key, selected by its committed [credentialGeneration]. */
+    val keySlot: String get() = ProviderCatalog.keySlot(id, credentialGeneration)
 
     /** Whether a key is normally required: the catalogue says, with a local service's own answer winning. */
     val needsKey: Boolean get() = ProviderCatalog.needsKey(providerId)
@@ -222,6 +230,7 @@ data class ProviderAccount(
         if (staleModels.isNotEmpty()) put("staleModels", JSONArray(staleModels.toList().sorted()))
         if (verifiedModels.isNotEmpty()) put("verifiedModels", JSONArray(verifiedModels.toList().sorted()))
         if (typedModels.isNotEmpty()) put("typedModels", JSONArray(typedModels.toList().sorted()))
+        if (credentialGeneration > 0L) put("keyGeneration", credentialGeneration)
         if (configEpoch > 0L) put("configEpoch", configEpoch)
         models?.let { list -> put("models", JSONArray().also { array -> list.forEach { array.put(it.encode()) } }) }
     }
@@ -250,6 +259,7 @@ data class ProviderAccount(
                 sessionHeader = json.optString("sessionHeader").takeIf { it.isNotEmpty() },
                 savedUntested = json.optBoolean("untested", false),
                 staleModels = json.optStringList("staleModels")?.toSet().orEmpty(),
+                credentialGeneration = json.optLong("keyGeneration", 0L),
                 configEpoch = json.optLong("configEpoch", 0L),
             )
         }
@@ -450,6 +460,14 @@ data class ModelProbeResult(
      * describes a setup that no longer exists, and must not be shown as "this one works" (review P1-5).
      */
     val configVersion: Long = 0L,
+    /**
+     * The account's own [ProviderAccount.configEpoch] when the probe was aimed at it.
+     *
+     * The page compares this with the account's current epoch: the global version is bumped by every account and by
+     * unrelated writes, so only the per-account epoch can say "this result belongs to the pair that is stored now"
+     * (review P1-5 / R2). Defaulted so an old caller keeps compiling; the controller always fills it.
+     */
+    val configEpoch: Long = 0L,
     /** The probe's own table, so the page's wording for "wrong key" and "no credit" is the existing one. */
     val result: dev.pocketagent.llm.probe.TestResult,
     /**
