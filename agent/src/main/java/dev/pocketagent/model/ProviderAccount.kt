@@ -112,6 +112,15 @@ data class ProviderAccount(
      * picker, marked, so the owner can move the role before the entry disappears.
      */
     val staleModels: Set<String> = emptySet(),
+    /**
+     * Which dispatch configuration (address, protocol, credential) this row is on.
+     *
+     * Bumped by every save that can change where a request goes or what it is authorised with. A fetch or a
+     * frozen binding carries the epoch it was resolved at, so a response or a credential read can tell "the pair
+     * I was built from" from "the pair the store holds now" without the global version's unrelated writes
+     * (a model-list cache, a verified mark) cancelling a run. Review P0-1 / P2.
+     */
+    val configEpoch: Long = 0L,
 ) {
 
     /** The secret-store slot for this account's key. Derived, never stored in this object. */
@@ -213,6 +222,7 @@ data class ProviderAccount(
         if (staleModels.isNotEmpty()) put("staleModels", JSONArray(staleModels.toList().sorted()))
         if (verifiedModels.isNotEmpty()) put("verifiedModels", JSONArray(verifiedModels.toList().sorted()))
         if (typedModels.isNotEmpty()) put("typedModels", JSONArray(typedModels.toList().sorted()))
+        if (configEpoch > 0L) put("configEpoch", configEpoch)
         models?.let { list -> put("models", JSONArray().also { array -> list.forEach { array.put(it.encode()) } }) }
     }
 
@@ -240,6 +250,7 @@ data class ProviderAccount(
                 sessionHeader = json.optString("sessionHeader").takeIf { it.isNotEmpty() },
                 savedUntested = json.optBoolean("untested", false),
                 staleModels = json.optStringList("staleModels")?.toSet().orEmpty(),
+                configEpoch = json.optLong("configEpoch", 0L),
             )
         }
     }
@@ -432,13 +443,62 @@ data class ModelProbeResult(
     val modelId: String,
     /** The address it was sent to. Safe: an address is not a credential, and it is the fact being reported. */
     val baseUrl: String,
+    /**
+     * The configuration version the probe was aimed at.
+     *
+     * The page compares it with the store's: a result that comes back after the owner saved a different address or key
+     * describes a setup that no longer exists, and must not be shown as "this one works" (review P1-5).
+     */
+    val configVersion: Long = 0L,
     /** The probe's own table, so the page's wording for "wrong key" and "no credit" is the existing one. */
     val result: dev.pocketagent.llm.probe.TestResult,
+    /**
+     * The three-way answer when a tool leg ran; null for a plain connectivity check.
+     *
+     * The page needs both: [result] keeps its existing wording for "wrong key", and [verdict] adds the case `result`
+     * cannot express — "connected, but the model will not call tools" (review P1-4).
+     */
+    val verdict: ProbeVerdict? = null,
 ) {
     /** Whether the endpoint answered and can be used. */
     val ok: Boolean get() = result is dev.pocketagent.llm.probe.TestResult.Ok
 
     override fun toString(): String = "ModelProbeResult($accountId:$modelId ok=$ok ${result::class.simpleName})"
+}
+
+/**
+ * What a "test connection" proved, as the three answers that lead to different next steps.
+ *
+ * A task's every step is a tool call, so an endpoint that answers beautifully and never emits one is **connected but
+ * unusable** — which is neither "works" nor "the key is wrong" (review P1-4). Keeping that as a distinct case is what
+ * stops the page from lighting green on a setup that fails on the first task.
+ */
+sealed interface ProbeVerdict {
+    /** The endpoint answered and the model called the probe's own tool. */
+    data class Works(val latencyMs: Long, val toolName: String) : ProbeVerdict
+
+    /**
+     * The key and the address are fine, and the model did not make a usable tool call.
+     *
+     * [detail] says which kind, because the owner's next step differs: a prose answer is "this model cannot drive a
+     * task", a wrong call is "its tool format is not one a task can send".
+     */
+    data class ToolsFailed(val latencyMs: Long, val detail: ToolsFailure) : ProbeVerdict
+
+    /** Nothing was proven: no answer, or an answer that is not a usable reply. */
+    data class Fails(val result: dev.pocketagent.llm.probe.TestResult) : ProbeVerdict
+}
+
+/** Why a connected endpoint still cannot drive a task. */
+enum class ToolsFailure {
+    /** The model answered in prose instead of calling the tool. */
+    NoToolCall,
+
+    /** A call arrived, but not the probe's tool. */
+    WrongTool,
+
+    /** A call arrived with arguments that are not a JSON object. */
+    MalformedArguments,
 }
 
 /** Why a probe failed, in the terms the page offers a next step for. Mirrors [dev.pocketagent.llm.probe.TestResult]. */

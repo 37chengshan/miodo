@@ -59,6 +59,21 @@ sealed interface ToolProbeResult {
     data class NoToolCall(val latencyMs: Long) : ToolProbeResult
 
     /**
+     * A call arrived, and it was **not** this probe's: the model produced another tool or arguments that are not a
+     * JSON object.
+     *
+     * Distinct from [NoToolCall] because the owner's next step differs: a prose answer means "this model does not do
+     * tools", a wrong call means "this model's tool format is not what a task can send".
+     */
+    data class WrongTool(
+        val latencyMs: Long,
+        val toolName: String,
+        val argumentsJson: String,
+        /** True when the name differed; false when only the arguments were not a JSON object. */
+        val wrongName: Boolean,
+    ) : ToolProbeResult
+
+    /**
      * The call failed, classified exactly as [ModelProbe.testConnection] classifies one.
      *
      * [latencyMs] is how long it took to fail, which is what tells "the host is unreachable" (seconds of connect
@@ -148,6 +163,10 @@ class ToolProbe(
             // Ask for the call rather than leaving it to chance: this probe's whole question is whether the model can
             // emit one, and a provider that refuses "required" is still answered by its prose reply.
             requireToolUse = true,
+            // The transport's strict check would reject a call whose arguments are not a JSON object before this
+            // probe can look at it — and that is exactly the case the page must name "wrong tool format", not
+            // "malformed reply". The probe validates the raw arguments itself below.
+            lenientToolArguments = true,
         )
         val turn: Turn = try {
             val client = ProviderClients.create(
@@ -169,19 +188,29 @@ class ToolProbe(
             // settings page must show the same "timed out" it shows for a transport-level timeout.
             return ToolProbeResult.Failed(TestResult.Timeout, elapsed())
         } catch (e: Exception) {
-            // A non-LlmError from a client is a refusal before any HTTP (a bad header, an unusable URL). Classified
-            // like the probe's own zero case so the page shows one code rather than a stack trace.
-            System.err.println("TPDBG " + e.javaClass.name + ": " + e.message)
+            // A non-LlmError from a client is a refusal before any HTTP (an unusable URL, a header OkHttp refuses).
+            // Classified like the probe's own zero case so the page shows one code rather than a stack trace — and
+            // **never printed**: that message can quote the header value it refused, which is the credential.
             return ToolProbeResult.Failed(TestResult.Unexpected(0), elapsed())
         }
 
-        val call = turn.toolCalls.firstOrNull()
-        return if (call == null) {
-            // The Anthropic/Gemini adapters put a call in `toolCalls`; a provider that answers in prose has an
-            // envelope and no call, which is the one case this probe exists to tell apart from a broken key.
-            ToolProbeResult.NoToolCall(elapsed())
-        } else {
-            ToolProbeResult.ToolCalled(elapsed(), call.name, call.argumentsJson)
+        // Which call counts, and why the check is not "any call":
+        //
+        //  - **the name must be the one we asked for.** A model that calls something else did not answer this question,
+        //    and a page that showed "tools work" for it would be green on a setup no task can drive.
+        //  - **the arguments must be a JSON object.** The schema asks for one; a provider that emits `null` or a bare
+        //    string has a broken tool format even though a call arrived.
+        return when (val call = turn.toolCalls.firstOrNull()) {
+            null -> ToolProbeResult.NoToolCall(elapsed())
+            else -> {
+                val wrongName = call.name != spec.toolName
+                val badArgs = runCatching { JSONObject(call.argumentsJson) }.isFailure
+                if (wrongName || badArgs) {
+                    ToolProbeResult.WrongTool(elapsed(), call.name, call.argumentsJson, wrongName = wrongName)
+                } else {
+                    ToolProbeResult.ToolCalled(elapsed(), call.name, call.argumentsJson)
+                }
+            }
         }
     }
 
@@ -217,5 +246,44 @@ class ToolProbe(
 fun ToolProbeResult.describe(): String = when (this) {
     is ToolProbeResult.ToolCalled -> "tool_called:${toolName}:${latencyMs}"
     is ToolProbeResult.NoToolCall -> "no_tool_call:$latencyMs"
+    is ToolProbeResult.WrongTool -> "wrong_tool:$toolName:$latencyMs"
     is ToolProbeResult.Failed -> "failed:${reason.javaClass.simpleName}:$latencyMs"
+}
+
+/**
+ * The two legs of a connection test, as one three-way answer.
+ *
+ * Added for the review's P1-4: the settings page needs "works / connected-but-no-tools / fails", and the plain probe
+ * ([ModelProbe.testConnection]) cannot say the middle one because it sends an empty `tools` array. This runs one
+ * connectivity request first so a wrong key is still reported as a wrong key (rather than as "no tool call", which is
+ * what a 401 looks like from a single combined probe), then the tool request.
+ *
+ * A probe never executes the tool: [ToolEcho] is a sandbox and the model's call is only read off the reply.
+ */
+suspend fun verifyToolCall(
+    probe: ToolProbe,
+    provider: String,
+    baseUrl: String,
+    model: String,
+    key: String,
+    spec: ToolProbeSpec = ToolProbeSpec.DEFAULT,
+    connectivity: ModelProbe = ModelProbe(),
+): dev.pocketagent.model.ProbeVerdict {
+    val plain = connectivity.testConnection(provider, baseUrl, model, key)
+    if (plain !is TestResult.Ok) return dev.pocketagent.model.ProbeVerdict.Fails(plain)
+    return when (val call = probe.probe(provider, baseUrl, model, key, spec)) {
+        is ToolProbeResult.ToolCalled ->
+            dev.pocketagent.model.ProbeVerdict.Works(call.latencyMs, call.toolName)
+        is ToolProbeResult.NoToolCall ->
+            dev.pocketagent.model.ProbeVerdict.ToolsFailed(
+                call.latencyMs, dev.pocketagent.model.ToolsFailure.NoToolCall,
+            )
+        is ToolProbeResult.WrongTool ->
+            dev.pocketagent.model.ProbeVerdict.ToolsFailed(
+                call.latencyMs,
+                if (call.wrongName) dev.pocketagent.model.ToolsFailure.WrongTool
+                else dev.pocketagent.model.ToolsFailure.MalformedArguments,
+            )
+        is ToolProbeResult.Failed -> dev.pocketagent.model.ProbeVerdict.Fails(call.reason)
+    }
 }

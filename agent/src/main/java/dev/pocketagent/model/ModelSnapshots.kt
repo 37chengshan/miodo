@@ -79,23 +79,44 @@ class ModelSnapshots(
      * test caught. With accounts present, those decide; that is what the model page writes.
      */
     fun snapshot(): ModelRunSnapshot {
-        val state = store.read()
         val legacyNow = legacy()
-        if (state.accounts.isEmpty() && legacyNow != null) {
+        // The state and its version in one instant: a snapshot that froze one state as another version's fence would
+        // drop responses that belong to it. In the legacy-only branch the secret is read under the same lock, so the
+        // fence and "the old form has a usable key" are one observation too.
+        val (read, legacySecret) = store.transaction {
+            val stateRead = store.stateRead()
+            val secret = if (stateRead.state.accounts.isEmpty() && legacyNow != null && !stateRead.stored) {
+                runCatching { secrets.state(SecretStore.LLM) }.getOrDefault(SecretState.Absent)
+            } else {
+                null
+            }
+            stateRead to secret
+        }
+        if (legacySecret != null && legacyNow != null) {
+            // The legacy fallback only applies to an install this store never took over. A *saved* empty list means
+            // the owner deleted their accounts, and rebuilding one of them here is how both engines kept sending
+            // after the page showed none (review P0-2).
             return ModelRunSnapshotFactory.resolveLegacy(
                 settings = legacyNow,
-                secret = runCatching { secrets.state(SecretStore.LLM) }.getOrDefault(SecretState.Absent),
-                configVersion = store.version(),
+                secret = legacySecret,
+                configVersion = read.version,
                 nowMs = now(),
-                // The legacy binding is reported under [ModelRunSnapshotFactory.LEGACY_ACCOUNT] with the model the owner
-                // typed, so its level is read under exactly that pair — the same key the page writes when no account
-                // exists yet. A level keyed by the provider id instead would be a second key for one model.
+                // The legacy binding is reported under [ModelRunSnapshotFactory.LEGACY_ACCOUNT] with the model the
+                // owner typed, so its level is read under exactly that pair — the same key the page writes when no
+                // account exists yet.
                 reasoningLevel = reasoningLevelOf,
             )
         }
+        val state = if (read.state.accounts.isEmpty() && legacyNow != null) {
+            store.readOrMigrate(legacyNow)
+        } else {
+            read.state
+        }
+        // A first-ever migration wrote and bumped the version; that new one is the fence for this snapshot.
+        val version = if (state === read.state) read.version else store.version()
         return ModelRunSnapshotFactory.resolve(
-            state = store.readOrMigrate(legacyNow),
-            configVersion = store.version(),
+            state = state,
+            configVersion = version,
             secrets = secrets,
             mainThinkingDepth = depthOf(ModelRole.Main),
             visionThinkingDepth = depthOf(ModelRole.Vision),
@@ -107,17 +128,28 @@ class ModelSnapshots(
     }
 
     /**
-     * The credential a [RoleBinding.Ready] names, or null when it has none.
+     * The credential a [RoleBinding.Ready] names, or null when it has none **for the configuration it froze**.
      *
      * Read at the moment of use, not from the snapshot: a key is a secret, and a snapshot is logged, written into a
-     * trace and shown in a report. The snapshot names the *slot*; this reads it.
+     * trace and shown in a report. The snapshot names the *slot*; this reads it — but only while the account still
+     * has the address and protocol the binding was resolved with. A run that froze A must not read the key typed for
+     * B, and the store answers that question in one critical section with the write that moves an account (review
+     * P0-1).
      */
     fun credentialOf(binding: RoleBinding.Ready): PlannerCredential? {
-        val slot = binding.keySlot ?: return PlannerCredential("")
-        return when (val state = runCatching { secrets.state(slot) }.getOrDefault(SecretState.Absent)) {
-            is SecretState.Readable -> PlannerCredential(state.value)
-            // A provider that needs no key was already reported as Ready without a slot; anything else was too.
-            SecretState.Absent, SecretState.Unreadable -> null
+        if (binding.keySlot == null) return PlannerCredential("")
+        if (binding.accountId != ModelRunSnapshotFactory.LEGACY_ACCOUNT) {
+            return store.credentialFor(binding.accountId, binding.providerId, binding.baseUrl)
+        }
+        // The old single-provider form writes its key and its address under ModelPair.LOCK; taking the same lock
+        // means a frozen legacy binding can never be paired with a key typed for a different address.
+        return synchronized(ModelPair.LOCK) {
+            val now = legacy() ?: return@synchronized null
+            if (now.baseUrl != binding.baseUrl || now.provider != binding.providerId) return@synchronized null
+            when (val state = runCatching { secrets.state(SecretStore.LLM) }.getOrDefault(SecretState.Absent)) {
+                is SecretState.Readable -> state.value.takeIf { it.isNotBlank() }?.let(::PlannerCredential)
+                SecretState.Absent, SecretState.Unreadable -> null
+            }
         }
     }
 
