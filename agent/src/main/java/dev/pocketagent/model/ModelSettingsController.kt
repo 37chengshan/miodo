@@ -59,6 +59,13 @@ data class ModelSettingsUiState(
  */
 class ModelSettingsController(
     private val store: ProviderSettingsStore,
+    /**
+     * The pre-existing single-provider configuration, when the host has one.
+     *
+     * Passed to every read so the first reader — whichever surface it is — folds it in. Without it an updated app
+     * whose model page opens before its first plan would show no accounts at all.
+     */
+    private val legacy: ModelSettings? = null,
     /** The real provider probe; a test supplies a fake so nothing leaves the JVM. */
     private val probe: ModelProbe = ModelProbe(),
     /** Where "now" comes from, so a test can place a fetch a day in the past. */
@@ -124,7 +131,7 @@ class ModelSettingsController(
         lock.withLock {
             problem = key?.takeIf { it.isNotBlank() }?.let { store.putKey(account, it) }
             if (problem != null) return@withLock
-            store.write(store.read().let { it.copy(accounts = it.accounts + account) })
+            store.write(store.read(legacy).let { it.copy(accounts = it.accounts + account) })
         }
         if (problem != null) return Result.failure(ModelSettingsRefusal(problem!!))
         refresh()
@@ -145,7 +152,7 @@ class ModelSettingsController(
         key: String? = null,
         autoRefreshDaily: Boolean? = null,
     ): ModelSettingsProblem? {
-        val problem = lock.withLock { updateLocked(accountId, name, baseUrl, flavor, visionDeclared, key, autoRefreshDaily) }
+        val problem = updateLocked(accountId, name, baseUrl, flavor, visionDeclared, key, autoRefreshDaily)
         if (problem == null) {
             // Outside the lock: [refresh] takes it too, and a non-reentrant mutex would deadlock the page on itself.
             refresh()
@@ -170,7 +177,7 @@ class ModelSettingsController(
         key: String?,
         autoRefreshDaily: Boolean?,
     ): ModelSettingsProblem? = lock.withLock {
-        val current = store.read()
+        val current = store.read(legacy)
         val account = current.account(accountId) ?: return ModelSettingsProblem.UnknownAccount
         val nextAddress = baseUrl?.trim()?.takeIf { it.isNotEmpty() }?.let {
             if (!Providers.isUsable(it)) return ModelSettingsProblem.BadAddress
@@ -199,7 +206,7 @@ class ModelSettingsController(
      * deleted with the account: an orphaned secret with no reader is one more thing to leak.
      */
     suspend fun removeAccount(accountId: String): Boolean = lock.withLock {
-        val current = store.read()
+        val current = store.read(legacy)
         if (current.account(accountId) == null) return false
         val account = current.account(accountId)!!
         store.forgetKey(account)
@@ -212,7 +219,7 @@ class ModelSettingsController(
     /** Stores or clears an account's key. A blank [key] clears it, which a local server legitimately has. */
     suspend fun setKey(accountId: String, key: String): ModelSettingsProblem? {
         val problem = lock.withLock {
-            val account = store.read().account(accountId) ?: return ModelSettingsProblem.UnknownAccount
+            val account = store.read(legacy).account(accountId) ?: return ModelSettingsProblem.UnknownAccount
             store.putKey(account, key)
         }
         if (problem == null) {
@@ -237,7 +244,7 @@ class ModelSettingsController(
      * Concurrent calls for one account share a single request rather than racing each other.
      */
     suspend fun fetchModels(accountId: String): ModelFetch {
-        val account = lock.withLock { store.read().account(accountId) }
+        val account = lock.withLock { store.read(legacy).account(accountId) }
         if (account == null) return ModelFetch.Failed(ProbeFailure.NotFound, 0)
         val flight = synchronized(inFlight) { inFlight[accountId] }
         if (flight != null) return flight.value
@@ -270,9 +277,12 @@ class ModelSettingsController(
             onSuccess = { listed ->
                 val at = clock()
                 lock.withLock {
-                    val current = store.read()
+                    val current = store.read(legacy)
                     val latest = current.account(account.id) ?: return ModelFetch.Failed(ProbeFailure.NotFound, 0)
-                    val next = latest.withModels(listed, at)
+                    // The roles are read at write time, so the merge keeps a model a role still uses instead of
+                    // dropping it behind that role's back.
+                    val inUse = current.referenced.filter { it.accountId == account.id }.map { it.modelId }.toSet()
+                    val next = latest.withModels(listed, at, keep = inUse)
                     store.write(
                         current.copy(accounts = current.accounts.map { if (it.id == account.id) next else it }),
                     )
@@ -294,7 +304,7 @@ class ModelSettingsController(
     suspend fun refreshIfStale(ignoreAutoRefresh: Boolean = false): List<ModelFetch> {
         val now = clock()
         val due = lock.withLock {
-            store.read().accounts.filter { account ->
+            store.read(legacy).accounts.filter { account ->
                 (ignoreAutoRefresh || account.autoRefreshDaily) &&
                     (account.fetchedAtMs == null || now - account.fetchedAtMs!! >= staleAfterMs)
             }
@@ -307,7 +317,7 @@ class ModelSettingsController(
         val name = model.trim()
         if (name.isEmpty()) return ModelSettingsProblem.UnknownModel
         val problem = lock.withLock {
-            val current = store.read()
+            val current = store.read(legacy)
             val account = current.account(accountId) ?: return ModelSettingsProblem.UnknownAccount
             val listed = account.models.orEmpty()
             val next = account.copy(
@@ -323,13 +333,13 @@ class ModelSettingsController(
 
     /** Forgets a typed model. Refused while a role uses it: that would leave the role pointing at nothing. */
     suspend fun removeTypedModel(accountId: String, model: String): ModelSettingsProblem? {
-        val problem = lock.withLock { removeTypedModelLocked(accountId, model) }
+        val problem = removeTypedModelLocked(accountId, model)
         if (problem == null) refresh()
         return problem
     }
 
     private suspend fun removeTypedModelLocked(accountId: String, model: String): ModelSettingsProblem? = lock.withLock {
-        val current = store.read()
+        val current = store.read(legacy)
         val account = current.account(accountId) ?: return ModelSettingsProblem.UnknownAccount
         val ref = ModelRef(accountId, model)
         if (ref in current.referenced) return ModelSettingsProblem.UnknownModel
@@ -345,7 +355,7 @@ class ModelSettingsController(
     /** Records that [model] answered a probe on this account ([ProviderAccount.verifiedModels]). */
     suspend fun markVerified(accountId: String, model: String) {
         lock.withLock {
-            val current = store.read()
+            val current = store.read(legacy)
             val account = current.account(accountId) ?: return@withLock
             val next = account.copy(verifiedModels = account.verifiedModels + model, savedUntested = false)
             store.write(current.copy(accounts = current.accounts.map { if (it.id == accountId) next else it }))
@@ -360,7 +370,7 @@ class ModelSettingsController(
      * the one `ModelPrefs` already uses — not a second vocabulary that could drift.
      */
     suspend fun testConnection(accountId: String, model: String): TestResult {
-        val account = lock.withLock { store.read().account(accountId) } ?: return TestResult.NotFound
+        val account = lock.withLock { store.read(legacy).account(accountId) } ?: return TestResult.NotFound
         val key = lock.withLock { store.key(account) }.orEmpty()
         if (account.needsKey && key.isBlank()) return TestResult.BadKey
         val name = model.trim().ifEmpty { account.knownModels.firstOrNull() ?: return TestResult.NotFound }
@@ -381,13 +391,13 @@ class ModelSettingsController(
     suspend fun setMainModel(accountId: String, model: String): ModelSettingsProblem? = chooseMain(ModelRef(accountId, model))
 
     private suspend fun chooseMain(ref: ModelRef): ModelSettingsProblem? {
-        val problem = lock.withLock { chooseMainLocked(ref) }
+        val problem = chooseMainLocked(ref)
         if (problem == null) refresh()
         return problem
     }
 
     private suspend fun chooseMainLocked(ref: ModelRef): ModelSettingsProblem? = lock.withLock {
-        val current = store.read()
+        val current = store.read(legacy)
         val account = current.account(ref.accountId) ?: return ModelSettingsProblem.UnknownAccount
         if (ref.modelId.isBlank()) return ModelSettingsProblem.UnknownModel
         // A typed name is legitimate even when the list does not know it: the owner may be pointing at a gateway
@@ -416,7 +426,7 @@ class ModelSettingsController(
      */
     suspend fun setVisionRole(choice: RoleChoice): ModelSettingsProblem? {
         val problem = lock.withLock {
-            val current = store.read()
+            val current = store.read(legacy)
             if (choice is RoleChoice.Model) {
                 val account = current.account(choice.ref.accountId) ?: return ModelSettingsProblem.UnknownAccount
                 if (choice.ref.modelId.isBlank()) return ModelSettingsProblem.UnknownModel
@@ -434,7 +444,7 @@ class ModelSettingsController(
      */
     suspend fun setFallback(slot: Int, ref: ModelRef?): ModelSettingsProblem? {
         val problem = lock.withLock {
-            val current = store.read()
+            val current = store.read(legacy)
             if (ref != null) {
                 current.account(ref.accountId) ?: return ModelSettingsProblem.UnknownAccount
                 if (ref.modelId.isBlank()) return ModelSettingsProblem.UnknownModel
@@ -457,10 +467,34 @@ class ModelSettingsController(
     /** Re-reads the stores: the page calls this after any outside write (the agent's settings tool, a restore). */
     suspend fun reload() = refresh()
 
+    companion object {
+        /** A day: the "check daily" switch's own period. */
+        const val DAY_MS = 24L * 60L * 60L * 1000L
+
+        /**
+         * The one controller the app's model page builds.
+         *
+         * It carries the legacy configuration, so whichever reader happens to run first — this page, the settings tool,
+         * a plan — still folds the owner's single-provider setup into account one. A controller built without it
+         * would show an empty page to an upgraded owner, and a page save would then persist that emptiness.
+         */
+        fun forApp(context: android.content.Context): ModelSettingsController = ModelSettingsController(
+            store = ProviderSettingsStore.forApp(context),
+            legacy = legacyOf(context),
+            clock = { System.currentTimeMillis() },
+        )
+
+        /** The legacy single-provider setting the store folds in, exactly as the old planner reads it. */
+        fun legacyOf(context: android.content.Context): ModelSettings? = runCatching {
+            val config = ModelStorage.config(context.applicationContext)
+            if (config.hasSaved()) config.read() else null
+        }.getOrNull()
+    }
+
     // ---------------------------------------------------------------- internals
 
     private fun load(): ModelSettingsUiState {
-        val stored = store.read()
+        val stored = store.read(legacy)
         return ModelSettingsUiState(
             accounts = stored.accounts,
             roles = stored.roles,
@@ -471,7 +505,7 @@ class ModelSettingsController(
     /** Republishes the state from the stores, keeping the per-account fetch table. */
     private suspend fun refresh() {
         lock.withLock {
-            val stored = store.read()
+            val stored = store.read(legacy)
             val previous = _state.value
             _state.value = ModelSettingsUiState(
                 accounts = stored.accounts,
@@ -508,10 +542,6 @@ class ModelSettingsController(
         else -> ProbeFailure.Unexpected(0)
     }
 
-    companion object {
-        /** A day: the "check daily" switch's own period. */
-        const val DAY_MS = 24L * 60L * 60L * 1000L
-    }
 }
 
 /** A refusal as an exception, for the callers that want [Result]. Carries the typed problem, never a value. */

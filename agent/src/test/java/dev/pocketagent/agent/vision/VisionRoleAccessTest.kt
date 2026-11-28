@@ -176,6 +176,40 @@ class VisionRoleAccessTest {
     }
 
     @Test
+    fun anOwnerSelectedCompatibilityEndpointAcceptsAPictureByDefault() {
+        // Regression (ui-smc + smc-m): `ProviderClients.supportsImages` always said yes for a custom endpoint, and the
+        // catalogue's default then said no, so an attached photo was dropped before any request. An endpoint the owner
+        // chose and configured is assumed to accept one, and they can still declare otherwise per account.
+        for (declared in listOf(null, true)) {
+            val settings = dev.pocketagent.model.ModelSettings(
+                provider = dev.pocketagent.model.Providers.CUSTOM,
+                baseUrl = "http://localhost:1/v1",
+                model = "fixture",
+                vision = declared,
+            )
+            assertTrue(
+                "declared=$declared: an attached photo must reach the model, not vanish",
+                dev.pocketagent.llm.ProviderClients.supportsImages(settings),
+            )
+        }
+        // The declaration is still the owner's: an account that says no keeps its no.
+        val refused = dev.pocketagent.model.ModelSettings(
+            provider = dev.pocketagent.model.Providers.CUSTOM,
+            baseUrl = "http://localhost:1/v1",
+            model = "fixture",
+            vision = false,
+        )
+        assertFalse("an explicit no is honoured", dev.pocketagent.llm.ProviderClients.supportsImages(refused))
+        // And a provider whose catalogue entry says it is text-only stays text-only with nothing declared.
+        val textOnly = dev.pocketagent.model.ModelSettings(
+            provider = dev.pocketagent.model.Providers.DEEPSEEK,
+            baseUrl = "https://api.deepseek.com/v1",
+            model = "deepseek-chat",
+        )
+        assertFalse(dev.pocketagent.llm.ProviderClients.supportsImages(textOnly))
+    }
+
+    @Test
     fun theSnapshotAndTheClientAgreeAboutEveryProvider() {
         // The contradiction M3 exists for: the planner's "may I attach this picture" and the fallback's answer must be
         // one answer. Both now read ModelSettings.vision ?: the catalogue.

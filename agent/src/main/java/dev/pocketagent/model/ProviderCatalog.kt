@@ -310,8 +310,8 @@ object ProviderCatalog {
             nameEn = "Open Design",
             protocol = ApiFlavor.OpenAi,
             category = ProviderCategory.Subscription,
-            // The preset carries no address: the owner's own endpoint is filled in by them, and it does take a key.
-            baseUrl = "",
+            // Confirmed by tt 11-28: OpenAI-compatible. The model is still the owner's to pick from its list.
+            baseUrl = "https://amr-link.open-design.ai/v1",
             defaultModel = "",
             vision = true,
             logo = "ic_provider_open_design",
@@ -376,8 +376,10 @@ object ProviderCatalog {
             // indistinguishable from OpenAI's for host matching — a pasted OpenAI URL would then resolve to "custom".
             baseUrl = "",
             defaultModel = CUSTOM_MODEL,
-            // The owner declares whether their own endpoint accepts a picture; the catalogue must not guess.
-            vision = false,
+            // An owner-selected compatibility endpoint is assumed to accept a picture, which is what this app's own
+            // `supportsImages` said before the catalogue existed — and the owner can override it per account with
+            // [ProviderAccount.visionDeclared]. Assuming "no" is what made an attached photo vanish silently.
+            vision = true,
             logo = "ic_provider_custom",
             brandColor = "#6B7280",
         ),

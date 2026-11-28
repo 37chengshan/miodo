@@ -116,16 +116,36 @@ class ProviderSettingsStore(
     /** Serialises the version bump against every other write, so two writers cannot mint one version. */
     private val VERSION_LOCK = Any()
 
-    /** Accounts and roles, with a legacy single-provider configuration folded in on first read. */
+    /**
+     * Accounts and roles, with a legacy single-provider configuration folded in on first read.
+     *
+     * **An empty answer is never persisted.** A reader with no legacy configuration — the model page opening first,
+     * the settings tool asking for `model.main` — used to write an empty state, which then looked "already migrated"
+     * to every later reader and left the owner's working single-provider setup (and a seeded test build's model)
+     * unreachable forever. So the legacy fold happens only when a legacy configuration is actually supplied, and
+     * nothing is written until there is something to write.
+     */
     fun read(legacy: ModelSettings? = null): ModelSettingsState {
         val stored = decode(keyValue.get(KEY_STATE))
-        if (stored != null && stored.accounts.isNotEmpty()) return stored
-        // Nothing stored yet: an owner who has been using the app already has an address, a model and a key. Those
-        // become account one, so an update never silently stops a working setup from working.
         if (stored != null) return stored
-        val migrated = legacy?.let { migrate(it) } ?: ModelSettingsState()
+        // Nothing stored yet: an owner who has been using the app already has an address, a model and a key, and
+        // those become account one. Without one there is nothing to migrate, and persisting "nothing" would be a
+        // migration that can never happen again.
+        val migrated = legacy?.let { migrate(it) } ?: return ModelSettingsState()
         write(migrated)
         return migrated
+    }
+
+    /**
+     * The fold for a caller that may not have thought about legacy at all.
+     *
+     * Reads through [read] and, when the result is empty and [legacy] would produce one, migrates — the same order
+     * the page and the planner must see, whoever asks first.
+     */
+    fun readOrMigrate(legacy: ModelSettings?): ModelSettingsState {
+        val current = read()
+        if (current.accounts.isNotEmpty() || legacy == null) return current
+        return read(legacy)
     }
 
     /**
@@ -308,11 +328,29 @@ class ProviderSettingsStore(
         return ModelSettingsState(accounts = accounts, roles = roles)
     }
 
-    private companion object {
+    companion object {
         /** Bumped only when the stored shape changes in a way an older build cannot read. */
-        const val VERSION = 1
+        private const val VERSION = 1
 
-        const val KEY_STATE = "provider_settings_v1"
-        const val KEY_VERSION = "provider_settings_version"
+        private const val KEY_STATE = "provider_settings_v1"
+        private const val KEY_VERSION = "provider_settings_version"
+
+        /** The prefs file the provider list and the model page both write. */
+        const val PREFS = "model_providers"
+
+        /**
+         * The one store the app uses: the same prefs file, the same keystore and the same legacy configuration the old
+         * planner reads, so "whoever asks first" cannot change the answer.
+         *
+         * A page, a settings tool and a plan must all see one store; three call sites each constructing their own from
+         * `Context` is how a second prefs file name or a second keystore silently appears.
+         */
+        fun forApp(context: android.content.Context): ProviderSettingsStore {
+            val app = context.applicationContext
+            return ProviderSettingsStore(
+                dev.pocketagent.secrets.PrefsKeyValueStore(app.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)),
+                ModelStorage.secrets(app),
+            )
+        }
     }
 }

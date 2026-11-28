@@ -83,11 +83,19 @@ class AppSettingsPort(
      * model accounts on the first `read(approval.mode)` would make the model store a cost of saying anything at all.
      */
     private val models by lazy {
-        ProviderSettingsStore(
-            PrefsKeyValueStore(app.getSharedPreferences("model_providers", Context.MODE_PRIVATE)),
-            dev.pocketagent.model.ModelStorage.secrets(app),
-        )
+        ProviderSettingsStore.forApp(app).let { store ->
+            // One store, one first read: the legacy fold happens here too, so a sentence that sets `model.main`
+            // before the page was ever opened still finds the upgraded owner's account.
+            store.read(legacyModelSettings())
+            store
+        }
     }
+
+    /** The pre-existing single-provider configuration, when this launch has one. */
+    private fun legacyModelSettings(): dev.pocketagent.model.ModelSettings? = runCatching {
+        val config = dev.pocketagent.model.ModelStorage.config(app)
+        if (config.hasSaved()) config.read() else null
+    }.getOrNull()
 
     override fun read(ids: Set<SettingId>): Map<SettingId, String?> = ids.associateWith { id ->
         when (id) {
