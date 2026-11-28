@@ -72,6 +72,102 @@ check "a missing artifact beats a successful state" BLOCKED "$(verdict_for Succe
 check "a failure is reported as FAIL even with artifacts missing" FAIL "$(verdict_for Failed "" 3)"
 check "a logged start refusal is BLOCKED even if the state says succeeded" BLOCKED "$(verdict_for Succeeded "kind=UNCONFIGURED" 0)"
 
+# F5C-B3 item 2: the wait must not accept a terminal state that belongs to the previous task.
+#
+# The block is read out of the shipped script and driven with a fake probe: `probe_states` is the sequence of
+# STATE= lines the device would answer over time, one per poll. A run that never shows itself alive is not finished;
+# one that does show itself, then ends, is.
+wait_block=$(sed -n '/^  deadline=\$(( \$(date +%s) \* 1000 + F7_WAIT_MS ))$/,/^  echo "\$state" > "\$OUT\/.final-state"$/p' "$script")
+if [ -z "$wait_block" ]; then
+  echo "FAIL could not find the wait block in run-case.sh" >&2
+  exit 1
+fi
+
+# Runs the extracted loop with a scripted sequence of probe answers.
+#
+# The device is stubbed: `cat files/probe.txt` walks the sequence, one answer per poll, the last repeating. The
+# deadline is a poll budget rather than wall time (`date` advances by one each call), so the loop terminates by
+# exhausting the script rather than by the harness sleeping.
+wait_for_probe() {
+  local sequence=$1 limit=${2:-6}
+  (
+    set -u
+    F7_WAIT_MS=100000
+    F7_PKG=stub.pkg
+    OUT=$(mktemp -d)
+    local -a states=()
+    IFS=',' read -r -a states <<< "$sequence"
+    reads=0
+    # The device is one stub command, because the loop asks `$A run-as <pkg> cat files/probe.txt`: stubbing `cat`
+    # alone would never be reached (`A` is expanded first and is the program that runs).
+    #
+    # Both stubs count in a **file**, not a variable: `$(date +%s)` and `$(stub_probe …)` are command substitutions,
+    # so they run in a subshell and an assignment there never reaches this shell. A variable counter therefore stayed
+    # at zero, the deadline never moved, and the extracted loop spun forever — measured, not guessed.
+    counter="$OUT/reads"
+    echo 0 > "$counter"
+    next() { local n; n=$(( $(cat "$1") + 1 )); echo "$n" > "$1"; echo "$n"; }
+
+    # The probe read itself is the stub: the loop's line is `$A run-as "$F7_PKG" cat files/probe.txt | sed … | head`,
+    # and stubbing any single element of that pipeline changes which command actually runs. Replacing the whole
+    # substitution target keeps the loop's own text intact and answers exactly what the device would.
+    #
+    # Two counters, one per reader: `date` is called once for the deadline and once per poll, and a shared counter
+    # made the probe skip the first answer of the script — the loop then read `Succeeded` while still going
+    # "live", never broke out, and burned the run's whole poll budget.
+    A="probe_read"
+    probe_counter="$OUT/polls"
+    echo 0 > "$probe_counter"
+    probe_read() {
+      local n i
+      next "$probe_counter" >/dev/null
+      n=$(cat "$probe_counter")
+      i=$((n - 1))
+      [ "$i" -ge "${#states[@]}" ] && i=$(( ${#states[@]} - 1 ))
+      printf 'STATE=%s\n' "${states[$i]}"
+    }
+    # A poll budget for the deadline, separate from the probe's own counter.
+    date() { next "$counter"; }
+    # A ceiling on the polls too, so a harness mistake ends in a FAIL line rather than a hung terminal: the shipped
+    # loop is bounded by wall time, which this stub is not.
+    polls_max=${limit}
+    # Bound the extracted loop's polls: the shipped condition is wall-clock, and this stub advances the clock only
+    # when the loop reads it, so a mistake here would spin forever instead of failing. Rewritten with a substring
+    # replace on the literal condition, not a regex.
+    bounded=${wait_block/'-lt $(( deadline \/ 1000 )) ]; do'/'-lt $(( deadline \/ 1000 )) ] && [ "$(cat "$probe_counter")" -lt "$polls_max" ]; do'}
+    eval "$bounded"
+    echo "$seen_live:$state:$start_failure"
+    rm -rf "$OUT"
+  )
+}
+
+# A stale Failed that never becomes live must not end the wait: that is exactly the 20261128-120705 bug.
+# Its state is deliberately reported as `none`, not as the stale `Failed`: the verdict reads `none` as BLOCKED
+# ("no run happened"), which is the truth here, while `Failed` would claim this run failed.
+check "a stale terminal state is not this run's" \
+  "0:none:probe never reported this run as live (terminal from the first read)" \
+  "$(wait_for_probe Failed,Failed,Failed)"
+# The run showing itself alive and then ending is accepted, and its state is the run's.
+check "a run seen alive then finished is accepted" "1:Succeeded:" "$(wait_for_probe none,Running,Succeeded)"
+# A short run: `none` then a terminal state is still "seen alive" (the row existed before the probe caught Running).
+check "a short run that only ever reads none then Succeeded is accepted" "1:Succeeded:" "$(wait_for_probe none,Succeeded,Succeeded)"
+
+# F5C-B3 item 3: the logcat stopper must never signal a process group.
+stopper_block=$(sed -n '/^stop_logcat() {$/,/^}$/p' "$script")
+if [ -z "$stopper_block" ]; then
+  echo "FAIL could not find stop_logcat in run-case.sh" >&2
+  exit 1
+fi
+# Run the stopper in this very shell: if it could reach `kill 0`, this harness dies here and the whole file fails.
+OUT=$(mktemp -d)
+eval "$stopper_block"
+stop_logcat; check "no pid file: the stopper is a no-op" 0 "$?"
+: > "$OUT/.logcat-pid"; stop_logcat; check "an empty pid file is a no-op" 0 "$?"
+printf '0\n' > "$OUT/.logcat-pid"; stop_logcat; check "a zero pid is a no-op (kill 0 would signal the group)" 0 "$?"
+printf 'not-a-pid\n' > "$OUT/.logcat-pid"; stop_logcat; check "a non-numeric pid is a no-op" 0 "$?"
+printf '%s\n' "$$" > "$OUT/.logcat-pid"; stop_logcat; check "a live pid is signalled" 0 "$?" && echo "   (own pid survived: the harness is still here)"
+rm -rf "$OUT"
+
 # The argument contract: an unknown case or mode must be refused before anything touches the device.
 "$script" >/dev/null 2>&1; check "no arguments is a usage error" 4 "$?"
 "$script" not-a-case auto >/dev/null 2>&1; check "an unknown case is a usage error" 4 "$?"
