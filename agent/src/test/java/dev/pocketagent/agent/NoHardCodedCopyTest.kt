@@ -34,10 +34,10 @@ class NoHardCodedCopyTest {
         // App *names*, not copy: "饿了么" is the string a person says and the string the phone's launcher shows.
         // Translating the table would make it stop matching what the owner typed, which is the entire function.
         "KnownApps.kt",
-        // Provider *names* as the services themselves spell them: 智谱 GLM, 百炼 DashScope. These are what the owner
-        // will search for and what the provider calls itself; translating them would make the list harder to read,
-        // not easier. The sentence around them lives in res/values.
-        "ProviderProfiles.kt",
+        // Provider *names* as the services themselves spell them: 智谱 GLM, 百炼 DashScope, 硅基流动. These are what
+        // the owner will search for and what the provider calls itself; translating them would make the list harder
+        // to read, not easier. The sentences around them live in res/values.
+        "ProviderCatalog.kt",
         // The words a *memory request* is recognised by: 记住 / remember and their politeness prefixes. They are
         // matched against what the owner typed, so translating them changes which sentences the feature sees, not
         // which language the app speaks — the same rule as KnownApps. The parsing *logic* is in MemoryCommands.kt,

@@ -1,0 +1,264 @@
+/*
+ * The storage shape follows wangzan101/Mika's `settings/ProviderStore.kt` (Apache-2.0, commit
+ * 6408516c6639e474fbd9953be4c4bf7f0e21b763): one file for accounts and roles, keys encrypted separately per
+ * provider, and a migration from a legacy single-provider file. Re-typed for this app's KeyValueStore/SecretStore —
+ * see NOTICE.
+ */
+package dev.pocketagent.model
+
+import dev.pocketagent.secrets.KeyValueStore
+import dev.pocketagent.secrets.SecretState
+import dev.pocketagent.secrets.SecretStore
+import dev.pocketagent.secrets.SecretStoreException
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Everything the model settings page reads, in one immutable snapshot so a half-updated page is impossible. */
+data class ModelSettingsState(
+    val accounts: List<ProviderAccount> = emptyList(),
+    val roles: RoleChoices = RoleChoices(),
+) {
+    fun account(id: String?): ProviderAccount? = accounts.firstOrNull { it.id == id }
+
+    /** The account the main model lives on, when one is chosen and still exists. */
+    val mainAccount: ProviderAccount? get() = account(roles.main?.accountId)
+
+    /** The settings a plan is made with, or null when nothing usable is chosen. */
+    val main: ResolvedModel? get() = resolve(ModelRole.Main)
+
+    /** The settings a screenshot may be sent with, or null when the owner declined or nothing is chosen. */
+    val vision: ResolvedModel? get() = resolve(ModelRole.Vision)
+
+    /** The main model's fallback chain, in order, skipping entries that no longer resolve. */
+    val fallbacks: List<ResolvedModel>
+        get() = roles.mainFallbacks.mapNotNull { ref ->
+            account(ref.accountId)?.takeIf { it.baseUrl.isNotBlank() }?.let { ResolvedModel(account = it, modelId = ref.modelId) }
+        }
+
+    /** Every model a role currently uses, as refs: main, vision (when explicit) and the chain. */
+    val referenced: List<ModelRef>
+        get() = buildList {
+            roles.main?.let { add(it) }
+            (roles.vision as? RoleChoice.Model)?.ref?.let { add(it) }
+            addAll(roles.mainFallbacks)
+        }.distinct()
+
+    /**
+     * One role, resolved.
+     *
+     * A role resolves to nothing when it is unused, when the account it names is gone, or when that account has no
+     * address — each of which the page shows as "not configured" rather than as a failure to send.
+     */
+    fun resolve(role: ModelRole): ResolvedModel? {
+        val ref = when (role) {
+            ModelRole.Main -> roles.main
+            ModelRole.Vision -> roles.visionRef()
+        } ?: return null
+        val account = account(ref.accountId) ?: return null
+        if (account.baseUrl.isBlank() || ref.modelId.isBlank()) return null
+        return ResolvedModel(account = account, modelId = ref.modelId)
+    }
+}
+
+/** Two roles, named the way the page names them. */
+enum class ModelRole { Main, Vision }
+
+/**
+ * One role's answer: which account, which model, and the settings a call is made with.
+ *
+ * The key is **not** here. A resolved role names the account, and the key is read from that account's slot at the
+ * moment the call is made — so this object can be shown, logged and reported.
+ */
+data class ResolvedModel(val account: ProviderAccount, val modelId: String) {
+    val providerId: String get() = account.providerId
+    val baseUrl: String get() = account.baseUrl
+    val keySlot: String get() = account.keySlot
+
+    /** The pair the adapter takes, with the account's own vision declaration carried through. */
+    fun settings(thinkingDepth: ThinkingDepth = ThinkingDepth.Deep): ModelSettings =
+        account.settings(modelId, thinkingDepth)
+
+    override fun toString(): String = "${account.id}:$modelId"
+}
+
+/** Why a change was refused. The UI turns each into words; nothing here can quote a key. */
+enum class ModelSettingsProblem {
+    UnknownAccount,
+    UnknownModel,
+    BadAddress,
+    BadName,
+    KeyEmpty,
+    KeyBadCharacters,
+    KeyTooLong,
+    KeyNotSaved,
+    NotSaved,
+}
+
+/**
+ * Where accounts and role choices live, on disk and encrypted keys in the secret store.
+ *
+ * Two properties are load-bearing:
+ *
+ *  - **[read] is one transaction.** Accounts and roles are written together and read together, so a page can never
+ *    observe "this account is gone" while a role still names it.
+ *  - **an update cannot lose an owner's setup.** [migrate] folds the legacy single-provider setting (address, model,
+ *    provider, and its key) into the first account, copying the key rather than moving it, so a rollback to an
+ *    older build still finds it.
+ *
+ * Keys are addressed by account id (`llm.profile.<id>`, the same slot the provider list uses), so a key is only
+ * ever read for the account a call is being made for.
+ */
+class ProviderSettingsStore(
+    private val keyValue: KeyValueStore,
+    private val secrets: SecretStore,
+) {
+
+    /** Serialises the version bump against every other write, so two writers cannot mint one version. */
+    private val VERSION_LOCK = Any()
+
+    /** Accounts and roles, with a legacy single-provider configuration folded in on first read. */
+    fun read(legacy: ModelSettings? = null): ModelSettingsState {
+        val stored = decode(keyValue.get(KEY_STATE))
+        if (stored != null && stored.accounts.isNotEmpty()) return stored
+        // Nothing stored yet: an owner who has been using the app already has an address, a model and a key. Those
+        // become account one, so an update never silently stops a working setup from working.
+        if (stored != null) return stored
+        val migrated = legacy?.let { migrate(it) } ?: ModelSettingsState()
+        write(migrated)
+        return migrated
+    }
+
+    /**
+     * Writes accounts and roles in one transaction and bumps [version].
+     *
+     * The version is what fences a late response: a probe or a fetch that started at version 4 must not publish its
+     * answer over version 5's state, because version 5 may describe a different address or a deleted account.
+     */
+    fun write(state: ModelSettingsState) {
+        synchronized(VERSION_LOCK) {
+            keyValue.put(KEY_STATE, encode(state))
+            keyValue.put(KEY_VERSION, (versionLocked() + 1).toString())
+        }
+    }
+
+    /**
+     * Monotonic configuration version, bumped by every [write].
+     *
+     * Not a cache key and not a timestamp: two writes in the same millisecond are two versions, which is exactly
+     * what a racing fetch needs to tell its result apart from the state it was started for.
+     */
+    fun version(): Long = synchronized(VERSION_LOCK) { versionLocked() }
+
+    private fun versionLocked(): Long = keyValue.get(KEY_VERSION)?.toLongOrNull() ?: 0L
+
+    /** Accounts only, for a caller that does not need the roles. */
+    fun accounts(legacy: ModelSettings? = null): List<ProviderAccount> = read(legacy).accounts
+
+    fun roles(legacy: ModelSettings? = null): RoleChoices = read(legacy).roles
+
+    /**
+     * Turns a legacy single-provider configuration into a one-account state.
+     *
+     * The account id is derived from the provider and the model, not random: re-running the migration yields the
+     * same id, so a key written under it is found again instead of orphaned. The key is **copied** from the chat
+     * slot, so both the old build and this one can read it.
+     */
+    fun migrate(settings: ModelSettings): ModelSettingsState {
+        val entry = ProviderCatalog.byId(settings.provider)
+        val account = ProviderAccount(
+            id = legacyId(settings),
+            providerId = entry?.id ?: Providers.CUSTOM,
+            name = entry?.nameEn ?: settings.provider,
+            flavor = settings.spec.flavor,
+            baseUrl = settings.baseUrl,
+            models = listOf(CachedModel(settings.model)),
+            // The legacy form never declared vision, so nothing is claimed here.
+            visionDeclared = entry?.vision,
+            typedModels = setOf(settings.model),
+        )
+        runCatching { secrets.get(SecretStore.LLM) }.getOrNull()?.let { key ->
+            if (runCatching { secrets.get(account.keySlot) }.getOrNull() == null) {
+                runCatching { secrets.put(account.keySlot, key) }
+            }
+        }
+        return ModelSettingsState(
+            accounts = listOf(account),
+            roles = RoleChoices(main = ModelRef(account.id, settings.model)),
+        )
+    }
+
+    /** A stable id for a migrated setting: the provider and model, which do not change under an update. */
+    private fun legacyId(settings: ModelSettings): String =
+        "legacy-${settings.provider}-${settings.model}".replace(Regex("[^A-Za-z0-9._-]"), "-")
+
+    // ---------------------------------------------------------------- keys
+
+    /** This account's key, or null when there is none (a local server) or it cannot be read right now. */
+    fun key(account: ProviderAccount): String? = runCatching { secrets.get(account.keySlot) }.getOrNull()
+
+    /** The key's state without reading the secret, so a caller can tell "absent" from "unreadable". */
+    fun keyState(account: ProviderAccount): SecretState = runCatching { secrets.state(account.keySlot) }
+        .getOrDefault(SecretState.Absent)
+
+    fun hasKey(account: ProviderAccount): Boolean = keyState(account) != SecretState.Absent
+
+    /**
+     * Stores this account's key, or clears it when [key] is blank.
+     *
+     * Refuses a key that OkHttp would reject (it quotes the value in its own exception) and restores the previous
+     * ciphertext on a refused write, so a failed save never destroys a working key.
+     */
+    fun putKey(account: ProviderAccount, key: String): ModelSettingsProblem? {
+        val trimmed = key.trim()
+        if (trimmed.isEmpty()) {
+            secrets.remove(account.keySlot)
+            return null
+        }
+        when (ApiKey.problem(trimmed)) {
+            ApiKey.Problem.Empty -> return ModelSettingsProblem.KeyEmpty
+            ApiKey.Problem.TooLong -> return ModelSettingsProblem.KeyTooLong
+            ApiKey.Problem.BadCharacters -> return ModelSettingsProblem.KeyBadCharacters
+            null -> Unit
+        }
+        try {
+            secrets.put(account.keySlot, trimmed)
+        } catch (e: SecretStoreException) {
+            return ModelSettingsProblem.KeyNotSaved
+        }
+        return null
+    }
+
+    fun forgetKey(account: ProviderAccount) {
+        secrets.remove(account.keySlot)
+    }
+
+    // ---------------------------------------------------------------- encoding
+
+    private fun encode(state: ModelSettingsState): String = JSONObject().apply {
+        put("version", VERSION)
+        put("accounts", JSONArray().also { array -> state.accounts.forEach { array.put(it.encode()) } })
+        put("roles", state.roles.encode())
+    }.toString()
+
+    /** Null when nothing was ever stored or the text is not this format's; the caller then migrates. */
+    private fun decode(text: String?): ModelSettingsState? {
+        if (text.isNullOrBlank()) return null
+        val root = runCatching { JSONObject(text) }.getOrNull() ?: return null
+        if (root.optInt("version", -1) != VERSION) return null
+        val array = root.optJSONArray("accounts") ?: return null
+        val accounts = (0 until array.length()).mapNotNull { array.optJSONObject(it)?.let(ProviderAccount::decode) }
+        if (accounts.isEmpty()) return null
+        val roles = RoleChoices.decode(root.optJSONObject("roles"))
+            // A role pointing at an account that did not survive decoding would build a client for nothing.
+            .keepOnly { ref -> accounts.any { it.id == ref.accountId } }
+        return ModelSettingsState(accounts = accounts, roles = roles)
+    }
+
+    private companion object {
+        /** Bumped only when the stored shape changes in a way an older build cannot read. */
+        const val VERSION = 1
+
+        const val KEY_STATE = "provider_settings_v1"
+        const val KEY_VERSION = "provider_settings_version"
+    }
+}

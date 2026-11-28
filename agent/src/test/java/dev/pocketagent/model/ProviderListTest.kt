@@ -217,31 +217,38 @@ class ProviderListTest {
 
     @Test
     fun everyPresetSaysWhetherItCanLookAtAPicture() {
-        // W1e needs this before it decides whether to offer the option, and asking a provider costs a call.
-        val presets = ProviderPresets.all
-        assertTrue("at least one preset must support vision", presets.any { it.vision })
-        assertTrue("and at least one must not", presets.any { !it.vision })
-        // The ones the task named.
-        listOf("deepseek", "zhipu", "dashscope", "kimi", "local", "open-design").forEach { id ->
-            assertNotNull("missing preset: $id", ProviderPresets.byId(id))
+        // M3 needs this before it decides whether to offer the picture, and asking a provider costs a call. The
+        // catalogue's flag is the default; an account may override it with the owner's own declaration.
+        val catalogue = ProviderCatalog.all
+        assertTrue("at least one provider must support vision", catalogue.any { it.vision })
+        assertTrue("and at least one must not", catalogue.any { !it.vision })
+        // The ones the tasks named, from either table.
+        listOf("deepseek", "zhipu", "dashscope", "kimi", "openai", "anthropic", "gemini").forEach { id ->
+            assertNotNull("missing provider: $id", ProviderCatalog.byId(id))
         }
     }
 
     @Test
-    fun openDesignShipsNoAddressButTakesAKey() {
-        val design = ProviderPresets.byId("open-design")!!
+    fun openDesignShipsNoAddressAndStillTakesAKey() {
+        val design = ProviderCatalog.byId("open-design")!!
         // The endpoint authenticates: a stored key must be accepted and sent (the emulator runs exactly this).
-        assertFalse(design.keyless)
         assertTrue(design.needsKey)
-        // Its address is the owner's to fill in.
+        // Its address is the owner's to fill in, and the catalogue does not pretend to know it.
         assertEquals("", design.baseUrl)
+        assertTrue("an account of it must therefore be filled in by hand", !design.selfContained)
     }
 
     @Test
-    fun aLocalPresetDoesNotInsistOnAKey() {
-        val local = ProviderPresets.byId("local")!!
-        assertTrue(local.local)
-        assertFalse("a local server usually has no key", local.needsKey)
+    fun everyLocalServerSaysItNeedsNoKey() {
+        // M8: Ollama and LM Studio run on the owner's own machine. A preset that insisted on a key made them
+        // unusable, which is the defect this pins.
+        val local = ProviderCatalog.all.filter { it.category == ProviderCategory.Local }
+        assertTrue("there must be at least one local server", local.isNotEmpty())
+        for (entry in local) {
+            assertFalse("${entry.id} runs locally and has no key", entry.needsKey)
+        }
+        assertNotNull(ProviderCatalog.byId("ollama"))
+        assertNotNull(ProviderCatalog.byId("lmstudio"))
     }
 
     @Test
