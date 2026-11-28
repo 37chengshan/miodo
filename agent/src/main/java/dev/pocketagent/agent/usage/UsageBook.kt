@@ -403,3 +403,19 @@ class UsageBook(
         private const val DAY_MS = 86_400_000L
     }
 }
+
+/**
+ * The run a model call belongs to, for a caller that has no session (the planner a chat send is routed through).
+ *
+ * A thread-local because a task runs on its own coroutine/thread and two tasks can overlap while one waits in a queue:
+ * a process-wide field would attribute one run's calls to another's card. [EngineSession] sets it when a run starts and
+ * clears it when the run ends, so a planning call made inside a task is charged to that task; a chat send outside any
+ * task has none, and its calls land in the book with no run id (still counted, still in today's total).
+ */
+object UsageScope {
+    private val current = ThreadLocal<String?>()
+
+    fun enter(runId: String) = current.set(runId)
+    fun exit() = current.remove()
+    fun currentRunId(): String? = current.get()
+}

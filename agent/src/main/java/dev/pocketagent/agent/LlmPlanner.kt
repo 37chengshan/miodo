@@ -65,6 +65,19 @@ class LlmPlanner(
      */
     private val reasoning: dev.pocketagent.model.ReasoningStore = config.reasoning,
     /**
+     * M9: where a planning call's cost is written down, or null on a host that keeps no book.
+     *
+     * A seam rather than a store read for the same reason as [reasoning]: the book belongs to the session (it is the
+     * one instance over the app's file), and a planner that built its own would be a second book on one file — each
+     * flush rewriting the whole thing and erasing the other's entries.
+     *
+     * Defaulted to null so every existing caller (a preview, a test) keeps working unchanged; the app passes the
+     * session's book through `EngineSession`.
+     */
+    private val usage: ((dev.pocketagent.agent.usage.UsageWho, dev.pocketagent.llm.Usage?) -> Unit)? = null,
+    /** The pair and role a planning call is attributed to, asked per call because the page can change between them. */
+    private val usageSource: () -> dev.pocketagent.agent.usage.UsageWho = { dev.pocketagent.agent.usage.UsageWho() },
+    /**
      * The owner's provider list (W5c), or null when none has been configured.
      *
      * Null is the pre-W5c world and stays a first-class case: a single stored provider, its own refusal messages,
@@ -142,6 +155,10 @@ class LlmPlanner(
     constructor(
         context: Context,
         names: () -> Pair<String?, String?> = { null to null },
+        /** M9: where a planning call's cost goes; see the primary constructor's own seam. */
+        usage: ((dev.pocketagent.agent.usage.UsageWho, dev.pocketagent.llm.Usage?) -> Unit)? = null,
+        /** The pair and run a planning call is attributed to. */
+        usageSource: () -> dev.pocketagent.agent.usage.UsageWho = { dev.pocketagent.agent.usage.UsageWho() },
     ) : this(
         ModelStorage.config(context),
         ModelStorage.secrets(context),
@@ -162,6 +179,8 @@ class LlmPlanner(
         // again here would read `this` before it exists.
         installedCandidates = { installedAppsForPrompt(context) },
         names = names,
+        usage = usage,
+        usageSource = usageSource,
     )
 
     companion object {
@@ -298,6 +317,7 @@ class LlmPlanner(
                 }
             }
         }
+        turnModel = request.model
         val ask = {
             try {
                 planWithFailover(list, settings, client, request, listener, streaming, trace)
@@ -421,12 +441,37 @@ class LlmPlanner(
             override fun onText(piece: String) { attempt?.onText(piece); listener.onText(piece) }
             override fun onToolDelta() { attempt?.onToolDelta() }
         }
+        // M9: which logical attempt this send is. `plan()` may ask once more (a reply that never came or came
+        // unusable), and each of those is a real request with its own token block — so the id carries the count.
+        val attemptNo = plannerAttempts.incrementAndGet()
         return try {
-            client.start(asked, progress).await().also { attempt?.finish(it) }
+            client.start(asked, progress).await().also { turn ->
+                attempt?.finish(turn)
+                recordPlannerUsage(turn, attemptNo)
+            }
         } catch (failure: Throwable) {
             attempt?.finish(null, failure)
+            // A failed request still happened: recorded with no token block, so the count of real calls is true (a
+            // refused key is still a request). A cancelled one is not the provider's bill, and is dropped.
+            if (failure !is kotlinx.coroutines.CancellationException) recordPlannerUsage(null, attemptNo)
             throw failure
         }
+    }
+
+    /** One planning call's entry, or nothing when this host keeps no book. */
+    private fun recordPlannerUsage(turn: dev.pocketagent.llm.Turn?, attempt: Int) {
+        val sink = usage ?: return
+        // The book refuses a repeated attempt id, so the coordinates only have to be stable within one send.
+        val base = usageSource()
+        sink(
+            base.copy(
+                model = turnModel ?: base.model,
+                role = "planner",
+                attemptId = "${base.runId ?: "no-run"}/planner/${plannerSends.incrementAndGet()}/$attempt",
+                usageMissing = turn?.usage == null,
+            ),
+            turn?.usage,
+        )
     }
 
     /** The request aimed at [settings]' model: the messages and tools are the caller's, only the model changes. */
@@ -490,6 +535,14 @@ class LlmPlanner(
      */
     @Volatile
     private var preferred: dev.pocketagent.model.ProviderProfile? = null
+
+    /** M9: the send and attempt counters that make one planning call's attempt id unique within its run. */
+    private val plannerSends = java.util.concurrent.atomic.AtomicInteger(0)
+    private val plannerAttempts = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** The model the request in flight names, for the book's row (a failover may answer with another one). */
+    @Volatile
+    private var turnModel: String? = null
 
     /** The last switch, for the run record. Null when this plan never switched. */
     @Volatile
