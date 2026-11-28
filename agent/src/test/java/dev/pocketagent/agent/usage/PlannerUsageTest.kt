@@ -16,6 +16,7 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -79,12 +80,20 @@ class PlannerUsageTest {
      * and the two constructors differ only in where the stores come from — the usage seam is forwarded verbatim by the
      * `context` one, which `PrefsPlanner` calls.
      */
-    private fun planner(book: UsageBook) = LlmPlanner(
+    /**
+     * [attempts] is injectable so a test can be a second *process*: `UsageAttempts()` starts its own counter at 1 with
+     * its own boot tag, which is what a real restart does.
+     */
+    private fun planner(
+        book: UsageBook,
+        attempts: UsageAttempts = UsageAttempts.current,
+    ) = LlmPlanner(
         config = dev.pocketagent.model.ModelConfigStore(kv),
         secrets = secrets,
         snapshots = { dev.pocketagent.model.ModelSnapshots(store = store, secrets = secrets) },
         store = { store },
         usage = { who, usage -> book.record(who, usage) },
+        attempts = attempts,
         usageSource = {
             UsageWho(runId = UsageScope.currentRunId(), accountId = "acc-1", providerId = Providers.CUSTOM, model = "m")
         },
@@ -110,6 +119,72 @@ class PlannerUsageTest {
             // with another account's model, and a book that credited the wrong one would make the ranking lie.
             assertEquals("deepseek-v4.1-flash-eco", book.all().single().who.model)
         }
+    }
+
+    @Test
+    fun twoSendsThroughTwoPlannersAreTwoEntriesAndSurviveARestart() = runBlocking {
+        // The device finding: `PrefsPlanner` builds a **fresh** `LlmPlanner` per plan, and the attempt id's send counter
+        // lived on that instance — so every later chat send restarted at `no-run/planner/1/1`, the book refused it as
+        // a duplicate, and the file held one entry for the day. Worse, the book reloads its seen ids from the file, so
+        // even the first send after a restart collided with yesterday's file.
+        //
+        // The id has to be unique per call across instances **and** restarts, while a transport retry stays one entry
+        // and ask-again stays two.
+        MockWebServer().use { server ->
+            server.start()
+            account(server)
+            server.enqueue(sse("first", input = 100, output = 10, cached = 0))
+            server.enqueue(sse("second", input = 200, output = 20, cached = 0))
+            server.enqueue(sse("third", input = 300, output = 30, cached = 0))
+
+            val file = File(dir, "two-sends.json")
+            val book = UsageBook(file = file, flushDelayMs = 3_600_000L)
+            // Two independent planners over one book, as production does: PrefsPlanner makes one per plan.
+            planner(book).plan("first", PlanContext())
+            planner(book).plan("second", PlanContext())
+            assertEquals("a second send is not a duplicate of the first", 2, book.all().size)
+            assertEquals("and both token blocks are counted", 330, book.summary(days = 1).today.tokens)
+            assertEquals(2, book.all().map { it.who.attemptId }.distinct().size)
+
+            // The restart: a new book over the same file reloads every id it has ever written, and a fresh process's
+            // counter — which starts at 1 again, exactly what collided on the device after a relaunch — must still
+            // mint ids the file has not seen.
+            book.flush()
+            val reloaded = UsageBook(file = file, flushDelayMs = 3_600_000L)
+            assertEquals("the file replays into the new book", 2, reloaded.all().size)
+            // A *real* second process: its own boot tag AND its own counter starting at 1. Without the tag both
+            // processes mint `no-run/planner/1/1` and the file's own ids swallow the new send — the device report.
+            val secondProcess = dev.pocketagent.agent.usage.UsageAttempts()
+            planner(reloaded, attempts = secondProcess).plan("third", PlanContext())
+            assertEquals("a send after a restart is not a duplicate either", 3, reloaded.all().size)
+            assertEquals(660, reloaded.summary(days = 1).today.tokens)
+        }
+    }
+
+    @Test
+    fun twoProcessesCannotMintOneId() {
+        // The restart half, asserted on the contract rather than simulated through a book: two processes each start
+        // their counter at 1, so only the boot tag keeps `no-run/planner/<tag>-1/1` apart. A book cannot show this —
+        // one JVM's counter never goes back — but the ids can, and they are what the file stores.
+        val first = UsageAttempts()
+        val second = UsageAttempts()
+        val a = first.next(runId = null, role = "planner", withinSend = 1)
+        val b = second.next(runId = null, role = "planner", withinSend = 1)
+        assertNotEquals("two processes, two ids", a, b)
+
+        // Within one process the counter alone is enough, and it rises for every call.
+        val one = first.next(runId = null, role = "planner", withinSend = 1)
+        val two = first.next(runId = null, role = "planner", withinSend = 1)
+        assertNotEquals(one, two)
+        // The retry half stays the caller's: `withinSend` is the only part the planner varies within one send, and
+        // the boot tag is what every id of one process shares.
+        val retry = first.next(runId = null, role = "planner", withinSend = 2)
+        assertNotEquals(one, retry)
+        assertEquals(
+            "every id of one process carries its own boot tag",
+            one.substringAfter("planner/").substringBefore('-'),
+            retry.substringAfter("planner/").substringBefore('-'),
+        )
     }
 
     @Test
