@@ -1,6 +1,7 @@
 package dev.pocketagent.agent
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -97,7 +98,12 @@ class MikaPathWiringTest {
         // again would compile and look right while a 429 still ended the task.
         val factory = source.substringAfter("private fun mikaRunFactory(", "")
         assertTrue("the chain builder is the production construction", "MikaModelChain.build(" in factory)
-        assertTrue("and it is handed the run's frozen snapshot", "snapshot = snapshot," in factory)
+        assertTrue("the factory receives the run's frozen models", "models: RunModels," in factory)
+        assertTrue("and uses them instead of a second read", "val snapshot = models.snapshot" in factory)
+        assertFalse(
+            "the factory must not resolve its own snapshot",
+            "ModelSnapshots.forApp(context)" in factory.substringBefore("val run = dev.pocketagent.agent.mika.MikaRun("),
+        )
         assertTrue("no member is addressed without its own credential", "credentialOf = { binding ->" in factory)
         // P1-3: the row must name the member that ran; a callback without one re-reads the current settings instead.
         assertTrue("the trace/verify callback names the member", "onEvent = { member, event ->" in factory)
@@ -105,6 +111,10 @@ class MikaPathWiringTest {
         assertTrue(
             "the book is not fed from the legacy single-provider pair",
             "ModelPair.state(" !in factory,
+        )
+        assertTrue(
+            "the call site scopes the freeze by the run id",
+            "models = runModelsFor(runId)," in source,
         )
     }
 

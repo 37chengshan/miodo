@@ -146,16 +146,59 @@ internal fun displayUsageWho(
     sample: dev.pocketagent.agent.display.ModelDisplayPlanner.UsageSample,
     runId: String?,
     liveRequestId: String?,
-): dev.pocketagent.agent.usage.UsageWho = dev.pocketagent.agent.usage.UsageWho(
-    runId = runId,
-    requestId = sample.requestId ?: liveRequestId,
-    accountId = sample.accountId,
-    providerId = sample.providerId,
-    model = sample.model,
-    role = sample.role,
-    attemptId = "${runId ?: "no-run"}/${sample.phase}/${sample.step}/${sample.attempt}",
-    usageMissing = sample.turn?.usage == null,
+): dev.pocketagent.agent.usage.UsageWho {
+    // P1-3: the run the call was dispatched for, not the session's field at callback time — a late reply after Stop
+    // (or after the next run started) still belongs to the run that made the request.
+    val capturedRun = sample.runId ?: runId
+    return dev.pocketagent.agent.usage.UsageWho(
+        runId = capturedRun,
+        requestId = sample.requestId ?: liveRequestId,
+        accountId = sample.accountId,
+        providerId = sample.providerId,
+        model = sample.model,
+        role = sample.role,
+        // P1-3: every actual dispatch gets a book-unique id. The planner mints it once per send (so a success and a
+        // terminal report stay one row); this fallback covers a hand-built sample only. phase/step/stage stay in the
+        // id and in the trace for readability; the process-wide counter is what prevents two stages colliding.
+        attemptId = sample.attemptId ?: dev.pocketagent.agent.usage.UsageAttempts.current.next(
+            capturedRun,
+            "screen-${sample.phase}-${sample.step}",
+            sample.attempt,
+        ),
+        usageMissing = sample.turn?.usage == null,
+    )
+}
+
+/**
+ * The model configuration one run is frozen on: main, fallbacks and levels are one read, taken when it starts.
+ *
+ * Top-level and internal so the selection rule (the same run keeps the same object) is testable without a Context.
+ */
+internal class RunModels(
+    val runId: String,
+    val snapshots: dev.pocketagent.model.ModelSnapshots,
+    val snapshot: dev.pocketagent.model.ModelRunSnapshot,
 )
+
+/** One run's frozen models, or a fresh read when [frozen] belongs to another run (or none exists). */
+internal fun frozenModelsFor(runId: String, frozen: RunModels?, fresh: () -> RunModels): RunModels =
+    frozen?.takeIf { it.runId == runId } ?: fresh()
+
+/**
+ * Where an approved cross-app task starts. Production is [EngineSession.startCrossApp]; a host test replaces it at the
+ * exact call site so the request-id handoff can be exercised without a device display.
+ */
+fun interface CrossAppRunner {
+    fun start(
+        runId: String,
+        goal: String,
+        plan: AgentPlan,
+        approved: dev.pocketagent.agent.AllowedApps,
+        attachments: List<OutgoingAttachment>,
+        /** The id of the **user message**, never the approval card's own token. */
+        requestId: String,
+    )
+}
 
 class EngineSession(
     private val context: Context,
@@ -219,6 +262,8 @@ class EngineSession(
      */
     private val taskDisplays: ((dev.pocketagent.m0c.display.DisplayMode) -> dev.pocketagent.m0c.display.TaskDisplay?)? =
         null,
+    /** Test seam for the approved cross-app hand-off; null builds the real [startCrossApp]. */
+    private val crossAppRunner: CrossAppRunner? = null,
     /**
      * W1d: the device-care facade (wake locks, the unlock gate, the mute ledger).
      *
@@ -889,29 +934,33 @@ class EngineSession(
     @Volatile
     private var activeRequestId: String? = null
 
-    /** The snapshot a run is frozen on: main, fallbacks and levels are one read, taken when the run starts. */
-    private class RunModels(
-        val runId: String,
-        val snapshots: dev.pocketagent.model.ModelSnapshots,
-        val snapshot: dev.pocketagent.model.ModelRunSnapshot,
-    )
-
     @Volatile
     private var runModels: RunModels? = null
 
     /** The frozen model configuration for the active run, or a fresh read when none is frozen (a preview). */
-    private fun frozenRunModels(): RunModels {
-        val id = activeRunId
-        val current = runModels
-        if (id != null && current != null && current.runId == id) return current
+    private fun frozenRunModels(): RunModels = runModelsFor(activeRunId.orEmpty())
+
+    /**
+     * The models [runId] is frozen on; a different/new run gets a fresh read and becomes the frozen one.
+     *
+     * The factory, the screen loop and vision all ask this with the same id, so one run cannot show one main role in
+     * its first Mika call and another after the owner saves settings while the display is being prepared (R3 P1-2).
+     */
+    private fun runModelsFor(runId: String): RunModels =
+        frozenModelsFor(runId, runModels) {
+            val fresh = freshRunModels(runId)
+            runModels = fresh
+            fresh
+        }
+
+    private fun freshRunModels(runId: String): RunModels {
         val snapshots = dev.pocketagent.model.ModelSnapshots.forApp(context)
-        return RunModels(id.orEmpty(), snapshots, snapshots.snapshot())
+        return RunModels(runId, snapshots, snapshots.snapshot())
     }
 
     /** Freezes [runId]'s models now, before any screen step or picture can resolve one for itself. */
     private fun freezeRunModels(runId: String) {
-        val snapshots = dev.pocketagent.model.ModelSnapshots.forApp(context)
-        runModels = RunModels(runId, snapshots, snapshots.snapshot())
+        runModels = freshRunModels(runId)
     }
 
     /**
@@ -2168,8 +2217,10 @@ class EngineSession(
                     val apps = dev.pocketagent.agent.crossapp.CrossAppPolicy.apps(p) { pkg, name ->
                         appLabelFor(pkg, p.copy(pkg = pkg, app = name))
                     }
-                    val requestId = UUID.randomUUID().toString()
-                    val prompt = crossAppGate.open(requestId, "cross-$requestId", conversationEpoch, apps)
+                    // The card's own token is not the user message's request id. Keeping them separate is what
+                    // makes one send one request after approval (review R3 P1-1).
+                    val approvalRequestId = UUID.randomUUID().toString()
+                    val prompt = crossAppGate.open(approvalRequestId, "cross-$approvalRequestId", conversationEpoch, apps)
                     crossAppRequest = prompt
                     mutable.update { ui ->
                         ui.copy(thinking = false, mood = Mood.Waiting, crossApp = prompt)
@@ -2184,7 +2235,13 @@ class EngineSession(
                             ?.approvedPkgs.orEmpty()
                         if (answer == dev.pocketagent.agent.CrossAppAnswer.Approved && approved.isNotEmpty()) {
                             mutable.update { it.copy(mood = Mood.Working) }
-                            startCrossApp(goal, p, dev.pocketagent.agent.AllowedApps(approved), runId, attachments, requestId)
+                            val allowed = dev.pocketagent.agent.AllowedApps(approved)
+                            val runner = crossAppRunner
+                            if (runner != null) {
+                                runner.start(runId, goal, p, allowed, attachments, requestId)
+                            } else {
+                                startCrossApp(goal, p, allowed, runId, attachments, requestId)
+                            }
                         } else {
                             mutable.update { ui ->
                                 ui.copy(thinking = false, mood = Mood.Tripped, crossApp = crossAppGate.prompt)
@@ -2946,14 +3003,15 @@ class EngineSession(
         leaseId: String? = null,
         /** The user message this run follows, carried into every usage row. */
         requestId: String? = null,
+        /** The models `startEngine` froze for this exact run; the factory must not resolve a second snapshot. */
+        models: RunModels,
     ): suspend (String, dev.pocketagent.engine.ApprovalEngine, Int) -> dev.pocketagent.agent.mika.MikaRun.Finished {
         return { userText, engine, displayId ->
             val ledger = dev.pocketagent.agent.runui.TaskRunHold.current()
                 ?: throw IllegalStateException("no card ledger installed")
-            // P0: one snapshot — the same accounts and roles the model page draws — and every client and credential
-            // comes out of it, paired by account.
-            val snapshots = dev.pocketagent.model.ModelSnapshots.forApp(context)
-            val snapshot = snapshots.snapshot()
+            // P1-2: the snapshot `startEngine` froze for this run, not a second read after the display was prepared.
+            val snapshots = models.snapshots
+            val snapshot = models.snapshot
             if (snapshot.main !is dev.pocketagent.model.RoleBinding.Ready) {
                 throw IllegalStateException("model settings are not usable: ${snapshot.blockedBy}")
             }
@@ -3331,6 +3389,7 @@ class EngineSession(
                             goal = userText,
                             leaseId = screen.lease?.leaseId,
                             requestId = requestId,
+                            models = runModelsFor(runId),
                         )
                     } else {
                         null
@@ -4298,6 +4357,7 @@ class EngineSession(
             models = models.snapshots,
             snapshot = models.snapshot,
             requestId = activeRequestId,
+            runId = activeRunId,
         )
     }
 
