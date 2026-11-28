@@ -12,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.UUID
@@ -59,6 +60,8 @@ data class ModelSettingsUiState(
  */
 class ModelSettingsController(
     private val store: ProviderSettingsStore,
+    /** The second leg of a connection test: the one that proves the model calls tools (review P1-4). */
+    private val toolProbe: dev.pocketagent.llm.probe.ToolProbe = dev.pocketagent.llm.probe.ToolProbe(),
     /**
      * The pre-existing single-provider configuration, when the host has one.
      *
@@ -80,8 +83,16 @@ class ModelSettingsController(
 
     private val lock = Mutex()
 
-    /** In-flight fetches, so a second call for the same account joins the first instead of sending twice. */
-    private val inFlight = HashMap<String, MutableStateFlow<ModelFetch>>()
+    /**
+     * One in-flight fetch, tagged with the account's configuration epoch it was started for.
+     *
+     * A second call joins only a flight from the *same* epoch. Joining an older one is how a fetch issued after an
+     * address or key change was swallowed and the page kept the old configuration's answer (review P2).
+     */
+    private class Flight(val epoch: Long, val gate: MutableStateFlow<ModelFetch>)
+
+    /** In-flight fetches by account; joining one must mean "the same configuration", not only "the same id". */
+    private val inFlight = HashMap<String, Flight>()
 
     // ---------------------------------------------------------------- accounts
 
@@ -127,13 +138,12 @@ class ModelSettingsController(
             sessionHeader = entry.sessionHeader,
             savedUntested = key.isNullOrBlank(),
         )
-        var problem: ModelSettingsProblem? = null
-        lock.withLock {
-            problem = key?.takeIf { it.isNotBlank() }?.let { store.putKey(account, it) }
-            if (problem != null) return@withLock
-            store.write(store.read(legacy).let { it.copy(accounts = it.accounts + account) })
+        val problem = lock.withLock {
+            // One critical section in the store: the credential and the row either land together or not at all, and
+            // a refused state write leaves no orphan key behind (review P2).
+            store.saveAccount(account, key?.takeIf { it.isNotBlank() }, legacy)
         }
-        if (problem != null) return Result.failure(ModelSettingsRefusal(problem!!))
+        if (problem != null) return Result.failure(ModelSettingsRefusal(problem))
         refresh()
         // A saved account should not sit on an empty list: fetching here is what makes "add and choose" one gesture
         // rather than three. A keyed provider with no key yet is the exception — the page must ask for the key first,
@@ -194,9 +204,10 @@ class ModelSettingsController(
             models = if (nextAddress != null && nextAddress != account.baseUrl) null else account.models,
             fetchedAtMs = if (nextAddress != null && nextAddress != account.baseUrl) null else account.fetchedAtMs,
         )
-        key?.let { if (store.putKey(updated, it) != null) return ModelSettingsProblem.KeyNotSaved }
-        store.write(current.let { state -> state.copy(accounts = state.accounts.map { if (it.id == accountId) updated else it }) })
-        null
+        // The store owns the origin rule as well as the credential write (P0-1): a save that moves the address to
+        // another scheme/host/port is refused unless a key came with it, and the credential and the new address land
+        // in one critical section. Checking here too would leave two rules that can drift.
+        store.saveAccount(updated, key)
     }
 
     /**
@@ -225,8 +236,6 @@ class ModelSettingsController(
         val current = store.read(legacy)
         if (current.account(accountId) == null) return AccountRemoval(removed = false)
         val account = current.account(accountId)!!
-        // The encrypted key goes with the account: an orphaned secret with no reader is one more thing to leak.
-        store.forgetKey(account)
         val accounts = current.accounts.filterNot { it.id == accountId }
         val roles = current.roles.keepOnly { ref -> ref.accountId != accountId }
         val visionReferenced = when (val choice = current.roles.vision) {
@@ -235,7 +244,13 @@ class ModelSettingsController(
             RoleChoice.SameAsMain -> current.roles.main?.accountId == accountId
             RoleChoice.Off -> false
         }
-        store.write(ModelSettingsState(accounts = accounts, roles = roles))
+        // The row goes first: a refused write must not leave the key destroyed while the account is still there
+        // (review P2: "saved" is only what the store says landed).
+        if (!store.write(ModelSettingsState(accounts = accounts, roles = roles))) {
+            return AccountRemoval(removed = false)
+        }
+        // The encrypted key goes with the account: an orphaned secret with no reader is one more thing to leak.
+        store.forgetKey(account)
         AccountRemoval(
             removed = true,
             mainCleared = current.roles.main?.accountId == accountId,
@@ -248,13 +263,65 @@ class ModelSettingsController(
     suspend fun setKey(accountId: String, key: String): ModelSettingsProblem? {
         val problem = lock.withLock {
             val account = store.read(legacy).account(accountId) ?: return ModelSettingsProblem.UnknownAccount
-            store.putKey(account, key)
+            // The same save as an edit: the key and the row's new epoch land together, so a fetch started before
+            // this change cannot be mistaken for one started after it.
+            store.saveAccount(account, key)
         }
         if (problem == null) {
             refresh()
             if (key.isNotBlank()) fetchModels(accountId)
         }
         return problem
+    }
+
+    /**
+     * One dispatch target, read as a single pair: the account, the credential that account's slot holds, and the
+     * configuration version all three were read at.
+     *
+     * The review's P0-1 second half: `fetchOnce` and `testConnection` each read the account, then the key, then sent.
+     * An edit landing between those reads produced origin A with the key saved for B — a real credential sent to a host
+     * it was never typed for, which no later version check can undo because the request has already left.
+     *
+     * [version] is the fence for whatever comes back: a caller publishes only when the store has not moved since.
+     */
+    data class DispatchTarget(
+        val account: ProviderAccount,
+        /**
+         * The credential read with [account]'s own address, or null when that slot holds nothing readable.
+         *
+         * A keyless provider reports `""` — "send no credential" is a legitimate answer, and refusing it made a local
+         * server unusable.
+         */
+        val key: String?,
+        val version: Long,
+    ) {
+        /** Whether this target may be dialled at all: a keyed account needs a readable key. */
+        val usable: Boolean get() = !account.needsKey || !key.isNullOrBlank()
+
+        /** The settings one request to this target is made with — address, protocol and model from the same read. */
+        fun settings(model: String? = null): ModelSettings = account.settings(model ?: account.knownModels.firstOrNull().orEmpty())
+    }
+
+    /**
+     * The pair a request may be sent with, or null when there is none.
+     *
+     * [ProviderSettingsStore.pair] reads the account, its own credential slot and the version under one lock. That
+     * is what stops a concurrent A→B edit from producing "B's address, A's key": each fact is from the same instant,
+     * so the request that leaves is one of the two complete pairs or none at all (review P0-1).
+     */
+    suspend fun dispatchTarget(accountId: String): DispatchTarget? {
+        val pair = store.pair(accountId, legacy) ?: return null
+        val key = if (pair.account.needsKey) {
+            when (val state = pair.key) {
+                is dev.pocketagent.secrets.SecretState.Readable -> state.value
+                // An unreadable key keeps its ciphertext, but it is not a credential that can be sent.
+                dev.pocketagent.secrets.SecretState.Unreadable -> null
+                dev.pocketagent.secrets.SecretState.Absent -> null
+            }
+        } else {
+            ""
+        }
+        return DispatchTarget(account = pair.account, key = key, version = pair.version)
     }
 
     // ---------------------------------------------------------------- models
@@ -273,20 +340,32 @@ class ModelSettingsController(
      */
     suspend fun fetchModels(accountId: String): ModelFetch {
         val account = lock.withLock { store.read(legacy).account(accountId) }
-        if (account == null) return ModelFetch.Failed(ProbeFailure.NotFound, 0)
-        val flight = synchronized(inFlight) { inFlight[accountId] }
-        if (flight != null) return flight.value
-        val gate = MutableStateFlow<ModelFetch>(ModelFetch.Idle)
-        synchronized(inFlight) { inFlight[accountId] = gate }
-        publishFetch(accountId, ModelFetch.Loading)
+            ?: return ModelFetch.Failed(ProbeFailure.NotFound, 0)
+        val joined = synchronized(inFlight) {
+            inFlight[accountId]?.takeIf { it.epoch >= account.configEpoch }
+        }
+        if (joined != null) return joined.gate.value
+        val flight = Flight(account.configEpoch, MutableStateFlow(ModelFetch.Idle))
+        synchronized(inFlight) {
+            // Two callers may both decide to start one; the second joins the first instead of replacing it.
+            val existing = inFlight[accountId]
+            if (existing != null && existing.epoch >= account.configEpoch) return existing.gate.value
+            inFlight[accountId] = flight
+        }
+        publishFetch(accountId, ModelFetch.Loading, flight)
         val startedAt = store.version()
         val outcome = try {
             fetchOnce(account, startedAt)
-        } finally {
-            synchronized(inFlight) { inFlight.remove(accountId) }
+        } catch (e: CancellationException) {
+            synchronized(inFlight) { if (inFlight[accountId] === flight) inFlight.remove(accountId) }
+            throw e
+        } catch (e: Exception) {
+            ModelFetch.Failed(classify(e), account.models?.size ?: 0)
         }
-        publishFetch(accountId, outcome)
-        gate.value = outcome
+        flight.gate.value = outcome
+        publishFetch(accountId, outcome, flight)
+        // Only this flight may leave its own row: an older fetch finishing must not erase a newer one's entry.
+        synchronized(inFlight) { if (inFlight[accountId] === flight) inFlight.remove(accountId) }
         return outcome
     }
 
@@ -295,40 +374,57 @@ class ModelSettingsController(
      *
      * A response is only published when the configuration did not move while it was in flight: an answer that names
      * an address, a key or an account that has since been replaced describes a setup that no longer exists, and
-     * writing it would show the owner a list for something they deleted. The check is inside the same lock as the
-     * write, so nothing can change between "the version still matches" and "the list is stored".
+     * writing it would show the owner a list for something they deleted. The check and the write are one store
+     * transaction, so no other writer can slip between them.
      */
     private suspend fun fetchOnce(account: ProviderAccount, startedAt: Long): ModelFetch {
-        // A service the owner runs locally needs no key; anything else needs a readable one before a request is worth
-        // sending, and "no key" is the answer the page shows rather than a network failure.
-        val key = lock.withLock { store.key(account) }.orEmpty()
-        if (account.needsKey && key.isBlank()) return ModelFetch.Failed(ProbeFailure.BadKey, account.models?.size ?: 0)
+        // One read for the address, its own credential and the version: never a pair assembled from two moments.
+        val target = dispatchTarget(account.id)
+            ?: return ModelFetch.Failed(ProbeFailure.NotFound, 0)
+        if (target.version != startedAt) return ModelFetch.Failed(ProbeFailure.Stale, 0)
+        val current = target.account
+        if (!target.usable) return ModelFetch.Failed(ProbeFailure.BadKey, current.models?.size ?: 0)
+        val key = target.key.orEmpty()
         val result = try {
-            probe.listModelDetails(account.wireId, account.baseUrl, key)
+            // The address, protocol and key all come from [target], the one pair resolved above — not from the
+            // account value read before it.
+            probe.listModelDetails(current.wireId, current.baseUrl, key)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return ModelFetch.Failed(classify(e), account.models?.size ?: 0)
+            return ModelFetch.Failed(classify(e), current.models?.size ?: 0)
         }
         return result.fold(
             onSuccess = { listed ->
                 val at = clock()
-                lock.withLock {
-                    if (store.version() != startedAt) return ModelFetch.Failed(ProbeFailure.Stale, 0)
-                    val current = store.read(legacy)
-                    val latest = current.account(account.id) ?: return ModelFetch.Failed(ProbeFailure.NotFound, 0)
+                var failure: ModelFetch? = null
+                store.transaction {
+                    if (store.version() != startedAt) {
+                        failure = ModelFetch.Failed(ProbeFailure.Stale, 0)
+                        return@transaction
+                    }
+                    val state = store.read(legacy)
+                    val latest = state.account(account.id)
+                    if (latest == null) {
+                        failure = ModelFetch.Failed(ProbeFailure.NotFound, 0)
+                        return@transaction
+                    }
                     // The roles are read at write time, so the merge keeps a model a role still uses instead of
                     // dropping it behind that role's back.
-                    val inUse = current.referenced.filter { it.accountId == account.id }.map { it.modelId }.toSet()
+                    val inUse = state.referenced.filter { it.accountId == account.id }.map { it.modelId }.toSet()
                     val next = latest.withModels(listed, at, keep = inUse)
-                    store.write(
-                        current.copy(accounts = current.accounts.map { if (it.id == account.id) next else it }),
+                    val wrote = store.write(
+                        state.copy(accounts = state.accounts.map { if (it.id == account.id) next else it }),
                     )
+                    // A list that could not be stored is not reported as a fresh one (review P2).
+                    if (!wrote) failure = ModelFetch.Failed(ProbeFailure.Unexpected(0), latest.models?.size ?: 0)
                 }
-                refresh()
-                ModelFetch.Ok(at, listed.size)
+                failure ?: run {
+                    refresh()
+                    ModelFetch.Ok(at, listed.size)
+                }
             },
-            onFailure = { failure -> ModelFetch.Failed(classify(failure), account.models?.size ?: 0) },
+            onFailure = { fault -> ModelFetch.Failed(classify(fault), current.models?.size ?: 0) },
         )
     }
 
@@ -362,7 +458,9 @@ class ModelSettingsController(
                 typedModels = account.typedModels + name,
                 models = if (listed.any { it.id == name }) listed else listed + CachedModel(name),
             )
-            store.write(current.copy(accounts = current.accounts.map { if (it.id == accountId) next else it }))
+            if (!store.write(current.copy(accounts = current.accounts.map { if (it.id == accountId) next else it }))) {
+                return ModelSettingsProblem.NotSaved
+            }
             null
         }
         if (problem == null) refresh()
@@ -386,19 +484,70 @@ class ModelSettingsController(
             models = account.models?.filterNot { it.id == model && account.models?.any { listed -> listed.id == model } == true }
                 ?.takeIf { it.isNotEmpty() || account.verifiedModels.isNotEmpty() },
         )
-        store.write(current.copy(accounts = current.accounts.map { if (it.id == accountId) next else it }))
+        if (!store.write(current.copy(accounts = current.accounts.map { if (it.id == accountId) next else it }))) {
+            return ModelSettingsProblem.NotSaved
+        }
         null
     }
 
     /** Records that [model] answered a probe on this account ([ProviderAccount.verifiedModels]). */
     suspend fun markVerified(accountId: String, model: String) {
-        lock.withLock {
+        var wrote = false
+        store.transaction {
             val current = store.read(legacy)
-            val account = current.account(accountId) ?: return@withLock
+            val account = current.account(accountId) ?: return@transaction
             val next = account.copy(verifiedModels = account.verifiedModels + model, savedUntested = false)
-            store.write(current.copy(accounts = current.accounts.map { if (it.id == accountId) next else it }))
+            wrote = store.write(current.copy(accounts = current.accounts.map { if (it.id == accountId) next else it }))
         }
-        refresh()
+        if (wrote) refresh()
+    }
+
+    /**
+     * Asks whether this account's model can **drive a task**: the plain probe first, then the tool call.
+     *
+     * The order is the review's P1-4 point. `ModelProbe.testConnection` sends an empty `tools` array, so a model behind
+     * a gateway answers "pong" perfectly and never emits a call — and every step of a run *is* a call, so that setup
+     * would look connected and die on the first task. The second leg proves it, and the three-way answer keeps
+     * "connected, but no tools" distinct from "the key is wrong".
+     */
+    suspend fun testTools(accountId: String, model: String): ModelProbeResult {
+        val target = dispatchTarget(accountId)
+            ?: return ModelProbeResult(
+                accountId = accountId, modelId = model, baseUrl = "", configVersion = 0L, result = TestResult.NotFound,
+            )
+        val account = target.account
+        val name = model.trim().ifEmpty { account.knownModels.firstOrNull() ?: "" }
+        fun outcome(result: TestResult) = ModelProbeResult(
+            accountId = account.id, modelId = name, baseUrl = account.baseUrl, configVersion = target.version, result = result,
+        )
+        if (name.isEmpty()) return outcome(TestResult.NotFound)
+        if (!target.usable) return outcome(TestResult.BadKey)
+        val verdict = try {
+            dev.pocketagent.llm.probe.verifyToolCall(
+                toolProbe, account.wireId, account.baseUrl, name, target.key.orEmpty(),
+                // Both legs use the controller's own client (and therefore its timeouts), and neither leaves the JVM
+                // differently from what the page would send.
+                connectivity = probe,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ProbeVerdict.Fails(TestResult.Unexpected(0))
+        }
+        // Only a proven tool call marks the model: "connected but prose" is the opposite of what a task needs.
+        if (verdict is ProbeVerdict.Works) markVerifiedIfCurrent(accountId, name, target.version)
+        return ModelProbeResult(
+            accountId = account.id,
+            modelId = name,
+            baseUrl = account.baseUrl,
+            configVersion = target.version,
+            result = when (val v = verdict) {
+                is ProbeVerdict.Works -> TestResult.Ok(v.latencyMs)
+                is ProbeVerdict.ToolsFailed -> TestResult.Ok(v.latencyMs)
+                is ProbeVerdict.Fails -> v.result
+            },
+            verdict = verdict,
+        )
     }
 
     /**
@@ -408,16 +557,27 @@ class ModelSettingsController(
      * the one `ModelPrefs` already uses — not a second vocabulary that could drift.
      */
     suspend fun testConnection(accountId: String, model: String): ModelProbeResult {
-        val startedAt = store.version()
-        val account = lock.withLock { store.read(legacy).account(accountId) }
-            ?: return ModelProbeResult(accountId = accountId, modelId = model, baseUrl = "", result = TestResult.NotFound)
-        val key = lock.withLock { store.key(account) }.orEmpty()
+        // One read: the address, its own credential and the version, so the request cannot be aimed at one origin with
+        // another's key (P0-1).
+        val target = dispatchTarget(accountId)
+            ?: return ModelProbeResult(
+                accountId = accountId, modelId = model, baseUrl = "", configVersion = 0L, result = TestResult.NotFound,
+            )
+        val account = target.account
+        val key = target.key.orEmpty()
+        val startedAt = target.version
         val name = model.trim().ifEmpty { account.knownModels.firstOrNull() ?: "" }
         // Naming what was actually asked is the point: a page that says "connected" while the run uses another model
         // is the failure the review's P0 names.
-        fun outcome(result: TestResult) = ModelProbeResult(accountId, name, account.baseUrl, result)
+        fun outcome(result: TestResult) = ModelProbeResult(
+            accountId = account.id,
+            modelId = name,
+            baseUrl = account.baseUrl,
+            configVersion = startedAt,
+            result = result,
+        )
         if (name.isEmpty()) return outcome(TestResult.NotFound)
-        if (account.needsKey && key.isBlank()) return outcome(TestResult.BadKey)
+        if (!target.usable) return outcome(TestResult.BadKey)
         val result = try {
             probe.testConnection(account.wireId, account.baseUrl, name, key)
         } catch (e: CancellationException) {
@@ -425,10 +585,34 @@ class ModelSettingsController(
         } catch (e: Exception) {
             return outcome(TestResult.Unexpected(0))
         }
-        // A success is recorded only for the configuration it was measured on; a probe that finished after the owner
-        // changed the key proves nothing about the new one.
-        if (result is TestResult.Ok && store.version() == startedAt) markVerified(accountId, name)
+        // P1-5: the version check and the verification mark are **one** critical section. Split, a probe could pass
+        // the check, the owner could save a different key, and the mark would then land on the new configuration —
+        // the page showing "tested" for a pair nothing ever tested.
+        if (result is TestResult.Ok) markVerifiedIfCurrent(accountId, name, startedAt)
         return outcome(result)
+    }
+
+    /**
+     * Records a verified model, but only if the configuration it was measured on is still the one stored.
+     *
+     * One critical section for the comparison and the write (review P1-5): split, a probe could pass the check, the
+     * owner could save another key, and the mark would land on the new pair — a green light for something nothing
+     * tested. The caller still reports its own result; this only decides whether *that result counts*.
+     */
+    private suspend fun markVerifiedIfCurrent(accountId: String, model: String, measuredAt: Long) {
+        var wrote = false
+        // One store transaction for the comparison and the write (review P1-5): split, a probe could pass the check,
+        // another writer could save a different key or role, and the mark would land on a configuration nothing
+        // tested. The gate is the store's own lock, so a settings-port write is excluded too, not only this controller.
+        store.transaction {
+            if (store.version() != measuredAt) return@transaction
+            val current = store.read(legacy)
+            val latest = current.account(accountId) ?: return@transaction
+            if (latest.verifiedModels.contains(model)) return@transaction
+            val next = latest.copy(verifiedModels = latest.verifiedModels + model, savedUntested = false)
+            wrote = store.write(current.copy(accounts = current.accounts.map { if (it.id == accountId) next else it }))
+        }
+        if (wrote) refresh()
     }
 
     // ---------------------------------------------------------------- roles
@@ -462,7 +646,7 @@ class ModelSettingsController(
                 else -> choice
             },
         )
-        store.write(current.copy(roles = roles))
+        if (!store.write(current.copy(roles = roles))) return ModelSettingsProblem.NotSaved
         null
     }
 
@@ -478,7 +662,9 @@ class ModelSettingsController(
                 if (choice.ref.modelId.isBlank()) return ModelSettingsProblem.UnknownModel
                 if (account.baseUrl.isBlank()) return ModelSettingsProblem.BadAddress
             }
-            store.write(current.copy(roles = current.roles.copy(vision = choice)))
+            if (!store.write(current.copy(roles = current.roles.copy(vision = choice)))) {
+                return ModelSettingsProblem.NotSaved
+            }
             null
         }
         if (problem == null) refresh()
@@ -497,7 +683,7 @@ class ModelSettingsController(
             }
             val roles = current.roles.withFallback(slot, ref) ?: return ModelSettingsProblem.NotSaved
             if (roles == current.roles) return null
-            store.write(current.copy(roles = roles))
+            if (!store.write(current.copy(roles = roles))) return ModelSettingsProblem.NotSaved
             null
         }
         if (problem == null) refresh()
@@ -552,21 +738,31 @@ class ModelSettingsController(
     private suspend fun refresh() {
         lock.withLock {
             val stored = store.read(legacy)
-            val previous = _state.value
-            _state.value = ModelSettingsUiState(
-                accounts = stored.accounts,
-                roles = stored.roles,
-                fetches = previous.fetches,
-                keyPresent = stored.accounts.associate { it.id to store.hasKey(it) },
-                busy = previous.fetches.values.any { it is ModelFetch.Loading },
-            )
+            _state.update { previous ->
+                ModelSettingsUiState(
+                    accounts = stored.accounts,
+                    roles = stored.roles,
+                    fetches = previous.fetches,
+                    keyPresent = stored.accounts.associate { it.id to store.hasKey(it) },
+                    busy = previous.fetches.values.any { it is ModelFetch.Loading },
+                )
+            }
         }
     }
 
-    private fun publishFetch(accountId: String, fetch: ModelFetch) {
-        val previous = _state.value
-        val fetches = previous.fetches + (accountId to fetch)
-        _state.value = previous.copy(fetches = fetches, busy = fetches.values.any { it is ModelFetch.Loading })
+    /**
+     * Publishes one account's fetch state, but only while [flight] still owns that row.
+     *
+     * An older configuration's fetch finishing after a newer one must not overwrite the newer answer with its own
+     * "stale": the page would stop on the old configuration's word (review P2).
+     */
+    private fun publishFetch(accountId: String, fetch: ModelFetch, flight: Flight) {
+        val owns = synchronized(inFlight) { inFlight[accountId] === flight }
+        if (!owns) return
+        _state.update { previous ->
+            val fetches = previous.fetches + (accountId to fetch)
+            previous.copy(fetches = fetches, busy = fetches.values.any { it is ModelFetch.Loading })
+        }
     }
 
     /** A probe or a fetch failure, in the page's own terms. Never carries a key or a body. */

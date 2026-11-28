@@ -8,6 +8,7 @@ import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -126,12 +127,16 @@ class ToolProbeTest {
     }
 
     @Test
-    fun aMalformedToolCallIsTheProvidersOwnFailure() = runBlocking {
-        // Negative control 2: the model emits a call whose arguments are not a JSON object. The transport refuses it
-        // as a protocol violation; the probe must not call that "no tool call", because the model did try.
+    fun aMalformedToolCallIsNamedAsABrokenToolFormat() = runBlocking {
+        // Negative control 2: the model emits a call whose arguments are not a JSON object. It tried to call, so this
+        // must not read as "no tool call"; and it is not a transport failure either — the page's next step is "this
+        // model's tool format is not one a task can send" (review P1-4). The probe asks the transport to pass the raw
+        // arguments through so it can make that distinction itself.
         server.enqueue(sseToolCall(arguments = "{not json"))
         val result = probe().probe(Providers.CUSTOM, base(), "fake", "sk-test")
-        assertTrue("expected a failure, got $result", result is ToolProbeResult.Failed)
+        val broken = result as ToolProbeResult.WrongTool
+        assertFalse("the name was right; the arguments were not", broken.wrongName)
+        assertEquals("{not json", broken.argumentsJson)
     }
 
     @Test
