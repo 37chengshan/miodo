@@ -520,32 +520,6 @@ class ProviderSettingsStore(
 
     fun hasKey(account: ProviderAccount): Boolean = keyState(account) != SecretState.Absent
 
-    /**
-     * Stores this account's key, or clears it when [key] is blank.
-     *
-     * Refuses a key that OkHttp would reject (it quotes the value in its own exception). The write itself is atomic
-     * in [SecretStore], which restores the previous ciphertext when the device refuses it.
-     */
-    fun putKey(account: ProviderAccount, key: String): ModelSettingsProblem? {
-        val trimmed = key.trim()
-        if (trimmed.isEmpty()) {
-            // A refused delete is not a cleared key: the old ciphertext is still the one a request would send.
-            return if (secrets.remove(account.keySlot)) null else ModelSettingsProblem.KeyNotSaved
-        }
-        when (ApiKey.problem(trimmed)) {
-            ApiKey.Problem.Empty -> return ModelSettingsProblem.KeyEmpty
-            ApiKey.Problem.TooLong -> return ModelSettingsProblem.KeyTooLong
-            ApiKey.Problem.BadCharacters -> return ModelSettingsProblem.KeyBadCharacters
-            null -> Unit
-        }
-        try {
-            secrets.put(account.keySlot, trimmed)
-        } catch (e: SecretStoreException) {
-            return ModelSettingsProblem.KeyNotSaved
-        }
-        return null
-    }
-
     /** Deletes the account's current credential; false when the device refused (review P0-1b). */
     fun forgetKey(account: ProviderAccount): Boolean = secrets.remove(account.keySlot)
 

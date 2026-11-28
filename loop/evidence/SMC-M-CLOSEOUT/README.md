@@ -119,3 +119,13 @@
 - `SecretStore.remove/restore` 的返回类型从 `Unit` 变 `Boolean`；忽略返回值的调用点（legacy `ModelSaver`、
   `ProviderListStore`）仍编译。
 - 三套件在最后一次代码编辑后重跑（见下）。
+
+## R3 · 删除最后一个无生产的固定槽写入口
+
+`ProviderSettingsStore.putKey`（直接写账户当前槽、不递增代次）已删除；密钥写入只剩 `saveAccount` 的
+“暂存下一代 → 原子提交指针”路径。唯一使用它的测试 `ProviderSettingsWriteTest.aRefusedKeyClearIsNotReportedAsCleared`
+改为走页面的 `ModelSettingsController.setKey(accountId, "")`，仍断言被拒的清空返回 `KeyNotSaved`、旧密文还在、
+已提交代次没有移动。`ProviderListStore.putKey` 是另一个类（手写 provider 列表的旧槽），不在此范围。
+
+R3 三套件（在 `76c4f9b4` 之上、最后一次编辑之后）：`:agent` 2177/0（1 skipped）、`:appui` 737/0、
+`:mika-loop-core` 1576/0。
