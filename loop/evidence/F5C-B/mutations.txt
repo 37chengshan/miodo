@@ -42,3 +42,9 @@ M6: MikaChatModel.record: `error = failure?.let { describeFailure(it, cause) }` 
 M7: MikaChatModel.send: delete the `catch (e: LlmError.Empty)` arm (Empty falls through to `toMikaError` ->
     ModelError.BadResponse -> the loop treats it as a failed model call).
     RED: MikaReasoningOnlyStreamTest.aFinishedButEmptyStreamIsAnEmptyReplyNotAFailure.
+
+## F5C-B3
+M8: MikaChatModel: `lenientToolArguments = true` -> `false` (the transport validates the arguments again).
+    RED: MikaMalformedArgumentsTest.aMalformedCallIsAToolCallNotAProtocolFailure.
+M9: loop/f7/run-case.sh: revert the wait block to "first terminal state wins" (git stash of the script before the
+    fix). RED: the three new wait cases in loop/f7/run-case.test.sh, and "could not find stop_logcat".

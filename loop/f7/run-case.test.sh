@@ -165,7 +165,15 @@ stop_logcat; check "no pid file: the stopper is a no-op" 0 "$?"
 : > "$OUT/.logcat-pid"; stop_logcat; check "an empty pid file is a no-op" 0 "$?"
 printf '0\n' > "$OUT/.logcat-pid"; stop_logcat; check "a zero pid is a no-op (kill 0 would signal the group)" 0 "$?"
 printf 'not-a-pid\n' > "$OUT/.logcat-pid"; stop_logcat; check "a non-numeric pid is a no-op" 0 "$?"
-printf '%s\n' "$$" > "$OUT/.logcat-pid"; stop_logcat; check "a live pid is signalled" 0 "$?" && echo "   (own pid survived: the harness is still here)"
+# A real pid is still honoured. Deliberately a **child**, never `$$`: writing our own pid here would make the case
+# assert exactly the thing it exists to forbid — the harness signalled itself and died at 143 while I wrote this.
+sleep 30 &
+victim=$!
+printf '%s\n' "$victim" > "$OUT/.logcat-pid"
+stop_logcat
+# `kill -0` still succeeds on a zombie child of this shell, so the honest probe is the wait status: 143 is SIGTERM.
+wait "$victim" 2>/dev/null
+check "a live pid is signalled, and only it" "143" "$?"
 rm -rf "$OUT"
 
 # The argument contract: an unknown case or mode must be refused before anything touches the device.
