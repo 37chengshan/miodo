@@ -12,7 +12,7 @@
 | `e6145c1c` | 修附件回归 + 空读清空迁移的 P0 + Open Design 端点 |
 | `bacbaca2` | 探测结果写明测的是谁；迟到的列表/探测按 configVersion 丢弃 |
 | `3d0d3890` | 两个引擎从快照取主模型；视觉读角色；老配置独立解析 |
-| （下一个） | 删除账户明确报告它带走了哪些角色（P0 item 6） |
+| `e4b06ec8` | 删除账户明确报告它带走了哪些角色（P0 item 6） |
 
 ## 交付面
 
@@ -87,6 +87,14 @@ tt 11-28 确认端点 `https://amr-link.open-design.ai/v1`（OpenAI 兼容），
 | `ModelRunSnapshotFactory.resolveLegacy` | 老配置走**独立**分支：直接用 `SecretStore.LLM`，不经过「迁移出来的 per-account 槽」。测试发现迁移会复制 key，于是删掉的 key 仍能被规划器读到；老配置只认一个槽。`settings.invalid` 也在这里检查。 |
 
 `LlmPlannerTest` 的两条旧用例（轮换后的 key、不可用地址）正是上面两个缺陷的判据，接线后重新变绿。
+
+## 三套件（最后一次，在 `37chengshan/ui-smc` 的 merge 上）
+
+```
+agent         tests=2030 failures=0 errors=0 skipped=1   （skipped 是既有的设备用例）
+appui         tests=717  failures=0 errors=0 skipped=0
+mika-loop-core tests=1576 failures=0 errors=0 skipped=0
+```
 
 ## 事实
 
