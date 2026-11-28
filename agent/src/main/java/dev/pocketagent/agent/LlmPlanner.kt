@@ -78,6 +78,13 @@ class LlmPlanner(
     /** The pair and role a planning call is attributed to, asked per call because the page can change between them. */
     private val usageSource: () -> dev.pocketagent.agent.usage.UsageWho = { dev.pocketagent.agent.usage.UsageWho() },
     /**
+     * M9: the ids this planner mints, so a test can drive two "processes" over one book.
+     *
+     * Defaulted to the process's own; production never passes it.
+     */
+    private val attempts: dev.pocketagent.agent.usage.UsageAttempts =
+        dev.pocketagent.agent.usage.UsageAttempts.current,
+    /**
      * The owner's provider list (W5c), or null when none has been configured.
      *
      * Null is the pre-W5c world and stays a first-class case: a single stored provider, its own refusal messages,
@@ -467,7 +474,9 @@ class LlmPlanner(
             base.copy(
                 model = turnModel ?: base.model,
                 role = "planner",
-                attemptId = "${base.runId ?: "no-run"}/planner/${plannerSends.incrementAndGet()}/$attempt",
+                // Per **call**, not per planner instance: `PrefsPlanner` builds one of these per plan, so an
+                // instance counter made every send after the first look like a duplicate (see `UsageAttempts`).
+                attemptId = attempts.next(base.runId, "planner", attempt),
                 usageMissing = turn?.usage == null,
             ),
             turn?.usage,
@@ -537,7 +546,6 @@ class LlmPlanner(
     private var preferred: dev.pocketagent.model.ProviderProfile? = null
 
     /** M9: the send and attempt counters that make one planning call's attempt id unique within its run. */
-    private val plannerSends = java.util.concurrent.atomic.AtomicInteger(0)
     private val plannerAttempts = java.util.concurrent.atomic.AtomicInteger(0)
 
     /** The model the request in flight names, for the book's row (a failover may answer with another one). */

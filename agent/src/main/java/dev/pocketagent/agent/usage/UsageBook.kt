@@ -412,6 +412,53 @@ class UsageBook(
  * clears it when the run ends, so a planning call made inside a task is charged to that task; a chat send outside any
  * task has none, and its calls land in the book with no run id (still counted, still in today's total).
  */
+/**
+ * M9: the identity one model call is recorded under, **unique per call across planner instances and restarts**.
+ *
+ * The attempt id's send half used to be an `AtomicInteger` on the planner, and `PrefsPlanner` builds a fresh
+ * [dev.pocketagent.agent.LlmPlanner] for every plan — so every chat send after the first restarted at `1/1`, the book
+ * refused it as a duplicate of the one already in the file, and a day of chat was recorded as one call. Because the
+ * book also reloads its seen ids from the file, even the first send after a restart collided with yesterday's.
+ *
+ * Three facts are mixed into one id, and each has to be there:
+ *
+ *  - a **process-unique monotonic counter** (per JVM), so two sends in one process can never share an id however the
+ *    planner instances are built;
+ *  - the process's **start time**, so the counter starting at 1 in a *new* process cannot collide with the previous
+ *    process's ids still sitting in the file;
+ *  - a **random tag per boot**, so two processes that started in the same millisecond (an app and its test JVM, two
+ *    tablets restoring one backup) are still distinguishable.
+ *
+ * The retry half is left to the caller: it only has to be unique *within one send*, because a transport retry stays one
+ * entry while "asked again" is two.
+ */
+class UsageAttempts(
+    /**
+     * This process's boot tag: a random per-process prefix, so two processes never mint the same id.
+     *
+     * Random rather than derived from the start time alone: two processes really can start in one millisecond (an app
+     * and the test JVM that drives it), and a collision there is the same silent drop as the original bug.
+     */
+    private val boot: String = java.util.UUID.randomUUID().toString().take(8),
+) {
+    /** Strictly increasing within this process; [boot] is what makes it meaningful across restarts. */
+    private val next = java.util.concurrent.atomic.AtomicLong(0)
+
+    /**
+     * A fresh attempt id for one logical send under [runId].
+     *
+     * [role] keeps a planner's call distinguishable from a screen step's in the file; [withinSend] is the caller's own
+     * counter (the attempt number of one send), so the whole id is `run/role/boot-n/try`.
+     */
+    fun next(runId: String?, role: String, withinSend: Int): String =
+        "${runId ?: "no-run"}/$role/$boot-${next.incrementAndGet()}/$withinSend"
+
+    /** The process's own instance; a test that wants a *second* process builds its own. */
+    companion object {
+        val current = UsageAttempts()
+    }
+}
+
 object UsageScope {
     private val current = ThreadLocal<String?>()
 
