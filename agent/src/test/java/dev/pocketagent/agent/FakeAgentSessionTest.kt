@@ -24,6 +24,25 @@ class FakeAgentSessionTest {
     }
 
     @Test
+    fun askAgainSendsTheSameWordsAndKeepsTheRows() {
+        // C5 in the gallery: the preview must behave like the session, or a design review of the menu shows a button
+        // that does nothing.
+        val s = FakeAgentSession(clock = { 42L })
+        s.send("给测试收件人发消息")
+        s.next(); s.next(); s.next(); s.next()
+        val owner = s.rows.filterIsInstance<Row.User>().single()
+        val before = s.rows.size
+
+        assertEquals(RetryFrom.Asked, s.retryFrom(owner.id))
+        assertEquals("the same sentence twice", 2, s.rows.filterIsInstance<Row.User>().count { it.text == owner.text })
+        assertTrue("nothing above it was dropped", s.rows.contains(owner))
+        assertTrue("and nothing else was", s.rows.size >= before)
+
+        val reply = s.rows.filterIsInstance<Row.Assistant>().first()
+        assertEquals(RetryFrom.Refused(RetryRefusal.NotAnOwnerMessage), s.retryFrom(reply.id))
+    }
+
+    @Test
     fun denyStopsAndResetClears() {
         val s = FakeAgentSession()
         s.send("x"); s.next(); s.next(); s.next()

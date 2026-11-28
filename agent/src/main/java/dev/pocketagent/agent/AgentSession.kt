@@ -66,6 +66,20 @@ interface AgentSession {
     /** Attaches [quote] to the newest row of this kind (the message just sent). */
     fun quoteLast(quote: Quote)
 
+    /**
+     * C5 "ask again from this message": sends one earlier message of the owner's again, as a new send.
+     *
+     * Deliberately *not* a branch and not a truncation: the conversation keeps every row it has, and the sentence goes
+     * out at the end of the list — which is what keeps the earlier answer above it readable, and what makes the result
+     * look exactly like a message the owner typed again. The attachments it was sent with are re-sent with it.
+     *
+     * Contained: one call either sends the sentence and returns [RetryFrom.Asked], or sends nothing and returns
+     * [RetryFrom.Refused] with the reason to show. Calling it while a task runs is the ordinary refusal — it never
+     * queues, because the owner asked *this* message to go now, not after the run they were looking at.
+     *
+     * The default refuses: a session that does not own its send path (the fake, a preview) has no history to ask again.
+     */
+    fun retryFrom(userRowId: Long): RetryFrom = RetryFrom.Refused(RetryRefusal.NotAnOwnerMessage)
 
     fun close()
 
