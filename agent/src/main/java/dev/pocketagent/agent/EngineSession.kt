@@ -4421,6 +4421,8 @@ class EngineSession(
         // run's words against the next run's screen.
         runCatching { sendDrafts.clear() }
         activeRunId = null
+        // M9: the run this process was charging planning calls to is over; a later chat send has none.
+        dev.pocketagent.agent.usage.UsageScope.exit()
         AgentRunService.stop(context)
         // FIX1 P1-7: the engine belongs to this run; leaving it behind would let a later task reuse the
         // observation backend and the pending approval of a finished one. The display lease is not ours to
@@ -4904,6 +4906,9 @@ class EngineSession(
             return
         }
         activeRunId = runId
+        // M9: a planning call made inside this task is charged to it. Set here (the run id is minted a few frames up)
+        // and cleared by every ending path through `finishRun`'s own `UsageScope.exit()`.
+        dev.pocketagent.agent.usage.UsageScope.enter(runId)
         // 11-22 (OCR): the draft book is this run's; a stopped run's late composition is dropped, not kept.
         sendDrafts.begin(runId)
         plan = p

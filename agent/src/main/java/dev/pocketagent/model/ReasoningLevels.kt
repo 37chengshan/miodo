@@ -216,22 +216,106 @@ object ReasoningCatalog {
     }
 
     /** Model ids that are a thinking model by construction, and the levels their family documents. */
-    private val INFERRED_IDS: List<Pair<Regex, List<String>>> = listOf(
-        // DeepSeek's reasoner family: it always thinks, cannot be switched off, and takes the effort ladder.
-        Regex("""(?:^|/)deepseek-reasoner""", RegexOption.IGNORE_CASE) to listOf("low", "high", "max"),
-        // OpenAI's o-series and gpt-5 reasoning models accept low/medium/high.
-        Regex("""(?:^|/)(?:o[134](?:-mini|-pro)?|gpt-5(?:-mini|-nano|-pro)?)""", RegexOption.IGNORE_CASE) to
-            listOf("low", "medium", "high"),
-        // Qwen's thinking models (qwen3, qwq) take a thinking switch; as a ladder that is on/off.
-        Regex("""(?:^|/)(?:qwq|qwen3[^/]*-thinking|qwen3-max)""", RegexOption.IGNORE_CASE) to listOf("none", "high"),
-        // Gemini's 2.5 family has a per-request budget; flash can switch it off, pro cannot go below 128.
-        Regex("""(?:^|/)gemini-2\.5-flash""", RegexOption.IGNORE_CASE) to listOf("none", "low", "high"),
-        Regex("""(?:^|/)gemini-2\.5-pro""", RegexOption.IGNORE_CASE) to listOf("low", "high"),
-        Regex("""(?:^|/)gemini-3""", RegexOption.IGNORE_CASE) to listOf("none", "low", "medium", "high"),
-        // Claude's extended thinking is a budget, and the families below have always documented it.
-        Regex("""(?:^|/)claude-(?:3[-.]7|opus-4|sonnet-4|haiku-4)""", RegexOption.IGNORE_CASE) to
-            listOf("none", "low", "high"),
+    /**
+     * The documented thinking ladder of a model id's **family**, or null when the id names no family this build knows.
+     *
+     * A table, not a chain of `if`s, because the two halves of each row are the whole answer and a reader has to be able
+     * to check one against the vendor's documentation: the regex says which ids belong to the family, the ladder says
+     * what that family documents.
+     *
+     * Deliberately keyed by **model id only, never by provider.** A gateway (Open Design, OpenRouter, a company proxy)
+     * serves the same models under its own provider id, and the old table's provider-keyed answer left
+     * `deepseek-v4.1-flash-eco` on a custom endpoint at `Generic` — the exact case the settings page then showed as
+     * "nobody declared this" for a model whose family documents its ladder. The reverse risk (a proxy renaming a
+     * non-thinking model `deepseek-chat`) is why the result is reported as [ReasoningSupport.Inferred] and never as a
+     * provider declaration: a guess is labelled a guess.
+     *
+     * Order matters only where two families could match; the first match wins.
+     */
+    private val FAMILIES: List<ModelFamily> = listOf(
+        // ---- DeepSeek: every id of the family, versioned and suffixed alike (deepseek-chat, deepseek-v4.1-flash-eco,
+        // deepseek-reasoner). The reasoner cannot switch thinking off; the chat ids document the effort ladder only,
+        // which is why the table gives the documented words rather than an on/off pair.
+        ModelFamily(
+            name = "deepseek",
+            pattern = Regex("""(?:^|/)deepseek[-@]""", RegexOption.IGNORE_CASE),
+            levels = listOf("none", "low", "high", "max"),
+            // The reasoner family always thinks and never takes `none`; a filter rather than a second row, so the two
+            // cannot drift apart as the ladder changes.
+            refuseOff = Regex("""deepseek-reasoner""", RegexOption.IGNORE_CASE),
+        ),
+        // ---- Anthropic: extended thinking is a budget, and every modern Claude documents it.
+        ModelFamily(
+            name = "claude",
+            pattern = Regex("""(?:^|/)claude""", RegexOption.IGNORE_CASE),
+            levels = listOf("none", "low", "high"),
+        ),
+        // ---- OpenAI's reasoning families. `gpt-5…` and the o-series take low/medium/high; a plain `gpt-4o` does not
+        // think at all and must not match, which is why the pattern names each family rather than a prefix.
+        ModelFamily(
+            name = "gpt-5",
+            pattern = Regex("""(?:^|/)gpt-5""", RegexOption.IGNORE_CASE),
+            levels = listOf("low", "medium", "high"),
+        ),
+        ModelFamily(
+            name = "o-series",
+            pattern = Regex("""(?:^|/)(?:o1|o3|o4)(?:-|$)""", RegexOption.IGNORE_CASE),
+            levels = listOf("low", "medium", "high"),
+        ),
+        // ---- Gemini: 2.5 and 3.x both take a per-request budget; flash can switch it off, pro cannot.
+        ModelFamily(
+            name = "gemini-flash",
+            pattern = Regex("""(?:^|/)gemini-(?:2\.5|2-5|3)[^/]*flash""", RegexOption.IGNORE_CASE),
+            levels = listOf("none", "low", "high"),
+        ),
+        ModelFamily(
+            name = "gemini-pro",
+            pattern = Regex("""(?:^|/)gemini-(?:2\.5|2-5|3)""", RegexOption.IGNORE_CASE),
+            levels = listOf("low", "high"),
+        ),
+        // ---- Qwen / 通义: the thinking models take a switch, so their ladder is the two ends of it.
+        ModelFamily(
+            name = "qwen",
+            pattern = Regex("""(?:^|/)(?:qwq|qwen)""", RegexOption.IGNORE_CASE),
+            levels = listOf("none", "high"),
+            // Only the thinking products of the family: `qwen-max-latest` and the embedding ids are not thinking
+            // models, and a ladder on them would offer a field their requests reject.
+            require = Regex("""(?:qwen3|qwq|thinking)""", RegexOption.IGNORE_CASE),
+        ),
+        // ---- 智谱 GLM: 4.5 and up document a thinking switch.
+        ModelFamily(
+            name = "glm",
+            pattern = Regex("""(?:^|/)glm""", RegexOption.IGNORE_CASE),
+            levels = listOf("none", "high"),
+            require = Regex("""(?:glm-4\.[5-9]|glm-5|glm-z)""", RegexOption.IGNORE_CASE),
+        ),
+        // ---- Kimi / Moonshot: the k-series reasoning models document it; the moonshot-v1 chat ids do not.
+        ModelFamily(
+            name = "kimi",
+            pattern = Regex("""(?:^|/)(?:kimi|moonshot)""", RegexOption.IGNORE_CASE),
+            levels = listOf("none", "high"),
+            require = Regex("""(?:kimi-k|kimi-thinking|reasoner)""", RegexOption.IGNORE_CASE),
+        ),
     )
+
+    /** One row of [FAMILIES]: which ids, which documented ladder, and the two optional refinements. */
+    private class ModelFamily(
+        val name: String,
+        /** The ids that belong to the family. */
+        val pattern: Regex,
+        /** The documented ladder, in the vendor's own words. */
+        val levels: List<String>,
+        /** When set, an id must ALSO match this to be a thinking model of the family (an embedding id is not). */
+        val require: Regex? = null,
+        /** When set, an id matching this cannot switch thinking off: its ladder drops the "off" level. */
+        val refuseOff: Regex? = null,
+    ) {
+        fun ladderFor(model: String): List<String>? {
+            if (!pattern.containsMatchIn(model)) return null
+            if (require != null && !require.containsMatchIn(model)) return null
+            return if (refuseOff?.containsMatchIn(model) == true) levels.filterNot { it == ReasoningOptions.OFF } else levels
+        }
+    }
 
     /** Number ranges a budget protocol accepts per family; the last match wins. */
     private val BUDGETS: List<Pair<Regex, IntRange>> = listOf(
@@ -304,7 +388,11 @@ object ReasoningCatalog {
      * reported rather than folded into "the provider said so".
      */
     fun inferById(model: String): List<String>? =
-        INFERRED_IDS.firstOrNull { (pattern, _) -> pattern.containsMatchIn(model) }?.second
+        FAMILIES.firstNotNullOfOrNull { it.ladderFor(model) }
+
+    /** The family a model id belongs to, for a page that wants to say which one it recognised. */
+    fun familyOf(model: String): String? =
+        FAMILIES.firstOrNull { it.ladderFor(model) != null }?.name
 
     /** The budget range [model] accepts under [provider], from the API, the family, or the widest either accepts. */
     fun budgetRange(model: String, hints: ReasoningHints? = null): IntRange =

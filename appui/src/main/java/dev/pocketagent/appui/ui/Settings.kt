@@ -55,7 +55,27 @@ class PrefsPlanner(context: Context) : dev.pocketagent.agent.Planner {
     }
 
     override fun plan(userText: String, context: dev.pocketagent.agent.PlanContext) =
-        dev.pocketagent.agent.LlmPlanner(app, names = names).plan(userText, context)
+        dev.pocketagent.agent.LlmPlanner(
+            app,
+            names = names,
+            // M9: a planning call costs a token block like any other, and until now nothing wrote it down — the book
+            // file existed only for the two engine paths, so a chat run left no record at all. The address comes from
+            // the same snapshot the request is built from, and the instance from the process's one book.
+            usage = { who, usage ->
+                dev.pocketagent.agent.usage.UsageBook.forApp(app).record(who, usage)
+            },
+            usageSource = {
+                val bound = dev.pocketagent.model.ModelSnapshots.forApp(app)
+                    .snapshot().main as? dev.pocketagent.model.RoleBinding.Ready
+                dev.pocketagent.agent.usage.UsageWho(
+                    // A chat send is not a task: it has no run id, and the book keys a run only when one exists.
+                    runId = dev.pocketagent.agent.usage.UsageScope.currentRunId(),
+                    accountId = bound?.accountId.orEmpty(),
+                    providerId = bound?.providerId.orEmpty(),
+                    model = bound?.modelId.orEmpty(),
+                )
+            },
+        ).plan(userText, context)
 }
 
 private enum class SettingsPage { Main, Names, Model, Voice, Call, Shortcuts, Appearance, Approval, Setup, About, RunMode, Pairing, Live, Schedules, Care, Folders }

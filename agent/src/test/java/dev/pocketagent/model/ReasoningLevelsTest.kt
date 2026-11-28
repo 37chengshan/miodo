@@ -37,6 +37,87 @@ class ReasoningLevelsTest {
 
     private fun ref(model: String, account: String = Providers.DEEPSEEK) = ModelRef(account, model)
 
+    /**
+     * Task 2: a model id's family is recognised **regardless of provider**.
+     *
+     * The emulator case is the first row: the seeded Open Design account serves `deepseek-v4.1-flash-eco` under the
+     * `custom` provider, and the old provider-keyed table answered `Generic` — so the settings page said "nobody
+     * declared this" for a model whose family documents its ladder, while a `deepseek` provider id (a different
+     * endpoint for the same family) answered `Preset`.
+     *
+     * Every row is on one table because that is the claim: the *id* decides the family, the provider only decides the
+     * wire field. Support stays [ReasoningSupport.Inferred] — a proxy may rename anything — never `Declared`.
+     */
+    @Test
+    fun aModelIdsFamilyIsRecognisedWhateverProviderServesIt() {
+        fun inferred(provider: String, model: String) = ReasoningCatalog.detect(provider, model)
+
+        val cases = listOf(
+            // ---- DeepSeek: the versioned and suffixed ids, under a gateway and under its own provider ----
+            Triple(Providers.CUSTOM, "deepseek-v4.1-flash-eco", listOf("none", "low", "high", "max")),
+            Triple(Providers.CUSTOM, "deepseek-chat", listOf("none", "low", "high", "max")),
+            // On its own provider the preset *declares* the same ladder, which outranks the inference — that ordering
+            // is the point of having both, so this row is kept but not asserted as `Inferred` below.
+            Triple(Providers.DEEPSEEK, "deepseek-chat", listOf("none", "low", "high", "max")),
+            Triple(Providers.OPENROUTER, "deepseek/deepseek-v3.2", listOf("none", "low", "high", "max")),
+            // The reasoner cannot switch thinking off, so its ladder has no `none`.
+            Triple(Providers.CUSTOM, "deepseek-reasoner", listOf("low", "high", "max")),
+            // ---- Anthropic ----
+            Triple(Providers.CUSTOM, "claude-sonnet-4-5", listOf("none", "low", "high")),
+            Triple(Providers.ANTHROPIC, "claude-opus-4-1", listOf("none", "low", "high")),
+            Triple(Providers.OPENROUTER, "anthropic/claude-3.7-sonnet", listOf("none", "low", "high")),
+            // ---- OpenAI ----
+            Triple(Providers.OPENAI, "gpt-5-mini", listOf("low", "medium", "high")),
+            Triple(Providers.CUSTOM, "gpt-5.1-codex", listOf("low", "medium", "high")),
+            Triple(Providers.CUSTOM, "o3-mini", listOf("low", "medium", "high")),
+            Triple(Providers.CUSTOM, "o4-mini", listOf("low", "medium", "high")),
+            // ---- Gemini ----
+            Triple(Providers.CUSTOM, "gemini-2.5-flash", listOf("none", "low", "high")),
+            Triple(Providers.CUSTOM, "gemini-2.5-pro", listOf("low", "high")),
+            Triple(Providers.CUSTOM, "gemini-3-pro-preview", listOf("low", "high")),
+            // ---- Qwen ----
+            Triple(Providers.CUSTOM, "qwen3-max", listOf("none", "high")),
+            Triple(Providers.CUSTOM, "qwq-32b", listOf("none", "high")),
+            // ---- 智谱 GLM ----
+            Triple(Providers.CUSTOM, "glm-4.6", listOf("none", "high")),
+            // ---- Kimi ----
+            Triple(Providers.CUSTOM, "kimi-k2-thinking", listOf("none", "high")),
+        )
+        for ((provider, model, expected) in cases) {
+            val options = inferred(provider, model)
+            assertEquals("$provider/$model", expected, options.levels)
+            if (provider == Providers.DEEPSEEK) {
+                // Its own preset says the same words, and a declaration outranks an inference. Same ladder either way.
+                assertEquals(ReasoningSource.Preset, options.source)
+            } else {
+                assertEquals("$provider/$model is an inference", ReasoningSupport.Inferred, options.support)
+                assertEquals(ReasoningSource.Inferred, options.source)
+            }
+        }
+
+        // The families that document no level, and the ids that are not thinking models at all, stay Generic/Unknown —
+        // a table that recognised everything would be the same as no table.
+        for ((provider, model) in listOf(
+            Providers.CUSTOM to "some-gateway-model",
+            Providers.OPENAI to "gpt-4o-mini",
+            Providers.CUSTOM to "text-embedding-3-large",
+            Providers.CUSTOM to "qwen-max-latest",
+            Providers.CUSTOM to "moonshot-v1-8k",
+            Providers.CUSTOM to "glm-4-flash",
+            Providers.CUSTOM to "llama-3.3-70b-versatile",
+        )) {
+            val options = inferred(provider, model)
+            assertEquals("$model has no declared family", ReasoningSupport.Unknown, options.support)
+        }
+
+        // And the answer is provider-independent in both directions: the same id gives the same ladder anywhere.
+        val a = ReasoningCatalog.detect(Providers.CUSTOM, "deepseek-v4.1-flash-eco")
+        val b = ReasoningCatalog.detect(Providers.DEEPSEEK, "deepseek-v4.1-flash-eco")
+        assertEquals(a.levels, b.levels)
+        assertEquals("deepseek", ReasoningCatalog.familyOf("deepseek-v4.1-flash-eco"))
+        assertNull(ReasoningCatalog.familyOf("llama-3.3-70b-versatile"))
+    }
+
     @Test
     fun aModelListEntryReachesTheCatalogueThroughOneBridge() {
         // SMC-M's list keeps the vendor's vocabulary on CachedModel; this is the one place it becomes a ladder, so a
