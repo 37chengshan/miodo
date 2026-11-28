@@ -5,6 +5,7 @@ import dev.pocketagent.llm.LlmError
 import dev.pocketagent.llm.Message
 import dev.pocketagent.llm.Part
 import dev.pocketagent.llm.ProviderClients
+import dev.pocketagent.llm.gemini.validGeminiModelId
 import dev.pocketagent.llm.http.WireRequestSpec
 import dev.pocketagent.llm.http.isTlsFailure
 import dev.pocketagent.llm.http.redactSecret
@@ -101,14 +102,21 @@ class ModelProbe(http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
         if (!Providers.isUsable(baseUrl)) throw LlmError.Malformed("the base URL is not a usable http(s) address")
         val spec = Providers.spec(provider)
         val base = Providers.normalize(spec, baseUrl)
+        if (key.isNotBlank() && !Providers.isCredentialSafe(base)) {
+            throw LlmError.Malformed("a credential is not allowed on this transport")
+        }
         // A probe is a planning-shaped request: it takes the planning credential, never a speech one.
         val protocol = ProviderClients.requestSpec(spec, plannerCredential(key))
         val models = LinkedHashMap<String, CachedModel>()
         var token: String? = null
         var pages = 0
         while (true) {
+            val url = pageUrl(spec, base, token)
+            if (!Providers.endpointWithinBase(base, url.toString())) {
+                throw LlmError.Malformed("the model list endpoint leaves the configured base path")
+            }
             val request = try {
-                val builder = Request.Builder().url(pageUrl(spec, base, token)).get()
+                val builder = Request.Builder().url(url).get()
                 protocol.applyHeaders(builder)
                 builder.build()
             } catch (e: IllegalArgumentException) {
@@ -175,6 +183,7 @@ class ModelProbe(http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
         if (!Providers.isUsable(baseUrl)) return TestResult.NotFound
         val spec = Providers.spec(provider)
         val normalizedBase = Providers.normalize(spec, baseUrl)
+        if (key.isNotBlank() && !Providers.isCredentialSafe(normalizedBase)) return TestResult.Unexpected(0)
         val normalizedModel = Providers.normalizeModel(spec, model)
         // The probe sends the production shape (streaming for the providers that stream, so a server
         // that rejects `stream_options` fails here rather than on the first plan). The reply is read
@@ -198,6 +207,7 @@ class ModelProbe(http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
             "${if (normalizedBase.endsWith('/')) normalizedBase else "$normalizedBase/"}" +
                 protocol.endpointPath(normalizedModel)
         }.getOrNull()?.let { runCatching { it.toHttpUrl() }.getOrNull() } ?: return TestResult.NotFound
+        if (!Providers.endpointWithinBase(normalizedBase, url.toString())) return TestResult.NotFound
         val first = try {
             request(url, protocol, probe)
         } catch (e: IllegalArgumentException) {
@@ -316,8 +326,8 @@ class ModelProbe(http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
      * A model that cannot `generateContent` is not offered at all: the comma is the filter, not an optimisation.
      */
     private fun geminiModel(item: JSONObject): CachedModel? {
-        val name = item.optString("name").removePrefix("models/")
-        if (name.isEmpty()) return null
+        // A list entry is remote data; a name that would change the path must never reach the picker or a request.
+        val name = validGeminiModelId(item.optString("name")) ?: return null
         val methods = item.optJSONArray("supportedGenerationMethods")
         val canGenerate = methods == null || (0 until methods.length()).any { methods.optString(it) == "generateContent" }
         if (!canGenerate) return null

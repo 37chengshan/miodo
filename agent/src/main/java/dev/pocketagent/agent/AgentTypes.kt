@@ -333,6 +333,14 @@ data class PlanContext(
     val attachments: List<OutgoingAttachment> = emptyList(),
     val modelTrace: ModelTrace? = null,
     /**
+     * The exact model snapshot the session used to judge attachments, when it has one.
+     *
+     * The planner must dispatch this same object rather than resolving a second snapshot: a settings edit between
+     * the gate and the request could otherwise judge one main model and send to another (review R6 P1-3). Null for
+     * callers with no session; the planner then resolves its own.
+     */
+    val modelSnapshot: dev.pocketagent.model.ModelRunSnapshot? = null,
+    /**
      * C1: the visible answer text this request has produced **so far** — a snapshot, not a piece.
      *
      * The plan request answers in one JSON document, so the answer the owner reads is a field of a document that is
@@ -359,3 +367,11 @@ data class PlanContext(
 )
 
 class PlannerUnavailable(message: String) : Exception(message)
+
+/**
+ * The image-bearing request had no usable model that can see images.
+ *
+ * Distinct from a provider's 400 saying it cannot read the image: here nothing was sent to a text-only model. The
+ * session maps it to the existing "the current model cannot read image attachments" outcome.
+ */
+class ImageAttachmentsUnsupported : Exception("no selected model can read image attachments")

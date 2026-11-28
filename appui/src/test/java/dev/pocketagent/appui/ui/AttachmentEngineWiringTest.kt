@@ -10,9 +10,16 @@ import dev.pocketagent.agent.Planner
 import dev.pocketagent.agent.Row
 import dev.pocketagent.agent.RunOptions
 import dev.pocketagent.agent.queue.FollowUpQueue
+import dev.pocketagent.model.ModelSettings
+import dev.pocketagent.model.ModelSnapshots
 import dev.pocketagent.model.ModelStorage
+import dev.pocketagent.model.ProviderSettingsStore
 import dev.pocketagent.model.Providers
 import dev.pocketagent.model.ThinkingDepth
+import dev.pocketagent.secrets.CipherBlob
+import dev.pocketagent.secrets.KeyValueStore
+import dev.pocketagent.secrets.SecretCrypto
+import dev.pocketagent.secrets.SecretStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -27,8 +34,13 @@ import java.util.concurrent.atomic.AtomicReference
 class AttachmentEngineWiringTest {
     @Test fun sendingAPhotoPassesTheOptionsAndKeepsAUserPreview() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val config = ModelStorage.config(context)
-        checkNotNull(config.save(Providers.CUSTOM, "http://localhost:1", "fixture"))
+        // A legacy document with its key, so the frozen main binding is callable and its catalogue vision is read.
+        val legacy = ModelSettings(Providers.CUSTOM, "http://localhost:1", "fixture", vision = true)
+        val kv = MemoryStore()
+        val secrets = SecretStore(kv, PlainCrypto())
+        secrets.put(SecretStore.LLM, "sk-fixture")
+        val store = ProviderSettingsStore(kv, secrets)
+        val snapshots = ModelSnapshots(store, secrets, legacy = { legacy })
         val captured = AtomicReference<PlanContext?>()
         val planner = object : Planner {
             override fun plan(userText: String, context: PlanContext): AgentPlan {
@@ -37,7 +49,7 @@ class AttachmentEngineWiringTest {
             }
         }
         val session = EngineSession(context, planner = planner, engineProbe = { null },
-            care = { null }, memory = null, queue = FollowUpQueue())
+            care = { null }, memory = null, queue = FollowUpQueue(), snapshotsFactory = { snapshots })
         try {
             val photo = OutgoingAttachment("example.jpg", "image/jpeg", byteArrayOf(1, 2, 3))
             session.send("看图", RunOptions(attachments = listOf(photo)))
@@ -51,6 +63,20 @@ class AttachmentEngineWiringTest {
         } finally {
             session.close()
         }
+    }
+
+    private class MemoryStore : KeyValueStore {
+        private val values = java.util.concurrent.ConcurrentHashMap<String, String>()
+        override fun get(key: String): String? = values[key]
+        override fun put(key: String, value: String): Boolean { values[key] = value; return true }
+        override fun putAll(values: Map<String, String>): Boolean { this.values.putAll(values); return true }
+        override fun remove(key: String): Boolean = values.remove(key) != null
+        override fun clear(): Boolean { values.clear(); return true }
+    }
+
+    private class PlainCrypto : SecretCrypto {
+        override fun encrypt(plain: ByteArray): CipherBlob = CipherBlob(ByteArray(12), plain)
+        override fun decrypt(iv: ByteArray, ciphertext: ByteArray): ByteArray = ciphertext
     }
 
     @Test fun ownerCanSetDeepWithoutAModelCall() {

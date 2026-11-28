@@ -119,6 +119,28 @@ class ProviderSettingsWriteTest {
     }
 
     @Test
+    fun aRefusedOrphanRecordIsRetriedByTheNextRead() = runBlocking {
+        // The optional R6 case: the credential delete failed, and the durable orphan record write also failed.
+        // The slot must stay in the in-memory retry set, and the next read must clean the ciphertext once writes work.
+        val kv = RefusingRemoveStore()
+        val secrets = secretStore(kv)
+        val store = ProviderSettingsStore(kv, secrets)
+        val controller = ModelSettingsController(store = store, newId = { "a" })
+        val account = addAccount(controller, store)
+        val oldSlot = account.keySlot
+
+        kv.refuseRemove = true
+        kv.refuseOrphanRecord = true
+        assertTrue("the row is gone", controller.removeAccount(account.id))
+        assertTrue("the ciphertext is still there", secrets.state(oldSlot) is SecretState.Readable)
+
+        kv.refuseRemove = false
+        kv.refuseOrphanRecord = false
+        store.read() // triggers the pending-orphan retry
+        assertEquals("the retry removed it", SecretState.Absent, secrets.state(oldSlot))
+    }
+
+    @Test
     fun aRefusedKeyClearIsNotReportedAsCleared() = runBlocking {
         // The only key write path is saveAccount's generation staging. SecretStore.remove returns the device's
         // answer, and a refused clear must not claim the old slot is gone (review P0-1b). The old `putKey` shortcut,
@@ -177,7 +199,12 @@ class ProviderSettingsWriteTest {
     private class RefusingRemoveStore(val inner: MemoryKeyValueStore = MemoryKeyValueStore()) : KeyValueStore by inner {
         @Volatile
         var refuseRemove = false
+        @Volatile
+        var refuseOrphanRecord = false
 
         override fun remove(key: String): Boolean = if (refuseRemove) false else inner.remove(key)
+
+        override fun put(key: String, value: String): Boolean =
+            if (refuseOrphanRecord && key == "provider_settings_orphan_slots") false else inner.put(key, value)
     }
 }

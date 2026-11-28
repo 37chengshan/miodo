@@ -2064,10 +2064,12 @@ class EngineSession(
         activeRequestId = requestId
         val trace = ModelTrace.forRun(context, runId)
         activeModelTrace = trace
-        // The one multi-provider configuration, not the legacy single-provider form: the image capability that
-        // matters is the main model this send will be planned with (Gemini P1-3).
-        val attachmentModels = snapshotsFactory(context)
-        val attachments = attachmentsForModel(options.attachments, attachmentModels)
+        // Only a picture needs the snapshot read: it is both the gate and the planner's dispatch source, so a
+        // settings edit cannot judge one main model and send to another (review R6 P1-3). A text-only line lets the
+        // planner resolve its own reader, which keeps injected planners (legacy config, tests) working.
+        val attachmentSnapshot = options.attachments.takeIf { list -> list.any { it.isImage } }
+            ?.let { snapshotsFactory(context).snapshot() }
+        val attachments = attachmentsForModel(options.attachments, attachmentSnapshot)
         if (text.isBlank() && attachments.isEmpty()) return
         val prompt = plannerInput.ifBlank { context.getString(R.string.attachment_only_prompt) }
         // Only a line that starts something: an answer or a queued line must not move the run that is planning.
@@ -2139,6 +2141,7 @@ class EngineSession(
                 openOnAgentScreen = lingering.state.value?.let { held -> "${held.label} = ${held.pkg}" },
                 attachments = attachments,
                 modelTrace = trace,
+                modelSnapshot = attachmentSnapshot,
                 requestId = requestId,
                 // C1: the answer appears while it is written, in the one row this send owns.
                 reply = { snapshot -> publishReplySnapshot(snapshot, token) },
@@ -2321,7 +2324,7 @@ class EngineSession(
                 val line = plannerMessage(t)
                 mutable.update { it.copy(thinking = false, mood = Mood.Tripped) }
                 endTaskWithReason(line)
-                if (attachments.any { it.isImage } && imageRequestRefused(t)) {
+                if (attachments.any { it.isImage } && (imageRequestRefused(t) || t is ImageAttachmentsUnsupported)) {
                     notice(SessionNoticeKind.PLANNER_PARSE, texts.text(TextKey.AttachmentVision))
                 } else {
                     notice(plannerNoticeKind(t), line)
@@ -4379,31 +4382,15 @@ class EngineSession(
      */
     private fun attachmentsForModel(
         attachments: List<OutgoingAttachment>,
-        /** The models this send will use; the main model is the one the planner request goes to. */
-        models: dev.pocketagent.model.ModelSnapshots,
+        /** The frozen models this send will dispatch with; null for a text-only send. */
+        snapshot: dev.pocketagent.model.ModelRunSnapshot?,
     ): List<OutgoingAttachment> {
         if (attachments.none { it.isImage }) return attachments
-        if (mainModelSeesImages(models)) return attachments
+        // Presets have no owner declaration; [RoleBinding.Ready.vision] already carries the catalogue fallback.
+        val main = snapshot?.main as? dev.pocketagent.model.RoleBinding.Ready
+        if (main?.vision == true) return attachments
         notice(SessionNoticeKind.TERMINAL_FAILED, texts.text(TextKey.AttachmentVision))
         return attachments.filterNot { it.isImage }
-    }
-
-    /**
-     * Whether the configured main model accepts pictures, even when it cannot be called right now (a missing key
-     * makes the binding unavailable, but the capability is still the owner's declaration — and the planner will
-     * report the missing key itself).
-     */
-    private fun mainModelSeesImages(models: dev.pocketagent.model.ModelSnapshots): Boolean {
-        val snapshot = models.snapshot()
-        (snapshot.main as? dev.pocketagent.model.RoleBinding.Ready)?.let { return it.vision == true }
-        val state = runCatching { models.state() }.getOrNull()
-        val ref = state?.roles?.main
-        if (ref != null) {
-            return state.account(ref.accountId)?.seesImages == true
-        }
-        // No account yet: the legacy form is the pair the first planner request would use.
-        val legacy = runCatching { models.legacySettings() }.getOrNull() ?: return false
-        return legacy.vision ?: dev.pocketagent.model.ProviderCatalog.declaresVision(legacy.provider)
     }
 
     private fun takeCrossAppAttachments(): List<OutgoingAttachment> {

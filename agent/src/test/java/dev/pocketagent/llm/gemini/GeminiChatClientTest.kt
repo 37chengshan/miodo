@@ -380,4 +380,36 @@ class GeminiChatClientTest {
         assertFalse(error.body.contains(key.take(10)))
         assertTrue(error.body.contains("***"))
     }
+
+    @Test
+    fun aTenantPrefixIsKeptForANormalModel() {
+        server.enqueue(ok(textReply))
+        val base = server.url("/tenant-a").toString().trimEnd('/')
+        GeminiChatClient(base, key).start(request()).await()
+        assertEquals("/tenant-a/v1beta/models/gemini-2.5-flash:generateContent", server.takeRequest().path)
+    }
+
+    @Test
+    fun aModelNameCannotWalkIntoAnotherTenantBeforeAnyRequest() {
+        val base = server.url("/tenant-a").toString().trimEnd('/')
+        for (model in listOf("../tenant-b/steal", "models/../../tenant-b", "gemini%2F..%2Ftenant-b", "gemini/../x", "gemini?x=1", "gemini#x")) {
+            val error = runCatching { GeminiChatClient(base, key).start(request(model)).await() }.exceptionOrNull()
+            assertTrue("$model must be refused: $error", error is LlmError.Malformed)
+        }
+        assertEquals("the other prefix saw no request", 0, server.requestCount)
+    }
+
+    @Test
+    fun onlyAFamilyIdWithAnOptionalModelsPrefixIsAValidGeminiSegment() {
+        assertEquals("gemini-2.5-flash", validGeminiModelId("models/gemini-2.5-flash"))
+        assertEquals("gemini-3-pro-preview", validGeminiModelId("gemini-3-pro-preview"))
+        assertNull(validGeminiModelId("../tenant-b"))
+        assertNull(validGeminiModelId("models/../x"))
+        assertNull(validGeminiModelId("gemini%2f.."))
+        assertNull(validGeminiModelId("gemini%2e%2e"))
+        assertNull(validGeminiModelId("gemini\\x"))
+        assertNull(validGeminiModelId("gemini?x=1"))
+        assertNull(validGeminiModelId("gemini#x"))
+        assertNull(validGeminiModelId("models/gemini/../../x"))
+    }
 }

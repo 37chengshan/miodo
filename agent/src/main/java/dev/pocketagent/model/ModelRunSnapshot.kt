@@ -52,7 +52,12 @@ sealed interface RoleBinding {
         /** The provider id the wire format resolves through ([ProviderAccount.wireId]). */
         val providerId: String,
         val baseUrl: String,
-        /** The owner's declared ability to accept a picture, when they declared it. */
+        /**
+         * Whether this model may be shown a picture, resolved from the owner's declaration or the catalogue.
+         *
+         * A preset account with `visionDeclared == null` still carries the catalogue's answer; an attachment gate
+         * must never read the raw nullable declaration and mistake "not declared" for "cannot see images".
+         */
         val vision: Boolean?,
         /** The thinking depth chosen for this role, or null when nothing was chosen yet. */
         val thinkingDepth: ThinkingDepth?,
@@ -221,7 +226,7 @@ object ModelRunSnapshotFactory {
                 ) SecretStore.LLM else null,
                 providerId = settings.provider,
                 baseUrl = settings.baseUrl,
-                vision = settings.vision,
+                vision = settings.vision ?: ProviderCatalog.declaresVision(settings.provider),
                 thinkingDepth = settings.thinkingDepth,
                 // The legacy pair is (LEGACY_ACCOUNT, settings.model): the same key the page writes when the owner has
                 // not created an account yet, so a level chosen on the old form still reaches the request.
@@ -278,7 +283,7 @@ object ModelRunSnapshotFactory {
             keySlot = if (account.needsKey || storedCredential) account.keySlot else null,
             providerId = account.wireId,
             baseUrl = account.baseUrl,
-            vision = account.visionDeclared,
+            vision = account.seesImages,
             thinkingDepth = thinkingDepth,
             configEpoch = account.configEpoch,
             reasoningLevel = reasoningLevel(ref, role),

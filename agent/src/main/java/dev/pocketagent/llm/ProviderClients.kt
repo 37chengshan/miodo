@@ -10,6 +10,7 @@ import dev.pocketagent.llm.okhttp.RequestJson
 import dev.pocketagent.model.ApiFlavor
 import dev.pocketagent.model.ModelSettings
 import dev.pocketagent.model.ProviderSpec
+import dev.pocketagent.model.ProviderUrlException
 import dev.pocketagent.model.Providers
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
@@ -92,6 +93,11 @@ object ProviderClients {
         val key = apiKey.value
         val spec = settings.spec
         val base = Providers.normalize(spec, settings.baseUrl)
+        // The runtime half of the transport rule. A persisted account or legacy document may predate the save
+        // checks; neither engine may build a client that would send its key over public plain HTTP.
+        if (key.isNotBlank() && !Providers.isCredentialSafe(base)) {
+            throw ProviderUrlException("a credential is not allowed on this transport")
+        }
         val model = Providers.normalizeModel(spec, settings.model)
         // M5: the level a request carries is one decision, made here. The owner's own choice for this (provider, model)
         // wins; otherwise the three-way shortcut becomes an effort for the providers whose field is an effort, and
@@ -143,15 +149,20 @@ object ProviderClients {
         /** Same shape as planning: the probe must not pass where the first plan fails. */
         stream: Boolean = false,
         baseUrl: String = spec.defaultBaseUrl,
-    ): WireRequestSpec = when (spec.flavor) {
-        ApiFlavor.OpenAi -> OpenAiRequest(
-            apiKey.value,
-            maxTokens,
-            tokenLimitParam,
-            stream && wantsReasoningEffort(spec, baseUrl),
-        )
-        ApiFlavor.Anthropic -> AnthropicProtocol(apiKey.value, maxTokens)
-        ApiFlavor.Gemini -> GeminiProtocol(apiKey.value, maxTokens)
+    ): WireRequestSpec {
+        if (apiKey.value.isNotBlank() && !Providers.isCredentialSafe(baseUrl)) {
+            throw ProviderUrlException("a credential is not allowed on this transport")
+        }
+        return when (spec.flavor) {
+            ApiFlavor.OpenAi -> OpenAiRequest(
+                apiKey.value,
+                maxTokens,
+                tokenLimitParam,
+                stream && wantsReasoningEffort(spec, baseUrl),
+            )
+            ApiFlavor.Anthropic -> AnthropicProtocol(apiKey.value, maxTokens)
+            ApiFlavor.Gemini -> GeminiProtocol(apiKey.value, maxTokens)
+        }
     }
 
     const val MAX_TOKENS = "max_tokens"

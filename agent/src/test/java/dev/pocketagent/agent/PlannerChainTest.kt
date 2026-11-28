@@ -67,7 +67,7 @@ class PlannerChainTest {
     }
 
     /** One account pointing at [server], with a readable key unless [key] is false. */
-    private fun account(server: MockWebServer, id: String, readable: Boolean = true) {
+    private fun account(server: MockWebServer, id: String, readable: Boolean = true, vision: Boolean? = null) {
         val url = server.url("/").toString().trimEnd('/')
         store.write(
             store.read().let { state ->
@@ -78,6 +78,7 @@ class PlannerChainTest {
                         name = id,
                         flavor = ApiFlavor.OpenAi,
                         baseUrl = url,
+                        visionDeclared = vision,
                     ),
                 )
             },
@@ -297,6 +298,33 @@ class PlannerChainTest {
             runCatching { backup.shutdown() }
         }
     }
+
+    @Test
+    fun anImageIsNeverSentToATextOnlyFallback() {
+        // R6 P1-3: a 429 on the vision-capable main must not silently hand the same picture to a fallback the
+        // catalogue says cannot see images. With no image-capable fallback, the run gets the unsupported-image outcome.
+        val main = origin()
+        val backup = origin()
+        try {
+            account(main, "acc-main", vision = true)
+            account(backup, "acc-backup", vision = false)
+            roles("acc-main:m-main")
+            store.setFallback(0, ModelRef("acc-backup", "m-backup"))
+            main.alwaysRateLimited()
+            backup.enqueue(sse(input = 22))
+
+            val result = runCatching {
+                planner().plan("look", PlanContext(attachments = listOf(image())))
+            }
+            assertTrue("the run fails as unsupported images: $result", result.exceptionOrNull() is ImageAttachmentsUnsupported)
+            assertEquals("the text-only fallback received no request", 0, backup.requestCount)
+        } finally {
+            runCatching { main.shutdown() }
+            runCatching { backup.shutdown() }
+        }
+    }
+
+    private fun image() = OutgoingAttachment("photo.jpg", "image/jpeg", byteArrayOf(1, 2, 3))
 
     @Test
     fun aFallbackOnTheSameOriginAndModelStillUsesItsOwnAccountKey() {

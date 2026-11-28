@@ -154,6 +154,11 @@ internal class WireClient(
 
         /** Request construction is the one place OkHttp throws with the header value in the message. */
         private fun buildRequest(endpoint: HttpUrl, payload: String): Request = try {
+            // Before the protocol can attach the credential: the resolved URL must still belong to the configured
+            // tenant path. The model-id validator is the first line; this check also covers a protocol path bug.
+            if (!dev.pocketagent.model.Providers.endpointWithinBase(base.toString(), endpoint.toString())) {
+                throw LlmError.Malformed("endpoint leaves the configured base path")
+            }
             val builder = Request.Builder().url(endpoint).post(payload.toRequestBody(JSON_MEDIA_TYPE))
             protocol.applyHeaders(builder)
             builder.build()

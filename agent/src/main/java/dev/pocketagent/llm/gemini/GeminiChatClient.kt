@@ -62,6 +62,26 @@ class GeminiChatClient(
 
 const val GEMINI_DEFAULT_MAX_TOKENS = 1024
 
+/**
+ * The model id as one URL data segment, or null when it could change the path.
+ *
+ * Gemini's adapter is the only one that puts a model name into a URL. A picker entry or a typed id must not be
+ * able to add `/`, `..`, a query/fragment, an encoded separator (`%2f`, `%2e`) or a backslash; the legitimate
+ * `models/` resource prefix is stripped once. Ordinary family ids (`gemini-2.5-flash`) are unaffected.
+ */
+internal fun validGeminiModelId(raw: String): String? {
+    val id = raw.trim().removePrefix("models/")
+    if (id.isEmpty() || id == "." || id == "..") return null
+    if (id.any { it == '/' || it == '\\' || it == '?' || it == '#' || it.isWhitespace() || it.isISOControl() }) {
+        return null
+    }
+    if (".." in id) return null
+    // Percent-encoded path separators and dot segments must be refused before OkHttp can decode them.
+    val lower = id.lowercase()
+    if (lower.contains("%2f") || lower.contains("%2e") || lower.contains("%5c")) return null
+    return id
+}
+
 internal class GeminiProtocol(
     private val apiKey: String,
     private val maxTokens: Int = GEMINI_DEFAULT_MAX_TOKENS,
@@ -74,7 +94,11 @@ internal class GeminiProtocol(
         require(maxTokens > 0) { "maxTokens must be positive" }
     }
 
-    override fun endpointPath(model: String): String = "v1beta/models/${model.removePrefix("models/")}:generateContent"
+    override fun endpointPath(model: String): String {
+        val id = validGeminiModelId(model)
+            ?: throw LlmError.Malformed("invalid Gemini model id")
+        return "v1beta/models/$id:generateContent"
+    }
 
     override fun redact(text: String): String = redactSecret(text, apiKey)
 
