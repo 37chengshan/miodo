@@ -99,8 +99,9 @@ class ProviderSettingsWriteTest {
 
     @Test
     fun aRefusedKeyClearIsNotReportedAsCleared() = runBlocking {
-        // SecretStore.remove now returns the device's answer; putKey must pass that through instead of claiming a
-        // blank key cleared the slot (review P0-1b).
+        // The only key write path is saveAccount's generation staging. SecretStore.remove returns the device's
+        // answer, and a refused clear must not claim the old slot is gone (review P0-1b). The old `putKey` shortcut,
+        // which wrote the current slot without a generation, is gone so it cannot be reintroduced.
         val kv = MemoryKeyValueStore()
         val secrets = secretStore(kv)
         val store = ProviderSettingsStore(kv, secrets)
@@ -108,9 +109,10 @@ class ProviderSettingsWriteTest {
         val account = addAccount(controller, store)
 
         kv.refuseWrites = true
-        assertEquals(ModelSettingsProblem.KeyNotSaved, store.putKey(account, ""))
+        assertEquals(ModelSettingsProblem.KeyNotSaved, controller.setKey(account.id, ""))
         kv.refuseWrites = false
         assertEquals("the ciphertext is still the one a request would send", "sk-origin-a", secrets.get(account.keySlot))
+        assertEquals("and the committed generation did not move", 0L, store.read().account(account.id)!!.credentialGeneration)
     }
 
     /** An account on a fake origin, added through the page's controller with its own key. */
