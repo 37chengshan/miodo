@@ -176,6 +176,27 @@ wait "$victim" 2>/dev/null
 check "a live pid is signalled, and only it" "143" "$?"
 rm -rf "$OUT"
 
+# F5C-B3: the journal must be sliced to this case, exactly like the two traces beside it.
+#
+# 20261128-135513 reported 41 journal rows for a run that wrote none: the file is append-only, the offset was
+# recorded, and nothing subtracted it. The block is read from the shipped script and run against a fixture whose
+# first two rows predate the case.
+slice_block=$(sed -n '/^  OLDJ=\$(cat "\$OUT\/\.old-journal-bytes" 2>\/dev\/null || echo 0)$/,/^fi$/p' "$script")
+if [ -z "$slice_block" ]; then
+  echo "FAIL could not find the journal slice in run-case.sh" >&2
+  exit 1
+fi
+OUT=$(mktemp -d)
+printf 'old-1\nold-2\nnew-1\nnew-2\n' > "$OUT/journal.jsonl"
+# Byte offset just past the two old rows ("old-N\n" is 6 bytes each).
+printf '12\n' > "$OUT/.old-journal-bytes"
+# shellcheck disable=SC2034
+OLDJ=""
+eval "$slice_block"
+check "the journal is sliced to this case" "new-1
+new-2" "$(cat "$OUT/journal.slice.jsonl" 2>/dev/null)"
+rm -rf "$OUT"
+
 # The argument contract: an unknown case or mode must be refused before anything touches the device.
 "$script" >/dev/null 2>&1; check "no arguments is a usage error" 4 "$?"
 "$script" not-a-case auto >/dev/null 2>&1; check "an unknown case is a usage error" 4 "$?"

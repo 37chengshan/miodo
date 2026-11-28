@@ -306,7 +306,14 @@ if copy_runas files/observe-trace.jsonl "$OUT/observe-trace.jsonl" required; the
 fi
 
 # 3. the engine journal: admission, refusals and effect, the action-side evidence
-copy_runas files/journal.jsonl "$OUT/journal.jsonl" required
+if copy_runas files/journal.jsonl "$OUT/journal.jsonl" required; then
+  # F5C-B3 item (evidence gap): the journal is append-only and the offsets above record where this case's run
+  # starts, but nothing ever subtracted them. On a device whose file never rotated, every manifest then reported
+  # the cumulative history as "this run's actions" — 20261128-135513 reported 41 actions for a run that wrote none,
+  # and they were 2 hours old. Sliced exactly like the two traces beside it.
+  OLDJ=$(cat "$OUT/.old-journal-bytes" 2>/dev/null || echo 0)
+  tail -c "+$((OLDJ + 1))" "$OUT/journal.jsonl" > "$OUT/journal.slice.jsonl"
+fi
 
 # 4. the debug entry's own state after the run
 copy_runas files/probe.txt "$OUT/probe.txt" required
@@ -420,7 +427,7 @@ cat > "$OUT/manifest.json" <<JSON
   "finalState": "$FINAL_STATE",
   "runId": null,
   "startFailure": $(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]) if sys.argv[1] else "null")' "$START_FAILURE"),
-  "counts": {"observations": $(lines_of "$OUT/observe-trace.slice.jsonl"), "actions": $(lines_of "$OUT/journal.jsonl")},
+  "counts": {"observations": $(lines_of "$OUT/observe-trace.slice.jsonl"), "actions": $(lines_of "$OUT/journal.slice.jsonl")},
   "timings": {"firstTokenMs": $([ -z "$load_first" ] && echo null || echo "$load_first"), "runWallMs": $total_ms},
   "collected": $HAVE_JSON,
   "missing": $MISSING_JSON
@@ -474,7 +481,7 @@ fi
   echo "- first token: ${load_first:-not recorded}"
   echo "- run wall time: ${total_ms} ms"
   echo "- observation rows: $(lines_of "$OUT/observe-trace.slice.jsonl")"
-  echo "- journal rows: $(lines_of "$OUT/journal.jsonl")"
+  echo "- journal rows: $(lines_of "$OUT/journal.slice.jsonl")"
 } > "$OUT/results.md"
 
 # Housekeeping files are not evidence; keep the directory readable.
