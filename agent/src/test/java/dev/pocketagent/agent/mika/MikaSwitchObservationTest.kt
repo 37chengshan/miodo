@@ -75,7 +75,7 @@ class MikaSwitchObservationTest {
                 bindsTo = { it.displayId == display },
                 clock = { old.wall },
                 engine = old.engine,
-                openApp = { _, _ -> true },
+                launchApp = { _, _ -> true },
                 rebuildEngineFor = { next.engine },
             ),
             TaskRunLedger(),

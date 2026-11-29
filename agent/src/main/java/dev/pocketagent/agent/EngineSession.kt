@@ -3161,7 +3161,7 @@ class EngineSession(
                     plan = plan.steps,
                     stopped = { activeRunId != runId },
                     engine = engine,
-                    launchApp = { pkg, _ -> openAppDuringRun(pkg) },
+                    launchApp = { pkg, cold -> openAppDuringRunCancellable(pkg, cold) },
                     listApps = { appsForNaming?.installed()?.map { it.pkg to it.label }.orEmpty() },
                     latestStamp = { engine.latestStampForRun() },
                     turnSource = turns,
@@ -3229,10 +3229,7 @@ class EngineSession(
                             texts.text(TextKey.ConfirmAskNo),
                         )
                     },
-                    // V-04: the model's `phone_launch_app` goes through the same session seam the planned target's
-                    // launch uses; a launch that the system blocks says so instead of reading the owner's screen.
                     // Review #3: cold is carried through, the poll is cancellable, and a switch rebinds the gate.
-                    openApp = { target, cold -> openAppDuringRunCancellable(target, cold) },
                     rebuildEngineFor = { target ->
                         runCatching { rebuildEngineFor(target, service, displayId, runId) }.getOrNull()
                     },

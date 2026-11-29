@@ -43,7 +43,7 @@ class MikaLaunchColdTest {
             clock = { world.wall },
             observe = { world.current!! },
             latestStamp = { null },
-            openApp = { pkg, cold -> seen = pkg to cold; true },
+            launchApp = { pkg, cold -> seen = pkg to cold; true },
         )
         val result = port.openApp("com.android.settings", cold = true)
         assertEquals("the host launch is reported as done", MikaActionResult.Ok(changed = true), result)
@@ -62,7 +62,7 @@ class MikaLaunchColdTest {
             clock = { world.wall },
             observe = { world.current!! },
             latestStamp = { null },
-            openApp = { _, c -> cold = c; true },
+            launchApp = { _, c -> cold = c; true },
         )
         port.openApp("com.android.settings", cold = false)
         assertEquals(false, cold)

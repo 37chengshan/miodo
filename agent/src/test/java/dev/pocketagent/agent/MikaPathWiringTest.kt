@@ -164,8 +164,11 @@ class MikaPathWiringTest {
         assertTrue("a blocked launch is its own cause", "LAUNCH_BLOCKED_BY_SYSTEM" in source)
         assertTrue("the run ends on it instead of reading main", "launch_blocked_by_system" in source)
         val port = java.io.File("src/main/java/dev/pocketagent/agent/mika/GateScreenPort.kt").readText()
-        assertTrue("the model's phone_launch_app uses the host seam", "private val openApp: (suspend (String, Boolean) -> Boolean)?" in port)
-        assertTrue("a refused launch says which one it was", "launch_blocked_by_system" in port)
+        assertTrue(
+            "the model's phone_launch_app uses the host seam",
+            "private val launchApp: (suspend (packageName: String, cold: Boolean) -> Boolean)" in port,
+        )
+        assertTrue("a refused launch says which one it was", "launch_refused" in port)
     }
 
     @Test
@@ -193,7 +196,7 @@ class MikaPathWiringTest {
             "moveTask = if (leaseId != null)",
             "waitForOwner = waitForOwner,",
             "confirmationQuestion = {",
-            "openApp = { target, cold -> openAppDuringRunCancellable(target, cold) },",
+            "launchApp = { pkg, cold -> openAppDuringRunCancellable(pkg, cold) },",
             "rebuildEngineFor = { target ->",
         )) {
             assertTrue("the Mika factory must wire `$needed`", needed in factory)
