@@ -30,6 +30,7 @@ class VdReconnectBudgetTest {
             onDebuggingEnabled: () -> Unit,
             onWifiAvailable: () -> Unit,
             onDebuggingDisabled: () -> Unit,
+            onWifiLost: () -> Unit,
         ): AutoCloseable = AutoCloseable {}
 
         override fun debuggingEnabled(): Boolean = enabled

@@ -32,6 +32,7 @@ class AndroidPairingEnvironment(private val context: Context) : PairingEnvironme
         onDebuggingEnabled: () -> Unit,
         onWifiAvailable: () -> Unit,
         onDebuggingDisabled: () -> Unit,
+        onWifiLost: () -> Unit,
     ): AutoCloseable {
         val app = context.applicationContext
         val handler = Handler(Looper.getMainLooper())
@@ -58,6 +59,7 @@ class AndroidPairingEnvironment(private val context: Context) : PairingEnvironme
         val connectivity = app.getSystemService(ConnectivityManager::class.java)
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) = onWifiAvailable()
+            override fun onLost(network: Network) = onWifiLost()
         }
         val request = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)

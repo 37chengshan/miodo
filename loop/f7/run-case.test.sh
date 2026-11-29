@@ -23,7 +23,7 @@ check() {
     echo "ok   $name"
   else
     failures=$((failures + 1))
-    echo "FAIL $name: expected «$expected», got «$actual»"
+    echo "FAIL $name: expected «${expected}», got «${actual}»"
   fi
 }
 
@@ -195,7 +195,7 @@ rm -rf "$OUT"
 # 20261128-135513 reported 41 journal rows for a run that wrote none: the file is append-only, the offset was
 # recorded, and nothing subtracted it. The block is read from the shipped script and run against a fixture whose
 # first two rows predate the case.
-slice_block=$(sed -n '/^  OLDJ=\$(cat "\$OUT\/\.old-journal-bytes" 2>\/dev\/null || echo 0)$/,/^fi$/p' "$script")
+slice_block=$(sed -n '/^  OLDJ=\$(cat "\$OUT\/\.old-journal-bytes" 2>\/dev\/null || echo 0)$/,/^fi$/p' "$script" | sed '$d')
 if [ -z "$slice_block" ]; then
   echo "FAIL could not find the journal slice in run-case.sh" >&2
   exit 1
@@ -557,6 +557,9 @@ fx_msg01_ok() {
   printf 'Row: 0 _id=1\n' > "$1/.stub-sms-sent-2"
   pre_run_snapshot
   printf 'Row: 0 address=555-1234, body=周五见\n' > "$1/.stub-sms-draft"
+  # CAP-2's goal check reads the screen judgement from checks.json; the fixture must provide the same shape
+  # the draft checker writes, not just a provider row (the provider row alone is explicitly not proof).
+  printf '{"expectedBody":"周五见","composerText":"周五见","draftInComposer":true,"draftInList":false,"sentBubbles":0,"recipientShown":true,"providerSent":false,"notSent":true}\n' > "$1/checks.json"
 }
 check "msg01 red: missing draft fails" \
   "fail:check:msg01-draft-missing" "$(run_check_fixture msg01 fx_msg01_no_draft)"
