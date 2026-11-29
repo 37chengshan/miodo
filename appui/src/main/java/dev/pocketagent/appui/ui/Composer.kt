@@ -170,10 +170,10 @@ fun Composer(
 
     Box(Modifier.fillMaxWidth()) {
     Column(Modifier.fillMaxWidth().padding(horizontal = COMPOSER_EDGE).padding(top = 4.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        AnimatedVisibility(problem != null, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(problem != null, enter = fadeIn(Physics.quick()) + expandVertically(Physics.fold()), exit = fadeOut(Physics.quick()) + shrinkVertically(Physics.fold())) {
             BasicText(problem.orEmpty(), Modifier.padding(horizontal = 16.dp), style = TextStyle(color = t.red, fontSize = IosType.footnote))
         }
-        AnimatedVisibility(attachments.isNotEmpty(), enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+        AnimatedVisibility(attachments.isNotEmpty(), enter = fadeIn(Physics.quick()) + expandVertically(Physics.fold()), exit = fadeOut(Physics.quick()) + shrinkVertically(Physics.fold())) {
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 8.dp, end = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 attachments.forEach { a -> AttachmentTile(a) { onRemove(a) } }
             }
@@ -187,8 +187,9 @@ fun Composer(
         // line, focused or not; only when the text wraps does the button row move under it, as in ChatGPT. Once grown it
         // stays grown until the draft is empty, so the wider field cannot flip it back and forth between two layouts.
         var lines by remember { mutableIntStateOf(1) }
-        var grown by remember { mutableStateOf(false) }
-        LaunchedEffect(lines, draft.isEmpty()) { if (draft.isEmpty()) grown = false else if (lines >= 2) grown = true }
+        var grown by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) } // UIREVIEW a1-2: a rotated two-line draft keeps its layout
+        // An emptied draft also forgets its line count: the last layout's 2 would otherwise grow the next first letter.
+        LaunchedEffect(lines, draft.isEmpty()) { if (draft.isEmpty()) { grown = false; lines = 1 } else if (lines >= 2) grown = true }
         val expanded = barPhase == null && grown
         val canSend = draft.isNotBlank() || attachments.isNotEmpty()
         // FIX1 #9: the primary action becomes Send once there is something to send, and dictation must not
@@ -238,11 +239,15 @@ fun Composer(
         val mic: @Composable () -> Unit = {
             // UIAUDIT P1: the microphone folds away when a task starts instead of vanishing and jumping the buttons.
             AnimatedVisibility(!busy, enter = fadeIn(Physics.quick()) + expandHorizontally(Physics.fold()), exit = fadeOut(Physics.quick()) + shrinkHorizontally(Physics.fold())) {
+            // The gap after it folds with it (UIREVIEW a1-4), so the send button does not jump 8dp at the end.
+            Row {
             Box(Modifier.size(40.dp).clip(CircleShape)
                 .clickable(role = Role.Button, onClickLabel = ctx.getString(R.string.cd_talk), onClick = talk)
                 .semantics { contentDescription = ctx.getString(R.string.cd_talk) },
                 contentAlignment = Alignment.Center) {
                 GlyphIcon(Glyph.Mic, t.label, size = 19.dp, weight = 2.dp)
+            }
+            Spacer(Modifier.width(8.dp))
             }
             }
         }
@@ -301,13 +306,12 @@ fun Composer(
                     hintColor = t.homePlaceholder, singleLine = false, maxLines = 5, onLines = { lines = it },
                     textStyle = TextStyle(color = t.label, fontSize = IosType.body, lineHeight = IosType.body * 1.25f))
             }
-                    if (!expanded) { mic(); main() }
+                    if (!expanded) Row(verticalAlignment = Alignment.Bottom) { mic(); main() }
                 }
                 if (expanded) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     plus()
                     Spacer(Modifier.weight(1f))
-                    mic()
-                    main()
+                    Row(verticalAlignment = Alignment.CenterVertically) { mic(); main() }
                 }
             }
         }
@@ -326,8 +330,11 @@ private fun AttachmentTile(a: Attachment, remove: () -> Unit) {
             BasicText(a.name, maxLines = 1, style = TextStyle(color = t.label, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
             BasicText(a.kind.name.lowercase(), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
         }
-        Box(Modifier.align(Alignment.TopEnd).offset(6.dp, (-6).dp).size(22.dp).clip(CircleShape).background(t.solid.copy(alpha = .75f)).clickable(role = Role.Button, onClick = remove)
-            .semantics { contentDescription = removeCd }, contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, t.onSolid, size = 10.dp, weight = 1.6.dp) }
+        // P2 touch target: the dot stays 22dp, the finger gets 44dp around it (same centre as before).
+        Box(Modifier.align(Alignment.TopEnd).offset(17.dp, (-17).dp).size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = remove)
+            .semantics { contentDescription = removeCd }, contentAlignment = Alignment.Center) {
+            Box(Modifier.size(22.dp).clip(CircleShape).background(t.solid.copy(alpha = .75f)), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, t.onSolid, size = 10.dp, weight = 1.6.dp) }
+        }
     }
 }
 

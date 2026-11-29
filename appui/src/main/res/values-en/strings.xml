@@ -306,6 +306,7 @@
     <string name="schedules_every_day">Every day</string>
     <string name="schedules_once">Once</string>
     <string name="schedules_done">Done</string>
+    <string name="select_text_done">Done</string>
     <string name="schedules_not_met">Condition not met</string>
     <string name="schedules_cooldown">Cooling down, skipped</string>
     <string name="schedules_cancelled">Edited, skipped</string>

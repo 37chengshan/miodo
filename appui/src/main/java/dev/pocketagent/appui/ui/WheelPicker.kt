@@ -77,7 +77,7 @@ fun RowScope.Wheel(labels: List<String>, index: Int, description: String, weight
     // The value follows the row under the bar while it turns, so the preview below never waits for the throw to end.
     LaunchedEffect(list, n) {
         var seen = centre
-        snapshotFlow { centre }.collect { at -> if (at != seen) { seen = at; dev.pocketagent.appui.glass.tick(view); pick(at % n) } }
+        snapshotFlow { centre }.collect { at -> if (at != seen) { seen = at; view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK); pick(at % n) } }
     }
     // A value set from outside (another time chip picked) moves the wheel without a turn of its own.
     LaunchedEffect(index, n) { if (centre % n != index && !list.isScrollInProgress) list.scrollToItem((centre / n) * n + index.coerceIn(0, n - 1)) }

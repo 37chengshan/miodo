@@ -80,8 +80,13 @@ fun OwnerCard(
     onCancel: () -> Unit,
     onOpenLive: () -> Unit,
 ) {
-    AnimatedVisibility(waiting != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
-        val w = waiting ?: return@AnimatedVisibility
+    // UIAUDIT P0-8: the stack's fold spring, and the card keeps its last words while it folds away.
+    var lastWaiting by remember { mutableStateOf(waiting) }
+    if (waiting != null) lastWaiting = waiting
+    AnimatedVisibility(waiting != null,
+        enter = expandVertically(Physics.fold(), expandFrom = Alignment.Bottom) + fadeIn(Physics.quick()),
+        exit = shrinkVertically(Physics.fold(), shrinkTowards = Alignment.Bottom) + fadeOut(Physics.quick())) {
+        val w = lastWaiting ?: return@AnimatedVisibility
         val t = tint
         val shape = RoundedCornerShape(Radius.group)
         Column(

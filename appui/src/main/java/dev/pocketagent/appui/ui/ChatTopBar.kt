@@ -132,7 +132,7 @@ internal fun TopBar(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             // UIAUDIT P0-3: the avatar's tap had no indication and no tick, so it was the one silent control up here.
-            val topHaptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+            val topView = androidx.compose.ui.platform.LocalView.current
             Box(
                 Modifier.size(HomeMotion.avatar)
                     .onGloballyPositioned {
@@ -145,7 +145,7 @@ internal fun TopBar(
                                 indication = null,
                                 role = Role.Button,
                                 onClickLabel = stringResource(R.string.cd_names),
-                            ) { topHaptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove); menu = !menu }
+                            ) { dev.pocketagent.appui.glass.tick(topView); menu = !menu }
                         } else Modifier
                     ),
             ) {

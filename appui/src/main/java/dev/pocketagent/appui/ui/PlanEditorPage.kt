@@ -261,12 +261,13 @@ internal fun freeTime(clocks: List<LocalTime>): LocalTime {
 private fun WeekDays(draft: PlanDraft, onDraft: (PlanDraft) -> Unit) {
     val t = tint
     val locale = LocalContext.current.resources.configuration.locales[0]
+    val weekView = androidx.compose.ui.platform.LocalView.current
     Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp), ) {
         DayOfWeek.entries.forEach { d ->
             val on = d.value in draft.weekdays
             val full = d.getDisplayName(java.time.format.TextStyle.FULL, locale)
             Box(Modifier.weight(1f).height(48.dp).semantics { selected = on; contentDescription = full }
-                .clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, role = Role.Checkbox) { onDraft(draft.copy(weekdays = if (on) draft.weekdays - d.value else draft.weekdays + d.value)) }, contentAlignment = Alignment.Center) {
+                .clickable(role = Role.Checkbox) { dev.pocketagent.appui.glass.tick(weekView); onDraft(draft.copy(weekdays = if (on) draft.weekdays - d.value else draft.weekdays + d.value)) }, contentAlignment = Alignment.Center) {
                 Box(Modifier.size(40.dp).clip(CircleShape).background(if (on) t.blue else t.tertiaryFill))
                 BasicText(d.getDisplayName(java.time.format.TextStyle.NARROW, locale), style = TextStyle(color = if (on) androidx.compose.ui.graphics.Color.White else t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium))
             }

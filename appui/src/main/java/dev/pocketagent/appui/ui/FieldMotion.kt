@@ -149,9 +149,12 @@ private fun SoftFieldCore(
         if (!placed || typed || reduce || (tx == x.value && ty == y.value)) { gliding = false; x.snapTo(tx); y.snapTo(ty); placed = true }
         else {
             gliding = true
-            val a = scope.launch { x.animateTo(tx, Physics.instant()) }
-            val b = scope.launch { y.animateTo(ty, Physics.instant()) }
-            a.join(); b.join(); gliding = false
+            // UIREVIEW P1-3: children of this effect, so a newer caret move cancels the older glide.
+            kotlinx.coroutines.coroutineScope {
+                launch { x.animateTo(tx, Physics.instant()) }
+                launch { y.animateTo(ty, Physics.instant()) }
+            }
+            gliding = false
         }
     }
 
