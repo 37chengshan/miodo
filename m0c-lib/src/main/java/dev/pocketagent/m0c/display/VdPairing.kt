@@ -48,7 +48,9 @@ object VdPairing {
         this.service = service
         // Boot/process re-assembly: the accessibility service can outlive the Activity (it is started by the
         // system after a reboot), so the link must exist before armIfPaired can do anything. install() is idempotent.
-        install(service)
+        runCatching { install(service) }
+            .onFailure { Log.w(TAG, "link install at attach failed: ${it.javaClass.simpleName}", it) }
+        if (link == null) Log.w(TAG, "attach could not install a pairing link")
         // A pairing made in an earlier session is armed here, once the shell has somewhere to go.
         armIfPaired()
     }
