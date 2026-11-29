@@ -258,7 +258,7 @@ internal fun LiveMiniWindow(frame: LiveFrame?, status: LiveStatus, onOpen: () ->
             .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .72f))))
             .padding(start = 8.dp, end = 8.dp, top = 18.dp, bottom = 7.dp)) {
             BasicText(if (status.needsYou) needs else status.step.orEmpty(), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                style = TextStyle(color = if (status.needsYou) t.amber else Color.White, fontSize = IosType.caption2, fontWeight = FontWeight.Medium, lineHeight = IosType.caption2 * 1.25f))
+                style = TextStyle(color = if (status.needsYou) t.amber else Color.White, fontSize = IosType.caption, fontWeight = FontWeight.Medium, lineHeight = IosType.caption * 1.25f))
         }
         LiveBadge(Modifier.align(Alignment.TopStart).padding(6.dp), amber = status.needsYou)
         // Collapse: a small mark, a full 48 dp target in the corner.
@@ -387,7 +387,7 @@ fun FramePicture(frame: LiveFrame?, modifier: Modifier = Modifier, showTap: Bool
         ) {
             if (frame == null) {
                 BasicText(stringResource(R.string.live_waiting_frame), Modifier.padding(8.dp),
-                    style = TextStyle(color = Color.White.copy(alpha = .6f), fontSize = IosType.caption2))
+                    style = TextStyle(color = Color.White.copy(alpha = .6f), fontSize = IosType.caption))
             } else {
                 val image = remember(frame.seq) { frame.image.asImageBitmap() }
                 Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)

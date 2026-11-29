@@ -82,7 +82,7 @@ fun QueueTray(items: List<QueuedFollowUp>, onCancel: (String) -> Unit, onClear: 
                             Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) { onCancel(item.id) }
                                 .semantics { contentDescription = ctx.getString(R.string.queue_cancel, item.text.lines().first().take(40)) },
                                 contentAlignment = Alignment.Center) {
-                                GlyphIcon(Glyph.Cross, t.secondaryLabel, size = 12.dp, weight = 2.dp)
+                                GlyphIcon(Glyph.Cross, t.secondaryLabel, size = IconSize.micro, weight = IconStroke.bold)
                             }
                         }
                     }

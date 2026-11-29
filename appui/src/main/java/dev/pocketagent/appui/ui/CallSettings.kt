@@ -84,7 +84,7 @@ internal fun CallSettingsPage(onBack: () -> Unit) {
                     last = i == CallVoice.entries.lastIndex,
                     chevron = false,
                     trailing = {
-                        if (voice == v) GlyphIcon(Glyph.Check, t.blue, size = 18.dp, weight = 2.2.dp)
+                        if (voice == v) GlyphIcon(Glyph.Check, t.blue, size = IconSize.medium, weight = IconStroke.bold)
                     },
                     onClick = { voice = v; prefs.voice = v },
                 )

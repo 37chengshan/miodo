@@ -514,9 +514,9 @@ private fun ModelRow(cached: CachedModel?, id: String, selected: Boolean, missin
             Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (cached?.vision == true) GlyphIcon(Glyph.Eye, t.tertiaryLabel, size = IconSize.micro, weight = IconStroke.thin)
                 if (cached?.toolCalls == true) GlyphIcon(Glyph.Bolt, t.tertiaryLabel, size = IconSize.micro, weight = IconStroke.thin)
-                if (!cached?.reasoningEfforts.isNullOrEmpty() || !cached?.thinkingTypes.isNullOrEmpty()) GlyphIcon(Glyph.Sparkle, t.tertiaryLabel, size = 13.dp, weight = 1.5.dp)
+                if (!cached?.reasoningEfforts.isNullOrEmpty() || !cached?.thinkingTypes.isNullOrEmpty()) GlyphIcon(Glyph.Sparkle, t.tertiaryLabel, size = IconSize.small, weight = IconStroke.thin)
                 cached?.contextWindow?.let { BasicText(contextLabel(it), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption)) }
-                if (missing) BasicText(stringResource(R.string.ma_missing_from_list), style = TextStyle(color = t.amberInk, fontSize = IosType.caption))
+                if (missing) BasicText(stringResource(R.string.ma_missing_from_list), style = TextStyle(color = t.amberInk, fontSize = IosType.footnote))
             }
         }
         Radio(selected)
@@ -537,7 +537,7 @@ private fun Radio(on: Boolean) {
         Modifier.size(22.dp).clip(CircleShape).background(if (on) t.blue else Color.Transparent)
             .then(if (on) Modifier else Modifier.background(Color.Transparent).border1(t.tertiaryLabel)),
         contentAlignment = Alignment.Center,
-    ) { if (on) GlyphIcon(Glyph.Check, Color.White, size = 13.dp, weight = 2.2.dp) }
+    ) { if (on) GlyphIcon(Glyph.Check, Color.White, size = IconSize.small, weight = IconStroke.bold) }
 }
 
 private fun Modifier.border1(c: Color) = this.border(1.5.dp, c, CircleShape)
@@ -577,7 +577,7 @@ private fun Legend() {
     Row(Modifier.padding(start = 16.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         listOf(Glyph.Eye to R.string.ma_cap_vision, Glyph.Bolt to R.string.ma_cap_tools, Glyph.Sparkle to R.string.ma_cap_think).forEach { (g, l) ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                GlyphIcon(g, t.tertiaryLabel, size = 12.dp, weight = 1.4.dp)
+                GlyphIcon(g, t.tertiaryLabel, size = IconSize.micro, weight = IconStroke.thin)
                 BasicText(stringResource(l), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
             }
         }
@@ -641,7 +641,7 @@ private fun AddPage(c: ModelSettingsController, onBack: () -> Unit, go: (MaPage)
             val h = c.suggestProvider(key)
             if (h != null) go(MaPage.AddForm(h.providerId, key)) else hint = if (key.isEmpty()) "empty" else "unknown"
         }.padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            GlyphIcon(Glyph.Key, t.blueText, size = 14.dp, weight = 1.8.dp)
+            GlyphIcon(Glyph.Key, t.blueText, size = IconSize.small, weight = IconStroke.regular)
             BasicText(stringResource(R.string.ma_paste_key), style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
         }
         hint?.let { ProblemLine(stringResource(if (it == "empty") R.string.ma_paste_empty else R.string.ma_paste_unknown)) }
@@ -847,7 +847,7 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
                 })
                 if (moving) {
                     BasicText(stringResource(R.string.ma_address_needs_key), Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp),
-                        style = TextStyle(color = t.amberInk, fontSize = IosType.caption))
+                        style = TextStyle(color = t.amberInk, fontSize = IosType.footnote))
                     KeyField(movingKey, { movingDraft = KeyDraft(it, nextTarget) }, optional = !a.needsKey)
                     if (movingDraft.dropped(nextTarget)) ProblemLine(stringResource(R.string.ma_key_for_other_target))
                 }
@@ -906,7 +906,7 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
                         BasicText(line, style = TextStyle(color = t.label, fontSize = IosType.subheadline, lineHeight = IosType.subheadline * 1.3f))
                     }
                     BasicText(stringResource(R.string.ma_test_note, testModel), Modifier.padding(top = 3.dp),
-                        style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
+                        style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
                     if (big) Box(Modifier.padding(top = 6.dp)) { testAction() }
                 }
                 if (!big) testAction()
@@ -980,7 +980,7 @@ private fun TextAction(label: String, glyph: Glyph?, enabled: Boolean = true, on
     val ink = if (enabled) t.blueText else t.tertiaryLabel
     Row(Modifier.clip(RoundedCornerShape(Radius.icon)).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (glyph != null) GlyphIcon(glyph, ink, size = 14.dp, weight = 1.8.dp)
+        if (glyph != null) GlyphIcon(glyph, ink, size = IconSize.small, weight = IconStroke.regular)
         BasicText(label, style = TextStyle(color = ink, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium))
     }
 }
@@ -990,7 +990,7 @@ private fun SearchBox(value: String, onChange: (String) -> Unit, hint: String) {
     val t = tint
     Row(Modifier.padding(top = Space.m).fillMaxWidth().height(40.dp).clip(RoundedCornerShape(Radius.image)).background(t.tertiaryFill).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        GlyphIcon(Glyph.Search, t.tertiaryLabel, size = 16.dp, weight = 1.8.dp)
+        GlyphIcon(Glyph.Search, t.tertiaryLabel, size = IconSize.medium, weight = IconStroke.regular)
         Spacer(Modifier.width(8.dp))
         SoftField(value, onChange, Modifier.weight(1f).semantics { contentDescription = hint }, hint = hint,
             textStyle = TextStyle(color = t.label, fontSize = IosType.body),

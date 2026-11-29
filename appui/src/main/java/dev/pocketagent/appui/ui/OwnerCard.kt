@@ -266,7 +266,7 @@ internal fun ApprovalAskCard(
         }
         BasicText(
             stringResource(R.string.run_ui_approval_cancel),
-            Modifier.heightIn(min = 40.dp).clip(CircleShape).clickable(role = Role.Button) { onCancel() }
+            Modifier.heightIn(min = Space.x4).clip(CircleShape).clickable(role = Role.Button) { onCancel() }
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             style = TextStyle(color = t.red, fontSize = IosType.footnote, fontWeight = FontWeight.Medium),
         )

@@ -183,7 +183,7 @@ internal fun Bubble(
                     .heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
                     style = TextStyle(color = tint.label, fontSize = IosType.body, lineHeight = IosType.body * 1.35f))
             }
-            Box(Modifier.align(Alignment.End).padding(8.dp).heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.image))
+            Box(Modifier.align(Alignment.End).padding(8.dp).heightIn(min = Space.x4).clip(RoundedCornerShape(Radius.image))
                 .clickable(role = androidx.compose.ui.semantics.Role.Button) { selecting = false } // PressIndication ticks once
                 .padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
                 BasicText(androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.select_text_done),
@@ -249,7 +249,7 @@ internal fun Bubble(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            GlyphIcon(Glyph.ArrowUp, t.blueText, Modifier.graphicsLayer { rotationZ = 180f }, size = 11.dp, weight = 2.dp)
+                            GlyphIcon(Glyph.ArrowUp, t.blueText, Modifier.graphicsLayer { rotationZ = 180f }, size = IconSize.micro, weight = IconStroke.bold)
                             BasicText(
                                 quote.excerpt,
                                 maxLines = 2,
@@ -366,7 +366,7 @@ internal fun ReplyActions(text: String, onAskAgain: (() -> Unit)?) {
             val cd = stringResource(label)
             Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = cd, onClick = run)
                 .semantics { contentDescription = cd }, contentAlignment = Alignment.Center) {
-                GlyphIcon(glyph, ink, size = 20.dp, weight = 1.6.dp)
+                GlyphIcon(glyph, ink, size = IconSize.regular, weight = IconStroke.thin)
             }
         }
         CopyMark(text, stringResource(R.string.bubble_copy), glyph = 20.dp)

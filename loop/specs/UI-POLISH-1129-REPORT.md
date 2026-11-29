@@ -12,7 +12,8 @@
 
 | 6 | a4a1f758 | 录音条发送键改墨色、波形改中性墨色（D1），录音条按钮 48dp 触控区、去掉录音条多余的上下 4dp，切换时输入框高度不跳 |
 | 7 | 68ac2e5e | 「关于」页加「导出问题日志」：调后端 `ProblemLogs.shareIntent`（只开放 diagnostics/ 的 FileProvider），系统分享面板发出；还没有任务记录时行内显示「还没有记录」。ProblemLogEntryTest 锁住入口 |
-| 8 | (见 git log) | 按 Gemini UIREVIEW3（.refs/gemini/UIREVIEW3-1129.md）：P0 每轮只留一个转动点阵（状态行转，任务卡当前步改墨色呼吸圈，状态行说「正在做」不复读步骤）、审批卡「按住允许」墨色、连接与权限页可选组不再出第二个实心按钮、外观预览用完成态+「›」并用主题色链接、表格 °  不再孤字换行、行内代码底色可见；P1 次级胶囊/横幅按钮/思考深度选中态去品牌蓝、拉取模型提示可读、运行中副标题 13sp、审批卡/交接卡去猫头和琥珀描边改琥珀圆点、工具名中文、过程摘要用点阵、抽屉头像 48dp、OwnerPill 退场禁点、定时任务「+」墨色 48dp、「备用 0 个」不显示 |
+| 8 | 6db467c3 | 按 Gemini UIREVIEW3（.refs/gemini/UIREVIEW3-1129.md）：P0 每轮只留一个转动点阵（状态行转，任务卡当前步改墨色呼吸圈，状态行说「正在做」不复读步骤）、审批卡「按住允许」墨色、连接与权限页可选组不再出第二个实心按钮、外观预览用完成态+「›」并用主题色链接、表格 °  不再孤字换行、行内代码底色可见；P1 次级胶囊/横幅按钮/思考深度选中态去品牌蓝、拉取模型提示可读、运行中副标题 13sp、审批卡/交接卡去猫头和琥珀描边改琥珀圆点、工具名中文、过程摘要用点阵、抽屉头像 48dp、OwnerPill 退场禁点、定时任务「+」墨色 48dp、「备用 0 个」不显示 |
+| 9 | (见 git log) | UIREVIEW3 剩余：25 处 GlyphIcon 字面量换成 IconSize/IconStroke（只留三处 10dp 小圆片里的叉/勾和按比例算的尺寸）；审批「取消」与选择文本「完成」触控区 48dp；模型页提示/测试说明 13sp、实时小窗文字 12sp |
 
 本机复核：批次 5、6 后 `:appui:testDebugUnitTest -Pmiodo.unseeded` 753 项 0 失败。
 
@@ -24,7 +25,5 @@
 
 
 ## UIREVIEW3 剩余（下一批）
-- 29 处 GlyphIcon 字面量尺寸/粗细换成 IconSize/IconStroke
-- 触控区 < 48dp：首页快捷句 38dp、主题色圆点 34dp、ShortcutsPage 步骤/移动键、定时任务 Pill、思考深度 LevelChip、Tabs、RepeatBar、审批取消、MessageBubble 完成键、TaskCard 36dp 按钮、自检「再查一次」32dp、LiveWindow 40dp
-- ModelSettings 518/849/908 与 LiveWindow 261/390 的 11–12sp 可读文字
+- 触控区 < 48dp 且有底色的胶囊（改了会变外观，等真机手感再定）：首页快捷句 38dp、主题色圆点 34dp、ShortcutsPage 步骤/移动键、定时任务 Pill、思考深度 LevelChip 40dp、Tabs 32dp、RepeatBar 42dp、TaskCard 36dp 胶囊、自检「再查一次」32dp、LiveWindow 40dp
 - P2：首页快捷句双重渐隐、回复操作行间距、LiveOverlay 只同步了 blue

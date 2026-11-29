@@ -294,7 +294,7 @@ private fun EndMark(state: TaskState, animate: Boolean) {
     Box(Modifier.size(20.dp).graphicsLayer {
         scaleX = if (animate) scale.value else 1f
         scaleY = scaleX
-    }.clip(CircleShape).background(c), contentAlignment = Alignment.Center) { GlyphIcon(g, Color.White, size = 13.dp, weight = 2.2.dp) }
+    }.clip(CircleShape).background(c), contentAlignment = Alignment.Center) { GlyphIcon(g, Color.White, size = IconSize.small, weight = IconStroke.bold) }
 }
 
 /**

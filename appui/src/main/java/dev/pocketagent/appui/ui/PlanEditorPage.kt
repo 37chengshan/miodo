@@ -315,7 +315,7 @@ internal fun AppPickerPage(apps: List<PlanApps.App>?, chosen: String?, onPick: (
         LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 16.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 32.dp)) {
             if (query.isBlank()) item(key = "any") {
                 Section { SettingRow(stringResource(R.string.plan_app_any), sub = stringResource(R.string.plan_app_any_sub), last = true, chevron = false,
-                    trailing = { if (chosen == null) GlyphIcon(Glyph.Check, t.blueText, size = 18.dp) }, onClick = { onPick(null) }) }
+                    trailing = { if (chosen == null) GlyphIcon(Glyph.Check, t.blueText, size = IconSize.medium) }, onClick = { onPick(null) }) }
                 Spacer(Modifier.height(12.dp))
             }
             itemsIndexed(found, key = { _, a -> a.pkg }) { i, a ->
@@ -324,7 +324,7 @@ internal fun AppPickerPage(apps: List<PlanApps.App>?, chosen: String?, onPick: (
                 val brand = knownApps.firstOrNull { it.pkg == a.pkg }?.brand ?: 0xFF0177FDL
                 Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(t.card)) {
                     SettingRow(a.label, last = i == found.lastIndex, chevron = false, leading = { AppIcon(a.pkg, a.label, brand, 32.dp) },
-                        trailing = { if (chosen == a.pkg) GlyphIcon(Glyph.Check, t.blueText, size = 18.dp) }, onClick = { onPick(a.pkg) })
+                        trailing = { if (chosen == a.pkg) GlyphIcon(Glyph.Check, t.blueText, size = IconSize.medium) }, onClick = { onPick(a.pkg) })
                 }
             }
             item(key = "end") { Spacer(Modifier.navigationBarsPadding()) }

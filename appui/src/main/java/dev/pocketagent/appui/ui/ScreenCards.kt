@@ -129,7 +129,7 @@ fun ModeChip(status: ScreenStatus, onPair: () -> Unit) {
                             BasicText(stringResource(when (m) { RunMode.Auto -> R.string.mode_auto_is; RunMode.VirtualOnly -> R.string.mode_virtual_is; RunMode.Foreground -> R.string.mode_foreground_is }),
                                 style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 16.sp))
                         }
-                        if (m == mode) GlyphIcon(Glyph.Check, t.blue, Modifier.padding(start = 12.dp), size = 16.dp, weight = 2.2.dp)
+                        if (m == mode) GlyphIcon(Glyph.Check, t.blue, Modifier.padding(start = 12.dp), size = IconSize.medium, weight = IconStroke.bold)
                     }
                 }
                 if (warn) {
@@ -223,7 +223,7 @@ fun NoticeStrips(notices: List<SessionNotice>, onDismiss: (Long) -> Unit, onPair
                         if (go != null) BasicText(stringResource(go.first), Modifier.heightIn(min = 48.dp).clickable(enabled = !leaving, role = Role.Button, onClick = go.second).padding(horizontal = 8.dp, vertical = 14.dp),
                             style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
                         Box(Modifier.size(48.dp).clip(CircleShape).clickable(enabled = !leaving, role = Role.Button) { leave() }.semantics { contentDescription = close }, contentAlignment = Alignment.Center) {
-                            GlyphIcon(Glyph.Cross, t.secondaryLabel, size = 12.dp)
+                            GlyphIcon(Glyph.Cross, t.secondaryLabel, size = IconSize.micro)
                         }
                     }
                 }
@@ -242,9 +242,9 @@ fun NameAsk(visible: Boolean, onTell: () -> Unit, onSkip: () -> Unit) {
             Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 BasicText(stringResource(R.string.name_ask), Modifier.weight(1f).clickable(role = Role.Button, onClick = onTell).heightIn(min = 48.dp).padding(vertical = 14.dp),
                     style = TextStyle(color = t.label, fontSize = IosType.subheadline))
-                GlyphIcon(Glyph.Pencil, t.blueText, size = 16.dp)
+                GlyphIcon(Glyph.Pencil, t.blueText, size = IconSize.medium)
                 Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onSkip).semantics { contentDescription = close }, contentAlignment = Alignment.Center) {
-                    GlyphIcon(Glyph.Cross, t.secondaryLabel, size = 12.dp)
+                    GlyphIcon(Glyph.Cross, t.secondaryLabel, size = IconSize.micro)
                 }
             }
         }
