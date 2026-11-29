@@ -305,4 +305,5 @@
     <string name="agent_send_recovery_confirmed">When the screen came back I checked: the message did go out.</string>
     <string name="agent_send_recovery_not_sent">When the screen came back I checked: the message was not sent.</string>
     <string name="agent_send_recovery_unknown">The screen came back, but I still cannot tell whether the message went out. Check the conversation.</string>
+    <string name="agent_attachment_problem">The attachment “%1$s” could not be read by this run (%2$s).</string>
 </resources>

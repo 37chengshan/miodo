@@ -212,6 +212,15 @@ internal class MikaRun(
          */
         val memory: String? = null,
         /**
+         * C4: the host's attachment parts for this run's first user message.
+         *
+         * Built once by the session with the frozen main model's vision flag and the local OCR/PDF extractors, so a
+         * picture goes as an image only to a model that declared vision; everything else arrives as text or as an
+         * [dev.pocketagent.agent.mika.capabilities.AttachmentFailure] the session turned into a notice. Empty means
+         * the owner sent no attachment.
+         */
+        val attachmentParts: List<com.wangzan101.mika.core.model.Part> = emptyList(),
+        /**
          * D6/C4: the Lane C sandbox port. Offered to the loop's sandbox tools only while the backend says it is
          * usable; null keeps every sandbox tool out of the model's list.
          */
@@ -565,6 +574,7 @@ internal class MikaRun(
                         threadId = options.runId,
                         priorTurns = options.priorTurns,
                         memory = options.memory,
+                        attachmentParts = options.attachmentParts,
                     ),
                     inbox,
                 )

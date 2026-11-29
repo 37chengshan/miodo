@@ -97,6 +97,9 @@ enum class SessionNoticeKind {
     /** B4: a durable send recovered from a returning screen — confirmed, not sent, or still unknown. */
     SEND_RECOVERED,
 
+    /** C4: one attachment the run could not read; the sentence names the file and the adapter's stable code. */
+    ATTACHMENT_PROBLEM,
+
     /**
      * The outcome of an action is unknown: the owner must look at the app.
      *

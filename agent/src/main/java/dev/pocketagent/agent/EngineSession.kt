@@ -866,7 +866,53 @@ class EngineSession(
      * production value is the app's own file.
      */
     private val followUps = queue ?: FollowUpQueue(FileFollowUpQueueStore(File(context.filesDir, "followups.json")))
-    private val queuedAttachments = mutableMapOf<String, List<OutgoingAttachment>>()
+
+    /**
+     * C4: the queued line's attachment bytes, one directory per conversation.
+     *
+     * The queue file carries the text and a `hasAttachments` flag; a process restart used to find the flag and not
+     * the file, so the line had to be sent again. This store writes the bytes atomically before the queue entry, and
+     * refuses to hand a line's file to a different conversation.
+     */
+    private fun queuedAttachmentStore(
+        conversation: String,
+    ): dev.pocketagent.agent.mika.capabilities.MikaQueuedAttachments =
+        dev.pocketagent.agent.mika.capabilities.MikaQueuedAttachments(
+            dir = File(File(context.filesDir, QUEUED_ATTACHMENT_DIR), safeConversationDir(conversation)),
+            conversationId = conversation,
+        )
+
+    /** A conversation id is generated here, but a directory name still never takes a path separator from input. */
+    private fun safeConversationDir(id: String): String =
+        id.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.takeIf { it.isNotEmpty() }
+            ?: id.hashCode().toString()
+
+    /**
+     * C4: a line that moves into another conversation keeps its bytes.
+     *
+     * `carryOver` moves only the queue entries (a plan's line is not the chat's), and items of a dropped conversation
+     * can never run again. This moves the former and deletes the latter, so a carried scheduled line still has its
+     * attachment and no orphan file outlives its line.
+     */
+    private fun carryQueuedAttachments(
+        carried: List<QueuedFollowUp>,
+        previousOwners: Map<String, String>,
+        keptIds: Set<String>,
+    ) {
+        (previousOwners.keys - keptIds).forEach { id ->
+            previousOwners[id]?.let { owner -> queuedAttachmentStore(owner).remove(id) }
+        }
+        carried.forEach { item ->
+            val old = previousOwners[item.id] ?: return@forEach
+            if (old == item.conversationId) return@forEach
+            val found = queuedAttachmentStore(old).take(item.id)
+            if (found is dev.pocketagent.agent.mika.capabilities.QueuedAttachmentLookup.Found) {
+                if (queuedAttachmentStore(item.conversationId).put(item.id, found.attachments)) {
+                    queuedAttachmentStore(old).remove(item.id)
+                }
+            }
+        }
+    }
     private var activeModelTrace: ModelTrace? = null
     private var crossAppAttachments: Pair<String, List<OutgoingAttachment>>? = null
 
@@ -1886,7 +1932,12 @@ class EngineSession(
         // b11 D4: a previous process's leftovers. A typed line whose chat is gone is deleted (nothing could ever
         // show or run it); a scheduled line belongs to a plan that still exists, so it moves into this conversation
         // and runs here — which also resolves the plan's window instead of leaving it hanging.
+        val queuedOwnersBeforeCarry = followUps.changes.value.associate { it.id to it.conversationId }
         val carried = runCatching { followUps.carryOver(conversationId) }.getOrDefault(emptyList())
+        // C4: a scheduled line moved here keeps its attachment bytes; a dropped chat line's file goes with it.
+        runCatching {
+            carryQueuedAttachments(carried, queuedOwnersBeforeCarry, followUps.changes.value.map { it.id }.toSet())
+        }.onFailure { Log.w("EngineSession", "queued attachment carry-over failed", it) }
         // Refresh once, now, so the strip is right from the first frame.
         publishQueued(followUps.changes.value)
         if (carried.isNotEmpty()) {
@@ -1969,10 +2020,15 @@ class EngineSession(
             modeOverride = options.modeOverride.takeIf { source == QueuedSource.Explicit },
             hasAttachments = options.attachments.isNotEmpty(),
         )
+        // C4: the bytes are written before the line is durable, so a restart finds both or neither.
+        val bytesStored = !item.hasAttachments || queuedAttachmentStore(item.conversationId).put(item.id, options.attachments)
+        if (item.hasAttachments && !bytesStored) {
+            notice(SessionNoticeKind.TERMINAL_FAILED, context.getString(R.string.attachment_resend))
+            return
+        }
         if (followUps.add(item)) {
             // Synchronous, so a caller that enqueued (or the plans page right after startScheduled) already sees it.
             publishQueued(followUps.changes.value)
-            if (item.hasAttachments) queuedAttachments[item.id] = options.attachments
             // b10 item 5: a line the owner typed while a task was running says what it is in **one** place — the
             // queue strip — and reaches the chat when it actually starts (drainQueue's own send adds the row then).
             // Adding it here made the same sentence appear three times: a bubble, the strip, and a notice. A
@@ -1985,6 +2041,7 @@ class EngineSession(
                 )
             }
         } else {
+            if (bytesStored && item.hasAttachments) queuedAttachmentStore(item.conversationId).remove(item.id)
             notice(
                 SessionNoticeKind.COMMAND_NOT_DELIVERED,
                 texts.text(TextKey.CommandNotDelivered),
@@ -1994,15 +2051,21 @@ class EngineSession(
         }
     }
 
-    override fun cancelQueued(id: String): Boolean =
-        (followUps.cancel(id) != null).also { removed ->
-            if (removed) queuedAttachments.remove(id)
-            publishQueued(followUps.changes.value)
-        }
+    override fun cancelQueued(id: String): Boolean {
+        val cancelled = followUps.cancel(id)
+        if (cancelled != null) queuedAttachmentStore(cancelled.conversationId).remove(id)
+        publishQueued(followUps.changes.value)
+        return cancelled != null
+    }
 
     override fun clearQueue() {
-        followUps.changes.value.filter { it.conversationId == conversationId }.forEach { queuedAttachments.remove(it.id) }
+        followUps.changes.value.filter { it.conversationId == conversationId }.forEach {
+            queuedAttachmentStore(it.conversationId).remove(it.id)
+        }
         followUps.dropConversation(conversationId)
+        // Any queued file of this conversation that no line names any more goes too; other conversations' files
+        // are in their own directories and are untouched.
+        queuedAttachmentStore(conversationId).clear()
         publishQueued(followUps.changes.value)
     }
 
@@ -2020,7 +2083,10 @@ class EngineSession(
         // window key (for a scheduled line) travels with the run instead of the queue entry.
         followUps.remove(next.id)
         publishQueued(followUps.changes.value)
-        val outgoing = queuedAttachments.remove(next.id)
+        val lookup = queuedAttachmentStore(next.conversationId).take(next.id)
+        val outgoing = (lookup as? dev.pocketagent.agent.mika.capabilities.QueuedAttachmentLookup.Found)
+            ?.attachments
+            ?.also { queuedAttachmentStore(next.conversationId).remove(next.id) }
         if (next.hasAttachments && outgoing == null) {
             notice(SessionNoticeKind.TERMINAL_FAILED, context.getString(R.string.attachment_resend))
             scope.launch { drainQueue() }
@@ -2549,16 +2615,27 @@ class EngineSession(
         // Only a picture needs the snapshot read: it is both the gate and the planner's dispatch source, so a
         // settings edit cannot judge one main model and send to another (review R6 P1-3). A text-only line lets the
         // planner resolve its own reader, which keeps injected planners (legacy config, tests) working.
-        val attachmentSnapshot = options.attachments.takeIf { list -> list.any { it.isImage } }
-            ?.let { snapshotsFactory(context).snapshot() }
-        val attachments = attachmentsForModel(options.attachments, attachmentSnapshot)
-        if (text.isBlank() && attachments.isEmpty()) return
-        val prompt = plannerInput.ifBlank { context.getString(R.string.attachment_only_prompt) }
         // Only a line that starts something: an answer or a queued line must not move the run that is planning.
         activeRunMode = options.resolveMode(preferredRunMode())
         // F5-B: the loop is frozen here, next to the mode and for the same reason. A preference changed while this
-        // task runs cannot move it to the other engine: the decision is this line, once.
+        // task runs cannot move it to the other engine: the decision is this line, once. Read before the attachment
+        // gate because the two engines need different things from a picture: the old planner drops it for a model
+        // without vision, while the Mika run OCRs it to text (C4).
         chooseEngine()
+        // Only a picture needs the snapshot read: it is both the gate and the planner's dispatch source, so a
+        // settings edit cannot judge one main model and send to another (review R6 P1-3). A text-only line lets the
+        // planner resolve its own reader, which keeps injected planners (legacy config, tests) working.
+        val attachmentSnapshot = options.attachments.takeIf { list -> list.any { it.isImage } }
+            ?.let { snapshotsFactory(context).snapshot() }
+        val attachments = if (activeEngine == EngineChoice.Mika) {
+            // C4 owns the outcome: image-as-image for a vision model, local OCR text otherwise, a typed failure
+            // when neither is possible. The old filter here would remove the image before that adapter saw it.
+            options.attachments
+        } else {
+            attachmentsForModel(options.attachments, attachmentSnapshot)
+        }
+        if (text.isBlank() && attachments.isEmpty()) return
+        val prompt = plannerInput.ifBlank { context.getString(R.string.attachment_only_prompt) }
         runStartedByOwner = origin == OwnerInputOrigin.Owner
         // W4a: "记住…" and "忘掉…" are answered here, before the model is asked. They are not tasks — nothing is
         // opened and no screen is read — and asking the planner first would cost a call and then have to undo
@@ -3564,6 +3641,8 @@ class EngineSession(
         models: RunModels,
         /** The live service the task display and the escape watcher belong to. */
         service: dev.pocketagent.m0c.M0cService,
+        /** C4: the owner's attachment bytes for this run; the first user message carries what they become. */
+        attachments: List<OutgoingAttachment>,
     ): suspend (String, dev.pocketagent.engine.ApprovalEngine, Int) -> dev.pocketagent.agent.mika.MikaRun.Finished {
         return { userText, engine, displayId ->
             val ledger = dev.pocketagent.agent.runui.TaskRunHold.current()
@@ -3588,6 +3667,41 @@ class EngineSession(
             if (snapshot.main !is dev.pocketagent.model.RoleBinding.Ready) {
                 throw IllegalStateException("model settings are not usable: ${snapshot.blockedBy}")
             }
+            // C4: the frozen main model's vision decides whether a picture travels as an image or as local OCR. The
+            // adapter is built once per run; a picture for a model that declared vision would otherwise be replaced
+            // by "[screenshot omitted]" at the transport, and a PDF would arrive as binary noise.
+            val mainVision = (snapshot.main as dev.pocketagent.model.RoleBinding.Ready).vision == true
+            val runCaps = dev.pocketagent.agent.mika.MIKA_CAPABILITIES.copy(vision = mainVision)
+            val attachmentParts = if (attachments.isEmpty()) {
+                dev.pocketagent.agent.mika.capabilities.AttachmentParts(emptyList(), emptyList())
+            } else {
+                val ocr = dev.pocketagent.m0c.display.MlKitOcr()
+                withContext(Dispatchers.IO) {
+                    dev.pocketagent.agent.mika.capabilities.MikaAttachments(
+                        vision = mainVision,
+                        ocr = ocr,
+                        // C4b: the platform's PDF renderer plus the same local OCR; a failed page is a typed failure,
+                        // never an empty prompt.
+                        pdfText = { attachment ->
+                            dev.pocketagent.agent.mika.capabilities.MikaPdfTextExtractor(ocr).extract(attachment)
+                        },
+                    ).parts(attachments)
+                }.also { parts ->
+                    if (parts.failures.isNotEmpty()) {
+                        // The owner's own files are news when they cannot be read; the code is the adapter's stable
+                        // word, and the notice is keyed per file so a retry does not stack duplicates.
+                        withContext(Dispatchers.Main.immediate) {
+                            parts.failures.forEach { failure ->
+                                notice(
+                                    SessionNoticeKind.ATTACHMENT_PROBLEM,
+                                    texts.text(TextKey.AttachmentProblem, failure.name, failure.code),
+                                    dedupeKey = "attachment:${runId}:${failure.name}:${failure.code}",
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             // One recorder per run: the set is process-wide inside, so the write still happens once.
             val verification = snapshots.verified
             // F5C item 5: the trace's `turn` is the loop's real step, not a constant. The model is built before the
@@ -3604,7 +3718,7 @@ class EngineSession(
             val model = dev.pocketagent.agent.mika.MikaModelChain.build(
                 snapshot = snapshot,
                 credentialOf = { binding -> snapshots.credentialOf(binding) },
-                caps = dev.pocketagent.agent.mika.MIKA_CAPABILITIES,
+                caps = runCaps,
                 redact = { key -> activeModelTrace?.redactCredential(key) },
                 context = { turns.context() },
                 // The turning model's own words; reasoning has its own channel (the card's reasoning activity).
@@ -3641,7 +3755,9 @@ class EngineSession(
                     approvals = "",
                     taskRowId = taskRowFor(runId),
                     model = model,
-                    capabilities = dev.pocketagent.agent.mika.MIKA_CAPABILITIES,
+                    capabilities = runCaps,
+                    // C4: what the adapter read joins this run's first user message; its failures are notices above.
+                    attachmentParts = attachmentParts.parts,
                     // The observation the old loop reads: the engine's own backend for this display. The binding
                     // check is the run's, on every frame.
                     observe = { engine.observeForLoop() },
@@ -4073,6 +4189,7 @@ class EngineSession(
                             requestId = requestId,
                             models = runModels,
                             service = service,
+                            attachments = attachments,
                         )
                     } else {
                         null
@@ -7270,8 +7387,12 @@ class EngineSession(
         // would be deleted with them. carryOver already drops everything that is neither this conversation's nor a
         // plan's, so it does the dropping too.
         val previousConversation = conversationId
+        val queuedOwnersBeforeReset = followUps.changes.value.associate { it.id to it.conversationId }
         conversationId = newConversationId()
         val carriedOnReset = runCatching { followUps.carryOver(conversationId) }.getOrDefault(emptyList())
+        runCatching {
+            carryQueuedAttachments(carriedOnReset, queuedOwnersBeforeReset, followUps.changes.value.map { it.id }.toSet())
+        }.onFailure { Log.w("EngineSession", "queued attachment carry-over failed", it) }
         publishQueued(followUps.changes.value)
         // A plan's pending run is not the chat's, so it goes on running here (which is what resolves its window).
         if (carriedOnReset.isNotEmpty()) scope.launch { drainQueue() }
@@ -7357,6 +7478,9 @@ class EngineSession(
 
         /** D1: how many reported model calls one release summary keeps; a run is bounded, and so is the export. */
         private const val EXPORT_TURNS_CAP = 240
+
+        /** C4: where the queued lines' attachment bytes live, one directory per conversation. */
+        private const val QUEUED_ATTACHMENT_DIR = "queued_attachments"
 
         /** M08b: where the send outcomes live, next to the rest of the app's own prefs files. */
         const val SEND_LEDGER_PREFS = "send_ledger"
