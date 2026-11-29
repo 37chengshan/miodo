@@ -13,8 +13,14 @@ package dev.pocketagent.m0c.display
  */
 object HelperProtocol {
 
-    /** Largest reply line we accept, in characters. A longer line is a broken helper, not data. */
+    /** Largest control reply line we accept, in characters. A longer line is a broken helper, not data. */
     const val MAX_LINE_CHARS: Int = 512
+
+    /** Largest Base64 data chunk line emitted by `frameb64`, in characters. */
+    const val FRAME_B64_CHUNK_CHARS: Int = 4096
+
+    /** Largest inline PNG payload we accept over the shell channel (bounded memory). */
+    const val MAX_INLINE_PNG_BYTES: Int = 4 * 1024 * 1024
 
     /** Largest encoded frame we accept from the stream, in bytes (a key frame is ~a few hundred KB). */
     const val MAX_FRAME_BYTES: Int = 8 * 1024 * 1024
@@ -34,6 +40,15 @@ object HelperProtocol {
 
         /** `FRAME <path> <w>x<h>` — a PNG still was written. */
         data class Frame(val path: String, val width: Int, val height: Int) : Reply
+
+        /** `FRAMEB64_BEGIN <bytes> <w>x<h>` — start of an inline Base64 PNG transfer over stdout. */
+        data class FrameB64Begin(val byteCount: Int, val width: Int, val height: Int) : Reply
+
+        /** `FRAMEB64_DATA <chunk>` — one Base64 slice of an inline PNG transfer. */
+        data class FrameB64Data(val chunk: String) : Reply
+
+        /** `FRAMEB64_END` — end of an inline Base64 PNG transfer. */
+        data object FrameB64End : Reply
 
         /** `FPS <n>` — the encoder accepted a new frame-rate ceiling. */
         data class FpsChanged(val fps: Int) : Reply
@@ -81,9 +96,27 @@ object HelperProtocol {
     fun parse(line: String): Reply {
         val text = line.trim()
         if (text.isEmpty()) return Reply.Unexpected("")
+        if (text.startsWith("FRAMEB64_DATA ")) {
+            if (text.length > FRAME_B64_CHUNK_CHARS + 64) return Reply.Failed("reply_too_long")
+            val chunk = text.removePrefix("FRAMEB64_DATA ")
+            return if (chunk.isEmpty()) Reply.Failed("bad_frameb64_data") else Reply.FrameB64Data(chunk)
+        }
         if (text.length > MAX_LINE_CHARS) return Reply.Failed("reply_too_long")
         if (text == "NOFRAME") return Reply.NoFrame
         if (text == "KEYFRAME") return Reply.KeyFrame
+        if (text == "FRAMEB64_END") return Reply.FrameB64End
+        if (text.startsWith("FRAMEB64_BEGIN ")) {
+            val parts = text.split(' ')
+            val byteCount = parts.getOrNull(1)?.toIntOrNull()
+            val size = parts.getOrNull(2).orEmpty().split('x')
+            val w = size.getOrNull(0)?.toIntOrNull()
+            val h = size.getOrNull(1)?.toIntOrNull()
+            return if (byteCount == null || byteCount !in 1..MAX_INLINE_PNG_BYTES || w == null || h == null || w <= 0 || h <= 0) {
+                Reply.Failed("bad_frameb64_begin")
+            } else {
+                Reply.FrameB64Begin(byteCount, w, h)
+            }
+        }
         if (text.startsWith("NOTE ")) return Reply.Note(text.removePrefix("NOTE "))
         if (text == "HB" || text.startsWith("HB ")) {
             // A heartbeat that cannot name its display is a broken helper, not an answer: reporting it
@@ -129,6 +162,9 @@ object HelperProtocol {
 
     /** The commands the app may send. Anything else must be refused before it leaves the app. */
     fun frameCommand(path: String): String = "frame $path"
+
+    /** `frameb64` — return the latest PNG inline as chunked Base64 over stdout (no `/data/local/tmp` file). */
+    const val FRAME_B64_COMMAND: String = "frameb64"
 
     /**
      * `recapture <path>` — write the newest picture this helper already holds, without waiting for the display.
