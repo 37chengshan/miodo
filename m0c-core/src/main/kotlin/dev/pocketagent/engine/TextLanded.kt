@@ -125,8 +125,24 @@ object TextLanded {
     }
 
     /**
-     * The write landed somewhere **new** on the screen, after the field it went into was replaced.
+     * What the field's text should be read as after the platform's own hint answer is applied.
      *
+     * An empty editor shows its `hintText` as `text`, and `isShowingHintText` is the platform's own flag for exactly
+     * that: a cleared Settings search box reads "Search settings", a cleared omnibox reads "Search or type web
+     * address". Comparing that to "" says the clear did not land (set01 20261129-094457, msg01 20261129-095514).
+     * A field that is showing a hint is empty by definition; so is a field whose text equals its hint even when the
+     * flag is missing, and a field with no readable text.
+     *
+     * Fail-closed is kept: this only turns "the field shows its placeholder" into "", it never invents text.
+     */
+    fun fieldText(text: String?, hint: String?, showingHint: Boolean): String? {
+        if (showingHint) return ""
+        if (text == null) return ""
+        if (hint != null && text == hint) return ""
+        return text
+    }
+
+    /**
      * Chrome's new-tab search box (`com.android.chrome:id/search_box_text`) disappears the moment it has text: the
      * omnibox becomes a suggestion view whose rows carry the typed words (`line_1`/`line_2`), and the field node
      * the write was aimed at is gone by the time the read-back runs. A comparison against that stale node is

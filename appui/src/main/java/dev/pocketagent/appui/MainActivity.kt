@@ -296,12 +296,18 @@ class MainActivity : ComponentActivity() {
                 // moment *after* the activity starts. A fixed 800 ms raced that binding: the debug run sent
                 // before the engine was reachable and the card said "the engine is not responding"
                 // (msg01 20261129-121405, chr01 20261129-114604). Wait for the service, bounded, then send.
-                val serviceDeadline = System.currentTimeMillis() + 8_000
+                val serviceWaitStarted = System.currentTimeMillis()
+                val serviceDeadline = serviceWaitStarted + 15_000
                 while (dev.pocketagent.m0c.M0cService.instance == null &&
                     System.currentTimeMillis() < serviceDeadline
                 ) {
                     kotlinx.coroutines.delay(100)
                 }
+                android.util.Log.i(
+                    "M0C",
+                    "debug-send service=${dev.pocketagent.m0c.M0cService.instance != null} " +
+                        "waitedMs=${System.currentTimeMillis() - serviceWaitStarted}",
+                )
                 kotlinx.coroutines.delay(800) // clock: test harness send (and the card's first frame)
                 session.send(draft.ifBlank { "给测试收件人发消息" })
                 var bSent = false

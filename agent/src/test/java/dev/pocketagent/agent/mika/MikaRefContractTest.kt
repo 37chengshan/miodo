@@ -24,6 +24,7 @@ import dev.pocketagent.journal.InMemoryJournalStore
 import dev.pocketagent.contracts.kind
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -495,6 +496,113 @@ class MikaRefContractTest {
         val result = p.back()
         assertEquals("no_foreground_window", (result as com.wangzan101.mika.core.uistate.ActionResult.Failed).reason)
         assertEquals(0, w.prepared.size)
+    }
+
+    // ---- CAP-2 addendum: clear without a ref, and the model sees the control's own facts ---------
+
+    /** A conversation composer (focused) plus an unfocused field: clear(null) must use the focused one. */
+    private fun focusedFieldScreen(): Observation = Observation(
+        taskId = "t", epoch = 1L, capturedAt = 1_000, generation = 1, displayId = display,
+        windows = listOf(Window(settings, WindowType.APPLICATION, windowId = 370, displayId = display)),
+        elements = listOf(
+            Element(
+                ref = "com.android.settings:id/compose_message_text",
+                role = ElementRole.EDIT_TEXT, label = "Text message", value = "周五见",
+                pkg = settings, windowId = 370, bounds = Bounds(0, 2200, 800, 2300),
+                actionable = true, focused = true, displayId = display,
+            ),
+            Element(
+                ref = "com.android.settings:id/other_field",
+                role = ElementRole.EDIT_TEXT, label = "Other", value = "x",
+                pkg = settings, windowId = 370, bounds = Bounds(0, 600, 800, 700),
+                actionable = true, focused = false, displayId = display,
+            ),
+        ),
+    )
+
+    @Test
+    fun clearingUsesTheFocusedFieldWhenNoRefIsGiven() = runBlocking {
+        val w = World(focusedFieldScreen())
+        val p = port(w)
+        p.snapshot()
+        val result = p.clearText(null, null)
+        assertTrue("a clear without a ref must reach the focused field, was $result", result is com.wangzan101.mika.core.uistate.ActionResult.Ok)
+        val sent = w.prepared.last()
+        assertEquals(ActionParams.SetText(""), sent.params)
+        assertEquals("com.android.settings:id/compose_message_text", sent.target.ref)
+    }
+
+    @Test
+    fun clearingWithoutAFocusedFieldIsRefused() = runBlocking {
+        val w = World(observation())
+        val p = port(w)
+        p.snapshot()
+        val result = p.clearText(null, null)
+        assertEquals(
+            "no_focused_field",
+            (result as com.wangzan101.mika.core.uistate.ActionResult.Failed).reason,
+        )
+        assertEquals(0, w.prepared.size)
+    }
+
+    /** The controls the model must be able to reason about: a switch, a disabled button, a search field, an anonymous row. */
+    private fun controlsScreen(): Observation = Observation(
+        taskId = "t", epoch = 1L, capturedAt = 1_000, generation = 1, displayId = display,
+        windows = listOf(Window(settings, WindowType.APPLICATION, windowId = 370, displayId = display)),
+        elements = listOf(
+            Element(
+                ref = "com.android.settings:id/wifi_switch", role = ElementRole.CHECKBOX, label = "Wi-Fi",
+                value = null, pkg = settings, windowId = 370, bounds = Bounds(0, 200, 800, 300),
+                actionable = true, checkable = true, checked = true, displayId = display,
+            ),
+            Element(
+                ref = "com.android.settings:id/dark_theme_switch", role = ElementRole.CHECKBOX, label = "Dark theme",
+                value = null, pkg = settings, windowId = 370, bounds = Bounds(0, 320, 800, 420),
+                actionable = true, checkable = true, checked = false, displayId = display,
+            ),
+            Element(
+                ref = "com.android.settings:id/disabled_row", role = ElementRole.BUTTON, label = "Disabled option",
+                value = null, pkg = settings, windowId = 370, bounds = Bounds(0, 440, 800, 540),
+                actionable = true, enabled = false, displayId = display,
+            ),
+            Element(
+                ref = "com.android.settings:id/search_src_text", role = ElementRole.EDIT_TEXT,
+                label = "Search settings", value = "", hint = "Search settings",
+                pkg = settings, windowId = 370, bounds = Bounds(0, 560, 800, 660),
+                actionable = true, focused = true, searchField = true, displayId = display,
+            ),
+            Element(
+                ref = "path:370:0.1", role = ElementRole.TEXT, label = "Anonymous row",
+                pkg = settings, windowId = 370, bounds = Bounds(0, 700, 800, 760), displayId = display,
+            ),
+        ),
+    )
+
+    @Test
+    fun theModelSeesTheControlsOwnFacts() = runBlocking {
+        val w = World(controlsScreen())
+        val snap = port(w).snapshot()
+        fun named(name: String) = snap.elements.first { it.name == name }
+
+        val wifi = named("Wi-Fi")
+        assertEquals("wifi_switch", wifi.resourceId)
+        assertTrue("a checked switch must show its state, had ${wifi.states}", "checked" in wifi.states)
+
+        val dark = named("Dark theme")
+        assertFalse("an unchecked switch is not checked", "checked" in dark.states)
+
+        val disabled = named("Disabled option")
+        assertTrue("a disabled control must say so", "disabled" in disabled.states)
+
+        val search = named("Search settings")
+        assertEquals("search_src_text", search.resourceId)
+        assertTrue("the search box must be editable", search.editable)
+        assertTrue("the empty field shows its hint", search.hint)
+        assertEquals("Search settings", search.placeholder)
+        assertTrue("the search box must say it is one", search.searchField)
+
+        // A positional ref is not a resource id.
+        assertEquals(null, named("Anonymous row").resourceId)
     }
 
     // ---- CAP-2: a submitting key binds to the field, not the void ----------------------------

@@ -4,6 +4,7 @@ import com.wangzan101.mika.core.uistate.ActionResult
 import com.wangzan101.mika.core.uistate.ScreenPort
 import com.wangzan101.mika.core.uistate.ScreenSnapshot
 import com.wangzan101.mika.core.uistate.UiElement
+import com.wangzan101.mika.core.uistate.UiStates
 import com.wangzan101.mika.core.uistate.normalize
 import dev.pocketagent.contracts.ActionParams
 import dev.pocketagent.contracts.ActionRequest
@@ -229,11 +230,22 @@ internal class GateScreenPort(
         return result
     }
 
+    /**
+     * Clear a field.
+     *
+     * CAP-2 addendum (G1 gap #2): `ref = null` is Mika's "the focused field" — `ScreenPort.clearAt` calls
+     * `tapXY` then `clearText(null, null)`, and refusing it meant a point-based clear could never work. The
+     * focused editor of the read the model is looking at is the field; with none focused the refusal is typed.
+     */
     override suspend fun clearText(ref: String?, snapshotId: String?): ActionResult {
-        val named = ref ?: return refused("no_target_ref", snapshotId)
         val read = lookup(snapshotId ?: current?.id) ?: return refused(unknownSnapshot(snapshotId), snapshotId)
-        val element = read.byAlias[named] ?: return refuse(named, "clear", "ref_not_in_observation", read.id)
-        return submit(element, named, "clear", ActionParams.SetText(""), read)
+        val element = if (ref != null) {
+            read.byAlias[ref] ?: return refuse(ref, "clear", "ref_not_in_observation", read.id)
+        } else {
+            read.elements.firstOrNull { it.focused && it.role == ElementRole.EDIT_TEXT }
+                ?: return refused("no_focused_field", read.id)
+        }
+        return submit(element, ref, "clear", ActionParams.SetText(""), read)
     }
 
     override suspend fun scroll(ref: String?, snapshotId: String?, down: Boolean): ActionResult {
@@ -519,6 +531,17 @@ internal class GateScreenPort(
      * the frame are in that same pixel space and become the 0–999 grid the model's coordinates use, so a point, a
      * row's centre and the loop's `toPx` all mean the same place.
      */
+    /**
+     * The host's element as Mika's [UiElement], with every fact the table can print (CAP-2 addendum, G1 gap #3).
+     *
+     * `resourceId`, `states`, `hint`/`placeholder`, `searchField` and `editable` were dropped here: the model could
+     * not see that a switch is on, `ActionEffect` could not see a toggle happen, and `phone_extract`/`phone_dialog`
+     * read the (still empty) window tree. `editable` is the host's own answer: after CAP-2 the host role is
+     * `EDIT_TEXT` exactly when the node reports `isEditable` (ACTION_SET_TEXT) or is an EditText —
+     * `ElementRoles.of`. `ScreenSnapshot.windows` stays empty for now: the observation carries no window tree, so
+     * `phone_extract`/`phone_dialog` still answer empty until a later task builds it; the port can only say that
+     * much.
+     */
     private fun toElement(e: Element, alias: String, width: Int, height: Int): UiElement = UiElement(
         ref = alias,
         role = roleOf(e),
@@ -529,13 +552,36 @@ internal class GateScreenPort(
             normalize(e.bounds.left, width), normalize(e.bounds.top, height),
             normalize(e.bounds.right, width), normalize(e.bounds.bottom, height),
         ),
-        resourceId = null,
+        resourceId = readableResourceId(e.ref),
         clickable = e.actionable,
         editable = e.role == ElementRole.EDIT_TEXT,
         scrollable = e.scrollable,
+        // The words on an empty field are its placeholder, not content: `hint` marks the row, `placeholder` is the
+        // text. Both come from the collector's own `hint` (ElementCollect.kt), never from the label.
+        hint = e.role == ElementRole.EDIT_TEXT && e.value.isNullOrEmpty() && !e.hint.isNullOrEmpty(),
         focused = e.focused,
         secret = e.sensitiveField,
+        placeholder = e.hint?.takeIf { e.role == ElementRole.EDIT_TEXT },
+        searchField = e.searchField,
+        states = buildSet {
+            if (e.checked == true) add(UiStates.CHECKED)
+            if (e.selected) add(UiStates.SELECTED)
+            if (!e.enabled) add(UiStates.DISABLED)
+        },
     )
+
+    /**
+     * Mika's `readableResourceId` (`ScreenReader.kt:310`): the short id after the last `/`, only when it is a word
+     * (`^[A-Za-z0-9_]{4,}$` with at least three letters) — `android:id/title` is a word too, but so is every row
+     * on Settings; the value is the extract/query contract, not an identity. A positional `path:` ref is never an id.
+     */
+    private fun readableResourceId(ref: String): String? {
+        if (ref.startsWith("path:")) return null
+        val short = ref.substringAfterLast('/')
+        return short.takeIf {
+            Regex("^[A-Za-z0-9_]{4,}$").matches(it) && Regex("[A-Za-z]{3}").containsMatchIn(it)
+        }
+    }
 
     /** The host's role names, as the strings Mika's element table prints. */
     private fun roleOf(e: Element): String = when (e.role) {

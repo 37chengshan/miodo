@@ -62,3 +62,57 @@ calls / 45 561 ms of model time (`094041`). The extra 16 calls are one strategy:
 latency of a 27-step route. Nothing here is an engine stall or a retry: no call errored, no observation was
 repeated for a refused action. The cost is model routing, not our code; the one cheap lever would be a knowledge
 line saying the About entry sits at the bottom of the Settings list, and that is not a CAP-2 fix.
+
+## 4. Addendum (Gemini port-gap audit, G1 gaps #2 and #3)
+
+### Gap #2 — a cleared hint-bearing field read as "not landed"
+
+`TextLanded.fieldText(text, hint, showingHint)` is the platform's own answer: a field showing its `hintText`
+(`isShowingHintText`, or `text == hintText`) is empty; a null read-back is empty too. `M0cService.readBack` now
+passes those three facts, so `phone_clear_text` on Settings' search box / Chrome's omnibox / Messages' composer
+lands `""` instead of reading the placeholder text. Fail-closed stays: a typed write into an empty field still
+compares against the real text, so a write that did not land is still `NotLanded`. Tests:
+`TextLandedTest.aFieldShowingItsHintReadsAsEmpty` / `realTextIsReturnedUnchanged`.
+
+`phone_clear_text` with `ref = null` (Mika's "the focused field", also what `ScreenPort.clearAt` calls after a
+point tap) now resolves the focused editable element of the read the model is looking at; with none focused it is
+the typed `no_focused_field` refusal. Tests: `clearingUsesTheFocusedFieldWhenNoRefIsGiven` and
+`clearingWithoutAFocusedFieldIsRefused`. The WebView clear fallback (selection + DEL) is not in this pass.
+
+### Gap #3 — the model was not told what a control is
+
+`GateScreenPort.toElement` now carries `resourceId` (Mika's `readableResourceId` rule over the host ref;
+positional `path:` refs stay null), `states` (`checked` / `selected` / `disabled`), `hint` + `placeholder` (from
+the collector's own `Element.hint`, only for editors), `searchField`, and `editable` (the host role is
+`EDIT_TEXT` exactly when `isEditable`/ACTION_SET_TEXT or an EditText class, through `ElementRoles`). The toggle
+check is the port test `theModelSeesTheControlsOwnFacts`: a checked Wi-Fi switch shows `checked`, an unchecked
+Dark-theme switch does not, a disabled row shows `disabled`, the empty search box shows its placeholder and
+`searchField`, and an anonymous row has no resource id.
+
+`ScreenSnapshot.windows` **stays empty** in this pass: the observation carries no window tree, so `phone_extract`
+and `phone_dialog` still answer empty until a later task builds it. Not touched here: swipe/scroll/atEnd,
+launch_app/list_apps/open_link, waitStable/settle (other owners).
+
+## 5. Device results and what is pending
+
+The FINAL batch ran on the API-34 AVD (`emulator-5554`, `xiaopiao-phone-2`) that the lead is retiring; the addendum
+above was completed after it. Runs that completed:
+
+| case | run | build/commit | verdict | wall | calls | note |
+| --- | --- | --- | --- | --- | --- | --- |
+| msg01 | 114015 | 68fa5c36 (CAP-2 engine) | PASS | 102 552 | 19 | draft in list, one `send=false` approval |
+| msg01 | 114207 | 68fa5c36 | PASS | 106 938 | 19 | same |
+| msg01 | 114402 | 68fa5c36 | PASS | 113 496 | 18 | same |
+| msg01 | 122826 | 3dc7426f | PASS | 107 114 | 19 | same |
+| msg01 | 123257 | 3dc7426f | PASS | 201 418 | 16 | same |
+| chr01 | 121620 | 68fa5c36 | PASS | 175 235 | 15 | `text_not_landed` gone; Enter waited out the approval (harness answered only msg01) |
+| chr01 | 121920 | 68fa5c36 | PASS | 182 038 | 15 | same |
+| chr01 | 122232 | 3dc7426f | PASS | 254 132 | 26 | same, longer detour |
+
+The remaining chr01/vd01/set01 slots (and msg01 123020) were lost to one environment problem, now fixed in source
+but not rebuilt: the harness force-stops the app before each case and the accessibility service re-binds a moment
+after the activity starts; the debug entry sent 800 ms after `onCreate` and sometimes ran before the engine
+existed ("engine not responding", a11y off in the card). Runs 123705 / 124022 / 125120 / 130120 and msg01 123020
+show it. The debug entry now waits up to 15 s for `M0cService.instance` (and logs `debug-send service=… waitedMs=…`),
+which is in this tree but was not installed before those runs. The lead's migration to the Android-17 AVD (`miodo-37-a`)
+means the full re-run list (msg01 3x, chr01 3x, vd01 cold 3x, set01 1x) still has to run there once the AVD exists.

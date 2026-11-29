@@ -44,6 +44,23 @@ class TextLandedTest {
     }
 
     @Test
+    fun aFieldShowingItsHintReadsAsEmpty() {
+        // The platform's own flag wins: a cleared search box that renders "Search settings" is empty.
+        assertEquals("", TextLanded.fieldText("Search settings", "Search settings", showingHint = true))
+        assertEquals("", TextLanded.fieldText("Search or type web address", "Search or type web address", true))
+        // Even without the flag, text equal to the hint is the hint.
+        assertEquals("", TextLanded.fieldText("Search settings", "Search settings", showingHint = false))
+        assertEquals("", TextLanded.fieldText(null, "Search settings", showingHint = false))
+    }
+
+    @Test
+    fun realTextIsReturnedUnchanged() {
+        assertEquals("example.com", TextLanded.fieldText("example.com", "Search or type web address", false))
+        // A field's real text is never mistaken for its hint just because a hint exists.
+        assertEquals("5551234", TextLanded.fieldText("5551234", "Type a name, phone number, or email", false))
+    }
+
+    @Test
     fun anEmptyReadBackDidNotLand() {
         // The failure this whole card exists for: the action said yes and the field is empty.
         assertEquals(TextLanded.Verdict.NotLanded, TextLanded.compare("报告正文", ""))

@@ -1311,13 +1311,22 @@ class M0cService : AccessibilityService() {
         val readLength: Int?,
     )
 
-    /** The field's current text after refreshing the node, or null when it cannot be read. */
+    /**
+     * The field's current text after refreshing the node, with the platform's hint answer applied.
+     *
+     * CAP-2 addendum (G1 gap #2): an empty editor renders its `hintText` as `text`, so a cleared search box read
+     * "Search settings" and `TextLanded.compare("", …)` called every clear `text_not_landed`. The rule is pure and
+     * tested in `TextLanded.fieldText`; this only hands it the three facts the platform exposes.
+     */
     private fun readBack(target: dev.pocketagent.contracts.ActionTarget, fallback: AccessibilityNodeInfo): String? =
         onMain {
             val fresh = resolveNode(target) ?: fallback
             // refresh() picks up the change without re-walking every window when the node is live.
             runCatching { fresh.refresh() }
-            runCatching { fresh.text?.toString() }.getOrNull()
+            val text = runCatching { fresh.text?.toString() }.getOrNull()
+            val hint = runCatching { fresh.hintText?.toString() }.getOrNull()
+            val showing = runCatching { fresh.isShowingHintText }.getOrDefault(false)
+            dev.pocketagent.engine.TextLanded.fieldText(text, hint, showing)
         }
 
     fun setText(node: AccessibilityNodeInfo, text: String): Boolean {
