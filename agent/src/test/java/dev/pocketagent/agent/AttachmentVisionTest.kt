@@ -56,6 +56,7 @@ class AttachmentVisionTest {
         planner: Planner,
     ) = EngineSession(
         context = context,
+            foregroundStart = { AgentRunService.ForegroundAwait.Ready },
         planner = planner,
         clock = { 1_000L },
         texts = FixedTexts,

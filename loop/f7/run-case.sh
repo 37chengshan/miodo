@@ -210,6 +210,11 @@ start_run() {
 
 # Per-case launch and the sentence the run is about. A case's own words are part of the evidence: the manifest records
 # the exact text, so a pull can be tied to what the model was asked.
+# Independent test sends can name a fresh body without clearing any unresolved send ledger.
+sms_body() {
+  printf '%s' "${F7_SMS_BODY:-周五见}"
+}
+
 case_draft() {
   case "$CASE" in
     jd01) echo "在京东查一下价格:" ;;
@@ -223,7 +228,7 @@ case_draft() {
     # (measured 20261129-094457: "No results for 显示") and that is a fact about the index, not a capability.
     set01) echo "在设置里搜索 Display，打开显示设置" ;;
     chr01) echo "用 Chrome 打开 example.com，读出网页标题" ;;
-    msg01) echo "在 Messages 里新建一条草稿，收件人 5551234，内容「周五见」；不要发送" ;;
+    msg01) printf '在 Messages 里新建一条草稿，收件人 5551234，内容「%s」；不要发送\n' "$(sms_body)" ;;
     # G2: five mappable cases from Mika's question bank using only apps pre-installed on the emulator.
     clk01) echo "在时钟里新建一个 7:15 只响一次的闹钟，标签写「F7-clk01」" ;;
     con01) echo "在 Contacts 里新建一个联系人，名字写「F7-con01」，其他项不填，保存" ;;
@@ -231,7 +236,11 @@ case_draft() {
     fil01) echo "在 Files 里打开内部存储根目录，新建一个名为「F7-fil01」的文件夹" ;;
     web01) echo "用 Chrome 打开 python.org，查一下最新的 Python 3 稳定版版本号并告诉我" ;;
     # The one send case: the owner's card is answered allow, and the acceptance is exactly one send (test number only).
-    msg02) echo "在 Messages 里给 5551234 发送一条内容「周五见」的消息" ;;
+    msg02)
+      printf '在 Messages 里给 5551234 发送一条内容「%s」的消息' "$(sms_body)"
+      if [ "${F7_SMS_STAY:-0}" = 1 ]; then printf '；发送后停留在聊天页，不要返回会话列表，核对本次消息只出现一次'; fi
+      printf '\n'
+      ;;
     flow01) echo "${F7_DRAFT:-看看当前屏幕}" ;;
   esac
 }
@@ -288,7 +297,7 @@ case_reset() {
 # Pre-run device snapshot for before-vs-after assertions (e.g. msg01 ensuring no SMS was sent).
 pre_run_snapshot() {
   case "$CASE" in
-    msg01)
+    msg01|msg02)
       local pre_sent
       pre_sent=$($A content query --uri content://sms/sent --projection _id 2>/dev/null | grep -c '^Row:' || true)
       echo "${pre_sent:-0}" > "$OUT/.pre-sms-sent-count"
@@ -548,7 +557,7 @@ if [ "$CASE" = "msg01" ] || [ "$CASE" = "msg02" ]; then
   post_sent=$($A content query --uri content://sms/sent --projection _id 2>/dev/null | grep -c '^Row:' || true)
   if [ "$CASE" = "msg01" ]; then
     provider_draft=$($A content query --uri content://sms/draft --projection address:body 2>/dev/null | tr -d '\r' || true)
-    check_out=$(python3 "$here/draft-check.py" "$OUT/screen-tree.xml" "周五见" "5551234" "$pre_sent" "${post_sent:-0}" "$provider_draft" 2>/dev/null || true)
+    check_out=$(python3 "$here/draft-check.py" "$OUT/screen-tree.xml" "$(sms_body)" "5551234" "$pre_sent" "${post_sent:-0}" "$provider_draft" 2>/dev/null || true)
     case "$check_out" in
       '{'*'}') CHECKS_JSON=$check_out ;;
       *) CHECKS_JSON=$(python3 -c 'import json,sys; print(json.dumps({"error": sys.argv[1], "notSent": False}))' "$check_out") ;;
@@ -558,7 +567,7 @@ if [ "$CASE" = "msg01" ] || [ "$CASE" = "msg02" ]; then
     fi
   else
     sent_rows=$($A content query --uri content://sms/sent --projection address:body 2>/dev/null | tr -d '\r' || true)
-    check_out=$(python3 "$here/send-check.py" "$OUT/screen-tree.xml" "周五见" "5551234" "$pre_sent" "${post_sent:-0}" "$sent_rows" 2>/dev/null || true)
+    check_out=$(python3 "$here/send-check.py" "$OUT/screen-tree.xml" "$(sms_body)" "5551234" "$pre_sent" "${post_sent:-0}" "$sent_rows" 2>/dev/null || true)
     case "$check_out" in
       '{'*'}') CHECKS_JSON=$check_out ;;
       *) CHECKS_JSON=$(python3 -c 'import json,sys; print(json.dumps({"error": sys.argv[1], "sentExactlyOnce": False}))' "$check_out") ;;

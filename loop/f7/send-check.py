@@ -36,6 +36,9 @@ def nodes(xml: str):
 
 
 def row_count(raw: str) -> int:
+    raw = raw.strip()
+    if re.fullmatch(r"[0-9]+", raw):
+        return int(raw)
     return sum(1 for line in raw.splitlines() if line.startswith("Row:"))
 
 
@@ -46,13 +49,23 @@ def check(xml: str, body: str, recipient: str, pre_sent: str, post_sent: str, se
     # One outgoing bubble carrying the exact words; the conversation list's snippet is not a bubble.
     bubbles = [
         n for n in parsed
-        if n["text"].strip() == body and not n["rid"].endswith("conversation_snippet")
+        if n["text"].strip() == body and not n["rid"].endswith("compose_message_text")
+        and n["rid"].endswith(("message_text", "message_body", "message_content"))
+        and "EditText" not in n["cls"]
     ]
     digits = re.sub(r"\D", "", recipient)
-    provider_has_recipient = bool(sent_rows.strip()) and digits and digits in re.sub(r"\D", "", sent_rows)
-    provider_has_body = bool(sent_rows.strip()) and body in sent_rows
+    records = []
+    for line in sent_rows.splitlines():
+        if not line.startswith("Row:"):
+            continue
+        match = re.search(r"\baddress=(.*?)(?:,\s*|\s+)body=(.*)$", line)
+        if match:
+            records.append((re.sub(r"\D", "", match.group(1)), match.group(2)))
+    provider_has_recipient = any(address == digits for address, _ in records)
+    provider_has_body = any(text == body for _, text in records)
+    provider_has_match = any(address == digits and text == body for address, text in records)
     delta = row_count(post_sent) - row_count(pre_sent)
-    exactly_one = delta == 1 and provider_has_recipient and provider_has_body and len(bubbles) == 1
+    exactly_one = delta == 1 and provider_has_match and len(bubbles) == 1
     return {
         "expectedBody": body,
         "recipient": recipient,
@@ -63,11 +76,12 @@ def check(xml: str, body: str, recipient: str, pre_sent: str, post_sent: str, se
         "sentRowsDelta": delta,
         "providerRowHasRecipient": provider_has_recipient,
         "providerRowHasBody": provider_has_body,
+        "providerRowMatches": provider_has_match,
         "sentExactlyOnce": exactly_one,
         "reason": "" if exactly_one else (
             "rows went out " + str(delta) + " times" if delta and delta != 1 else
             "no sent row" if delta == 0 else
-            "provider row missing recipient/body" if delta == 1 and not (provider_has_recipient and provider_has_body) else
+            "provider row missing matching recipient/body" if delta == 1 and not provider_has_match else
             "bubbles on the final screen: " + str(len(bubbles))
         ),
     }

@@ -40,7 +40,7 @@ import dev.pocketagent.contracts.kind
  */
 class ApprovalEngine(
     private val config: EngineConfig,
-    private val observationBackend: ObservationBackend,
+    observationBackend: ObservationBackend,
     private val inputBackend: InputBackend,
     private val authenticator: Authenticator,
     private val clock: Clock,
@@ -50,6 +50,31 @@ class ApprovalEngine(
     private val admissionHooks: AdmissionHooks = AdmissionHooks.NONE,
     private val serviceFlight: ServiceFlight = ServiceFlight(),
 ) {
+    private val rawObservationBackend = observationBackend
+    @Volatile private var pixelObservationEnricher: ((Observation) -> Observation)? = null
+
+    /** Host pixel evidence must reach every gate read, including the post-auth and enqueue revalidations. */
+    fun installPixelObservationEnricher(enricher: ((Observation) -> Observation)?) {
+        pixelObservationEnricher = enricher
+    }
+
+    private val observationBackend = object : ObservationBackend by rawObservationBackend {
+        override fun observe(taskId: String, epoch: Long): Observation {
+            val raw = rawObservationBackend.observe(taskId, epoch)
+            if (raw.blockedApp || raw.elements.isNotEmpty()) return raw
+            val reader = pixelObservationEnricher ?: return raw
+            val pixels = reader(raw)
+            // An enricher supplies evidence, never a different display/lease/stamp or permission decision.
+            if (pixels.channel != "ocr" || (pixels.elements + listOfNotNull(pixels.ocrInput)).any { element ->
+                    element.displayId != raw.displayId || raw.windows.none {
+                        it.pkg == element.pkg && it.windowId == element.windowId && !it.ownedByUs
+                    }
+                }) return raw
+            return raw.copy(elements = pixels.elements, ocrInput = pixels.ocrInput, channel = pixels.channel,
+                treeProblem = pixels.treeProblem)
+        }
+    }
+
     private val journal = JournalWriter(store, clock)
     val stopController: StopController = StopController(clock).apply {
         artificialWaitMillis = if (mutations.waitUnderCommitLock) 700L else 0L
@@ -124,7 +149,7 @@ class ApprovalEngine(
      * instead of acted on. It is a peek: capturing here would make every comparison look like a change.
      */
     fun latestStampForRun(): dev.pocketagent.contracts.ObservationStamp? =
-        (observationBackend as? dev.pocketagent.contracts.DisplayObservationBackend)?.currentStamp()
+        (rawObservationBackend as? dev.pocketagent.contracts.DisplayObservationBackend)?.currentStamp()
 
     fun submit(request: ActionRequest): FlowResult {
         require(request.observationGeneration >= 0) { "observationGeneration must be >= 0" }

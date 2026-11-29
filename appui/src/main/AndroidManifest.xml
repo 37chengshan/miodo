@@ -36,6 +36,7 @@
         </intent>
     </queries>
     <application
+        android:name=".MiodoApplication"
         android:allowBackup="false"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -45,6 +46,13 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Miodo"
         tools:replace="android:theme">
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.diagnostics"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/diagnostic_paths" />
+        </provider>
         <activity
             android:name=".inbox.InboxActivity"
             android:exported="false"

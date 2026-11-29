@@ -40,6 +40,7 @@ class AgentRunService : Service() {
             }
             startForeground(id, notification)
             state = State.Foreground
+            ensureRuntime?.invoke(applicationContext)
             return START_NOT_STICKY
         } catch (t: Throwable) {
             failureReason = describe(t)
@@ -114,6 +115,10 @@ class AgentRunService : Service() {
         @Volatile
         var notificationFactory: ((Context) -> Pair<Int, Notification>)? = null
 
+        /** Installed by the Application, so a cold alarm can establish the same session without an Activity. */
+        @Volatile
+        var ensureRuntime: ((Context) -> Unit)? = null
+
         @Volatile
         var state: State = State.Stopped
             private set
@@ -181,6 +186,7 @@ class AgentRunService : Service() {
             state = State.Stopped
             failureReason = null
             notificationFactory = null
+            ensureRuntime = null
         }
 
         private fun describe(t: Throwable): String {

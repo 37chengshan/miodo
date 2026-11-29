@@ -150,6 +150,7 @@ class SettingToolTest {
             },
             launcher = { counters.launches.incrementAndGet() },
             taskDisplays = { counters.displays.incrementAndGet(); null },
+            foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
         ).also { lastSession = it }
 
     @After

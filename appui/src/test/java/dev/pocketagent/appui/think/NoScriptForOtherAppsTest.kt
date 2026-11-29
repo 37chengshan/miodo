@@ -59,6 +59,7 @@ class NoScriptForOtherAppsTest {
             apps = { pkg -> dev.pocketagent.agent.InstalledApps.Result.Ready(
                 dev.pocketagent.agent.LaunchTarget.Resolved(pkg, "$pkg.MainActivity", pkg),
             ) },
+            foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
         )
 
     private fun awaitPlanner(session: EngineSession, timeoutMs: Long = 3_000) {

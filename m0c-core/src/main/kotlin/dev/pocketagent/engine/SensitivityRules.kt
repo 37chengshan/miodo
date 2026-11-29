@@ -265,6 +265,7 @@ object SensitivityRules {
         // focus tap `UNKNOWN`, the gate asked for an approval with no effect digest, and the run got
         // `effect_unobservable` (msg01 20261129-134052, 3/3 runs). A labeled send button keeps its TERM rule.
         if (element.role == ElementRole.EDIT_TEXT) return SensitivityReason.NONE
+        if (SmsObservationEvidence.isRecipientChoice(element, observation)) return SensitivityReason.NONE
         if (matchesTerm(element.label)) return SensitivityReason.TERM
         if (skipObservedSemantics) return SensitivityReason.NONE
         val overlapsSensitive = observation.elements.any { other ->
@@ -303,6 +304,7 @@ object SensitivityRules {
         if (hit.sensitive) return SensitivityReason.FLAGGED_ELEMENT
         // Same rule as an element tap: landing on an editable field focuses it, nothing else.
         if (hit.role == ElementRole.EDIT_TEXT) return SensitivityReason.NONE
+        if (SmsObservationEvidence.isRecipientChoice(hit, observation)) return SensitivityReason.NONE
         if (matchesTerm(hit.label)) return SensitivityReason.TERM
         if (skipObservedSemantics) return SensitivityReason.NONE
         val overlapsSensitive = observation.elements.any { other ->

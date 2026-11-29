@@ -158,6 +158,7 @@ class MemoryFromChatTest {
 
     private fun sessionWith(planner: Planner, memory: FakeMemory) = EngineSession(
         context, planner, clock = { 1_700_000_000_000L }, memory = memory,
+        foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
     )
 
     @Test

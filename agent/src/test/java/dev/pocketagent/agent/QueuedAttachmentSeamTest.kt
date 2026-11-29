@@ -102,6 +102,7 @@ class QueuedAttachmentSeamTest {
         TaskRunHold.install(TaskRunLedger(clock = { 1_000L }))
         val session = EngineSession(
             context = context,
+            foregroundStart = { AgentRunService.ForegroundAwait.Ready },
             planner = object : Planner {
                 override fun plan(userText: String, context: PlanContext): AgentPlan =
                     AgentPlan("t", "A", "pkg.a", "", "", listOf("open"))

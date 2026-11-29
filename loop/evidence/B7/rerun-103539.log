@@ -1,0 +1,37 @@
+=== B7 msg01 attempt 1 10:35:39 ===
+case=msg01 mode=main serial=emulator-5560
+/Users/cc/orca/workspaces/miodo/selfcheck/loop/f7/run-case.sh: line 517: 86127 Terminated: 15          adb -s "$SERIAL" logcat -v time > "$OUT/.logcat-raw.txt" 2> /dev/null
+evidence: /Users/cc/orca/workspaces/miodo/selfcheck/loop/evidence/F7/msg01/20261129-183539
+verdict: FAIL
+reason: check:msg01-draft-missing
+exit=2
+=== B7 msg01 attempt 2 10:37:23 ===
+case=msg01 mode=main serial=emulator-5560
+/Users/cc/orca/workspaces/miodo/selfcheck/loop/f7/run-case.sh: line 517: 89492 Terminated: 15          adb -s "$SERIAL" logcat -v time > "$OUT/.logcat-raw.txt" 2> /dev/null
+evidence: /Users/cc/orca/workspaces/miodo/selfcheck/loop/evidence/F7/msg01/20261129-183723
+verdict: BLOCKED
+exit=2
+=== B7 msg01 attempt 3 10:41:43 ===
+case=msg01 mode=main serial=emulator-5560
+/Users/cc/orca/workspaces/miodo/selfcheck/loop/f7/run-case.sh: line 517: 98057 Terminated: 15          adb -s "$SERIAL" logcat -v time > "$OUT/.logcat-raw.txt" 2> /dev/null
+evidence: /Users/cc/orca/workspaces/miodo/selfcheck/loop/evidence/F7/msg01/20261129-184144
+verdict: PASS
+exit=0
+=== B7 msg02 attempt 1 10:44:54 ===
+case=msg02 mode=main serial=emulator-5560
+/Users/cc/orca/workspaces/miodo/selfcheck/loop/f7/run-case.sh: line 517:  4655 Terminated: 15          adb -s "$SERIAL" logcat -v time > "$OUT/.logcat-raw.txt" 2> /dev/null
+evidence: /Users/cc/orca/workspaces/miodo/selfcheck/loop/evidence/F7/msg02/20261129-184454
+verdict: FAIL
+exit=2
+=== B7 msg02 attempt 2 10:46:44 ===
+case=msg02 mode=main serial=emulator-5560
+/Users/cc/orca/workspaces/miodo/selfcheck/loop/f7/run-case.sh: line 517:  8406 Terminated: 15          adb -s "$SERIAL" logcat -v time > "$OUT/.logcat-raw.txt" 2> /dev/null
+evidence: /Users/cc/orca/workspaces/miodo/selfcheck/loop/evidence/F7/msg02/20261129-184644
+verdict: BLOCKED
+exit=2
+=== B7 msg02 attempt 3 10:51:41 ===
+case=msg02 mode=main serial=emulator-5560
+/Users/cc/orca/workspaces/miodo/selfcheck/loop/f7/run-case.sh: line 517: 15851 Terminated: 15          adb -s "$SERIAL" logcat -v time > "$OUT/.logcat-raw.txt" 2> /dev/null
+evidence: /Users/cc/orca/workspaces/miodo/selfcheck/loop/evidence/F7/msg02/20261129-185141
+verdict: FAIL
+exit=2

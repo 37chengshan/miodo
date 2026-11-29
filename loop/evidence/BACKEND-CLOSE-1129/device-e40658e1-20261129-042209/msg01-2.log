@@ -1,0 +1,4 @@
+case=msg01 mode=main serial=emulator-5560
+loop/f7/run-case.sh: line 517: 91421 Terminated: 15          adb -s "$SERIAL" logcat -v time > "$OUT/.logcat-raw.txt" 2> /dev/null
+evidence: /Users/cc/code/miodo/.wt/backend-close/loop/evidence/BACKEND-CLOSE-1129/device-e40658e1-20261129-042209/attempt-2/msg01/20261129-202444
+verdict: PASS

@@ -30,7 +30,19 @@ import java.util.Base64
  */
 data class AttachmentFailure(val name: String, val code: String, val message: String)
 
-data class AttachmentParts(val parts: List<Part>, val failures: List<AttachmentFailure>)
+data class AttachmentParts(val parts: List<Part>, val failures: List<AttachmentFailure>) {
+    /** The entry planner receives the same readable content as the loop, never raw PDF bytes or an unsupported image. */
+    fun plannerAttachments(): List<OutgoingAttachment> = parts.mapIndexedNotNull { index, part ->
+        when (part) {
+            is Part.Text -> OutgoingAttachment("attachment-$index.txt", "text/plain", part.text.toByteArray(Charsets.UTF_8))
+            is Part.Image -> OutgoingAttachment("attachment-$index", part.mime, Base64.getDecoder().decode(part.pngBase64))
+            else -> null
+        }
+    } + failures.map { failure ->
+        OutgoingAttachment("attachment-problem.txt", "text/plain",
+            "Attachment ${failure.name} could not be read: ${failure.code}. ${failure.message}".toByteArray(Charsets.UTF_8))
+    }
+}
 
 class MikaAttachments(
     /** The frozen main model's vision capability; false means images need local OCR or an explicit failure. */

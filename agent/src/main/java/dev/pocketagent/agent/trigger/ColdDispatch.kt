@@ -41,7 +41,8 @@ object ColdDispatch {
     @Synchronized
     fun append(context: Context, entry: ColdDispatchEntry): Boolean {
         synchronized(lock) {
-            val all = runCatching { read(context) }.getOrDefault(emptyList()) + entry
+            val all = runCatching { read(context) }.getOrDefault(emptyList())
+                .filterNot { it.windowKey == entry.windowKey } + entry
             return runCatching { write(context, all) }.getOrDefault(false)
         }
     }
@@ -56,8 +57,13 @@ object ColdDispatch {
     @Synchronized
     fun take(context: Context): List<ColdDispatchEntry> = synchronized(lock) {
         val all = runCatching { read(context) }.getOrDefault(emptyList())
-        runCatching { write(context, emptyList()) }
-        all
+        if (runCatching { write(context, emptyList()) }.getOrDefault(false)) all else emptyList()
+    }
+
+    /** A refused service start must not leave an entry that a later app launch silently executes. */
+    @Synchronized
+    fun remove(context: Context, windowKey: String): Boolean = synchronized(lock) {
+        runCatching { write(context, read(context).filterNot { it.windowKey == windowKey }) }.getOrDefault(false)
     }
 
     /**

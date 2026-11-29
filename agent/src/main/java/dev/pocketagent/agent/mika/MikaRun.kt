@@ -35,6 +35,11 @@ import dev.pocketagent.agent.runui.ToolOutcome
 import dev.pocketagent.contracts.ActionStatus
 import dev.pocketagent.engine.EvidenceLedger
 import dev.pocketagent.engine.ObservationFacts
+import dev.pocketagent.engine.ApprovalEngine
+import dev.pocketagent.contracts.Approval
+import dev.pocketagent.contracts.Observation
+import dev.pocketagent.agent.SendSettled
+import dev.pocketagent.agent.display.LoopResult
 import dev.pocketagent.m0c.display.TaskMove
 import dev.pocketagent.obstacle.HumanReason
 import kotlinx.coroutines.CancellationException
@@ -94,6 +99,8 @@ internal class MikaRun(
         val approvals: String,
         val taskRowId: Long,
         val model: com.wangzan101.mika.core.model.ChatModel,
+        val expectsSend: Boolean = false,
+        val settleSend: ((Approval, Observation, Observation?) -> LoopResult)? = null,
         val capabilities: Capabilities,
         val observe: () -> dev.pocketagent.contracts.Observation,
         val bindsTo: (dev.pocketagent.contracts.Observation) -> Boolean,
@@ -304,6 +311,7 @@ internal class MikaRun(
 
     private val started = AtomicBoolean(false)
     private val stopping = AtomicBoolean(false)
+    private val sendSettlement = SendSettled()
 
     /**
      * F5C item 6: the last observation the port was handed, for the observe trace.
@@ -388,6 +396,14 @@ internal class MikaRun(
      * for its reads; the small holder breaks that cycle without a second observation path.
      */
     private fun createPort(): GateScreenPort {
+        fun bindPixels(engine: ApprovalEngine) {
+            engine.installPixelObservationEnricher { raw ->
+                kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                    OcrObservation.enrich(raw, options.media) ?: raw
+                }
+            }
+        }
+        bindPixels(options.engine)
         val holder = arrayOfNulls<GateScreenPort>(1)
         val guard = MikaHostGuard(
             displayId = options.displayId,
@@ -428,6 +444,7 @@ internal class MikaRun(
                             DisplayPlanningView.logger("mika-launch rebind failed pkg=$pkg")
                             false
                         } else {
+                            bindPixels(next)
                             boundEngine = next
                             holder[0]?.rebind(next, pkg)
                             DisplayPlanningView.logger("mika-launch rebind pkg=$pkg engine=ok")
@@ -443,6 +460,13 @@ internal class MikaRun(
             // The frame's OCR becomes the read only when the tree has no elements; a real tree always wins.
             enrich = { obs -> OcrObservation.enrich(obs, options.media) },
             ocrFallback = true,
+            settleSend = options.settleSend?.let { callback ->
+                { approval: Approval, before: Observation, after: Observation? ->
+                    sendSettlement.wrap { _, start, end -> callback(approval, start, end) }(
+                        approval.approvalId, before, after,
+                    )
+                }
+            },
         )
         holder[0] = port
         return port
@@ -562,10 +586,12 @@ internal class MikaRun(
         // F5C item 4: the model's call id, not the target ref, is what an action is recorded under. The dispatcher
         // knows it as it starts each call; the port reads it when it builds the request, which is inside that call.
         tools.onCallId = { id -> port.currentCallId = id }
+        val smsDraft = SmsDraftCompletion(options.goal, options.pkg, options.observe) { port.back() }
         val loop = AgentLoop(
             model = options.model,
             tools = tools,
             basePrompt = basePromptWithApps(),
+            beforeAccept = { smsDraft.check() },
             // A step budget is the host's, not the loop's default: a screen loop that never ends is a run the owner
             // has to kill, and Mika's own default is meant for a supervised agent.
             maxSteps = options.maxSteps,
@@ -612,7 +638,7 @@ internal class MikaRun(
                 // RunSpec carries the conversation's earlier turns into Mika's own pinned context block (G3a), so
                 // "现在再试一下" resolves against what this conversation already said; the goal itself is the task
                 // message and is never compressed away.
-                loop.run(
+                val result = loop.run(
                     RunSpec(
                         id = RunId(options.runId),
                         goal = options.goal,
@@ -623,6 +649,16 @@ internal class MikaRun(
                     ),
                     inbox,
                 )
+                // Mika's last-step conclusion deliberately skips beforeAccept; it still cannot turn a missing
+                // persisted SMS draft into Done when its step budget is exhausted.
+                val receipt = if (result is MikaTaskState.Succeeded) {
+                    sendSettlement.verdict(LoopResult.Done(result.answer), options.expectsSend)
+                } else null
+                if (result is MikaTaskState.Succeeded && smsDraft.check() is com.wangzan101.mika.core.agent.BeforeAccept.Continue) {
+                    MikaTaskState.Failed("sms_draft_not_saved", FailKind.Guard)
+                } else if (receipt is LoopResult.HandedBack) {
+                    MikaTaskState.Failed(receipt.detail ?: SendSettled.UNCONFIRMED, FailKind.Guard)
+                } else result
             } catch (e: CancellationException) {
                 ownerWatcher?.cancel()
                 // A host fact carried as cancellation is not the owner's Stop: it has its own ending and reason.

@@ -93,12 +93,12 @@ class DispatchGateSendTest {
             if (ObservationFacts.body(fresh, pkg) == approvedBody) null else SendProblem.BodyChanged
     }
 
-    private fun gate(input: FakeInputBackend, guard: SendGuard) = DispatchGate(
+    private fun gate(input: FakeInputBackend, guard: SendGuard, tokenStore: ApprovalTokenStore = tokens) = DispatchGate(
         config = EngineConfig(taskId = TASK_ID, ownPackage = OWN_PKG, targetPackage = pkg, epoch = 1L, sendGuard = guard),
         clock = clock,
         journal = JournalWriter(store, clock),
         stopController = stops,
-        tokens = tokens,
+        tokens = tokenStore,
         mutations = Mutations(),
         hooks = EngineHooks.NONE,
         inputBackend = input,
@@ -184,7 +184,7 @@ class DispatchGateSendTest {
 
     @Test
     fun theWriteAheadRunsOnceAuthorisedAndNeverForARefusedSend() {
-        // M08c: the "may have executed" record is written after every check and before anything is prepared,
+        // The "may have executed" record is written after preparation and the final checks, before commit,
         // exactly once per authorised tap. A refused send leaves no record — otherwise the owner's next
         // confirmation would be blocked by a send that never happened.
         val input = FakeInputBackend()
@@ -199,7 +199,7 @@ class DispatchGateSendTest {
         val outcome = gate.send(observation("原文"))
         assertTrue(outcome.dispatched, "a matching draft dispatches")
         assertEquals(1, guard.authorised, "exactly one write-ahead for one dispatch")
-        assertEquals(listOf(1), guard.authorisedBeforePrepare, "the record is written before prepare")
+        assertEquals(listOf(0), guard.authorisedBeforePrepare, "preparation cannot leave a phantom send reservation")
         assertEquals(1, input.prepared.size, "and exactly one action reached the input layer")
 
         // A second tap with the same ticket is refused at the token: the write-ahead is not repeated for it.
@@ -227,7 +227,29 @@ class DispatchGateSendTest {
         val outcome = gate.send(observation("原文"))
         assertFalse(outcome.dispatched, "the barrier refused")
         assertEquals("send_ledger_unavailable", outcome.result.reason)
-        assertTrue(input.prepared.isEmpty(), "nothing was prepared after the refusal")
+        assertEquals(1, input.prepared.size, "preparation is complete before the durable reservation")
+        assertEquals(0, input.physicalInjections, "a refused reservation never reaches physical input")
+    }
+
+    @Test
+    fun preparationOrRebindFailureNeverReservesASend() {
+        for (failRebind in listOf(false, true)) {
+            val input = FakeInputBackend()
+            val guard = RecordingGuard("原文")
+            if (failRebind) {
+                input.onRebind = { _, _ -> dev.pocketagent.contracts.InputPreparationResult.Failed(
+                    dev.pocketagent.contracts.ActionResult(dev.pocketagent.contracts.ActionStatus.NOT_DISPATCHED, "node_missing"),
+                ) }
+            } else {
+                input.prepareFailure = { dev.pocketagent.contracts.ActionResult(
+                    dev.pocketagent.contracts.ActionStatus.NOT_DISPATCHED, "node_missing",
+                ) }
+            }
+            val outcome = gate(input, guard, ApprovalTokenStore()).send(observation("原文"))
+            assertFalse(outcome.dispatched)
+            assertEquals(0, guard.authorised, "no physical attempt, so a new owner approval may try again")
+            assertEquals(0, input.physicalInjections)
+        }
     }
 
     @Test

@@ -49,7 +49,9 @@ class AttachmentEngineWiringTest {
             }
         }
         val session = EngineSession(context, planner = planner, engineProbe = { null },
-            care = { null }, memory = null, queue = FollowUpQueue(), snapshotsFactory = { snapshots })
+            care = { null }, memory = null, queue = FollowUpQueue(), snapshotsFactory = { snapshots },
+            foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
+        )
         try {
             val photo = OutgoingAttachment("example.jpg", "image/jpeg", byteArrayOf(1, 2, 3))
             session.send("看图", RunOptions(attachments = listOf(photo)))
@@ -87,7 +89,9 @@ class AttachmentEngineWiringTest {
             override fun plan(userText: String, context: PlanContext): AgentPlan = error("unexpected model request")
         }
         val session = EngineSession(context, planner = planner,
-            engineProbe = { null }, care = { null }, memory = null, queue = FollowUpQueue())
+            engineProbe = { null }, care = { null }, memory = null, queue = FollowUpQueue(),
+            foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
+        )
         try {
             session.send("想深一点")
             assertEquals(ThinkingDepth.Deep, config.thinkingDepth())

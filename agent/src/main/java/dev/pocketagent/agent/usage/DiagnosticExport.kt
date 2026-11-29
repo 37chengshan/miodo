@@ -235,6 +235,9 @@ object DiagnosticExport {
      * Writes the export under the app's external files directory (`diagnostics/`), where `adb pull` reaches it
      * without run-as — the release channel. Returns the file, or null when the device has no external storage.
      */
+    // Run-end IO and the owner's share can arrive in the same second and use the same tmp/target pair.
+    // Serialize the pair so a loser cannot remove the winner's file after its tmp has already been renamed.
+    @Synchronized
     fun write(context: Context, run: RunDiagnostic, includeContent: Boolean = false): File? {
         val dir = context.getExternalFilesDir(null)?.resolve(DIR) ?: return null
         if (!dir.isDirectory && !dir.mkdirs()) return null

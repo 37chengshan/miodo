@@ -386,6 +386,8 @@ class EngineSession(
      * cannot run the accessibility service's main-thread bridge sets false.
      */
     private val confirmTargetLaunch: Boolean = true,
+    /** The platform foreground transition; tests can hold it without pretending a service is already running. */
+    private val foregroundStart: suspend () -> AgentRunService.ForegroundAwait = { AgentRunService.startAndAwait(context) },
     /**
      * W1d: the device-care facade (wake locks, the unlock gate, the mute ledger).
      *
@@ -1224,6 +1226,8 @@ class EngineSession(
 
     /** The request id of each frozen run, so a continuation/stage of run A cannot inherit run B's message id. */
     private val requestIdByRun = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val preparedAttachmentsByRun = java.util.concurrent.ConcurrentHashMap<String,
+        dev.pocketagent.agent.mika.capabilities.AttachmentParts>()
 
     /**
      * Freezes [runId]'s models now, before any screen step or picture can resolve one for itself.
@@ -1254,6 +1258,7 @@ class EngineSession(
     private fun clearRunState(runId: String) {
         runModelsById.remove(runId)
         requestIdByRun.remove(runId)
+        preparedAttachmentsByRun.remove(runId)
     }
 
     /**
@@ -2668,7 +2673,9 @@ class EngineSession(
         // Only a picture needs the snapshot read: it is both the gate and the planner's dispatch source, so a
         // settings edit cannot judge one main model and send to another (review R6 P1-3). A text-only line lets the
         // planner resolve its own reader, which keeps injected planners (legacy config, tests) working.
-        val attachmentSnapshot = options.attachments.takeIf { list -> list.any { it.isImage } }
+        val attachmentSnapshot = options.attachments.takeIf { list ->
+            list.any { it.isImage } || (activeEngine == EngineChoice.Mika && list.isNotEmpty())
+        }
             ?.let { snapshotsFactory(context).snapshot() }
         val attachments = if (activeEngine == EngineChoice.Mika) {
             // C4 owns the outcome: image-as-image for a vision model, local OCR text otherwise, a typed failure
@@ -2707,10 +2714,12 @@ class EngineSession(
         plannerJob = scope.launch {
             // Lane A (BACKEND-PLAN M1, A2): the run service is in the foreground before the planner's first request,
             // so a backgrounded app is not frozen mid-plan (vivo); a refusal or a timeout ends this send with its cause.
-            // The start is asked for first; the transition is awaited beside the planner (it lands in milliseconds
-            // while the model takes seconds), so planning never waits on it. A platform refusal or a failed
-            // startForeground ends the send with its cause; a slow transition is only logged.
+            // Acceptance of startForegroundService is not proof that startForeground succeeded. Await the actual
+            // transition before the planner or any attachment work, and fail this send on a bounded timeout.
             val fgsFail: (String) -> Unit = { why ->
+                beginRunExport(runId, text)
+                completeRunDiagnostic(runId, finalState = TaskState.Failed.name, endReason = why, startFailure = why)
+                mutable.update { it.copy(rows = ThoughtRows.end(it.rows, thoughtId, clock())) }
                 failDispatch(
                     texts.text(TextKey.EngineUnreachable),
                     SessionNoticeKind.PLANNER_UNCONFIGURED,
@@ -2718,22 +2727,18 @@ class EngineSession(
                     reason = why,
                 )
             }
-            val fgsStart = AgentRunService.start(context)
-            if (fgsStart is AgentRunService.StartResult.Rejected) { fgsFail("fgs_failed:" + fgsStart.reason); return@launch }
-            val thisSend = coroutineContext[Job]
-            // Beside the send, not its child: the send must end when its plan ends, not when the wait does.
-            val fgsWatch = scope.launch {
-                when (val fgs = AgentRunService.awaitForeground()) {
-                    is AgentRunService.ForegroundAwait.Failed -> { fgsFail("fgs_failed:" + fgs.reason); thisSend?.cancel() }
-                    AgentRunService.ForegroundAwait.TimedOut -> android.util.Log.w("MiodoRun", "fgs-await timed out; planning goes on")
-                    AgentRunService.ForegroundAwait.Ready -> Unit
-                }
-            }
             // A send that ends without starting a run (a chat answer, a refusal, a newer send) gives the service back.
             // Only this send's own ending, so a newer send's service is never stopped by an older one.
             coroutineContext[Job]?.invokeOnCompletion {
-                fgsWatch.cancel()
+                if (activeRunId != runId) preparedAttachmentsByRun.remove(runId)
                 scope.launch { if (activeRunId == null && sendToken == token) AgentRunService.stop(context) }
+            }
+            val foreground = foregroundStart()
+            if (sendToken != token) return@launch
+            when (foreground) {
+                is AgentRunService.ForegroundAwait.Failed -> { fgsFail("fgs_failed:" + foreground.reason); return@launch }
+                AgentRunService.ForegroundAwait.TimedOut -> { fgsFail("fgs_timeout"); return@launch }
+                AgentRunService.ForegroundAwait.Ready -> Unit
             }
             val buffer = ThoughtBuffer()
             val thought = LiveThought(token, thoughtId, buffer)
@@ -2750,6 +2755,11 @@ class EngineSession(
                 knowledge to memory
             }
             val recent = ConversationHistory.recent(mutable.value.rows, noticeRowIds)
+            val plannerAttachments = if (activeEngine == EngineChoice.Mika && attachments.isNotEmpty()) {
+                prepareMikaAttachments(runId, attachments,
+                    (attachmentSnapshot?.main as? dev.pocketagent.model.RoleBinding.Ready)?.vision == true)
+                    .also { preparedAttachmentsByRun[runId] = it }.plannerAttachments()
+            } else attachments
             val planContext = PlanContext(
                 // The language the UI actually renders with: the first locale, mapped onto the two
                 // resource sets the app ships (a French phone shows Chinese, so it reasons in Chinese).
@@ -2771,7 +2781,7 @@ class EngineSession(
                 // acts in Notion instead of asking which app. A screen a run is driving is not "open for carry on":
                 // the loop reads that one step by step.
                 openOnAgentScreen = lingering.state.value?.let { held -> "${held.label} = ${held.pkg}" },
-                attachments = attachments,
+                attachments = plannerAttachments,
                 modelTrace = trace,
                 modelSnapshot = attachmentSnapshot,
                 requestId = requestId,
@@ -3672,6 +3682,41 @@ class EngineSession(
      * own `Stopped` ending and rethrows. A run started with a job of its own would need a second handle kept in step
      * with the first, and the two could disagree about whether the task was still going.
      */
+    private suspend fun prepareMikaAttachments(
+        runId: String, attachments: List<OutgoingAttachment>, vision: Boolean,
+    ): dev.pocketagent.agent.mika.capabilities.AttachmentParts {
+        return if (attachments.isEmpty()) {
+            dev.pocketagent.agent.mika.capabilities.AttachmentParts(emptyList(), emptyList())
+        } else {
+            val ocr = dev.pocketagent.m0c.display.MlKitOcr()
+            withContext(Dispatchers.IO) {
+                dev.pocketagent.agent.mika.capabilities.MikaAttachments(
+                    vision = vision,
+                    ocr = ocr,
+                    // C4b: the platform's PDF renderer plus the same local OCR; a failed page is a typed failure,
+                    // never an empty prompt.
+                    pdfText = { attachment ->
+                        dev.pocketagent.agent.mika.capabilities.MikaPdfTextExtractor(ocr).extract(attachment)
+                    },
+                ).parts(attachments)
+            }.also { parts ->
+                if (parts.failures.isNotEmpty()) {
+                    // The owner's own files are news when they cannot be read; the code is the adapter's stable
+                    // word, and the notice is keyed per file so a retry does not stack duplicates.
+                    withContext(Dispatchers.Main.immediate) {
+                        parts.failures.forEach { failure ->
+                            notice(
+                                SessionNoticeKind.ATTACHMENT_PROBLEM,
+                                texts.text(TextKey.AttachmentProblem, failure.name, failure.code),
+                                dedupeKey = "attachment:${runId}:${failure.name}:${failure.code}",
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun mikaRunFactory(
         runId: String,
         plan: AgentPlan,
@@ -3686,6 +3731,7 @@ class EngineSession(
         service: dev.pocketagent.m0c.M0cService,
         /** C4: the owner's attachment bytes for this run; the first user message carries what they become. */
         attachments: List<OutgoingAttachment>,
+        sendOutcome: (String, dev.pocketagent.contracts.Observation, dev.pocketagent.contracts.Observation?) -> dev.pocketagent.agent.display.LoopResult,
     ): suspend (String, dev.pocketagent.engine.ApprovalEngine, Int) -> dev.pocketagent.agent.mika.MikaRun.Finished {
         return { userText, engine, displayId ->
             val ledger = dev.pocketagent.agent.runui.TaskRunHold.current()
@@ -3715,36 +3761,8 @@ class EngineSession(
             // by "[screenshot omitted]" at the transport, and a PDF would arrive as binary noise.
             val mainVision = (snapshot.main as dev.pocketagent.model.RoleBinding.Ready).vision == true
             val runCaps = dev.pocketagent.agent.mika.MIKA_CAPABILITIES.copy(vision = mainVision)
-            val attachmentParts = if (attachments.isEmpty()) {
-                dev.pocketagent.agent.mika.capabilities.AttachmentParts(emptyList(), emptyList())
-            } else {
-                val ocr = dev.pocketagent.m0c.display.MlKitOcr()
-                withContext(Dispatchers.IO) {
-                    dev.pocketagent.agent.mika.capabilities.MikaAttachments(
-                        vision = mainVision,
-                        ocr = ocr,
-                        // C4b: the platform's PDF renderer plus the same local OCR; a failed page is a typed failure,
-                        // never an empty prompt.
-                        pdfText = { attachment ->
-                            dev.pocketagent.agent.mika.capabilities.MikaPdfTextExtractor(ocr).extract(attachment)
-                        },
-                    ).parts(attachments)
-                }.also { parts ->
-                    if (parts.failures.isNotEmpty()) {
-                        // The owner's own files are news when they cannot be read; the code is the adapter's stable
-                        // word, and the notice is keyed per file so a retry does not stack duplicates.
-                        withContext(Dispatchers.Main.immediate) {
-                            parts.failures.forEach { failure ->
-                                notice(
-                                    SessionNoticeKind.ATTACHMENT_PROBLEM,
-                                    texts.text(TextKey.AttachmentProblem, failure.name, failure.code),
-                                    dedupeKey = "attachment:${runId}:${failure.name}:${failure.code}",
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            val attachmentParts = preparedAttachmentsByRun[runId]
+                ?: prepareMikaAttachments(runId, attachments, mainVision)
             // One recorder per run: the set is process-wide inside, so the write still happens once.
             val verification = snapshots.verified
             // F5C item 5: the trace's `turn` is the loop's real step, not a constant. The model is built before the
@@ -3801,6 +3819,15 @@ class EngineSession(
                     approvals = "",
                     taskRowId = taskRowFor(runId),
                     model = model,
+                    expectsSend = plan.sendsMessage,
+                    settleSend = { approval, before, after ->
+                        val ticket = sendDrafts.current()?.takeIf {
+                            it.runId == runId && it.approvalId == approval.approvalId
+                        }
+                        if (ticket == null) dev.pocketagent.agent.display.LoopResult.HandedBack(
+                            dev.pocketagent.agent.display.LoopHandback.UNCERTAIN, "send_ticket_missing",
+                        ) else sendOutcome(ticket.ledgerKey, before, after)
+                    },
                     capabilities = runCaps,
                     // C4: what the adapter read joins this run's first user message; its failures are notices above.
                     attachmentParts = attachmentParts.parts,
@@ -4242,6 +4269,7 @@ class EngineSession(
                             models = runModels,
                             service = service,
                             attachments = attachments,
+                            sendOutcome = settlement.wrap(::finishSend),
                         )
                     } else {
                         null
@@ -5962,8 +5990,8 @@ class EngineSession(
             pendingSendRescue.settled(key)
         }
         // Ids and booleans only: why a send settled as it did, without its words or its recipient.
-        Log.i("EngineSession", "send-settle pending=$pending after=${after != null} approvedConv=${approved?.conversation} " +
-            "afterConv=${afterConversation?.ref} same=${afterConversation?.ref == approved?.conversation} " +
+        Log.i("EngineSession", "send-settle run=${approved?.runId ?: "unknown"} pending=$pending after=${after != null} approvedConv=${approved?.conversation != null} " +
+            "afterConv=${afterConversation != null} same=${afterConversation?.ref == approved?.conversation} " +
             "newOut=${approved != null && after != null && hasNewOutgoingMessage(before, after, approved.pkg, approved.body)} " +
             "inputBlank=${after?.let { dev.pocketagent.engine.ObservationFacts.body(it, approved?.pkg ?: "") }.isNullOrBlank()} result=$delivery")
         return when (delivery) {
@@ -5981,12 +6009,9 @@ class EngineSession(
 
     /** An existing bubble relaid by the app, or an identical inbound bubble, cannot prove a send. */
     private fun hasNewOutgoingMessage(before: Observation, after: Observation, pkg: String, body: String): Boolean {
-        fun messages(screen: Observation) = screen.elements.filter { element ->
-            element.pkg == pkg && element.visible && !element.sensitive &&
-                element.chatEvidence?.startsWith("out:") == true
-        }
-        val known = messages(before).map { it.chatEvidence }.toSet()
-        return messages(after).any { it.chatEvidence !in known && it.label == body }
+        // Messages reuses the bare message_text id for every row. Compare matching outgoing occurrences,
+        // not resource ids; the receipt classifier uses this same definition of "new".
+        return SendEvidence.bubblesBetween(before, after, pkg, body, sendBubbles).newOutgoing > 0
     }
 
     private fun actionOutcomeKey(detail: String?): TextKey? = when (detail) {

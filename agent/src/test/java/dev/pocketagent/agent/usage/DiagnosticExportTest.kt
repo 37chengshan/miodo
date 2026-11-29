@@ -9,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.File
 
 /**
  * The release export's contract: the field names `loop/f7/run-summary.py` validates, the redaction the debug trace
@@ -17,6 +18,28 @@ import org.robolectric.RobolectricTestRunner
  */
 @RunWith(RobolectricTestRunner::class)
 class DiagnosticExportTest {
+    @Test fun automaticAndManualExportsCannotDeleteEachOthersResult() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val diagnostic = run()
+        val start = java.util.concurrent.CountDownLatch(1)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
+        try {
+            val jobs = (1..8).map {
+                pool.submit<List<File?>> {
+                    start.await()
+                    (1..20).map { DiagnosticExport.write(context, diagnostic) }
+                }
+            }
+            start.countDown()
+            val files = jobs.flatMap { it.get(20, java.util.concurrent.TimeUnit.SECONDS) }
+            assertEquals(160, files.size)
+            files.forEach { file ->
+                assertNotNull("every concurrent caller receives its shareable file", file)
+                assertTrue("another exporter cannot delete a completed summary", file!!.isFile)
+                assertEquals(diagnostic.runId, JSONObject(file.readText()).getJSONObject("run").getString("runId"))
+            }
+        } finally { pool.shutdownNow() }
+    }
     private val facts = AppFacts(
         packageName = "dev.pocketagent.appui.proto", versionName = "0.0.1-t10", versionCode = 10,
         device = "V2405A", manufacturer = "vivo", api = 37,

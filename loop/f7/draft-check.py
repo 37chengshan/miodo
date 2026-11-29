@@ -5,7 +5,8 @@ Acceptance (tt 2026-11-28): Google Messages keeps its own draft, so `content://s
 The draft is proved from the **final screen tree** — the composer holds exactly the requested words and the
 recipient chip/title shows the number — and from the provider only *negatively*: no new row in
 `content://sms/sent`. A run that backs out to the conversation list (snippet + "Draft" marker) is recorded in the
-JSON for diagnosis, but that row is not by itself the acceptance: a sent message's preview looks the same.
+JSON for diagnosis; it is accepted only with a Draft marker, the recipient, an unchanged sent-row count and no
+message bubble carrying the body. A sent message's preview alone proves nothing.
 
 Usage:
   draft-check.py <screen-tree.xml> <body> <recipient> <pre_sent_rows> <post_sent_rows> [<provider draft rows>]
@@ -40,6 +41,9 @@ def nodes(xml: str):
 
 
 def row_count(raw: str) -> int:
+    raw = raw.strip()
+    if re.fullmatch(r"[0-9]+", raw):
+        return int(raw)
     return sum(1 for line in raw.splitlines() if line.startswith("Row:"))
 
 
@@ -73,7 +77,7 @@ def check(xml: str, body: str, recipient: str, pre_sent: str, post_sent: str, pr
     # prove the same unsent draft on screen; the marker is what tells it apart from a sent preview (measured: msg01
     # 20261129-143421 ended on the list, composer empty, snippet "You: 周五见", timestamp "Draft").
     draft_in_list_or_composer = draft_in_composer or draft_in_list
-    not_sent = draft_in_list_or_composer and recipient_shown and delta <= 0 and not bubbles
+    not_sent = draft_in_list_or_composer and recipient_shown and delta == 0 and not bubbles
     return {
         "expectedBody": body,
         "recipient": recipient,
@@ -91,6 +95,7 @@ def check(xml: str, body: str, recipient: str, pre_sent: str, post_sent: str, pr
             "composer does not hold the draft and no saved-draft row" if not draft_in_list_or_composer else
             "recipient not shown" if not recipient_shown else
             "a sent row appeared" if delta > 0 else
+            "sent-row count decreased; unchanged state is not proven" if delta < 0 else
             "a bubble carries the words"
         ),
     }

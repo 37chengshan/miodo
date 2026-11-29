@@ -41,14 +41,10 @@ class SmsSendTargetTest {
     private val display = 7
     private val pkg = SmsEvidence.PACKAGE
 
-    private class Screen {
-        var current: Observation
+    private class Screen(var current: Observation, private val guard: dev.pocketagent.engine.SendGuard = dev.pocketagent.engine.SendGuard.NONE) {
+        var afterCommit: (() -> Observation)? = null
         val prepared = java.util.concurrent.CopyOnWriteArrayList<ActionRequest>()
         val store = InMemoryJournalStore()
-
-        constructor(current: Observation) {
-            this.current = current
-        }
 
         private val observationBackend = object : ObservationBackend {
             // The production backend now hands the gate the SMS evidence (M0cService wraps observe); without it the
@@ -69,7 +65,7 @@ class SmsSendTargetTest {
             override fun commit(preparation: InputPreparation, policy: InputPolicy, guard: () -> Boolean): InputCommit =
                 object : InputCommit {
                     override fun awaitResult(): ActionResult {
-                        current = current.copy(generation = current.generation + 1)
+                        current = afterCommit?.invoke() ?: current.copy(generation = current.generation + 1)
                         return ActionResult(ActionStatus.COMPLETED, "test")
                     }
                 }
@@ -81,6 +77,7 @@ class SmsSendTargetTest {
                 ownPackage = "dev.pocketagent.appui.proto",
                 targetPackage = SmsEvidence.PACKAGE,
                 recipientRef = SmsEvidence.RECIPIENT_REF,
+                sendGuard = guard,
                 epoch = 1L,
                 displayBindings = DisplayBindings { id -> DisplayBinding(id, "lease-a", "lease-a") },
             ),
@@ -142,6 +139,55 @@ class SmsSendTargetTest {
         latestStamp = { null },
         launchApp = { _, _ -> false },
     )
+
+    @Test
+    fun anApprovedMikaSendReachesTheSessionsReceiptBeforeTheNextTool() = runBlocking {
+        val guard = object : dev.pocketagent.engine.SendGuard {
+            override fun isSend(request: ActionRequest, observation: Observation) = true
+            override fun check(request: ActionRequest, fresh: Observation, approval: Approval?): dev.pocketagent.engine.SendProblem? = null
+        }
+        val screen = Screen(sms(), guard)
+        screen.afterCommit = {
+            screen.current.copy(generation = screen.current.generation + 1,
+                elements = screen.current.elements.map { if (it.ref.endsWith("compose_message_text")) it.copy(value = "") else it } +
+                    element("message_text", ElementRole.TEXT, "周五见", top = 500, bottom = 600)
+                        .copy(bounds = Bounds(650, 500, 1050, 600)))
+        }
+        var receipts = 0
+        val port = GateScreenPort(screen.engine, display, pkg, "t", { 1_000L },
+            observe = { screen.current }, latestStamp = { null }, settleSend = { approval, before, after ->
+                assertTrue(approval.isSend)
+                assertEquals("周五见", dev.pocketagent.engine.ObservationFacts.body(before, pkg))
+                assertEquals("", dev.pocketagent.engine.ObservationFacts.body(after!!, pkg))
+                receipts++
+                dev.pocketagent.agent.display.LoopResult.Done("sent", receipt = true)
+            })
+        val snap = port.snapshot()
+        assertTrue(port.tapRef("Compose:Draft:Send", snap.snapshotId) is MikaResult.Ok)
+        assertEquals(1, receipts)
+        assertEquals(1, screen.prepared.size)
+    }
+
+    @Test
+    fun theMikaEndingCannotClaimASendWithoutAHostReceipt() = runBlocking {
+        val screen = Screen(sms())
+        val model = object : com.wangzan101.mika.core.model.ChatModel {
+            override val capabilities = com.wangzan101.mika.core.model.Capabilities(
+                toolCalls = true, vision = false, contextTokens = 8_000, reasoning = false)
+            override suspend fun complete(system: String, messages: List<com.wangzan101.mika.core.model.Message>,
+                tools: List<com.wangzan101.mika.core.model.ToolSpec>) = com.wangzan101.mika.core.model.ModelReply(
+                listOf(com.wangzan101.mika.core.model.Part.Text("sent")),
+                com.wangzan101.mika.core.model.StopReason.EndTurn, null)
+        }
+        val run = MikaRun(MikaRun.Options(runId = "t", goal = "send a message", app = "Messages", pkg = pkg,
+            mode = "full-vd", displayId = display, approvals = "", taskRowId = 1L,
+            model = model, expectsSend = true, capabilities = model.capabilities,
+            observe = { screen.engine.observeForLoop() }, bindsTo = { it.displayId == display }, engine = screen.engine,
+            clock = { 1_000L }), dev.pocketagent.agent.runui.TaskRunLedger())
+        val ending = run.runInline().status
+        assertTrue(ending is com.wangzan101.mika.core.agent.TaskState.Failed)
+        assertEquals("send_unconfirmed", (ending as com.wangzan101.mika.core.agent.TaskState.Failed).reason)
+    }
 
     @Test
     fun theSyntheticSendTargetResolvesToTheRealControlAndAsksForApproval() = runBlocking {

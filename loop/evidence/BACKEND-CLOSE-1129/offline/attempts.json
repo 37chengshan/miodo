@@ -1,0 +1,32 @@
+[
+  {
+    "file": "attempt-01.log",
+    "redactions": 0,
+    "FAILED_lines": 5
+  },
+  {
+    "file": "attempt-02.log",
+    "redactions": 0,
+    "FAILED_lines": 33
+  },
+  {
+    "file": "attempt-03.log",
+    "redactions": 0,
+    "FAILED_lines": 2
+  },
+  {
+    "file": "attempt-04.log",
+    "redactions": 0,
+    "FAILED_lines": 4
+  },
+  {
+    "file": "attempt-05.log",
+    "redactions": 0,
+    "FAILED_lines": 0
+  },
+  {
+    "file": "runner-unit.log",
+    "redactions": 0,
+    "FAILED_lines": 0
+  }
+]

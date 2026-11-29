@@ -95,6 +95,7 @@ class SessionQueueTest {
                 dev.pocketagent.agent.LaunchTarget.Resolved(pkg, "$pkg.MainActivity", pkg),
             )
         },
+        foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
     )
 
     @After

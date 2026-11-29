@@ -67,6 +67,9 @@ object WeChatConversation {
     fun titleText(label: String?): String =
         label.orEmpty().replace(UNREAD, "").trim()
 
+    internal fun isTitleText(label: String?): Boolean = !label.isNullOrBlank() &&
+        titleText(label) !in CHROME && !CLOCK.matches(label.trim())
+
     /** The visible message box, when one is on screen (tree node, or the OCR adapter's bottom line). */
     fun inputElement(observation: Observation): Element? =
         ObservationFacts.inputElement(observation, PACKAGE)?.takeIf { !it.sensitive }
@@ -103,8 +106,9 @@ object WeChatConversation {
         return visible.filter { element ->
             element.role == ElementRole.TEXT &&
                 element.bounds.top <= band &&
-                element.bounds.left >= left + (width * 0.15).toInt() &&
-                element.bounds.right <= right - (width * 0.05).toInt() &&
+                ((observation.channel == "ocr" && element.ref == "ocr:title") ||
+                    (element.bounds.left >= left + (width * 0.15).toInt() &&
+                    element.bounds.right <= right - (width * 0.05).toInt())) &&
                 !element.label.isNullOrBlank() &&
                 titleText(element.label) !in CHROME &&
                 !CLOCK.matches(element.label.orEmpty().trim())

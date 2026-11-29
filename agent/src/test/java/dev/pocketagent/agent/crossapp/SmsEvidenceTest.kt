@@ -64,6 +64,31 @@ class SmsEvidenceTest {
         params = ActionParams.Tap, deadline = 0L,
     )
 
+    private fun suggestionTap() = ActionRequest(
+        actionId = "a", toolCallId = "c", observationGeneration = 1,
+        target = ActionTarget("com.google.android.apps.messaging:id/recipient_suggestion", pkg, 10,
+            WindowType.APPLICATION, ElementRole.TEXT, "Send to 555-1234", displayId = 4),
+        params = ActionParams.Tap, deadline = 0L,
+    )
+
+    @Test
+    fun aRecipientSuggestionTapIsNotASend() {
+        val suggestion = compose(extra = listOf(
+            element("recipient_suggestion", ElementRole.TEXT, label = "Send to 555-1234", y = 812),
+        ))
+        assertFalse(
+            "choosing the recipient is not a send",
+            SendEvidence.isSendClass(suggestionTap(), suggestion),
+        )
+        assertTrue("the real Send control is still a send", SendEvidence.isSendClass(sendTap(), compose()))
+    }
+
+    @Test fun enterInTheComposerIsASendButChoosingTheRecipientIsNot() {
+        fun enter(ref: String) = sendTap().let { it.copy(target = it.target.copy(ref = "$pkg:id/$ref"),
+            params = ActionParams.EditorAction("enter")) }
+        assertTrue(SendEvidence.isSendClass(enter("compose_message_text"), compose()))
+        assertFalse(SendEvidence.isSendClass(enter("recipient_text_view"), compose()))
+    }
     private fun approval() = Approval(
         approvalId = "ap-1", taskId = "run-1", epoch = 1L, ttl = now + 60_000, action = sendTap(),
         targetDigest = TargetDigest(pkg, 10, "send", ElementRole.BUTTON, "Send", "digest", 4),
@@ -94,6 +119,17 @@ class SmsEvidenceTest {
             element("conversation_title", ElementRole.TEXT, label = "妈妈", y = 80),
         )))
         assertEquals(ConversationRead.Unreadable, SmsEvidence.conversations().of(noNumber))
+    }
+
+    @Test
+    fun numbersInsideMessagesAndDraftSnippetsCannotBecomeTheRecipient() {
+        for ((ref, text) in listOf("message_text" to "Call 5551234 tomorrow",
+            "message_text" to "5551234", "snippet_text" to "5551234", "other" to "code 123456")) {
+            val page = SmsEvidence.withEvidence(compose(recipient = null,
+                extra = listOf(element(ref, ElementRole.TEXT, label = text, y = 500))))
+            assertEquals("a message is not a recipient chip", ConversationRead.Unreadable,
+                SmsEvidence.conversations().of(page))
+        }
     }
 
     @Test

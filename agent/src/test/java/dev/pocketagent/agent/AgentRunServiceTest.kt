@@ -70,6 +70,25 @@ class AgentRunServiceTest {
     }
 
     @Test
+    fun coldRuntimeIsCreatedOnlyAfterTheServiceIsActuallyForeground() {
+        AgentRunService.notificationFactory = { context ->
+            val manager = context.getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(NotificationChannel(AgentRunService.CHANNEL, "run", NotificationManager.IMPORTANCE_LOW))
+            AgentRunService.DEFAULT_NOTIFICATION_ID to Notification.Builder(context, AgentRunService.CHANNEL)
+                .setSmallIcon(android.R.drawable.stat_notify_sync).build()
+        }
+        var bootstraps = 0
+        AgentRunService.ensureRuntime = {
+            assertEquals(AgentRunService.State.Foreground, AgentRunService.state)
+            bootstraps++
+        }
+        val service = Robolectric.buildService(AgentRunService::class.java).create().get()
+        service.onStartCommand(Intent(application, AgentRunService::class.java), 0, 1)
+        assertEquals(1, bootstraps)
+        assertEquals(AgentRunService.State.Foreground, AgentRunService.state)
+    }
+
+    @Test
     fun anAcceptedStartConfirmsForegroundOnlyAfterStartForegroundRuns() = runBlocking {
         AgentRunService.resetForTest()
         AgentRunService.notificationFactory = { context ->

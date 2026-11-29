@@ -83,6 +83,7 @@ class SettingsBatch2Test {
         settingsPort = port,
         // Robolectric has no package list; the queue test needs the first task to reach its (absent) engine.
         apps = { pkg -> InstalledApps.Result.Ready(LaunchTarget.Resolved(pkg, "$pkg.MainActivity", pkg)) },
+        foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
     ).also { session = it }
 
     @After

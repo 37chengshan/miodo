@@ -1,5 +1,7 @@
 package dev.pocketagent.agent.mika
 
+import dev.pocketagent.agent.crossapp.WeChatConversation
+
 import dev.pocketagent.contracts.Bounds
 import dev.pocketagent.contracts.Element
 import dev.pocketagent.contracts.ElementRole
@@ -43,24 +45,38 @@ internal object OcrObservation {
     ): Observation? {
         if (observation.blockedApp || observation.elements.isNotEmpty()) return null
         val window = observation.windows.lastOrNull { it.type == WindowType.APPLICATION } ?: return null
-        val lines = media.readOcrPixels(observation) ?: return null
-        val usable = lines.filter { line ->
+        val page = media.readOcrPage(observation) ?: return null
+        val usable = page.lines.filter { line ->
             line.text.isNotBlank() && line.bounds.size >= 4 &&
                 line.bounds[2] > line.bounds[0] && line.bounds[3] > line.bounds[1]
         }
         if (usable.isEmpty()) return null
-        return from(observation, window, usable)
+        return from(observation, window, usable, page.composer, inferInputFromText = false)
     }
 
     /** Build the OCR observation from already-pixel-space lines. Pure, so the shape is a JVM test. */
-    fun from(observation: Observation, window: Window, lines: List<OcrLine>): Observation {
+    fun from(observation: Observation, window: Window, lines: List<OcrLine>,
+        composerBounds: Bounds? = null, inferInputFromText: Boolean = true,
+    ): Observation {
         if (lines.isEmpty()) {
             return observation.copy(elements = emptyList(), channel = CHANNEL, ocrInput = null, treeProblem = null)
         }
-        // The first text at the top is the chat title. A fixed ref lets `EngineConfig.recipientRef` name it before
-        // the read exists, which is what turns a send tap into a card with a recipient and a body.
-        val titleIndex = lines.indices.minByOrNull { lines[it].bounds[1] }
-        val inputs = inputIndexes(lines)
+        // Skip the whole status-clock row, not just its clock: network/battery OCR may share that row.
+        val minLeft = lines.minOf { it.bounds[0] }
+        val spanWidth = (lines.maxOf { it.bounds[2] } - minLeft).coerceAtLeast(1)
+        val minTop = lines.minOf { it.bounds[1] }
+        val spanHeight = (lines.maxOf { it.bounds[3] } - minTop).coerceAtLeast(1)
+        val clockFloor = lines.filter { Regex("^\\d{1,2}:\\d{2}$").matches(it.text.trim()) &&
+            it.bounds[0] <= minLeft + spanWidth / 5 && it.bounds[1] <= minTop + spanHeight / 10 }
+            .minByOrNull { it.bounds[1] }?.bounds?.get(3) ?: minTop
+        val titleIndex = lines.indices.filter { lines[it].bounds[1] >= clockFloor &&
+            WeChatConversation.isTitleText(lines[it].text) }.minByOrNull { lines[it].bounds[1] }
+        val inputs = if (composerBounds != null) lines.indices.filter { index ->
+            val box = bounds(lines[index])
+            box.top >= composerBounds.top && box.bottom <= composerBounds.bottom &&
+                box.left >= composerBounds.left && box.right <= composerBounds.right &&
+                lines[index].text.trim() !in NOT_INPUT
+        }.toSet() else if (inferInputFromText) inputIndexes(lines) else emptySet()
         val left = lines.minOf { it.bounds[0] }
         val right = lines.maxOf { it.bounds[2] }
         val width = (right - left).coerceAtLeast(1)
@@ -76,7 +92,7 @@ internal object OcrObservation {
                 else -> null
             }
             element(
-                ref = if (index == titleIndex) "${REF_PREFIX}title" else "$REF_PREFIX$index",
+                ref = "$REF_PREFIX$index",
                 role = ElementRole.TEXT,
                 label = line.text.trim(),
                 bounds = bounds,
@@ -90,8 +106,8 @@ internal object OcrObservation {
         // Every OCR line is a TEXT row, as the picture saw it. The editor is a *second* address for all bottom
         // lines — long drafts wrap — rather than a second row the model sees.
         val inputText = inputs.map { lines[it].text.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
-            .takeIf { it.isNotEmpty() }
-        val inputBounds = inputs.map { bounds(lines[it]) }.reduceOrNull { a, b ->
+            .takeIf { it.isNotEmpty() || composerBounds != null }
+        val inputBounds = composerBounds ?: inputs.map { bounds(lines[it]) }.reduceOrNull { a, b ->
             Bounds(minOf(a.left, b.left), minOf(a.top, b.top), maxOf(a.right, b.right), maxOf(a.bottom, b.bottom))
         }
         val input = inputText?.let { text ->
@@ -108,8 +124,10 @@ internal object OcrObservation {
                 displayId = observation.displayId,
             )
         }
+        val title = elements.getOrNull(titleIndex ?: -1)
+        val named = elements.map { e -> if (e.ref == title?.ref) e.copy(ref = "${REF_PREFIX}title", chatEvidence = null) else e }
         return observation.copy(
-            elements = elements,
+            elements = named + listOfNotNull(input?.takeIf { composerBounds != null }),
             channel = CHANNEL,
             ocrInput = input,
             treeProblem = null,

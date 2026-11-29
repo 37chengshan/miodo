@@ -401,7 +401,7 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                     TapPrimitive.COORDINATE_TAP -> prepareTap(request, sensitive, cancelled)
                     TapPrimitive.NONE -> failed("tap_primitive_unavailable")
                 }
-                is ActionParams.TapAt -> when (SemanticClickPolicy.primitiveFor(sensitive, params)) {
+                is ActionParams.TapAt -> when (SemanticClickPolicy.primitiveFor(sensitive, params, policy.approvedPixelSend)) {
                     TapPrimitive.SEMANTIC_CLICK -> failed("sensitive_point_has_no_node")
                     TapPrimitive.COORDINATE_TAP -> prepareTapAt(request, sensitive, params.x, params.y, cancelled)
                     TapPrimitive.NONE -> failed("sensitive_point_requires_semantic_target")

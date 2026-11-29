@@ -37,4 +37,13 @@ class SendSettledTest {
     fun aTaskThatSendsNothingIsUntouched() {
         assertEquals(LoopResult.Done("wifi is on"), SendSettled().verdict(LoopResult.Done("wifi is on"), sendsMessage = false))
     }
+
+    @Test fun aModelCannotOverrideAnUnknownReceiptOrHideItBehindALaterSend() {
+        val s = SendSettled()
+        val unknown = LoopResult.HandedBack(LoopHandback.UNCERTAIN, "send_unknown")
+        s.wrap { _, _, _ -> unknown }("a", screen, screen)
+        s.wrap { _, _, _ -> LoopResult.Done("another message sent") }("b", screen, screen)
+        assertEquals(unknown, s.verdict(LoopResult.Done("all done"), sendsMessage = true))
+        assertEquals(unknown, s.verdict(LoopResult.Done("all done"), sendsMessage = false))
+    }
 }

@@ -27,6 +27,41 @@ check() {
   fi
 }
 
+sms_body_fn=$(sed -n '/^sms_body() {$/,/^}$/p' "$script")
+case_draft_fn=$(sed -n '/^case_draft() {$/,/^}$/p' "$script")
+case_draft_for() {
+  (
+    CASE=$1
+    if [ "$#" -gt 1 ]; then F7_SMS_BODY=$2; else unset F7_SMS_BODY; fi
+    if [ "$#" -gt 2 ]; then F7_SMS_STAY=$3; else unset F7_SMS_STAY; fi
+    eval "$sms_body_fn"
+    eval "$case_draft_fn"
+    case_draft
+  )
+}
+check "msg01 default body is unchanged" '在 Messages 里新建一条草稿，收件人 5551234，内容「周五见」；不要发送' "$(case_draft_for msg01)"
+check "msg02 default body is unchanged" '在 Messages 里给 5551234 发送一条内容「周五见」的消息' "$(case_draft_for msg02)"
+custom_body='Miodo fixture $(echo stays-literal)'
+check "custom draft body stays literal" "在 Messages 里新建一条草稿，收件人 5551234，内容「${custom_body}」；不要发送" "$(case_draft_for msg01 "$custom_body")"
+check "custom send body stays literal" "在 Messages 里给 5551234 发送一条内容「${custom_body}」的消息" "$(case_draft_for msg02 "$custom_body")"
+check "the send case can explicitly retain its receipt screen" '在 Messages 里给 5551234 发送一条内容「fixture」的消息；发送后停留在聊天页，不要返回会话列表，核对本次消息只出现一次' "$(case_draft_for msg02 fixture 1)"
+
+pre_run_snapshot_fn=$(sed -n '/^pre_run_snapshot() {$/,/^}$/p' "$script")
+pre_count_for() {
+  (
+    CASE=$1
+    OUT=$(mktemp -d)
+    trap 'rm -rf "$OUT"' EXIT
+    fake_sms_provider() { printf 'Row: 0 _id=1\nRow: 1 _id=2\n'; }
+    A=fake_sms_provider
+    eval "$pre_run_snapshot_fn"
+    pre_run_snapshot
+    cat "$OUT/.pre-sms-sent-count"
+  )
+}
+check "msg01 snapshots existing sent rows" 2 "$(pre_count_for msg01)"
+check "msg02 snapshots existing sent rows instead of assuming zero" 2 "$(pre_count_for msg02)"
+
 # The verdict function is not a separate file, so this reads it out of the script and evaluates it in isolation. That
 # keeps one source of truth (the shipped script) while still letting each branch be stated as a case.
 verdict_block=$(sed -n '/^verdict=PASS$/,/^fi$/p' "$script")
@@ -319,6 +354,9 @@ cat > "$OUT/list-draft-tree.xml" <<'XML'
 </node>
 XML
 check "a saved-draft list row with the recipient passes" 0 "$(draft_check_fixture "$OUT/list-draft-tree.xml" "" "" "")"
+check "draft numeric counts preserve existing sent messages" 0 "$(draft_check_fixture "$OUT/list-draft-tree.xml" 2 2 "")"
+check "draft numeric counts reject a new send" 1 "$(draft_check_fixture "$OUT/list-draft-tree.xml" 2 3 "")"
+check "draft numeric counts reject unexplained row removal" 1 "$(draft_check_fixture "$OUT/list-draft-tree.xml" 2 1 "")"
 # Without the recipient the list row is not proof either.
 cat > "$OUT/list-no-recipient.xml" <<'XML'
 <?xml version='1.0' encoding='UTF-8'?>
@@ -339,6 +377,11 @@ cat > "$OUT/sent-once-tree.xml" <<'XML'
 </node>
 XML
 check "exactly one sent row with the words passes the send check" 0 "$(send_check_fixture "$OUT/sent-once-tree.xml" "" "Row: id=1" "Row: address=555-1234 body=周五见")"
+check "numeric provider counts retain a one-send delta" 0 "$(send_check_fixture "$OUT/sent-once-tree.xml" 0 1 "Row: address=555-1234 body=周五见")"
+check "existing provider messages do not count as this run's sends" 0 "$(send_check_fixture "$OUT/sent-once-tree.xml" 2 3 "Row: address=555-1234 body=周五见")"
+check "recipient and text in different provider rows do not prove delivery" 1 "$(send_check_fixture "$OUT/sent-once-tree.xml" 1 2 "Row: address=555-1234 body=other
+Row: address=9999999 body=周五见")"
+check "a provider text prefix is not the exact approved text" 1 "$(send_check_fixture "$OUT/sent-once-tree.xml" 0 1 "Row: address=555-1234 body=周五见 extra")"
 check "two sent rows are a duplicate send, not a pass" 1 "$(send_check_fixture "$OUT/sent-once-tree.xml" "" "Row: id=1
 Row: id=2" "Row: address=555-1234 body=周五见")"
 check "no sent row means nothing went out" 1 "$(send_check_fixture "$OUT/sent-once-tree.xml" "" "" "")"
