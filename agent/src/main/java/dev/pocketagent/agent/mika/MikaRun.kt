@@ -469,7 +469,30 @@ internal class MikaRun(
         // D6/C3: the browser App route rides the same one chain; the open callback is the host's task-display launch
         // (not SystemIntent.OpenLink), and the URLs the browser really showed are recorded from its URL bar.
         val browserActions = options.browserOpen?.let { open ->
-            dev.pocketagent.agent.mika.capabilities.MikaBrowserActions(open = open, clock = options.clock)
+            dev.pocketagent.agent.mika.capabilities.MikaBrowserActions(
+                open = { url, pkg ->
+                    val result = open(url, pkg)
+                    // A browser that is really in front is a different app for the gate: the approval snapshot,
+                    // target package and conversation ref must follow it, exactly as `open_app` does. Opening the
+                    // page without this leaves the next tap judged against the app the run left.
+                    val rebuild = options.rebuildEngineFor
+                    if (result is com.wangzan101.mika.core.uistate.ActionResult.Ok && rebuild != null) {
+                        val next = runCatching { rebuild(pkg) }.getOrNull()
+                        if (next == null) {
+                            com.wangzan101.mika.core.uistate.ActionResult.Failed(
+                                "rebind_failed",
+                                "$pkg is in front but the gate could not be rebound to it; observe the screen before acting.",
+                            )
+                        } else {
+                            port.rebind(next, pkg)
+                            result
+                        }
+                    } else {
+                        result
+                    }
+                },
+                clock = options.clock,
+            )
         }
         val dispatchScreen: com.wangzan101.mika.core.uistate.ScreenPort = browserActions
             ?.let { actions ->

@@ -200,6 +200,20 @@ class MikaPathWiringTest {
         }
     }
 
+    @Test
+    fun theMikaFactoryOffersTheTaskDisplayBrowserAndDeepLinks() {
+        // C3: `phone_open_link` is advertised only with the deepLinks flag, and its open callback must be the session's
+        // task-display one (SystemIntent.OpenLink routes to the owner's display). Share stays absent until an approved
+        // task-display share path exists, so the share tool is not offered.
+        val factory = source.substringAfter("private fun mikaRunFactory(", "").substringBefore("private fun taskRowFor")
+        assertTrue("the host's browser open is passed", "browserOpen = { url, target -> openBrowserLinkOnRunDisplay(url, target) }" in factory)
+        assertTrue("the deep-link tool is advertised", "deepLinks = true" in factory)
+        assertFalse("share has no approved path and must stay unadvertised", "share = " in factory)
+        val mika = java.io.File("src/main/java/dev/pocketagent/agent/mika/MikaRun.kt").readText()
+        assertTrue("the one browser chain is built from the host callback", "MikaBrowserActions(" in mika)
+        assertTrue("a verified browser open rebinds the gate", "port.rebind(next, pkg)" in mika)
+    }
+
     /** Each `name(` call, with its start line and full argument text. */
     private fun constructions(name: String): List<Pair<Int, String>> = bracketCalls(source, name)
 

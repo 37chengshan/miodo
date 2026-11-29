@@ -102,6 +102,48 @@ internal suspend fun releaseDisplayRegardlessOfCancellation(
 }
 
 /**
+ * D6/C3: the URL open the browser App route uses, on the **task's display**, never the owner's.
+ *
+ * `SystemIntent.OpenLink` is deliberately not this: it routes to the owner's display, and a task on a hidden
+ * display must not put its page in front of the owner. On a virtual display the only channel that can start an
+ * activity is the lease shell, and the URL travels inside single quotes. That is safe here because [url] rejects
+ * every string that could end the quote or split the argument (a quote, a backslash, whitespace or a control
+ * character) and every scheme but http(s); a model-supplied URL never reaches the shell unchecked.
+ *
+ * Pure so the validator and the command shape are testable without a device; the session owns the launch and the
+ * front-window proof.
+ */
+internal object TaskDisplayBrowser {
+    private const val MAX_URL_CHARS = 2_000
+
+    /** The URL as it may be handed to the shell, or null when it is not a plain http(s) address. */
+    fun url(raw: String): String? {
+        val value = raw.trim()
+        if (value.isEmpty() || value.length > MAX_URL_CHARS) return null
+        if (value.any { it == '\'' || it == '\\' || it.isWhitespace() || it.code < 0x20 || it.code == 0x7f }) return null
+        val parsed = runCatching { android.net.Uri.parse(value) }.getOrNull() ?: return null
+        if (parsed.scheme?.lowercase() !in setOf("http", "https")) return null
+        if (parsed.host.isNullOrBlank()) return null
+        return value
+    }
+
+    /** The lease shell's `am start --display N` with the URL as one quoted argument and the package pinned. */
+    fun command(displayId: Int, url: String, pkg: String): String =
+        "am start --display $displayId -a android.intent.action.VIEW -d '$url' -p ${safePackage(pkg)}"
+
+    /** What `am` printed means nobody will show the page; null is "no shell to ask". */
+    fun refused(output: String?): Boolean {
+        if (output == null) return true
+        val text = output.lowercase()
+        return "error:" in text || "exception" in text ||
+            "unable to resolve" in text || "permission denial" in text
+    }
+
+    /** A package id is letters, digits, dots and underscores; anything else is dropped, never passed through. */
+    fun safePackage(pkg: String): String = pkg.filter { it.isLetterOrDigit() || it == '.' || it == '_' }
+}
+
+/**
  * B4: the send a run tapped but could not read, and its one chance to be settled by a returning screen.
  *
  * The session calls [noteUnknown] from `finishSend` when the gate reported an unknown action and the settled screen
@@ -3685,6 +3727,16 @@ class EngineSession(
                     },
                     // D1: the port's own actions (call ids and statuses, never words) go into the release summary.
                     onFinished = { finished -> noteExportActions(finished) },
+                    // D6/C3: `phone_open_link` opens on this task's display and only claims Ok once the package is
+                    // in front. Share stays null (unadvertised) until an approved task-display share path exists.
+                    browserOpen = { url, target -> openBrowserLinkOnRunDisplay(url, target) },
+                    // D6/C3: deepLinks is what offers `phone_open_link` at all; the other flags are the gate-safe set.
+                    flags = com.wangzan101.mika.core.agent.SpeedFlags(
+                        inlineScreen = true,
+                        batchSteps = false,
+                        tablesAtBirth = true,
+                        deepLinks = true,
+                    ),
                 ),
                 ledger = ledger,
             )
@@ -5273,6 +5325,99 @@ class EngineSession(
                 "waited=${OPEN_APP_WAIT_MS}ms cancelled=${!busy}",
         )
         return false
+    }
+
+    /**
+     * D6/C3: opens a web page in [pkg] on this run's own display, and returns Ok only once [pkg] is really in front.
+     *
+     * The app is first brought onto the run's display through the same launch path `open_app` uses (the blocklist,
+     * installed check, app-options/shell order and the lease), then the URL is delivered: through the app's own
+     * startActivity on the owner's screen, or through the lease shell's `am start --display N` on a hidden one.
+     * The front-window poll is the proof; [TaskDisplayBrowser] owns the URL validation and the shell shape.
+     */
+    private suspend fun openBrowserLinkOnRunDisplay(
+        rawUrl: String,
+        pkg: String,
+    ): com.wangzan101.mika.core.uistate.ActionResult {
+        val url = TaskDisplayBrowser.url(rawUrl)
+            ?: return com.wangzan101.mika.core.uistate.ActionResult.Failed(
+                "invalid_link",
+                "A web link needs a plain http(s) URL without quotes, spaces or control characters.",
+            )
+        val plan = plan
+            ?: return com.wangzan101.mika.core.uistate.ActionResult.Failed(
+                "no_task", "No task is running, so there is no display to open the link on.",
+            )
+        if (!openAppAllowed(pkg, plan)) {
+            return com.wangzan101.mika.core.uistate.ActionResult.Failed(
+                "not_allowed",
+                "$pkg is not in this task's scope, so the link was not opened.",
+            )
+        }
+        val display = runDisplay
+        // The app goes on the task's display first; the URL must not land on a screen nobody owns.
+        if (!openAppDuringRunCancellable(pkg, cold = false)) {
+            return com.wangzan101.mika.core.uistate.ActionResult.Failed(
+                "launch_failed",
+                "$pkg could not be opened on this task's display.",
+            )
+        }
+        val delivered = if (display == dev.pocketagent.contracts.MAIN_DISPLAY_ID) {
+            // The owner's screen: this process may start an activity there, and the package is pinned so no chooser
+            // can hand the URL to another app.
+            runCatching {
+                launcher(
+                    Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                        .setPackage(pkg)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+                )
+                true
+            }.getOrDefault(false)
+        } else {
+            val service = engine()
+                ?: return com.wangzan101.mika.core.uistate.ActionResult.Failed(
+                    "no_engine", "The device layer is not reachable, so the link was not opened.",
+                )
+            if (service.currentTaskDisplay() != display) {
+                // The lease book now names a different task display: opening there would be another task's screen.
+                return com.wangzan101.mika.core.uistate.ActionResult.Failed(
+                    "display_changed",
+                    "This task's display changed; observe the screen before opening the link again.",
+                )
+            }
+            val output = service.runOnTaskDisplay(
+                TaskDisplayBrowser.command(display, url, pkg),
+                timeoutMs = 20_000,
+            )
+            !TaskDisplayBrowser.refused(output)
+        }
+        if (!delivered) {
+            Log.w("EngineSession", "browser-open pkg=$pkg display=$display refused by the display")
+            return com.wangzan101.mika.core.uistate.ActionResult.Failed(
+                "open_failed", "$pkg did not accept the link on this task's display.",
+            )
+        }
+        val front = LaunchPoll.awaitFront(
+            pkg = pkg,
+            deadline = clock() + OPEN_APP_WAIT_MS,
+            now = clock,
+            front = { runCatching { engine()?.frontPackageOnDisplay(display) }.getOrNull() },
+            // The pause is a suspending delay: Stop cancels this coroutine there, so the loop needs only the
+            // session's own busy latch as a non-suspending check.
+            continueWaiting = { busy },
+        )
+        if (front != pkg) {
+            Log.i("EngineSession", "browser-open pkg=$pkg display=$display front=$front inFront=false")
+            return com.wangzan101.mika.core.uistate.ActionResult.Failed(
+                "opened_elsewhere",
+                "$pkg was asked to open the link but is not in front on display $display; observe the screen before using it.",
+            )
+        }
+        Log.i("EngineSession", "browser-open pkg=$pkg display=$display inFront=true")
+        return com.wangzan101.mika.core.uistate.ActionResult.Ok(
+            changed = true,
+            hint = "opened the link in $pkg on this task's display",
+        )
     }
 
     /** One line for how the run ended, from [LoopOutcome] so both languages have it. */
