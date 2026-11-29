@@ -16,11 +16,12 @@ import com.wangzan101.mika.core.tool.ToolDispatcher
 import com.wangzan101.mika.core.uistate.ActionResult as MikaActionResult
 import com.wangzan101.mika.core.uistate.ScreenPort
 import com.wangzan101.mika.core.uistate.ScreenSnapshot
+import com.wangzan101.mika.core.uistate.UiElement
 import dev.pocketagent.agent.files.FileSandbox
+import dev.pocketagent.agent.mika.capabilities.BrowserPageSources
 import dev.pocketagent.agent.mika.capabilities.BrowserScreenPort
 import dev.pocketagent.agent.mika.capabilities.MikaBrowserActions
 import dev.pocketagent.agent.mika.capabilities.MikaFolderFiles
-import dev.pocketagent.sysintent.SystemIntent
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -29,6 +30,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -99,12 +101,57 @@ class MikaBrowserActionsTest {
 
     private fun launch(pkg: String) = reply(call("launch", "phone_launch_app", """{"package":"$pkg"}"""))
 
+    private fun browserSnapshot(pkg: String, url: String?): ScreenSnapshot = ScreenSnapshot(
+        snapshotId = "s-url",
+        packageName = pkg,
+        elements = listOfNotNull(
+            url?.let {
+                UiElement(
+                    ref = "e1", role = "EditText", name = it, centerX = 540, centerY = 80,
+                    bounds = listOf(0, 0, 1080, 160), resourceId = "com.android.chrome:id/url_bar",
+                    clickable = true, editable = true, scrollable = false,
+                )
+            },
+        ),
+        width = 1080,
+        height = 2400,
+    )
+
     @Test
-    fun twoPagesOpenThroughTheSystemIntentAndTheirRealSourcesAreKept() {
+    fun browserPagesAreReadFromTheUrlBarAndConsecutiveDuplicatesCollapse() {
+        val seen = BrowserPageSources(clock = { 1_000L })
+        assertNull("a placeholder is not a page", seen.record(browserSnapshot("com.android.chrome", null)))
+        assertNull(
+            "a placeholder row is not a page",
+            seen.record(browserSnapshot("com.android.chrome", "Search or type URL")),
+        )
+        assertEquals(
+            "the first real address is recorded",
+            "https://one.example/page",
+            seen.record(browserSnapshot("com.android.chrome", "https://one.example/page"))?.url,
+        )
+        assertNull(
+            "the same page looked at again adds nothing",
+            seen.record(browserSnapshot("com.android.chrome", "https://one.example/page")),
+        )
+        assertEquals(
+            "the second page is a new source",
+            "https://two.example/page",
+            seen.record(browserSnapshot("com.android.chrome", "https://two.example/page"))?.url,
+        )
+        assertEquals(
+            "two pages, in the order they were shown",
+            listOf("https://one.example/page", "https://two.example/page"),
+            seen.sources.map { it.url },
+        )
+    }
+
+    @Test
+    fun twoPagesOpenThroughTheTaskDisplayHostAndTheirRealSourcesAreKept() {
         val screen = FakeBrowserScreen()
-        val dispatched = mutableListOf<SystemIntent.OpenLink>()
-        val actions = MikaBrowserActions(open = { intent ->
-            dispatched += intent
+        val dispatched = mutableListOf<Pair<String, String>>()
+        val actions = MikaBrowserActions(open = { url, pkg ->
+            dispatched += url to pkg
             screen.pkg = "com.android.chrome"
             MikaActionResult.Ok(changed = null)
         })
@@ -127,9 +174,12 @@ class MikaBrowserActionsTest {
         run(model, tools)
 
         assertEquals(
-            "both URLs are handed to the host gate in order",
-            listOf("https://one.example/page", "https://two.example/page"),
-            dispatched.map { it.url },
+            "both URLs and their browsers are handed to the task-display host in order",
+            listOf(
+                "https://one.example/page" to "com.android.chrome",
+                "https://two.example/page" to "com.android.chrome",
+            ),
+            dispatched,
         )
         assertEquals(
             "only pages that really opened are recorded as sources",
@@ -143,7 +193,7 @@ class MikaBrowserActionsTest {
     @Test
     fun openLinkRefusesWhenTheNamedBrowserIsNotInFront() = runBlocking {
         val screen = FakeBrowserScreen()
-        val actions = MikaBrowserActions(open = { intent ->
+        val actions = MikaBrowserActions(open = { _, _ ->
             screen.pkg = "com.other.browser"
             MikaActionResult.Ok(changed = null)
         })
@@ -157,15 +207,15 @@ class MikaBrowserActionsTest {
     @Test
     fun shareTextIsMappedOnlyWhenTheHostSuppliesTheApprovedPath() {
         val screen = FakeBrowserScreen()
-        val noShare = BrowserScreenPort(screen, MikaBrowserActions(open = { MikaActionResult.Ok() }))
+        val noShare = BrowserScreenPort(screen, MikaBrowserActions(open = { _, _ -> MikaActionResult.Ok() }))
         assertFalse("without a host share callback the tool must stay hidden", noShare.supportsShareText)
 
-        var shared: SystemIntent.ShareText? = null
+        var shared: Pair<String, String>? = null
         val actions = MikaBrowserActions(
-            open = { MikaActionResult.Ok() },
-            share = { intent ->
-                shared = intent
-                screen.pkg = intent.packageName
+            open = { _, _ -> MikaActionResult.Ok() },
+            share = { pkg, text ->
+                shared = pkg to text
+                screen.pkg = pkg
                 MikaActionResult.Ok(changed = null)
             },
         )
@@ -182,8 +232,8 @@ class MikaBrowserActionsTest {
         run(model, tools)
 
         assertEquals(
-            "the text and recipient reach the host's share intent unchanged",
-            SystemIntent.ShareText("com.tencent.mm", "给主人的摘要"),
+            "the text and recipient reach the host's task-display share path unchanged",
+            "com.tencent.mm" to "给主人的摘要",
             shared,
         )
         assertEquals("the share tool reports only the hand-off", true, result(model, "share")["ok"]?.jsonPrimitive?.content?.toBoolean())
@@ -199,7 +249,7 @@ class MikaBrowserActionsTest {
             MikaFolderFiles(FileSandbox(folders, folders)),
         )
         val screen = FakeBrowserScreen()
-        val actions = MikaBrowserActions(open = { intent ->
+        val actions = MikaBrowserActions(open = { _, _ ->
             screen.pkg = "com.android.chrome"
             MikaActionResult.Ok(changed = null)
         })
