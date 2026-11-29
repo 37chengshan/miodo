@@ -2799,7 +2799,10 @@ class M0cService : AccessibilityService() {
         val ownerFront = runCatching { transport.exec("dumpsys activity activities", 8_000) }
             .getOrNull()
             ?.let { dev.pocketagent.m0c.display.MainScreenUse.frontOnMain(it, MAIN_DISPLAY_ID) }
-        if (dev.pocketagent.m0c.display.MainScreenUse.judge(ownerFront, pkg) ==
+        // Our own package is always "in use" on main while the owner watches it (the self-check page, the chat); a
+        // launch of our own target/inbox into its own task on the virtual display does not take it away from them.
+        // vivo 11-29: the full self-check failed APP_LAUNCH with in_use_on_main for exactly this reason.
+        if (pkg != packageName && dev.pocketagent.m0c.display.MainScreenUse.judge(ownerFront, pkg) ==
             dev.pocketagent.m0c.display.MainScreenUse.Verdict.IN_USE
         ) {
             lastLaunchRefusal = LAUNCH_IN_USE_ON_MAIN

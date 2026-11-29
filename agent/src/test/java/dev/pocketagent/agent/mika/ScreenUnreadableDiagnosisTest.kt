@@ -15,7 +15,7 @@ import dev.pocketagent.contracts.InputCommit
 import dev.pocketagent.contracts.InputPolicy
 import dev.pocketagent.contracts.InputPreparation
 import dev.pocketagent.contracts.InputPreparationResult
-import dev.pocketagent.contracts.JournalEntry
+import dev.pocketagent.contracts.JournalEvent
 import dev.pocketagent.contracts.JournalStore
 import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.ObservationBackend
@@ -121,7 +121,7 @@ class ScreenUnreadableDiagnosisTest {
         // Red before: WeChat 0-node window with failed capture returned BLANK and snapshot.captureError was null.
         val zeroNodeObs = obs(
             displayId = VIRTUAL_DISPLAY_ID,
-            windows = listOf(Window("com.tencent.mm", WindowType.APPLICATION, ownedByUs = false, windowId = 7, active = true)),
+            windows = listOf(Window("com.tencent.mm", WindowType.APPLICATION, ownedByUs = false, windowId = 7)),
         )
         val media = ScreenObservationMedia(
             captureFrame = { null },
@@ -149,7 +149,7 @@ class ScreenUnreadableDiagnosisTest {
         // Red before: GateScreenPort.render only set protected = obs.blockedApp, ignoring captureWasProtected().
         val secureObs = obs(
             displayId = VIRTUAL_DISPLAY_ID,
-            windows = listOf(Window("com.example.bank", WindowType.APPLICATION, ownedByUs = false, windowId = 9, active = true)),
+            windows = listOf(Window("com.example.bank", WindowType.APPLICATION, ownedByUs = false, windowId = 9)),
         )
         val media = ScreenObservationMedia(
             captureWasProtected = { true },
@@ -220,8 +220,8 @@ class ScreenUnreadableDiagnosisTest {
                 override fun now(): Long = 1_000L
             },
             store = object : JournalStore {
-                override fun append(entry: JournalEntry) = Unit
-                override fun readAll(): List<JournalEntry> = emptyList()
+                override fun append(event: JournalEvent) = Unit
+                override fun readAll(): List<JournalEvent> = emptyList()
             },
         )
         return GateScreenPort(
