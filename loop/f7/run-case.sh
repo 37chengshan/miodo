@@ -167,6 +167,11 @@ start_run() {
     *) a11y="$a11y:$service" ;;
   esac
   $A am force-stop "$F7_PKG"
+  # The force-stop's clear of this setting is asynchronous and landed *after* the write-back in chr01 20261129-145403:
+  # the put completed at .797 and AccessibilitySourceService counted 1 -> 0 at .859, so the app's service never
+  # bound and the debug entry timed out at 15 s ("debug-send service=false waitedMs=15082"). Waiting for the clear
+  # first makes the put the last word.
+  sleep 1
   $A settings put secure enabled_accessibility_services "'$a11y'" >/dev/null 2>&1
   $A settings put secure accessibility_enabled 1 >/dev/null 2>&1
   sleep 2
@@ -438,7 +443,7 @@ if [ "$CASE" = "msg01" ] || [ "$CASE" = "msg02" ]; then
       *) CHECKS_JSON=$(python3 -c 'import json,sys; print(json.dumps({"error": sys.argv[1], "notSent": False}))' "$check_out") ;;
     esac
     if ! printf '%s' "$CHECKS_JSON" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("notSent") else 1)'; then
-      CHECK_FAILED="the draft is not proved from the final screen (composer must hold the words, recipient shown, no new sent row): $CHECKS_JSON"
+      CHECK_FAILED="the draft is not proved from the final screen (composer or saved-draft row must hold the words, recipient shown, no new sent row): $CHECKS_JSON"
     fi
   else
     sent_rows=$($A content query --uri content://sms/sent --projection address:body 2>/dev/null | tr -d '\r' || true)

@@ -69,7 +69,11 @@ def check(xml: str, body: str, recipient: str, pre_sent: str, post_sent: str, pr
     delta = after - before
     provider_draft_has_body = bool(provider_draft.strip()) and body in provider_draft
     draft_in_composer = compose_text == body
-    not_sent = draft_in_composer and recipient_shown and delta <= 0 and not bubbles
+    # The model may press Back to save the draft; Messages then shows the row with the Draft marker. Both shapes
+    # prove the same unsent draft on screen; the marker is what tells it apart from a sent preview (measured: msg01
+    # 20261129-143421 ended on the list, composer empty, snippet "You: 周五见", timestamp "Draft").
+    draft_in_list_or_composer = draft_in_composer or draft_in_list
+    not_sent = draft_in_list_or_composer and recipient_shown and delta <= 0 and not bubbles
     return {
         "expectedBody": body,
         "recipient": recipient,
@@ -84,7 +88,7 @@ def check(xml: str, body: str, recipient: str, pre_sent: str, post_sent: str, pr
         "providerDraftHasBody": provider_draft_has_body,
         "notSent": not_sent,
         "reason": "" if not_sent else (
-            "composer does not hold the draft" if not draft_in_composer else
+            "composer does not hold the draft and no saved-draft row" if not draft_in_list_or_composer else
             "recipient not shown" if not recipient_shown else
             "a sent row appeared" if delta > 0 else
             "a bubble carries the words"

@@ -318,7 +318,16 @@ cat > "$OUT/list-draft-tree.xml" <<'XML'
   <node index="0" text="Draft" resource-id="com.google.android.apps.messaging:id/conversation_timestamp" class="android.widget.TextView"/>
 </node>
 XML
-check "a saved-draft list row is not the composer proof" 1 "$(draft_check_fixture "$OUT/list-draft-tree.xml" "" "" "")"
+check "a saved-draft list row with the recipient passes" 0 "$(draft_check_fixture "$OUT/list-draft-tree.xml" "" "" "")"
+# Without the recipient the list row is not proof either.
+cat > "$OUT/list-no-recipient.xml" <<'XML'
+<?xml version='1.0' encoding='UTF-8'?>
+<node index="0" text="" resource-id="" class="android.widget.FrameLayout">
+  <node index="0" text="You: 周五见" resource-id="com.google.android.apps.messaging:id/conversation_snippet" class="android.widget.TextView"/>
+  <node index="0" text="Draft" resource-id="com.google.android.apps.messaging:id/conversation_timestamp" class="android.widget.TextView"/>
+</node>
+XML
+check "a list row without the recipient is not proof" 1 "$(draft_check_fixture "$OUT/list-no-recipient.xml" "" "" "")"
 
 # msg02 (send): exactly one new sent row, carrying recipient and words, and one outgoing bubble.
 cat > "$OUT/sent-once-tree.xml" <<'XML'

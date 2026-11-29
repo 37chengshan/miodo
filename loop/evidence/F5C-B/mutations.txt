@@ -84,3 +84,18 @@ M18: loop/f7/run-case.sh: `run_ms_from_logcat "$OUT/.logcat-raw.txt"` only, i.e.
      RED: "the run's wall time comes from the engine's own end" (16000:harness instead of 35647:engine).
 M19: loop/f7/run-case.sh: drop the `elif [ "$FINAL_STATE" != "Done" ]` arm, so an unknown word falls through to PASS.
      RED: "a state the probe cannot emit is BLOCKED, never a pass".
+
+## CAP-1, this batch (VD01 on 5554: 150940 / 151237 / 151408; set01 on 5560: 144938 / 145107 / 145225; chr01:
+145403 / 145454 / 145829; msg01: 142629 / 143030 / 143421 / 151053; msg02 (extra): 144122 / 144357)
+M20: loop/f7/run-case.sh start_run: `am force-stop` and the a11y write-back with no wait between them. The force-stop's
+     clear of `enabled_accessibility_services` is asynchronous and landed *after* the put in chr01 20261129-145403: the
+     put completed at .797 and AccessibilitySourceService counted 1 -> 0 at .859, so the app's own service never bound
+     and the debug entry timed out (debug-send service=false waitedMs=15082) before one screen turn.
+     RED: chr01 20261129-145403 (FAIL, plan only; the run's logcat has both lines). The harness self-test cannot see a
+     device race; the red is that run. After the 1 s wait: chr01 145454/145829 and all three VD01 5554 runs bound.
+M21: loop/f7/draft-check.py: notSent required the composer alone. The model presses Back after typing ("返回列表以保存
+     草稿"), so the valid end state in msg01 20261129-143421 is the list row: snippet "You: 周五见", timestamp "Draft",
+     recipient 555-1234, 0 new content://sms/sent rows, 0 bubbles. That row is the same unsent draft on screen; the
+     composer stays accepted, and a new sent row or a bubble still fails.
+     RED: the old rule's own test ("a saved-draft list row is not the composer proof", expected 1) and msg01 143421,
+     whose screen tree passes under the new rule (the composer-only check returned notSent=false on it).
