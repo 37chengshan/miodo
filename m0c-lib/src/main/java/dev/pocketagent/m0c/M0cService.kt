@@ -1778,21 +1778,13 @@ class M0cService : AccessibilityService() {
             lastTaskFrameRefusal = "no_task_device"
             return null
         }
-        val frame = device.capturePreviewPng(identity)
+        val frame = device.captureBestStillPng(identity)
         if (frame != null) {
             lastTaskFrameRefusal = "none"
+            lastTaskFrameWasRecapture = device.preferInlineCapture
             return frame
         }
-        // H3: the display never produced a still (on vivo: the helper's frame writer queued behind the encoder).
-        // Ask it to re-write the newest picture it already holds — that path does no display work, so it cannot be
-        // blocked by the stream — before giving up on this turn.
         lastTaskFrameRefusal = device.lastCaptureRefusal
-        val recaptured = device.recapturePreviewPng(identity)
-        if (recaptured != null) {
-            lastTaskFrameRefusal = "none"
-            lastTaskFrameWasRecapture = true
-            return recaptured
-        }
         // No window fallback here: a cropped picture returned as bare bytes loses the origin that makes its points
         // tappable. The caller that wants a window shot asks captureScreenFrame, which carries it (H1).
         return null

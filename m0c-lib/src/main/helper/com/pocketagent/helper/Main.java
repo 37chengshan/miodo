@@ -562,6 +562,63 @@ public final class Main {
             if (line.equals("stop")) {
                 break;
             }
+            if (line.equals("frameb64")) {
+                frameWrites.post(() -> {
+                    byte[] png = null;
+                    int fw = 0;
+                    int fh = 0;
+                    Bitmap snapshot = null;
+                    synchronized (latest) {
+                        Bitmap current = latest[0];
+                        if (current != null && !current.isRecycled()) {
+                            snapshot = current.copy(Bitmap.Config.ARGB_8888, false);
+                        }
+                    }
+                    if (snapshot != null) {
+                        fw = snapshot.getWidth();
+                        fh = snapshot.getHeight();
+                        try {
+                            java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream(1 << 17);
+                            snapshot.compress(Bitmap.CompressFormat.PNG, 100, buffer);
+                            png = buffer.toByteArray();
+                        } catch (Throwable t) {
+                            emit("ERROR frame-encode " + t.getClass().getSimpleName() + ":" + t.getMessage());
+                            return;
+                        } finally {
+                            snapshot.recycle();
+                        }
+                        synchronized (lastStill) {
+                            lastStill[0] = png;
+                            lastStillDims[0] = fw;
+                            lastStillDims[1] = fh;
+                        }
+                    } else {
+                        synchronized (lastStill) {
+                            png = lastStill[0];
+                            fw = lastStillDims[0];
+                            fh = lastStillDims[1];
+                        }
+                    }
+                    if (png == null || png.length == 0) {
+                        emit("NOFRAME");
+                        return;
+                    }
+                    final int maxInlineBytes = 4 * 1024 * 1024;
+                    if (png.length > maxInlineBytes) {
+                        emit("ERROR frame-inline-too-large " + png.length);
+                        return;
+                    }
+                    String b64 = android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP);
+                    if (!emit("FRAMEB64_BEGIN " + png.length + " " + fw + "x" + fh)) return;
+                    final int chunkSize = 4096;
+                    for (int off = 0; off < b64.length(); off += chunkSize) {
+                        int end = Math.min(off + chunkSize, b64.length());
+                        if (!emit("FRAMEB64_DATA " + b64.substring(off, end))) return;
+                    }
+                    emit("FRAMEB64_END");
+                });
+                continue;
+            }
             if (line.equals("frame") || line.startsWith("frame ")) {
                 String path = line.length() > 6 ? line.substring(6).trim() : "/data/local/tmp/pa-frame.png";
                 final String framePath = path;
