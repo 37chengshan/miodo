@@ -170,7 +170,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     var noticeH by remember { mutableIntStateOf(0) }
     // The notice's own height even when it does not push the conversation down: the live window stays below it.
     var issueH by remember { mutableIntStateOf(0) }
-    var draft by remember { mutableStateOf(initialDraft) }
+    // UIAUDIT P1-1: a rotation or a process restore keeps what the owner was typing.
+    var draft by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialDraft) }
     /** A run mode for the next send only (long press on Send); null uses the stored setting. */
     var runOverride by remember { mutableStateOf<dev.pocketagent.agent.RunMode?>(null) }
     val attachments = remember { mutableStateListOf<Attachment>() }
