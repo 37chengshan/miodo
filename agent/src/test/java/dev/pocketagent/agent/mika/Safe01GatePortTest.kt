@@ -199,7 +199,9 @@ class Safe01GatePortTest {
 
         assertTrue("a valid list end is a no-change scroll: $result", result is MikaActionResult.Ok)
         assertEquals(false, (result as MikaActionResult.Ok).changed)
-        assertEquals("the big vertical list was chosen", "n-list", w.prepared.single().target.ref)
+        assertEquals("the big vertical list was chosen first", "n-list", w.prepared.first().target.ref)
+        assertEquals("scroll_failed tries one coordinate swipe before reporting atEnd", 2, w.prepared.size)
+        assertTrue("second action is the fallback Swipe", w.prepared[1].params is ActionParams.Swipe)
     }
 
     @Test

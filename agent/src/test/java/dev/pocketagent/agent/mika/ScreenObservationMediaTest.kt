@@ -69,7 +69,7 @@ class ScreenObservationMediaTest {
         var currentObs = normalObs()
         var secureFlag = false
         val media = ScreenObservationMedia(
-            captureFrame = { CapturedScreenFrame(png = pngBytes, windowWidth = 1000, windowHeight = 2000) },
+            captureFrame = { if (secureFlag) null else CapturedScreenFrame(png = pngBytes, windowWidth = 1000, windowHeight = 2000) },
             captureWasProtected = { secureFlag },
             sampleGrid = { grid },
             sleep = { },
@@ -141,7 +141,7 @@ class ScreenObservationMediaTest {
             IntArray(FrameTuning.GRID_COLS * FrameTuning.GRID_ROWS) { 0 },
         )
         val media = ScreenObservationMedia(
-            captureFrame = { CapturedScreenFrame(png = byteArrayOf(1)) },
+            captureFrame = { if (secureFlag) null else CapturedScreenFrame(png = byteArrayOf(1)) },
             captureWasProtected = { secureFlag },
             sampleGrid = { if (blackFrame) darkGrid else null },
             sleep = { },
@@ -312,6 +312,7 @@ class ScreenObservationMediaTest {
             "phone_dialog",
             "phone_wait",
             "phone_event",
+            "phone_gesture",
             "phone_app_after_task",
             "phone_list_apps",
             "phone_launch_app",

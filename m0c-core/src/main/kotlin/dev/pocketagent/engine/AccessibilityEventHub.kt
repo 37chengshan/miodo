@@ -9,6 +9,8 @@ import java.util.concurrent.CopyOnWriteArrayList
  * [kind] uses Mika's canonical event families: [AccessibilityEventHub.KIND_WINDOW],
  * [AccessibilityEventHub.KIND_CONTENT], or [AccessibilityEventHub.KIND_NOTIFICATION].
  * [text] is always null when the source event comes from a password field or a blocked app.
+ * [displayId] identifies the display that emitted the event (`0` = main display, `>0` = virtual display,
+ * or `null` if unknown).
  */
 data class AccessibilitySignal(
     val kind: String,
@@ -16,6 +18,7 @@ data class AccessibilitySignal(
     val packageName: String?,
     val text: String?,
     val atMs: Long,
+    val displayId: Int? = null,
 )
 
 /**
@@ -49,10 +52,29 @@ class AccessibilityEventHub {
         const val KIND_ANY = "any"
 
         /**
-         * Whether [signal] matches the requested [kind] (`window`, `content`, `notification`, `any`)
-         * and optional [packageName] filter.
+         * Whether [signal] belongs to [displayId].
+         *
+         * Tagged signals must match [displayId] exactly. Untagged signals (`displayId == null`) are never
+         * delivered to a virtual display (`displayId != 0`), preventing main-screen or system-wide noise from
+         * waking or leaking into a virtual-display run.
          */
-        fun matches(signal: AccessibilitySignal, kind: String, packageName: String?): Boolean {
+        fun matchesDisplay(signal: AccessibilitySignal, displayId: Int): Boolean {
+            val sigDisplay = signal.displayId
+            if (sigDisplay != null) return sigDisplay == displayId
+            return displayId == dev.pocketagent.contracts.MAIN_DISPLAY_ID
+        }
+
+        /**
+         * Whether [signal] matches the requested [kind] (`window`, `content`, `notification`, `any`),
+         * optional [packageName] filter, and optional [displayId] isolation filter.
+         */
+        fun matches(
+            signal: AccessibilitySignal,
+            kind: String,
+            packageName: String?,
+            displayId: Int? = null,
+        ): Boolean {
+            if (displayId != null && !matchesDisplay(signal, displayId)) return false
             val kindOk = kind == KIND_ANY || signal.kind == kind
             if (!kindOk) return false
             val filter = packageName?.takeIf { it.isNotBlank() } ?: return true

@@ -90,6 +90,8 @@ internal class GateScreenPort(
     private val installedApps: () -> List<Pair<String, String>> = { emptyList() },
     /** Media and event-stream backing for screenshotPng, frameGrid, OCR, checkScreen, and event waiters. */
     private val media: ScreenObservationMedia = ScreenObservationMedia(),
+    /** Lightweight single-snapshot read (no multi-frame stability wait) used by `waitFor` polling. */
+    private val observeLight: () -> Observation = observe,
 ) : ScreenPort {
 
     /** One action as the gate saw it, for the run record and for a test to assert on. */
@@ -203,6 +205,13 @@ internal class GateScreenPort(
         return render(obs, read)
     }
 
+    /** Single lightweight snapshot without renumbering or multi-frame stability polling (for `waitFor` loops). */
+    private fun peekLight(): ScreenSnapshot {
+        val obs = observeLight()
+        val read = current ?: issue(obs)
+        return render(obs, read)
+    }
+
     override suspend fun screenshotPng(): ByteArray? = media.screenshotPng(observe())
 
     override suspend fun isProtected(): Boolean = media.isProtected(observe())
@@ -233,24 +242,33 @@ internal class GateScreenPort(
     ): List<com.wangzan101.mika.core.uistate.ScreenEvent> = media.watchEvents(kind, packageName, durationMs, maxEvents)
 
     override suspend fun tapRef(ref: String, snapshotId: String): ActionResult {
-        val resolved = resolveElementForAction(ref, "tap", snapshotId)
-            ?: return lastResolutionFailure
+        val resolved = when (val res = resolveElementForAction(ref, "tap", snapshotId)) {
+            is ElementResolution.Refused -> return res.result
+            is ElementResolution.Found -> res.resolved
+        }
         val target = resolved.element.takeIf { it.actionable }
             ?: clickableAncestorFor(resolved.read, resolved.element)
             ?: return refuse(ref, "tap", "element_not_actionable", snapshotId)
         val (flow, firstResult) = submitWithFlow(target, ref, "tap", ActionParams.Tap, resolved.read)
-        // Gap #9: if a non-sensitive ACTION_CLICK returned COMPLETED but the screen did not change, fall back to a
-        // coordinate touch — still submitted through ApprovalEngine so a fallback can never skip approval.
+        // Gap #9 + RFIX P0 #2: if a non-sensitive ACTION_CLICK returned COMPLETED, wait briefly for the screen to
+        // settle (~300 ms bounded) before deciding it had no effect. Never fall back for toggles/checkable/selected
+        // controls, and only fall back when the same target is still present with unchanged state and bounds.
         val finalResult = if (firstResult is ActionResult.Ok &&
             flow?.approval == null &&
-            flow?.action?.reason == "accessibility_click"
+            flow?.action?.reason == "accessibility_click" &&
+            !isToggleLike(target) &&
+            !isToggleLike(resolved.element)
         ) {
+            waiter.waitStable(TAP_FALLBACK_SETTLE_MS)
             val afterObs = observe()
-            if (ObservationFacts.screenSignature(afterObs) == resolved.beforeSig) {
+            val afterElements = exposed(afterObs)
+            val sameTargetUnchanged = ObservationFacts.screenSignature(afterObs) == resolved.beforeSig &&
+                afterElements.any { sameElementUnchanged(target, it) }
+            if (sameTargetUnchanged) {
                 val fallbackRead = Issued(
                     id = resolved.read.id,
                     generation = afterObs.generation,
-                    elements = exposed(afterObs),
+                    elements = afterElements,
                     byAlias = resolved.read.byAlias,
                     frameWidth = resolved.read.frameWidth,
                     frameHeight = resolved.read.frameHeight,
@@ -281,8 +299,10 @@ internal class GateScreenPort(
 
     /** Gap #10: double-tap by ref, with relocation and clickable-ancestor resolution, gated through ApprovalEngine. */
     override suspend fun doubleTapRef(ref: String, snapshotId: String): ActionResult {
-        val resolved = resolveElementForAction(ref, "double_tap", snapshotId)
-            ?: return lastResolutionFailure
+        val resolved = when (val res = resolveElementForAction(ref, "double_tap", snapshotId)) {
+            is ElementResolution.Refused -> return res.result
+            is ElementResolution.Found -> res.resolved
+        }
         val target = resolved.element.takeIf { it.actionable }
             ?: clickableAncestorFor(resolved.read, resolved.element)
             ?: return refuse(ref, "double_tap", "element_not_actionable", snapshotId)
@@ -353,13 +373,31 @@ internal class GateScreenPort(
             return swipe(x, fromY, x, toY, 400L)
         }
         val result = submit(target, ref, "scroll", ActionParams.Scroll(if (down) "forward" else "backward"), read)
-        // At the end of a valid list the accessibility action legitimately returns false. That is not a scroll
-        // error: report a no-change gesture so ScreenSession can classify NoEffect and emit atEnd=true.
-        return if (result is ActionResult.Failed && result.reason == "scroll_failed") {
-            ActionResult.Ok(changed = false)
-        } else {
-            result
+        // RFIX P2 #8: ACTION_SCROLL_* returning false can mean either true end-of-list OR a custom/non-standard
+        // scrollable view. Try one coordinate swipe across the container before reporting atEnd (changed = false).
+        if (result is ActionResult.Failed && result.reason == "scroll_failed") {
+            val beforeSig = ObservationFacts.screenSignature(observe())
+            val boxWidth = target.bounds.right - target.bounds.left
+            val boxHeight = target.bounds.bottom - target.bounds.top
+            val (x, fromY, toY) = if (boxWidth > 0 && boxHeight > 40) {
+                val cx = centreX(target)
+                val pad = (boxHeight / 5).coerceAtLeast(10)
+                val topY = target.bounds.top + pad
+                val botY = target.bounds.bottom - pad
+                if (down) Triple(cx, botY, topY) else Triple(cx, topY, botY)
+            } else if (read.frameWidth > 0 && read.frameHeight > 0) {
+                val cx = read.frameWidth / 2
+                if (down) Triple(cx, read.frameHeight * 3 / 4, read.frameHeight / 4)
+                else Triple(cx, read.frameHeight / 4, read.frameHeight * 3 / 4)
+            } else {
+                return ActionResult.Ok(changed = false)
+            }
+            val swipeResult = swipe(x, fromY, x, toY, 400L)
+            if (swipeResult is ActionResult.Failed) return swipeResult
+            val afterSig = ObservationFacts.screenSignature(observe())
+            return ActionResult.Ok(changed = afterSig != beforeSig)
         }
+        return result
     }
 
     /**
@@ -471,9 +509,9 @@ internal class GateScreenPort(
             condition = condition,
             value = value,
             timeoutMs = timeoutMs,
-            peek = ::peek,
+            peek = ::peekLight,
             hasActivity = { wanted ->
-                val obs = observe()
+                val obs = observeLight()
                 !obs.blockedApp && obs.windows.any { w ->
                     w.activity?.contains(wanted, ignoreCase = true) == true ||
                         w.pkg.contains(wanted, ignoreCase = true)
@@ -656,7 +694,7 @@ internal class GateScreenPort(
         // to whatever now sits at the same index.
         val aliasOf = read.byAlias.entries.associate { (a, e) -> identity(e) to a }
         val window = foreground(obs)
-        val isProtectedScreen = media.isProtected(obs)
+        val isProtectedScreen = media.isProtectedCached(obs)
         val captureErr = if (!isProtectedScreen && obs.windows.isNotEmpty() && elements.isEmpty()) {
             media.lastCaptureRefusal().takeIf { it.isNotBlank() && it != "none" }
         } else {
@@ -692,34 +730,46 @@ internal class GateScreenPort(
         val beforeSig: String,
     )
 
-    @Volatile
-    private var lastResolutionFailure: ActionResult = ActionResult.Failed("ref_expired")
+    private sealed interface ElementResolution {
+        data class Found(val resolved: ResolvedElement) : ElementResolution
+        data class Refused(val result: ActionResult) : ElementResolution
+    }
+
+    private fun isToggleLike(e: Element): Boolean =
+        e.checked != null || e.selected || e.role == ElementRole.CHECKBOX
+
+    private fun sameElementUnchanged(before: Element, after: Element): Boolean =
+        before.ref == after.ref &&
+            before.pkg == after.pkg &&
+            before.windowId == after.windowId &&
+            before.bounds == after.bounds &&
+            before.checked == after.checked &&
+            before.selected == after.selected &&
+            before.enabled == after.enabled &&
+            before.label == after.label &&
+            before.value == after.value
 
     /**
-     * Gap #9: resolves [ref] in [snapshotId] against the live screen, relocating the element via Mika's [relocate]
-     * when it moved/shifted since [snapshot] was taken. Old snapshotIds are still refused as `snapshot_stale`.
+     * Gap #9 + RFIX P2 #9: resolves [ref] in [snapshotId] against the live screen, relocating the element via Mika's
+     * [relocate] when it moved/shifted since [snapshot] was taken. Old snapshotIds are still refused as
+     * `snapshot_stale`. Returns a sealed [ElementResolution] with no shared mutable failure field.
      */
-    private fun resolveElementForAction(ref: String, kind: String, snapshotId: String): ResolvedElement? {
-        val read = lookup(snapshotId) ?: run {
-            lastResolutionFailure = refused(unknownSnapshot(snapshotId), snapshotId)
-            return null
-        }
-        val named = read.byAlias[ref] ?: run {
-            lastResolutionFailure = refuse(ref, kind, "ref_not_in_observation", snapshotId)
-            return null
-        }
+    private fun resolveElementForAction(ref: String, kind: String, snapshotId: String): ElementResolution {
+        val read = lookup(snapshotId)
+            ?: return ElementResolution.Refused(refused(unknownSnapshot(snapshotId), snapshotId))
+        val named = read.byAlias[ref]
+            ?: return ElementResolution.Refused(refuse(ref, kind, "ref_not_in_observation", snapshotId))
         val live = observe()
         val beforeSig = ObservationFacts.screenSignature(live)
         val liveElements = exposed(live)
         val namedId = identity(named)
         if (liveElements.any { identity(it) == namedId }) {
-            return ResolvedElement(named, read, relocatedTo = null, beforeSig = beforeSig)
+            return ElementResolution.Found(ResolvedElement(named, read, relocatedTo = null, beforeSig = beforeSig))
         }
         val prevIdx = read.elements.indexOfFirst { it === named }.takeIf { it >= 0 }
             ?: read.elements.indexOfFirst { identity(it) == namedId }
         if (prevIdx < 0) {
-            lastResolutionFailure = refuse(ref, kind, "ref_expired", snapshotId)
-            return null
+            return ElementResolution.Refused(refuse(ref, kind, "ref_expired", snapshotId))
         }
         val beforeLocators = locatorsOf(read.elements)
         val afterLocators = locatorsOf(liveElements)
@@ -735,12 +785,11 @@ internal class GateScreenPort(
                     frameWidth = read.frameWidth,
                     frameHeight = read.frameHeight,
                 )
-                ResolvedElement(moved, liveRead, relocatedTo = moved.label ?: moved.value.orEmpty(), beforeSig = beforeSig)
+                ElementResolution.Found(
+                    ResolvedElement(moved, liveRead, relocatedTo = moved.label ?: moved.value.orEmpty(), beforeSig = beforeSig),
+                )
             }
-            else -> {
-                lastResolutionFailure = refuse(ref, kind, "ref_expired", snapshotId)
-                null
-            }
+            else -> ElementResolution.Refused(refuse(ref, kind, "ref_expired", snapshotId))
         }
     }
 
@@ -956,6 +1005,9 @@ internal class GateScreenPort(
 
         /** How many reads the port remembers, so a refusal can say "stale" rather than "unknown". */
         const val ISSUED_MEMORY = 8
+
+        /** Bounded quiet settle budget before deciding ACTION_CLICK had no effect (RFIX P0 #2). */
+        const val TAP_FALLBACK_SETTLE_MS = 300L
     }
 }
 
