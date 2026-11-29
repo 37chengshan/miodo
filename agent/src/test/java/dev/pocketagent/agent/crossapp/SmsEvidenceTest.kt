@@ -90,9 +90,9 @@ class SmsEvidenceTest {
 
     @Test
     fun aTitleAloneIsNotAnSmsConversation() {
-        val noNumber = compose(recipient = null, extra = listOf(
+        val noNumber = SmsEvidence.withEvidence(compose(recipient = null, extra = listOf(
             element("conversation_title", ElementRole.TEXT, label = "妈妈", y = 80),
-        ))
+        )))
         assertEquals(ConversationRead.Unreadable, SmsEvidence.conversations().of(noNumber))
     }
 
@@ -158,9 +158,9 @@ class SmsEvidenceTest {
 
     @Test
     fun theNumberRouteIsNotTheTitleAndANumberlessTitleCannotBind() {
-        val titleOnly = compose(recipient = null, extra = listOf(
+        val titleOnly = SmsEvidence.withEvidence(compose(recipient = null, extra = listOf(
             element("conversation_title", ElementRole.TEXT, label = "5551234", y = 80),
-        ))
+        )))
         // The title has digits, but no To field/composer pair: `withEvidence` finds no recipient field and leaves
         // the observation without a route, so no card can bind a title masquerading as a number.
         assertEquals(ConversationRead.Unreadable, SmsEvidence.conversations().of(titleOnly))

@@ -110,10 +110,14 @@ object SmsEvidence {
     private fun isRecipient(element: Element): Boolean {
         if (!element.visible || element.sensitive) return false
         val id = element.ref.substringAfter(':') // resource ids contain `:id/...`, never a colon prefix
+        // Android Messages uses these ids for list rows and toolbar titles too; a title is not a recipient
+        // identity even when the words look like a number. Only a To/recipient field or a number chip can bind.
+        if (id.contains("conversation_title") || id.contains("conversation_name") || id.contains("contact_name")) {
+            return false
+        }
         return id.contains("recipient_text_view") ||
-            id.contains("conversation_title") ||
-            id.contains("conversation_name") ||
-            id.contains("contact_name") ||
+            id.contains("recipient_edit_text") ||
+            id.contains("recipient") ||
             // A chip whose own words are a number is a recipient, not a title.
             (PHONE.containsMatchIn(element.label.orEmpty()) && element.role != ElementRole.EDIT_TEXT)
     }
