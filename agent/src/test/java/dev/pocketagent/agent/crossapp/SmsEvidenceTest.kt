@@ -64,6 +64,24 @@ class SmsEvidenceTest {
         params = ActionParams.Tap, deadline = 0L,
     )
 
+    private fun suggestionTap() = ActionRequest(
+        actionId = "a", toolCallId = "c", observationGeneration = 1,
+        target = ActionTarget("com.google.android.apps.messaging:id/recipient_suggestion", pkg, 10,
+            WindowType.APPLICATION, ElementRole.TEXT, "Send to 555-1234", displayId = 4),
+        params = ActionParams.Tap, deadline = 0L,
+    )
+
+    @Test
+    fun aRecipientSuggestionTapIsNotASend() {
+        val suggestion = compose(extra = listOf(
+            element("recipient_suggestion", ElementRole.TEXT, label = "Send to 555-1234", y = 812),
+        ))
+        assertFalse(
+            "choosing the recipient is not a send",
+            SendEvidence.isSendClass(suggestionTap(), suggestion),
+        )
+        assertTrue("the real Send control is still a send", SendEvidence.isSendClass(sendTap(), compose()))
+    }
     private fun approval() = Approval(
         approvalId = "ap-1", taskId = "run-1", epoch = 1L, ttl = now + 60_000, action = sendTap(),
         targetDigest = TargetDigest(pkg, 10, "send", ElementRole.BUTTON, "Send", "digest", 4),
