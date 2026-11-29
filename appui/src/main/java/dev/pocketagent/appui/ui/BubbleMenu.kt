@@ -89,7 +89,7 @@ fun BubbleMenu(actions: BubbleActions, onDismiss: () -> Unit) {
             ) {
                 BasicText(stringResource(label), Modifier.weight(1f), maxLines = 1,
                     style = TextStyle(color = t.label, fontSize = IosType.body))
-                GlyphIcon(glyph, t.secondaryLabel, size = 16.dp, weight = 1.8.dp)
+                GlyphIcon(glyph, t.secondaryLabel, size = IconSize.medium, weight = IconStroke.regular)
             }
         }
     }

@@ -50,3 +50,25 @@ object Elevation {
     val floating = 18.dp
     const val floatingAlpha = 0.12f
 }
+
+/** D5 (11-29): four-step icon size ladder replacing scattered 12–22dp literals. */
+object IconSize {
+    /** Inline badges, step marks, summary chevron, dismiss chips. */
+    val micro = 12.dp
+    /** List chevrons, status checks, dismiss crosses, inline marks. */
+    val small = 14.dp
+    /** Setting icon tiles, selected checkmarks, menu glyphs, composer actions. */
+    val medium = 18.dp
+    /** Navigation bar, back arrow, reply action row, drawer primary icons. */
+    val regular = 20.dp
+}
+
+/** D5 (11-29): three-step stroke weight ladder replacing scattered 1.5–2.3dp literals. */
+object IconStroke {
+    /** Light reading-context icons (reply action row, subtle inline marks). */
+    val thin = 1.6.dp
+    /** Standard UI glyphs (chevrons, menus, setting tiles, navigation). */
+    val regular = 1.8.dp
+    /** Emphasized marks (selected checkmarks, back arrow, solid-button glyphs, small marks). */
+    val bold = 2.0.dp
+}

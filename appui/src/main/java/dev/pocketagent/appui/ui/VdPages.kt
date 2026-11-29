@@ -122,7 +122,7 @@ fun ReadyCard(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = Mod
                     if (i == 0) BasicText(stringResource(needFix(n, link)), Modifier.heightIn(min = 32.dp).clip(CircleShape).background(t.solid)
                         .padding(horizontal = 12.dp, vertical = 7.dp),
                         style = TextStyle(color = t.onSolid, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
-                    else GlyphIcon(Glyph.Chevron, t.tertiaryLabel, size = 14.dp, weight = 1.8.dp)
+                    else GlyphIcon(Glyph.Chevron, t.tertiaryLabel, size = IconSize.small, weight = IconStroke.regular)
                 }
             }
             // The actual check (F6a): on home it speaks only when it ran and failed; "not checked yet" and the
@@ -160,7 +160,7 @@ fun RunModePage(onBack: () -> Unit) {
             RunMode.entries.forEachIndexed { i, m ->
                 SettingRow(stringResource(runModeName(m)), sub = stringResource(when (m) { RunMode.Auto -> R.string.run_auto_sub; RunMode.VirtualOnly -> R.string.run_virtual_sub; RunMode.Foreground -> R.string.run_foreground_sub }),
                     last = i == RunMode.entries.lastIndex, chevron = false,
-                    trailing = { if (mode == m) GlyphIcon(Glyph.Check, tint.blue, size = 18.dp, weight = 2.2.dp) },
+                    trailing = { if (mode == m) GlyphIcon(Glyph.Check, tint.blue, size = IconSize.medium, weight = IconStroke.bold) },
                     onClick = { mode = m; RunModePref.set(ctx, m) })
             }
         }
@@ -449,7 +449,7 @@ fun LiveViewPage(onBack: () -> Unit) {
         Section(stringResource(R.string.live_fps), footer = stringResource(R.string.live_fps_footer)) {
             LiveFpsPref.choices.forEachIndexed { i, f ->
                 SettingRow(stringResource(R.string.live_fps_value, f), last = i == LiveFpsPref.choices.lastIndex, chevron = false,
-                    trailing = { if (fps == f) GlyphIcon(Glyph.Check, tint.blue, size = 18.dp, weight = 2.2.dp) },
+                    trailing = { if (fps == f) GlyphIcon(Glyph.Check, tint.blue, size = IconSize.medium, weight = IconStroke.bold) },
                     onClick = { LiveFpsPref.set(ctx, f) })
             }
         }

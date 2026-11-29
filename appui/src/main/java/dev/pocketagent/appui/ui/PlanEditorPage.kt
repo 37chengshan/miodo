@@ -88,7 +88,7 @@ internal fun PlanEditorPage(
                 leading = {
                     if (pkg != null && resolved != null) AppIcon(pkg, resolved, brand, 32.dp)
                     else Box(Modifier.size(32.dp).clip(RoundedCornerShape(Radius.icon)).background(t.blueSoft),
-                        contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Plus, t.blueText, size = 16.dp) }
+                        contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Plus, t.blueText, size = IconSize.medium, weight = IconStroke.regular) }
                 },
                 onClick = onPickApp)
         }
@@ -229,19 +229,19 @@ private fun Clocks(draft: PlanDraft, onDraft: (PlanDraft) -> Unit) {
             val on = n == i
             val said = clock(LocalContext.current, c)
             val remove = stringResource(R.string.plan_time_remove, said)
-            Row(Modifier.heightIn(min = 44.dp).clip(CircleShape).background(if (on && clocks.size > 1) t.blueSoft else t.tertiaryFill).semantics { selected = on }
+            Row(Modifier.heightIn(min = Space.x4).clip(CircleShape).background(if (on && clocks.size > 1) t.blueSoft else t.tertiaryFill).semantics { selected = on }
                 .clickable(role = Role.Tab) { chosen = n }.padding(start = 16.dp, end = if (clocks.size > 1) 4.dp else 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 BasicText(said, style = TextStyle(color = if (on && clocks.size > 1) t.blueText else t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"))
-                if (clocks.size > 1) Box(Modifier.size(40.dp).clip(CircleShape).semantics { contentDescription = remove }.clickable(role = Role.Button) {
+                if (clocks.size > 1) Box(Modifier.size(Space.x4).clip(CircleShape).semantics { contentDescription = remove }.clickable(role = Role.Button) {
                     put(clocks.filterIndexed { k, _ -> k != n }); chosen = if (n <= i) (i - 1).coerceAtLeast(0) else i
-                }, contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, t.secondaryLabel, size = 12.dp) }
+                }, contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, t.secondaryLabel, size = IconSize.micro, weight = IconStroke.regular) }
             }
         }
         val add = stringResource(R.string.plan_time_add)
         // Six a day is plenty, and the row stays one thumb long.
-        if (clocks.size < 6) Box(Modifier.size(44.dp).clip(CircleShape).background(t.tertiaryFill).semantics { contentDescription = add }.clickable(role = Role.Button) {
+        if (clocks.size < 6) Box(Modifier.size(Space.x4).clip(CircleShape).background(t.tertiaryFill).semantics { contentDescription = add }.clickable(role = Role.Button) {
             put(clocks + freeTime(clocks)); chosen = clocks.size
-        }, contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Plus, t.blueText, size = 16.dp) }
+        }, contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Plus, t.blueText, size = IconSize.medium, weight = IconStroke.regular) }
     }
     Spacer(Modifier.height(8.dp))
     Wheels {
@@ -297,8 +297,8 @@ internal fun AppPickerPage(apps: List<PlanApps.App>?, chosen: String?, onPick: (
     val backLabel = stringResource(R.string.cd_back)
     Column(Modifier.fillMaxSize().background(t.page).statusBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onBack).semantics { contentDescription = backLabel }, contentAlignment = Alignment.Center) {
-                GlyphIcon(Glyph.Back, t.blueText, size = 20.dp, weight = 2.2.dp)
+            Box(Modifier.size(Space.x4).clip(CircleShape).clickable(role = Role.Button, onClick = onBack).semantics { contentDescription = backLabel }, contentAlignment = Alignment.Center) {
+                GlyphIcon(Glyph.Back, t.blueText, size = IconSize.regular, weight = IconStroke.bold)
             }
             Spacer(Modifier.width(4.dp))
             Box(Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.row)).background(t.card).padding(horizontal = 14.dp, vertical = 11.dp), contentAlignment = Alignment.CenterStart) {

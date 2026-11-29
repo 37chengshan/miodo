@@ -163,17 +163,23 @@ internal fun RunProcess(view: ProcessView, running: Boolean, over: Boolean, open
 @Composable
 private fun ProcessSummary(view: ProcessView, open: Boolean) {
     val t = tint
+    val reduced = rememberReducedMotion()
+    val turn by animateFloatAsState(
+        if (open) -90f else 0f,
+        if (reduced) snap() else spring(0.8f, 500f),
+        label = "processChev",
+    )
     val parts = listOfNotNull(
         view.thinkMs?.let { stringResource(R.string.process_think, ThinkText.seconds(0, it)) },
         view.stepCount.takeIf { it > 0 }?.let { androidx.compose.ui.res.pluralStringResource(R.plurals.process_steps, it, it) },
     )
     Row(Modifier.fillMaxWidth().heightIn(min = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (view.thoughts) GlyphIcon(Glyph.Sparkle, t.tertiaryLabel, Modifier.padding(end = 6.dp), size = 12.dp)
+        if (view.thoughts) GlyphIcon(Glyph.Sparkle, t.tertiaryLabel, Modifier.padding(end = 6.dp), size = IconSize.micro)
         BasicText(parts.joinToString(" · "), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, fontFeatureSettings = "tnum"))
         BasicText(stringResource(if (open) R.string.process_hide else R.string.process_view),
             style = TextStyle(color = t.blue, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
-        GlyphIcon(Glyph.Chevron, t.blue, Modifier.padding(start = 2.dp).graphicsLayer { rotationZ = if (open) -90f else 0f }, size = 12.dp, weight = 1.8.dp)
+        GlyphIcon(Glyph.Chevron, t.blue, Modifier.padding(start = 2.dp).graphicsLayer { rotationZ = turn }, size = IconSize.micro, weight = IconStroke.regular)
     }
 }
 
@@ -287,9 +293,9 @@ private fun StepMark(state: StepState?, tone: Tone, over: Boolean, inserted: Boo
                     val r = ((k.value - 0.35f) / 0.65f).coerceIn(0f, 1f)
                     clipRect(right = this.size.width * (0.2f + 0.8f * r)) { this@drawWithContent.drawContent() }
                 }, contentAlignment = Alignment.Center) {
-                GlyphIcon(Glyph.Check, Color.White, size = if (inserted) 10.dp else 12.dp, weight = 2.dp) }
-            StepState.Failed -> Box(Modifier.fillMaxSize().clip(CircleShape).background(t.red), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, Color.White, size = 10.dp) }
-            StepState.Current, StepState.Waiting -> if (over) GlyphIcon(Glyph.Stop, t.secondaryLabel, size = 12.dp, weight = 2.dp)
+                GlyphIcon(Glyph.Check, Color.White, size = if (inserted) 10.dp else IconSize.micro, weight = IconStroke.bold) }
+            StepState.Failed -> Box(Modifier.fillMaxSize().clip(CircleShape).background(t.red), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, Color.White, size = 10.dp, weight = IconStroke.bold) }
+            StepState.Current, StepState.Waiting -> if (over) GlyphIcon(Glyph.Stop, t.secondaryLabel, size = IconSize.micro, weight = IconStroke.bold)
             // The agent working this step: the thinking dot matrix, in the card's accent (tt 11-28).
             else if (working) ThinkingDots(tint.label, size = size - 2.dp, mode = DotMode.Working)
             else {

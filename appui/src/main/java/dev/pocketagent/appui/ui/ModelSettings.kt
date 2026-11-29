@@ -382,7 +382,7 @@ private fun RemovableChip(label: String, removeLabel: String, onRemove: () -> Un
         .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         BasicText(label, style = TextStyle(color = t.label, fontSize = IosType.subheadline))
-        GlyphIcon(Glyph.Cross, t.secondaryLabel, size = 12.dp, weight = 1.8.dp)
+        GlyphIcon(Glyph.Cross, t.secondaryLabel, size = IconSize.micro, weight = IconStroke.regular)
     }
 }
 
@@ -511,8 +511,8 @@ private fun ModelRow(cached: CachedModel?, id: String, selected: Boolean, missin
         Column(Modifier.weight(1f)) {
             BasicText(id, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = FontWeight.Medium))
             Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (cached?.vision == true) GlyphIcon(Glyph.Eye, t.tertiaryLabel, size = 13.dp, weight = 1.5.dp)
-                if (cached?.toolCalls == true) GlyphIcon(Glyph.Bolt, t.tertiaryLabel, size = 13.dp, weight = 1.5.dp)
+                if (cached?.vision == true) GlyphIcon(Glyph.Eye, t.tertiaryLabel, size = IconSize.micro, weight = IconStroke.thin)
+                if (cached?.toolCalls == true) GlyphIcon(Glyph.Bolt, t.tertiaryLabel, size = IconSize.micro, weight = IconStroke.thin)
                 if (!cached?.reasoningEfforts.isNullOrEmpty() || !cached?.thinkingTypes.isNullOrEmpty()) GlyphIcon(Glyph.Sparkle, t.tertiaryLabel, size = 13.dp, weight = 1.5.dp)
                 cached?.contextWindow?.let { BasicText(contextLabel(it), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption)) }
                 if (missing) BasicText(stringResource(R.string.ma_missing_from_list), style = TextStyle(color = t.amberInk, fontSize = IosType.caption))
