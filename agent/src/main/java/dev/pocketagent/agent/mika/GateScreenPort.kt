@@ -80,6 +80,8 @@ internal class GateScreenPort(
      * neither the port uses its own sequence, which is unique per action too.
      */
     private val toolCallId: () -> String? = { null },
+    /** Event-driven quiet-window waiter for [waitStable] and [waitFor]; default no-op when unwired. */
+    private val waiter: ScreenQuietWaiter = ScreenQuietWaiter(contentVersion = { null }),
 ) : ScreenPort {
 
     /** One action as the gate saw it, for the run record and for a test to assert on. */
@@ -328,7 +330,22 @@ internal class GateScreenPort(
      */
     override suspend fun openApp(packageName: String, cold: Boolean): ActionResult = refused("launch_not_an_input", null)
 
-    override suspend fun waitStable(timeoutMs: Long): Boolean = true
+    override suspend fun waitStable(timeoutMs: Long): Boolean = waiter.waitStable(timeoutMs)
+
+    override suspend fun waitFor(condition: String, value: String?, timeoutMs: Long): Boolean =
+        waiter.waitFor(
+            condition = condition,
+            value = value,
+            timeoutMs = timeoutMs,
+            peek = ::peek,
+            hasActivity = { wanted ->
+                val obs = observe()
+                !obs.blockedApp && obs.windows.any { w ->
+                    w.activity?.contains(wanted, ignoreCase = true) == true ||
+                        w.pkg.contains(wanted, ignoreCase = true)
+                }
+            },
+        )
 
     override suspend fun listApps(): List<Pair<String, String>> = emptyList()
 

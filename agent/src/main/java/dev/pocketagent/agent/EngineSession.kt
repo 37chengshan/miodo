@@ -3123,6 +3123,7 @@ class EngineSession(
                     engine = engine,
                     latestStamp = { engine.latestStampForRun() },
                     turnSource = turns,
+                    contentVersion = { engine()?.currentContentVersion() },
                     // F5C item 6: the same F2 sink and the same one-shot capture hand-over the old loop writes
                     // through, so a Mika run's observations land in the one observe-trace file under their own
                     // stamp. `takeTrace` is one-shot: the writer takes the capture this read produced.

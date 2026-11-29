@@ -103,6 +103,10 @@ internal class MikaRun(
          * a file — writes nothing.
          */
         val observeTrace: dev.pocketagent.agent.display.ObserveTraceWriter? = null,
+        /** Live accessibility content-version counter for event-driven [GateScreenPort.waitStable]. */
+        val contentVersion: () -> Long? = { null },
+        /** Speed flags for Mika's loop; defaults to the gate-safe subset ([DEFAULT_SPEED_FLAGS]). */
+        val flags: SpeedFlags = DEFAULT_SPEED_FLAGS,
     )
 
     /** What a finished run tells the session. [status] is the loop's own ending, not a sentence. */
@@ -183,6 +187,7 @@ internal class MikaRun(
             observe = { boundObservation(options).also { lastRead = it; observeTrace.read(it) } },
             latestStamp = { options.latestStamp() },
             onAction = { action -> publishAction(action) },
+            waiter = ScreenQuietWaiter(contentVersion = options.contentVersion),
         )
         val startedAt = options.clock()
         val job = scope.launch {
@@ -210,6 +215,7 @@ internal class MikaRun(
             observe = { boundObservation(options).also { lastRead = it; observeTrace.read(it) } },
             latestStamp = { options.latestStamp() },
             onAction = { action -> publishAction(action) },
+            waiter = ScreenQuietWaiter(contentVersion = options.contentVersion),
         )
         return try {
             runLoop(port, options.clock())
@@ -255,7 +261,7 @@ internal class MikaRun(
         options.plan.forEachIndexed { i, _ ->
             publish(RunUiEvent.Step(options.runId, nextSeq(), startedAt, i, dev.pocketagent.agent.runui.StepUiState.Pending))
         }
-        val tools = toolDispatcher(port)
+        val tools = toolDispatcher(port, inlineScreen = options.flags.inlineScreen)
         // F5C item 4: the model's call id, not the target ref, is what an action is recorded under. The dispatcher
         // knows it as it starts each call; the port reads it when it builds the request, which is inside that call.
         tools.onCallId = { id -> port.currentCallId = id }
@@ -268,7 +274,7 @@ internal class MikaRun(
             maxSteps = options.maxSteps,
             sink = EventBridge(),
             retry = RetryPolicy(),
-            flags = SpeedFlags.OFF,
+            flags = options.flags,
             clock = options.clock,
         )
         // F5C item 5: the loop's own state is the trace's turn. Bound here, before the first model call, so even
@@ -410,8 +416,11 @@ internal class MikaRun(
      */
     private fun boundObservation(options: Options): dev.pocketagent.contracts.Observation {
         val obs = options.observe()
-        val bound = BoundObservation.of(obs)
-        return if (options.bindsTo(obs)) obs else obs
+        return if (options.bindsTo(obs)) obs else obs.copy(
+            displayId = options.displayId,
+            windows = emptyList(),
+            elements = emptyList(),
+        )
     }
 
     // ---- plumbing ----------------------------------------------------------------------------
@@ -439,13 +448,28 @@ internal class MikaRun(
         )
     }
 
-    private companion object {
+    internal companion object {
         const val MAX_STEPS = 40
 
         /** The same budget, visible to [Options]' default without a second number to keep in step. */
         const val MAX_STEPS_FOR_OPTIONS = MAX_STEPS
         const val SUMMARY_CHARS = 160
         const val STOP_ACCEPT_TIMEOUT_MS = 2_000L
+
+        /**
+         * Gate-safe speed flags enabled by default on the Mika path:
+         * - `inlineScreen = true`: post-action screen returns inside the tool result (only after `GateScreenPort` ->
+         *   `ApprovalEngine.submit` succeeds, and through `boundObservation`), avoiding an extra `phone_observe` turn.
+         * - `tablesAtBirth = true`: model-facing JSON table packing in history only; does not affect the gate.
+         * - `batchSteps = false`: kept off because Mika's `do_steps` only pre-checks Mika's own `IrreversibleDetector`,
+         *   whereas our host's `ApprovalEngine` gates a broader set of actions (e.g. sends/outward intents) that must
+         *   never ride inside a multi-step batch.
+         */
+        val DEFAULT_SPEED_FLAGS = SpeedFlags(
+            inlineScreen = true,
+            batchSteps = false,
+            tablesAtBirth = true,
+        )
     }
 }
 
