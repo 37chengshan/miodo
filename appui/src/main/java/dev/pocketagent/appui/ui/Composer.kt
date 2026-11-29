@@ -236,11 +236,14 @@ fun Composer(
             else Spacer(Modifier.width(4.dp))
         }
         val mic: @Composable () -> Unit = {
-            if (!busy) Box(Modifier.size(40.dp).clip(CircleShape)
+            // UIAUDIT P1: the microphone folds away when a task starts instead of vanishing and jumping the buttons.
+            AnimatedVisibility(!busy, enter = fadeIn(Physics.quick()) + expandHorizontally(Physics.fold()), exit = fadeOut(Physics.quick()) + shrinkHorizontally(Physics.fold())) {
+            Box(Modifier.size(40.dp).clip(CircleShape)
                 .clickable(role = Role.Button, onClickLabel = ctx.getString(R.string.cd_talk), onClick = talk)
                 .semantics { contentDescription = ctx.getString(R.string.cd_talk) },
                 contentAlignment = Alignment.Center) {
                 GlyphIcon(Glyph.Mic, t.label, size = 19.dp, weight = 2.dp)
+            }
             }
         }
         val main: @Composable () -> Unit = {

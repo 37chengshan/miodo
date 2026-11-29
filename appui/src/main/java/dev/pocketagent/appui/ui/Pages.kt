@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import kotlin.math.roundToInt
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -334,14 +335,19 @@ fun StatusMark(ok: Boolean) {
 @Composable
 fun SwitchDot(on: Boolean, onClickLabel: String? = null, onClick: (() -> Unit)? = null) {
     val t = tint
+    // UIAUDIT P1-5: the knob slides and the track fades instead of jumping. (The size stays 44 x 26: a 44 dp tall
+    // target made every row with a switch taller; the row itself is the bigger target where it has one.)
+    val k by androidx.compose.animation.core.animateFloatAsState(if (on) 1f else 0f, Physics.press(), label = "switch")
+    val track by androidx.compose.animation.animateColorAsState(if (on) t.green else t.tertiaryFill, Physics.quick(), label = "track")
     Box(
         Modifier.size(width = 44.dp, height = 26.dp).clip(RoundedCornerShape(13.dp))
-            .background(if (on) t.green else t.tertiaryFill)
+            .background(track)
             .then(if (onClick != null) Modifier.clickable(role = Role.Button) { onClick() }
                 .semantics { if (onClickLabel != null) { contentDescription = onClickLabel; stateDescription = if (on) "on" else "off" } } else Modifier)
             .padding(horizontal = 3.dp),
-        contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
+        contentAlignment = Alignment.CenterStart,
     ) {
-        Box(Modifier.size(20.dp).clip(CircleShape).background(if (on) t.card else t.card.copy(alpha = .9f)))
+        Box(Modifier.offset { androidx.compose.ui.unit.IntOffset((18.dp.toPx() * k).roundToInt(), 0) }
+            .size(20.dp).clip(CircleShape).background(if (on) t.card else t.card.copy(alpha = .9f)))
     }
 }
