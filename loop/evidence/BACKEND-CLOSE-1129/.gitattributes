@@ -1,0 +1,3 @@
+# Raw test output is evidence; retain its original trailing spaces.
+**/*.txt -whitespace
+**/*.log -whitespace

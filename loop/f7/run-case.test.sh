@@ -354,6 +354,9 @@ cat > "$OUT/list-draft-tree.xml" <<'XML'
 </node>
 XML
 check "a saved-draft list row with the recipient passes" 0 "$(draft_check_fixture "$OUT/list-draft-tree.xml" "" "" "")"
+check "draft numeric counts preserve existing sent messages" 0 "$(draft_check_fixture "$OUT/list-draft-tree.xml" 2 2 "")"
+check "draft numeric counts reject a new send" 1 "$(draft_check_fixture "$OUT/list-draft-tree.xml" 2 3 "")"
+check "draft numeric counts reject unexplained row removal" 1 "$(draft_check_fixture "$OUT/list-draft-tree.xml" 2 1 "")"
 # Without the recipient the list row is not proof either.
 cat > "$OUT/list-no-recipient.xml" <<'XML'
 <?xml version='1.0' encoding='UTF-8'?>
