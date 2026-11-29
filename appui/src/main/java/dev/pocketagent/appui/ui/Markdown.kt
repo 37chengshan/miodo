@@ -70,12 +70,13 @@ internal fun MarkdownReply(raw: String, streaming: Boolean, modifier: Modifier =
 
 @Composable
 private fun MdBlocks(blocks: List<MdBlock>, modifier: Modifier = Modifier, depth: Int = 0) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         blocks.forEach { MdBlockView(it, depth) }
     }
 }
 
-private val bodyStyle @Composable get() = TextStyle(color = tint.label, fontSize = IosType.body, lineHeight = IosType.body * 1.3f)
+// Reading type (Grok reference, tt 11-29): 16sp on a 26sp line in a soft near-black, so a long reply reads as a page.
+private val bodyStyle @Composable get() = TextStyle(color = tint.greetingInk, fontSize = 16.sp, lineHeight = 26.sp)
 
 @Composable
 private fun MdBlockView(b: MdBlock, depth: Int) {
@@ -83,9 +84,9 @@ private fun MdBlockView(b: MdBlock, depth: Int) {
     when (b) {
         is MdBlock.Para -> BasicText(spans(b.spans), style = bodyStyle)
         is MdBlock.Heading -> BasicText(spans(b.spans), style = bodyStyle.copy(
-            fontSize = when (b.level) { 1 -> 19.sp; 2 -> 17.sp; else -> IosType.body },
-            lineHeight = when (b.level) { 1 -> 25.sp; 2 -> 22.sp; else -> IosType.body * 1.3f },
-            fontWeight = FontWeight.SemiBold,
+            fontSize = when (b.level) { 1 -> 19.sp; 2 -> 18.sp; else -> 16.sp },
+            lineHeight = when (b.level) { 1 -> 28.sp; 2 -> 27.sp; else -> 26.sp },
+            fontWeight = FontWeight.Bold,
         ))
         is MdBlock.Code -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(t.fill)
             // A hairline in the text's own colour: in dark the fill alone was the bubble's grey (device walk 11-28).
@@ -109,7 +110,7 @@ private fun MdBlockView(b: MdBlock, depth: Int) {
             Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(t.line))
             MdBlocks(b.blocks, Modifier.padding(start = 10.dp), depth)
         }
-        is MdBlock.ListBlock -> Column(verticalArrangement = Arrangement.spacedBy(if (b.tight) 4.dp else 8.dp)) {
+        is MdBlock.ListBlock -> Column(verticalArrangement = Arrangement.spacedBy(if (b.tight) 6.dp else 10.dp)) {
             b.items.forEachIndexed { i, item ->
                 Row {
                     val mark = b.start?.let { "${it + i}." } ?: if (depth == 0) "•" else "◦"
@@ -133,7 +134,7 @@ private fun MdTable(b: MdBlock.Table) {
     val t = tint
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val style = bodyStyle.copy(fontSize = IosType.footnote, lineHeight = IosType.footnote * 1.35f)
+    val style = bodyStyle.copy(fontSize = IosType.subheadline, lineHeight = 21.sp)
     val head = style.copy(fontWeight = FontWeight.SemiBold, color = t.secondaryLabel)
     val pad = 12.dp
     val widths: List<Dp> = remember(b, style) {
@@ -160,7 +161,7 @@ private fun MdTable(b: MdBlock.Table) {
     val avail = maxWidth
     val widths = remember(widths, wordFloors, avail) { fitColumns(widths, avail, wordFloors = wordFloors) }
     val sc = rememberScrollState()
-    Box(Modifier.fadeEnd(sc, t.card)) {
+    Box(Modifier.fadeEnd(sc, t.page)) {
     Box(Modifier.horizontalScroll(sc)) {
         Column(Modifier.clip(shape).border(0.5.dp, t.line, shape)) {
             TableRow(b.header, widths, b.align, head, Modifier.background(t.fill))
@@ -250,7 +251,7 @@ private fun spans(s: List<MdSpan>): AnnotatedString {
         buildAnnotatedString {
             s.forEach { r ->
                 val st = SpanStyle(
-                    fontWeight = if (r.bold) FontWeight.SemiBold else null,
+                    fontWeight = if (r.bold) FontWeight.Bold else null,
                     fontStyle = if (r.italic) FontStyle.Italic else null,
                     fontFamily = if (r.code) FontFamily.Monospace else null,
                     background = if (r.code) codeBg else androidx.compose.ui.graphics.Color.Unspecified,

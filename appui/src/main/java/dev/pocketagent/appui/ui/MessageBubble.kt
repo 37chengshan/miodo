@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -241,18 +243,18 @@ internal fun Bubble(
                     if (quote != null) {
                         Row(
                             Modifier.clip(RoundedCornerShape(Radius.icon))
-                                .background(if (outgoing) Color.White.copy(alpha = .22f) else t.fill)
+                                .background(t.fill)
                                 .then(if (onQuoteTap != null) Modifier.clickable(role = Role.Button) { onQuoteTap(quote.id) } else Modifier)
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            GlyphIcon(Glyph.ArrowUp, if (outgoing) Color.White.copy(alpha = .8f) else t.blueText, Modifier.graphicsLayer { rotationZ = 180f }, size = 11.dp, weight = 2.dp)
+                            GlyphIcon(Glyph.ArrowUp, t.blueText, Modifier.graphicsLayer { rotationZ = 180f }, size = 11.dp, weight = 2.dp)
                             BasicText(
                                 quote.excerpt,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
-                                style = TextStyle(color = if (outgoing) Color.White.copy(alpha = .85f) else t.secondaryLabel, fontSize = IosType.footnote),
+                                style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote),
                             )
                         }
                         Spacer(Modifier.height(Space.xs))
@@ -268,18 +270,18 @@ internal fun Bubble(
                             )
                             .widthIn(max = if (outgoing) 320.dp else 600.dp)
                             // Grok reference (tt 11-29): the agent's reply is text on the page, no bubble; yours keeps its blue one.
-                            .then(if (outgoing) Modifier.clip(shape).background(t.blue) else Modifier)
+                            // Grok reference (tt 11-29): your words on a quiet white bubble, the agent's straight on the page.
+                            .then(if (outgoing) Modifier.clip(shape).background(t.card) else Modifier)
                             .then(if (hl > 0f) Modifier.background(t.blueSoft.copy(alpha = hl * .9f), shape) else Modifier)
                             .padding(horizontal = if (outgoing) 14.dp else 4.dp, vertical = if (outgoing) 10.dp else 2.dp)
                         // Figma A (tt 11-28): the agent's reply is Markdown — lists, tables, code, links; yours stays plain.
                         if (outgoing) BasicText(AnnotatedString(text), chrome,
-                            style = TextStyle(color = Color.White, fontSize = IosType.body, lineHeight = IosType.body * 1.3f))
+                            style = TextStyle(color = t.greetingInk, fontSize = 16.sp, lineHeight = 22.sp))
                         else MarkdownReply(text, streaming, chrome)
                     }
                 }
             }
         }
-        if (!outgoing) Spacer(Modifier.width(60.dp))
     }
 }
 
@@ -357,7 +359,8 @@ internal fun ReplyActions(text: String, onAskAgain: (() -> Unit)?) {
     val t = tint
     val ctx = androidx.compose.ui.platform.LocalContext.current
     // 48dp targets side by side (Gemini UI P1-8: at 36dp with 2dp between, a thumb on copy started reading aloud).
-    Row {
+    // Pulled left so the first glyph lines up with the reply's text, not with its 48dp box.
+    Row(Modifier.offset(x = (-11).dp)) {
         @Composable fun act(glyph: Glyph, label: Int, ink: androidx.compose.ui.graphics.Color = t.secondaryLabel, run: () -> Unit) {
             val cd = stringResource(label)
             Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = cd, onClick = run)
