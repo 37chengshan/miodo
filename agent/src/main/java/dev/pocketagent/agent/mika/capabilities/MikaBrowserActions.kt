@@ -2,6 +2,7 @@ package dev.pocketagent.agent.mika.capabilities
 
 import com.wangzan101.mika.core.uistate.ActionResult
 import com.wangzan101.mika.core.uistate.ScreenPort
+import com.wangzan101.mika.core.uistate.ScreenSnapshot
 
 /**
  * Lane C3: the browser App route through the host's one system-intent gate.
@@ -147,13 +148,23 @@ class MikaBrowserActions(
 class BrowserScreenPort(
     private val delegate: ScreenPort,
     private val actions: MikaBrowserActions,
+    private val pageSources: BrowserPageSources = BrowserPageSources(),
 ) : ScreenPort by delegate {
 
+    /** Pages this run showed in the browser, read from the URL bar; the coordinator can put these on the card. */
+    val sources: List<BrowserSource> get() = pageSources.sources
+
+    override suspend fun snapshot(): ScreenSnapshot {
+        val read = delegate.snapshot()
+        pageSources.record(read)
+        return read
+    }
+
     override suspend fun openLink(action: String?, uri: String?, packageName: String?): ActionResult =
-        actions.openLink(action, uri, packageName) { delegate.snapshot().packageName }
+        actions.openLink(action, uri, packageName) { snapshot().packageName }
 
     override suspend fun shareText(packageName: String, text: String): ActionResult =
-        actions.shareText(packageName, text) { delegate.snapshot().packageName }
+        actions.shareText(packageName, text) { snapshot().packageName }
 
     override val supportsShareText: Boolean get() = actions.canShare
 }

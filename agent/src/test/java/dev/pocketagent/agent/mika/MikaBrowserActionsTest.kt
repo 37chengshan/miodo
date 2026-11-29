@@ -48,9 +48,10 @@ class MikaBrowserActionsTest {
     /** The product port delegates everything; only the two browser hand-offs are replaced by the adapter. */
     private class FakeBrowserScreen : ScreenPort {
         var pkg: String? = "dev.pocketagent.appui.proto"
+        var elements: List<UiElement> = emptyList()
 
         override suspend fun snapshot(): ScreenSnapshot = ScreenSnapshot(
-            snapshotId = "s0", packageName = pkg, elements = emptyList(), width = 1080, height = 2400,
+            snapshotId = "s0", packageName = pkg, elements = elements, width = 1080, height = 2400,
         )
         override suspend fun screenshotPng(): ByteArray? = null
         override suspend fun tapRef(ref: String, snapshotId: String): MikaActionResult = MikaActionResult.Failed("not_used")
@@ -144,6 +145,24 @@ class MikaBrowserActionsTest {
             listOf("https://one.example/page", "https://two.example/page"),
             seen.sources.map { it.url },
         )
+    }
+
+    @Test
+    fun aDecoratedSnapshotRecordsTheBrowsersUrlBarSource() = runBlocking {
+        val screen = FakeBrowserScreen().apply {
+            pkg = "com.android.chrome"
+            elements = browserSnapshot("com.android.chrome", "https://one.example/page").elements
+        }
+        val actions = MikaBrowserActions(open = { _, _ -> MikaActionResult.Ok() })
+        val port = BrowserScreenPort(screen, actions)
+        port.snapshot()
+        assertEquals(
+            "the source is read from the same read the model gets",
+            listOf("https://one.example/page"),
+            port.sources.map { it.url },
+        )
+        assertTrue("the snapshot did not invent an open action", actions.sources.isEmpty())
+        assertEquals("com.android.chrome", port.sources.single().packageName)
     }
 
     @Test
