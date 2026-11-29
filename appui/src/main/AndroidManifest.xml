@@ -29,6 +29,11 @@
         <intent>
             <action android:name="android.settings.SETTINGS" />
         </intent>
+        <!-- SC: the device check asks whether the developer-options page exists; without this query package
+             visibility makes that answer a false "missing" on Android 11+. -->
+        <intent>
+            <action android:name="android.settings.APPLICATION_DEVELOPMENT_SETTINGS" />
+        </intent>
     </queries>
     <application
         android:allowBackup="false"

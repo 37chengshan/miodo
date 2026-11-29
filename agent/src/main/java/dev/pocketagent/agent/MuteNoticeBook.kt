@@ -3,44 +3,40 @@ package dev.pocketagent.agent
 import dev.pocketagent.secrets.KeyValueStore
 
 /**
- * H2: whether the owner has already been told that muting failed — **once for the whole app, ever**.
+ * H2 / VIVO-BUGS C2: whether the owner has already been told that muting failed **for one app**.
  *
- * tt, 2026-11-23: muting must work; if it truly cannot, say it once. The first version of this was once per
- * app, which on a phone with a channel that fails for every app still produced one sentence per app — the noise
- * the rule exists to stop. The question the owner actually asked is "is this a thing that works here", and its
- * answer does not change between apps.
+ * tt, 2026-11-28: at most one sentence per app, not per task and not once for the whole install. The previous port
+ * was per app but did not persist; the next one became global after a vivo build where the channel failed for every
+ * app. The requirement now is specifically per app: a second app's failure is its own fact, and the same app never
+ * gets the sentence twice.
  *
- * A plain [KeyValueStore] rather than `SharedPreferences` so the rule is testable on the JVM; the app passes the
- * same `app` prefs file its own switches live in.
- *
- * A store that cannot be written is treated as **already told**: the failure is still in the device log, and
- * repeating every task is exactly the behaviour this replaces.
+ * The record lives in the app's prefs file as one key per package, so it survives tasks and process restarts; a
+ * re-pair may call [forget] for a package to make the next failure news again. A store that cannot be written is
+ * treated as **already told** for that app: saying nothing is better than the every-task promise this replaces,
+ * and the device log still has every attempt.
  */
 class MuteNoticeBook(private val store: KeyValueStore) {
 
     /**
-     * True when the owner has not been told yet; records that they have been.
+     * True when [app] has not been told yet; records that it has been.
      *
      * Recording happens on the first call, not after the sentence is drawn, so two runs racing each other cannot
-     * both answer true.
+     * both answer true for the same app.
      */
-    fun firstTime(): Boolean = if (told()) false else store.put(KEY, "1")
+    fun firstTime(app: String): Boolean = if (told(app)) false else store.put(key(app), "1")
 
-    /** True when the one sentence has already been said (in this install). */
-    fun told(): Boolean = store.get(KEY) != null
+    /** True when this app's one sentence has already been said. */
+    fun told(app: String): Boolean = store.get(key(app)) != null
 
-    /**
-     * Forget the fact, so the next failure is reported again.
-     *
-     * For the settings/repair surface and the tests: a re-pair or an explicit "tell me again" is a new install's
-     * worth of trust, not a reason to stay silent forever.
-     */
-    fun forget() {
-        store.remove(KEY)
+    /** Forget [app]'s record, so its next failure is reported again. Other apps are untouched. */
+    fun forget(app: String) {
+        store.remove(key(app))
     }
 
+    private fun key(app: String): String = "$KEY:$app"
+
     companion object {
-        /** Its own key in the app prefs file: visible, and nobody will confuse it with a switch. */
+        /** The prefix of the per-app keys in the app prefs file: visible, and nobody will confuse them with a switch. */
         const val KEY = "mute_failure_reported_once"
     }
 }

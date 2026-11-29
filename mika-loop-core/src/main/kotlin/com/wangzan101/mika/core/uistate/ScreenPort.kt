@@ -321,6 +321,14 @@ interface ScreenPort {
     suspend fun systemCommand(command: String): SystemCommandResult? = null
     suspend fun listApps(): List<Pair<String, String>> // 包名, 显示名
 
+    /** Whether this port implements these tools. A port that answers every call with unsupported should say false,
+     *  so the tool is not advertised at all (Gap #4: an advertisement that is always refused costs a model turn).
+     *  Default true because the web/test ports and older implementations historically carry the full phone set. */
+    val supportsSystemActions: Boolean get() = true
+    val supportsSetWheel: Boolean get() = true
+    val supportsSystemCommand: Boolean get() = true
+    val supportsShareText: Boolean get() = true
+
     /** 也装在这台手机另一份用户里(分身、工作资料等)的 App:包名 → 那几份用户的名字。查不到或不支持时为空。 */
     suspend fun otherProfiles(): Map<String, List<String>> = emptyMap()
 

@@ -475,18 +475,17 @@ class EngineSession(
     }
 
     /**
-     * True the first time a mute failure is about to be reported, false afterwards — for the whole app.
+     * True the first time a mute failure is about to be reported for [app], false afterwards.
      *
-     * tt, 11-23: once, not per app. On a phone whose shell channel fails for everything, per-app meant one
-     * sentence per app opened, which is the noise the rule exists to stop. Persisted under the app's own prefs,
-     * because "once" that resets at the next launch is not once; a store that cannot be written is treated as
-     * already told (the log still has every attempt).
+     * H2 / VIVO-BUGS C2 (tt 2026-11-28): once **per app**, not per task and not once for the whole install. The
+     * persisted book is keyed by package, so a second app's failure is its own fact and the same app is never
+     * repeated. A store that cannot be written is treated as already told (the log still has every attempt).
      */
-    private fun muteNoticeOnce(): Boolean = runCatching {
-        muteNotices.firstTime()
+    private fun muteNoticeOnce(app: String): Boolean = runCatching {
+        muteNotices.firstTime(app)
     }.getOrDefault(false)
 
-    /** The persisted "already told" set; see [MuteNoticeBook] and [muteNoticeOnce]. */
+    /** The persisted per-app "already told" set; see [MuteNoticeBook] and [muteNoticeOnce]. */
     private val muteNotices: MuteNoticeBook by lazy {
         MuteNoticeBook(
             dev.pocketagent.secrets.PrefsKeyValueStore(
@@ -502,8 +501,9 @@ class EngineSession(
      * the hard rule forbids an assistant row for anything the model did not write, and this is exactly the
      * sentence (`couldn't mute WeChat`) that used to look like the app talking back.
      */
-    private fun sayNotice(text: String) {
-        notice(SessionNoticeKind.MUTE_NOT_WORKED, text, once = true, action = null)
+    private fun sayNotice(text: String, app: String) {
+        // `once = true` with a per-app key is the process-local half of H2; MuteNoticeBook is the persisted half.
+        notice(SessionNoticeKind.MUTE_NOT_WORKED, text, once = true, action = null, dedupeKey = "mute:$app")
     }
 
     /**
@@ -1487,6 +1487,13 @@ class EngineSession(
 
     // ---- the queue ---------------------------------------------------------------------------------------
 
+    /** One answer for typed sends: only an actually working run may queue. */
+    private fun runWorkingForQueue(): Boolean = dev.pocketagent.agent.queue.QueueIntake.runWorking(
+        state.value,
+        plannerActive = plannerJob?.isActive == true,
+        loopActive = loopJob?.isActive == true,
+    )
+
     /**
      * Puts [text] behind the running task and says so.
      *
@@ -1853,14 +1860,15 @@ class EngineSession(
 
     override val notices: StateFlow<List<SessionNotice>> = noticeFlow.asStateFlow()
 
-    /** Kinds already shown for good; only a truly global condition (the mute) uses this. */
-    private val onceNotices = java.util.Collections.synchronizedSet(LinkedHashSet<SessionNoticeKind>())
+    /** Conditions already shown for good; a keyed once notice uses its dedupe key, an unkeyed one its kind. */
+    private val onceNotices = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
 
     /**
      * Posts a [SessionNotice] — the app speaking as itself, never as the model.
      *
      * Two different "don't repeat me" rules, because they are two different things:
-     *  - [once] is for a **global condition** and only the mute uses it: it is one sentence for this install, ever.
+     *  - [once] is for a **condition that is one fact**, and its identity is [dedupeKey] when given (the mute is
+     *    once per app), else the kind. It is not a global per-kind switch: two apps' mute failures are two facts.
      *  - [dedupeKey] is for an **event about one object** (this queued plan, this app): a second queued plan is a
      *    second fact and must still say so, while re-noticing the same plan is noise.
      * A notice already on the panel with the same identity is not stacked; a dismissed one may come back.
@@ -1874,7 +1882,7 @@ class EngineSession(
     ) {
         val body = text.trim()
         if (body.isEmpty()) return
-        if (once && !onceNotices.add(kind)) return
+        if (once && !onceNotices.add(onceKey(kind, dedupeKey))) return
         // The rules live in [NoticePanel] so they can be tested as values: no key means no dedupe (a second task's
         // failure or "result unknown" must not be swallowed), and the cap never evicts an unread RESULT_UNKNOWN.
         noticeFlow.update { list -> NoticePanel.add(list, SessionNotice(++seq, kind, body, once, action, dedupeKey)) }
@@ -1897,10 +1905,14 @@ class EngineSession(
         val body = text.trim()
         val id = ++seq
         if (body.isEmpty()) return id
-        if (once && !onceNotices.add(kind)) return id
+        if (once && !onceNotices.add(onceKey(kind, dedupeKey))) return id
         noticeFlow.update { list -> NoticePanel.add(list, SessionNotice(id, kind, body, once, action, dedupeKey)) }
         return id
     }
+
+    /** The identity of a once notice: its dedupe key when it has one, otherwise its kind. */
+    private fun onceKey(kind: SessionNoticeKind, dedupeKey: String?): String =
+        dedupeKey?.let { "${kind.name}:$it" } ?: kind.name
 
     /**
      * Ends the current task with [reason] on its own card (ENGINE-1124 hard rule).
@@ -2037,10 +2049,9 @@ class EngineSession(
             when (val intake = dev.pocketagent.agent.queue.QueueIntake.decide(
                 text = text,
                 hasAttachments = options.attachments.isNotEmpty(),
-                busy = AgentLogic.rejectsSend(state.value),
+                working = runWorkingForQueue(),
                 closed = closed,
                 waiting = waitingFlow.value,
-                pendingAhead = queued.value.size,
             )) {
                 dev.pocketagent.agent.queue.SendIntake.Start -> Unit
                 dev.pocketagent.agent.queue.SendIntake.Answer -> {
@@ -3144,13 +3155,20 @@ class EngineSession(
                     // The observation the old loop reads: the engine's own backend for this display. The binding
                     // check is the run's, on every frame.
                     observe = { engine.observeForLoop() },
+                    observeLight = { service.observeLightOn(displayId, taskId = runId) },
                     bindsTo = { obs -> obs.displayId == displayId },
                     clock = { System.currentTimeMillis() },
                     plan = plan.steps,
                     stopped = { activeRunId != runId },
                     engine = engine,
+                    launchApp = { pkg, _ -> openAppDuringRun(pkg) },
+                    listApps = { appsForNaming?.installed()?.map { it.pkg to it.label }.orEmpty() },
                     latestStamp = { engine.latestStampForRun() },
                     turnSource = turns,
+                    contentVersion = { engine()?.currentContentVersion(displayId) },
+                    media = engine()?.let {
+                        dev.pocketagent.agent.mika.ScreenObservationMedia.forService(it, displayId, plan.pkg)
+                    } ?: dev.pocketagent.agent.mika.ScreenObservationMedia(),
                     // F5C item 6: the same F2 sink and the same one-shot capture hand-over the old loop writes
                     // through, so a Mika run's observations land in the one observe-trace file under their own
                     // stamp. `takeTrace` is one-shot: the writer takes the capture this read produced.
@@ -3363,14 +3381,14 @@ class EngineSession(
                         //    that it "may still make sounds" describes something they can hear for themselves,
                         //    and the whole point of muting is a task that runs out of sight.
                         val onOwnerScreen = service?.currentTaskDisplay() == dev.pocketagent.contracts.MAIN_DISPLAY_ID
-                        // G4, tt 11-23: this is the app's own plumbing, so the owner hears it **once per app,
-                        // ever** — not on every task. The set is on disk because "once" that resets at the next
-                        // launch is not once. A later success for the same app clears nothing: the sentence was
-                        // about that app's first failure, and repeating it later would be the noise it replaces.
-                        if (activeRunId == runId && !onOwnerScreen && muteNoticeOnce()) {
+                        // H2 / VIVO-BUGS C2 (tt 11-28): once **per app**, not per task. The record is on disk
+                        // because "once" that resets at the next launch is not once. A later success for the same
+                        // app clears nothing: the sentence was about that app's first failure, and repeating it
+                        // later would be the noise it replaces.
+                        if (activeRunId == runId && !onOwnerScreen && muteNoticeOnce(pkg)) {
                             // A notice about the app, not an answer to the owner: kept out of the replayed
                             // conversation history (G3a) so it cannot become "the last thing that happened".
-                            sayNotice(texts.text(key, appLabelFor(pkg, p)))
+                            sayNotice(texts.text(key, appLabelFor(pkg, p)), pkg)
                         }
                     }
                 },
@@ -6309,6 +6327,9 @@ class EngineSession(
                             else -> Mood.Tripped
                         },
                         waiting = if (taskState == TaskState.NeedsYou) Waiting.Handoff else null,
+                        // H9: a task whose row has ended is not thinking any more. Leaving this true made
+                        // `AgentUiState.busy` stay true after agent-flow and queued the owner's next sentence.
+                        thinking = false,
                     )
                 }
                 // ENGINE-1124 hard rule: the engine's ending is the card's (state + reason) and a notice, never

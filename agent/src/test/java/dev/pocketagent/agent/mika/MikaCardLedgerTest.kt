@@ -139,7 +139,7 @@ class MikaCardLedgerTest {
                     parts = listOf(
                         Part.ToolCall(
                             id = "call-1", name = "phone_launch_app",
-                            argsJson = """{"package":"com.jingdong.app.mall"}""",
+                            argsJson = """{"package":"com.tencent.mm"}""",
                         ),
                     ),
                     stopReason = StopReason.ToolUse,

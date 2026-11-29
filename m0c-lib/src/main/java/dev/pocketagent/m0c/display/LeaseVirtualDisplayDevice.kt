@@ -347,8 +347,163 @@ class LeaseVirtualDisplayDevice(
      * seconds away (or never come), so this accepts any whole PNG and leaves the showing decision to the caller.
      * It shares the one capture channel with [capturePreviewPng]; the caller must not run both at once.
      */
-    suspend fun captureAnyPng(lease: VirtualDisplayLease, timeoutMs: Long = 2_000): ByteArray? =
-        captureThrough(lease, timeoutMs = timeoutMs, minBytes = 64, tag = "live-frame")
+    /**
+     * Remembered per device once the `/data/local/tmp` file path fails while inline capture succeeds.
+     *
+     * On devices like vivo Android 17 where the static file never appears (`file_never_appeared`), promoting inline
+     * capture avoids paying a 5 s file-poll timeout on every subsequent screenshot, OCR pass, or `checkScreen`.
+     */
+    // vivo 11-28: inline answered 146 KB in one call while the file path spent its whole 10 s budget on `stat`
+    // replies adbd never delivered (service_to_fd errors). Inline first everywhere; the file path is the fallback.
+    @Volatile
+    var preferInlineCapture: Boolean = true
+        private set
+
+    /**
+     * Best available still of [lease]: tries the file path first unless inline capture was already promoted, and
+     * falls back to the file-free `frameb64` channel (without opening any extra H.264 stream) whenever the file path
+     * fails for a reason other than `helper_noframe`.
+     */
+    suspend fun captureBestStillPng(
+        lease: VirtualDisplayLease,
+        timeoutMs: Long = OCR_CAPTURE_TIMEOUT_MS,
+    ): ByteArray? {
+        if (preferInlineCapture) {
+            val inline = captureInlinePng(lease, timeoutMs = timeoutMs, minBytes = MIN_FRAME_BYTES)
+            if (inline != null || lastCaptureRefusal == "helper_noframe") return inline
+            return capturePreviewPng(lease, timeoutMs = timeoutMs)
+        }
+        val viaFile = capturePreviewPng(lease, timeoutMs = timeoutMs)
+        if (viaFile != null) return viaFile
+        val fileRefusal = lastCaptureRefusal
+        if (fileRefusal == "helper_noframe") return null
+        val inline = captureInlinePng(lease, timeoutMs = timeoutMs, minBytes = MIN_FRAME_BYTES)
+        if (inline != null) {
+            preferInlineCapture = true
+            log("frame-inline-promoted why=$fileRefusal bytes=${inline.size}")
+            return inline
+        }
+        // Older helper binary without `frameb64`: fall back to `recapture` on the file path.
+        return recapturePreviewPng(lease)
+    }
+
+    /**
+     * File-free still capture over the helper's existing shell channel (`frameb64`).
+     *
+     * Reuses the helper's in-memory `latest[0]` bitmap (the same frame feeding the H.264 stream), requires no
+     * `/data/local/tmp` write/stat/base64, opens no extra video stream, and enforces [HelperProtocol.MAX_INLINE_PNG_BYTES].
+     */
+    suspend fun captureInlinePng(
+        lease: VirtualDisplayLease,
+        timeoutMs: Long = OCR_CAPTURE_TIMEOUT_MS,
+        minBytes: Long = MIN_FRAME_BYTES,
+    ): ByteArray? {
+        val current = liveLease(lease)
+        if (current == null) {
+            log("frame-inline-refused why=no_live_lease asked=${lease.leaseId}")
+            return refuseCapture("no_live_lease", "inline")
+        }
+        if (!current.usable) {
+            log("frame-inline-refused why=not_usable lease=${current.leaseId}")
+            return refuseCapture("not_usable", "inline")
+        }
+        val active = session
+        if (active == null) {
+            log("frame-inline-refused why=no_session lease=${current.leaseId}")
+            return refuseCapture("no_session", "inline")
+        }
+        replyLock.lock()
+        try {
+            // Drain any stale lines without unlocking replyLock so stream commands cannot interleave.
+            repeat(STALE_REPLY_MAX) {
+                val stale = runCatching { active.readLine(NOFRAME_PROBE_MS) }.getOrNull() ?: return@repeat
+                (HelperProtocol.parse(stale) as? HelperProtocol.Reply.Heartbeat)?.let { VdDiagnostics.beat(it.displayId, clock()) }
+            }
+            val sent = runCatching {
+                sessionLock.lock()
+                try { active.sendLine(HelperProtocol.FRAME_B64_COMMAND) } finally { sessionLock.unlock() }
+            }
+            if (sent.isFailure) {
+                log("frame-inline-refused why=send_refused err=${sent.exceptionOrNull()?.message?.take(60)}")
+                return refuseCapture("inline_send_refused", "inline")
+            }
+            val deadline = clock() + timeoutMs
+            var expectedBytes = -1
+            var width = 0
+            var height = 0
+            var b64: StringBuilder? = null
+            val maxB64Chars = (HelperProtocol.MAX_INLINE_PNG_BYTES * 4) / 3 + 64
+            while (clock() < deadline) {
+                val line = runCatching { active.readLine(200) }.getOrNull() ?: continue
+                when (val reply = HelperProtocol.parse(line)) {
+                    is HelperProtocol.Reply.Heartbeat -> VdDiagnostics.beat(reply.displayId, clock())
+                    is HelperProtocol.Reply.Note -> Unit
+                    is HelperProtocol.Reply.Frame -> Unit
+                    is HelperProtocol.Reply.Stopped -> if (reply.kind == "STREAMSTOPPED") Unit
+                    is HelperProtocol.Reply.Unexpected -> if (reply.line.startsWith("STREAM_ERROR")) Unit
+                    HelperProtocol.Reply.NoFrame -> {
+                        log("frame-inline-refused why=helper_noframe")
+                        return refuseCapture("helper_noframe", "inline")
+                    }
+                    is HelperProtocol.Reply.Failed -> {
+                        log("frame-inline-refused why=helper_error detail=${reply.detail}")
+                        return refuseCapture("helper_error:${reply.detail.take(64)}", "inline")
+                    }
+                    is HelperProtocol.Reply.FrameB64Begin -> {
+                        expectedBytes = reply.byteCount
+                        width = reply.width
+                        height = reply.height
+                        b64 = StringBuilder((reply.byteCount * 4) / 3 + 16)
+                    }
+                    is HelperProtocol.Reply.FrameB64Data -> {
+                        val buf = b64 ?: continue
+                        if (buf.length + reply.chunk.length > maxB64Chars) {
+                            log("frame-inline-refused why=inline_overflow")
+                            return refuseCapture("inline_overflow", "inline")
+                        }
+                        buf.append(reply.chunk)
+                    }
+                    HelperProtocol.Reply.FrameB64End -> {
+                        val buf = b64 ?: return refuseCapture("inline_missing_begin", "inline")
+                        val decoded = runCatching {
+                            java.util.Base64.getDecoder().decode(buf.toString())
+                        }.getOrNull() ?: return refuseCapture("inline_bad_base64", "inline")
+                        if (decoded.size < minBytes) {
+                            log("frame-inline-refused why=below_floor size=${decoded.size} min=$minBytes")
+                            return refuseCapture("below_floor size=${decoded.size} min=$minBytes", "inline")
+                        }
+                        if (!isPng(decoded)) {
+                            log("frame-inline-refused why=not_a_whole_png size=${decoded.size}")
+                            return refuseCapture("not_a_whole_png", "inline")
+                        }
+                        lastCaptureRefusal = "none"
+                        log("frame-inline-ok bytes=${decoded.size} expected=$expectedBytes dims=${width}x${height}")
+                        return decoded
+                    }
+                    else -> Unit
+                }
+            }
+            log("frame-inline-refused why=inline_timeout")
+            return refuseCapture("inline_timeout", "inline")
+        } finally {
+            replyLock.unlock()
+        }
+    }
+
+    suspend fun captureAnyPng(lease: VirtualDisplayLease, timeoutMs: Long = 2_000): ByteArray? {
+        // vivo 11-28: the helper writes the file and replies FRAME, yet the app's `stat` over the paired shell reads
+        // nothing (file_never_appeared). The inline channel needs no file, so it answers whenever the file path fails.
+        if (!preferInlineCapture) {
+            captureThrough(lease, timeoutMs = timeoutMs, minBytes = 64, tag = "live-frame")?.let { return it }
+            if (lastCaptureRefusal == "helper_noframe") return null
+        }
+        val inline = captureInlinePng(lease, timeoutMs = maxOf(timeoutMs, 3_000), minBytes = 64)
+        if (inline != null && !preferInlineCapture) {
+            preferInlineCapture = true
+            log("frame-inline-promoted why=live-frame bytes=${inline.size}")
+        }
+        return inline
+    }
 
     /** The one capture path: judge the lease, ask the helper, then wait for a whole PNG in the file. */
     private suspend fun captureThrough(
@@ -410,29 +565,52 @@ class LeaseVirtualDisplayDevice(
         // advances (a test double, a stalled monotonic source) would otherwise turn "no picture" into a loop
         // that never returns.
         var polls = 0
+        var helperConfirmedReady = false
         while (clock() < deadline && polls < MAX_FRAME_POLLS) {
             polls++
             framePollTotal.incrementAndGet()
             val statRun = runCatching { transport.exec("stat -c %s $path 2>/dev/null", 2_000) }
             val size = statRun.getOrNull()?.trim()?.toLongOrNull() ?: -1L
             // DIAG 11-23 (vivo): the file is on disk every time, yet this read never sees it. Say why, once per wait.
-            if (size <= 0 && polls == 1) log("frame-stat-diag err=${statRun.exceptionOrNull()?.let { it.javaClass.simpleName + ":" + it.message?.take(160) }} raw=${statRun.getOrNull()?.take(160)?.replace("\n", "|")}")
+            if (size <= 0 && polls == 1) log("frame-stat-diag path=$path err=${statRun.exceptionOrNull()?.let { it.javaClass.simpleName + ":" + it.message?.take(160) }} raw=${statRun.getOrNull()?.take(160)?.replace("\n", "|")}")
             if (size <= 0) {
                 lastSize = -1L
-                // The helper said "no picture yet" for this very command: end the wait now.
-                if (active != null && helperSaidNoFrame(active)) {
-                    lastCaptureRefusal = "helper_noframe"
-                    log("frame-refused why=helper_noframe path=$path polls=$polls")
-                    return null
+                // Surface helper replies immediately: NOFRAME or ERROR frame-write/encode ends the wait instead of
+                // spinning until the deadline and misreporting `file_never_appeared`.
+                if (active != null) {
+                    when (val probe = probeFrameReply(active)) {
+                        FrameProbe.NoFrame -> {
+                            lastFramePollCount = polls
+                            lastCaptureRefusal = "helper_noframe"
+                            log("frame-refused why=helper_noframe path=$path polls=$polls")
+                            return null
+                        }
+                        is FrameProbe.Error -> {
+                            lastFramePollCount = polls
+                            lastCaptureRefusal = "helper_error:${probe.detail.take(64)}"
+                            log("frame-refused why=helper_error detail=${probe.detail} path=$path polls=$polls")
+                            return null
+                        }
+                        is FrameProbe.Ready -> {
+                            helperConfirmedReady = true
+                            log("frame-reply-ready path=${probe.path} waiting-stat polls=$polls")
+                        }
+                        FrameProbe.None -> Unit
+                    }
                 }
-                kotlinx.coroutines.delay(200)
+                kotlinx.coroutines.delay(if (helperConfirmedReady) 50 else 200)
                 continue
             }
             if (size != lastSize) {
                 lastSize = size
                 stableSince = clock()
-                kotlinx.coroutines.delay(150)
-                continue
+                if (!helperConfirmedReady && active != null && probeFrameReply(active) is FrameProbe.Ready) {
+                    helperConfirmedReady = true
+                }
+                if (!helperConfirmedReady) {
+                    kotlinx.coroutines.delay(150)
+                    continue
+                }
             }
             // A 1080x2400 screen cannot compress below ~8 KiB: for the OCR path a smaller file is a frame still being
             // written or a display that has not drawn yet (the first capture on a fresh display was 4.4 KB of blank
@@ -447,13 +625,13 @@ class LeaseVirtualDisplayDevice(
                 kotlinx.coroutines.delay(150)
                 continue
             }
-            // Stable this long, with a whole-PNG check below: it is on disk, and nothing is still appending.
-            if (clock() - stableSince >= 1_200) {
+            // If the helper already confirmed an atomic FRAME write, read immediately; otherwise wait for size stability.
+            if (helperConfirmedReady || clock() - stableSince >= 1_200) {
                 val bytes = transport.readFile(path)
                 if (bytes != null && bytes.size >= 8 && isPng(bytes)) {
                     lastFramePollCount = polls
                     lastCaptureRefusal = "none"
-                    log("frame-ok lease-path=$path bytes=${bytes.size} polls=$polls")
+                    log("frame-ok lease-path=$path bytes=${bytes.size} polls=$polls confirmed=$helperConfirmedReady")
                     return bytes
                 }
                 lastCaptureRefusal = "not_a_whole_png"
@@ -502,14 +680,24 @@ class LeaseVirtualDisplayDevice(
         const val STALE_REPLY_MAX = 16
     }
 
+    internal sealed interface FrameProbe {
+        data object None : FrameProbe
+        data object NoFrame : FrameProbe
+        data class Error(val detail: String) : FrameProbe
+        data class Ready(val path: String) : FrameProbe
+    }
+
     /**
      * Whether the helper answered this still with `NOFRAME`; false while anything else is, or nothing has, arrived.
      *
      * Never reads while another command waits for its reply: that reply would be lost to it.
      */
-    internal fun helperSaidNoFrame(active: ShellSession): Boolean {
-        if (!replyLock.tryLock()) return false
-        try { return readNoFrame(active) } finally { replyLock.unlock() }
+    internal fun helperSaidNoFrame(active: ShellSession): Boolean =
+        probeFrameReply(active) == FrameProbe.NoFrame
+
+    internal fun probeFrameReply(active: ShellSession): FrameProbe {
+        if (!replyLock.tryLock()) return FrameProbe.None
+        try { return readFrameProbe(active) } finally { replyLock.unlock() }
     }
 
     /** Throws away answers no one waited for, so an earlier still's late `NOFRAME` cannot end the next one. */
@@ -525,20 +713,22 @@ class LeaseVirtualDisplayDevice(
         }
     }
 
-    private fun readNoFrame(active: ShellSession): Boolean {
+    private fun readFrameProbe(active: ShellSession): FrameProbe {
         repeat(3) {
             // A short read, not zero: a zero-length window can expire before the first socket read, which is how this
             // probe would miss a reply that had already arrived. 30 ms is enough to drain what is buffered and too
             // short to become part of the run's time.
-            val line = runCatching { active.readLine(NOFRAME_PROBE_MS) }.getOrNull() ?: return false
+            val line = runCatching { active.readLine(NOFRAME_PROBE_MS) }.getOrNull() ?: return FrameProbe.None
             when (val reply = HelperProtocol.parse(line)) {
-                HelperProtocol.Reply.NoFrame -> return true
+                HelperProtocol.Reply.NoFrame -> return FrameProbe.NoFrame
+                is HelperProtocol.Reply.Failed -> return FrameProbe.Error(reply.detail)
+                is HelperProtocol.Reply.Frame -> return FrameProbe.Ready(reply.path)
                 is HelperProtocol.Reply.Heartbeat -> VdDiagnostics.beat(reply.displayId, clock())
                 is HelperProtocol.Reply.Note -> Unit
-                else -> return false
+                else -> return FrameProbe.None
             }
         }
-        return false
+        return FrameProbe.None
     }
 
     private fun isPng(bytes: ByteArray): Boolean {
@@ -732,7 +922,11 @@ class LeaseVirtualDisplayDevice(
             // M01b: a still capture answers on stdout with `FRAME ...`, and the capture itself waits on the
             // file rather than this line. If a capture happened while a stream command was waiting, that
             // stale answer is not the reply to the command.
-            if (reply is HelperProtocol.Reply.Frame) continue
+            if (reply is HelperProtocol.Reply.Frame ||
+                reply is HelperProtocol.Reply.FrameB64Begin ||
+                reply is HelperProtocol.Reply.FrameB64Data ||
+                reply is HelperProtocol.Reply.FrameB64End
+            ) continue
             // A `NOFRAME` is the answer to a `frame`/`recapture` command *of a different command*: still captures
             // wait on the PNG in the file system and never read their reply, so it stays in the buffer. Returning it
             // here answers a `fps` with "there is no picture", and the `stream` after it then reads the previous

@@ -211,6 +211,8 @@ class SetupPageGateTest {
             "setup_check_never", "setup_check_all_ok", "setup_check_failed_short",
             "setup_step_link", "setup_step_link_why", "setup_step_tree", "setup_step_tree_why", "setup_step_act", "setup_step_act_why",
             "setup_status_pending", "setup_status_running", "setup_status_skipped",
+            "setup_full_title", "setup_full_why", "setup_full_footer", "setup_full_run", "setup_full_stop",
+            "setup_full_all_ok", "setup_full_some_failed", "setup_full_skipped_by",
             "setup_auto_access", "setup_auto_access_why", "setup_auto_wireless", "setup_auto_wireless_why",
             "setup_repair_on", "setup_repair_turned_back", "setup_repair_failed", "setup_repair_no_channel", "setup_repair_access_done",
             "ready_checked", "ready_not_checked", "ready_check_now",

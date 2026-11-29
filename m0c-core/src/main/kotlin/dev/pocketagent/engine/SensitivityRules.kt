@@ -1,6 +1,7 @@
 package dev.pocketagent.engine
 
 import dev.pocketagent.contracts.ActionParams
+import dev.pocketagent.contracts.ElementRole
 import dev.pocketagent.contracts.ActionRequest
 import dev.pocketagent.contracts.Bounds
 import dev.pocketagent.contracts.Element
@@ -168,7 +169,7 @@ object SensitivityRules {
         }
         if (observation == null) {
             return when (request.params) {
-                ActionParams.Tap, is ActionParams.TapAt, ActionParams.LongPress, is ActionParams.Swipe ->
+                ActionParams.Tap, is ActionParams.TapAt, ActionParams.LongPress, ActionParams.DoubleTap, is ActionParams.Swipe ->
                     SensitivityReason.UNKNOWN
                 // A key is decided by which key it is (above), never by the observation, so a missing observation
                 // changes nothing here.
@@ -180,7 +181,9 @@ object SensitivityRules {
             ActionParams.Tap -> classifyElementTap(request, observation, skipObservedSemantics, unknownAsSafe)
             // A hold is *more* consequential than a tap on the same element (a row menu can offer delete), so it is
             // classified exactly like the tap on that element rather than being waved through.
-            ActionParams.LongPress -> classifyElementTap(request, observation, skipObservedSemantics, unknownAsSafe)
+            ActionParams.LongPress,
+            ActionParams.DoubleTap,
+            -> classifyElementTap(request, observation, skipObservedSemantics, unknownAsSafe)
             is ActionParams.TapAt -> classifyPointTap(
                 params.x,
                 params.y,
@@ -236,6 +239,12 @@ object SensitivityRules {
         val element = targetElement(request, observation)
             ?: return SensitivityReason.UNKNOWN
         if (element.sensitive) return SensitivityReason.FLAGGED_ELEMENT
+        // CAP-2: a tap that lands on an editable field is a **focus** change. The field cannot submit or send
+        // anything by being tapped (that is the editor action / Enter, which has its own sensitivity). Android 17's
+        // Messages recipient field is unlabeled and its hint overlaps it, so the unlabeled/overlap rules made every
+        // focus tap `UNKNOWN`, the gate asked for an approval with no effect digest, and the run got
+        // `effect_unobservable` (msg01 20261129-134052, 3/3 runs). A labeled send button keeps its TERM rule.
+        if (element.role == ElementRole.EDIT_TEXT) return SensitivityReason.NONE
         if (matchesTerm(element.label)) return SensitivityReason.TERM
         if (skipObservedSemantics) return SensitivityReason.NONE
         val overlapsSensitive = observation.elements.any { other ->
@@ -272,6 +281,8 @@ object SensitivityRules {
         if (actionable.isEmpty()) return SensitivityReason.UNKNOWN
         val hit = actionable.minByOrNull { area(it.bounds) } ?: actionable.last()
         if (hit.sensitive) return SensitivityReason.FLAGGED_ELEMENT
+        // Same rule as an element tap: landing on an editable field focuses it, nothing else.
+        if (hit.role == ElementRole.EDIT_TEXT) return SensitivityReason.NONE
         if (matchesTerm(hit.label)) return SensitivityReason.TERM
         if (skipObservedSemantics) return SensitivityReason.NONE
         val overlapsSensitive = observation.elements.any { other ->

@@ -23,6 +23,8 @@
  */
 package dev.pocketagent.agent.queue
 
+import dev.pocketagent.agent.AgentUiState
+import dev.pocketagent.agent.Row
 import dev.pocketagent.agent.WaitingForOwner
 
 /**
@@ -44,19 +46,10 @@ sealed interface SendIntake {
     /** The line is refused with this reason (nothing is queued). */
     data class Refuse(val reason: RefuseReason) : SendIntake
 
-    /**
-     * What made a line queue, for the strip's one line and for a trace.
-     *
-     * [Busy] and [PendingScheduled] are different promises: the first says "after the task you are watching", the
-     * second says "after the work already waiting". Collapsing them made the strip say "queued behind the running
-     * task" for a line that was behind a schedule.
-     */
+    /** What made a line queue, for the strip's one line and for a trace. */
     enum class QueueReason {
-        /** A task is in flight. */
+        /** A task is actually working. Nothing else queues: an ended task is not a task in flight. */
         Busy,
-
-        /** Nothing is running, but earlier lines are still waiting (the drain has not started yet). */
-        PendingAhead,
     }
 
     enum class RefuseReason {
@@ -73,34 +66,50 @@ sealed interface SendIntake {
  *
  * Order is the whole content of this object, and each step is first for a reason:
  *  1. **empty** — nothing to run, and queueing it would show a blank row;
- *  2. **answer** — *before* busy, because the run asking a question is by definition busy, and the answer must reach
- *     that run rather than the queue behind it (H9);
- *  3. **busy** — the ordinary case;
- *  4. **pending ahead** — not busy, but the queue is not empty: the drain is about to start those, so this line waits
- *     its turn rather than overtaking them;
- *  5. **start**.
+ *  2. **answer** — *before* working, because the run asking a question is by definition in flight, and the answer must
+ *     reach that run rather than the queue behind it (H9);
+ *  3. **working** — the ordinary case;
+ *  4. **start**.
+ *
+ * There is deliberately no "pending ahead" arm: only an actually working run may queue a line. A sentence said after
+ * the previous task ended starts a new task even if an older queue entry has not been drained yet; the older entry
+ * keeps its place behind that new run. The device bug H9 was a new line showing 已排队… after `engine-ended`.
  *
  * [waiting] is the session's `waitingForOwner`, and only a wait whose actions include
  * [WaitingForOwner.Action.Answer] accepts typed input. A captcha or a payment has a Take-over button, not a reply box,
- * and a sentence typed at one of those is a new task — queueing it as an "answer" would feed it to a wait that cannot
- * read it.
+ * and a sentence typed at one of those is not an answer; it waits behind the run.
  */
 object QueueIntake {
 
     fun decide(
         text: String,
         hasAttachments: Boolean,
-        busy: Boolean,
+        working: Boolean,
         closed: Boolean = false,
         waiting: WaitingForOwner? = null,
-        pendingAhead: Int = 0,
     ): SendIntake = when {
         closed -> SendIntake.Refuse(SendIntake.RefuseReason.Closed)
         text.isBlank() && !hasAttachments -> SendIntake.Refuse(SendIntake.RefuseReason.Empty)
         acceptsAnswer(waiting) -> SendIntake.Answer
-        busy -> SendIntake.Queue(SendIntake.QueueReason.Busy)
-        pendingAhead > 0 -> SendIntake.Queue(SendIntake.QueueReason.PendingAhead)
+        working -> SendIntake.Queue(SendIntake.QueueReason.Busy)
         else -> SendIntake.Start
+    }
+
+    /**
+     * Whether a run is **actually working**, rather than an ended task whose terminal flags have not all cleared.
+     *
+     * H9 on the vivo: the old engine's `agent-flow` left `thinking = true` after the task row had already ended, so
+     * `AgentUiState.busy` stayed true and the next message was queued. The row's own [Row.Task.endedAt] is the
+     * authoritative ending; a live planner or loop job is the authoritative "there is work now". A task that has
+     * ended with a handoff card up is still an ended task: the owner's next sentence starts a new one, not a
+     * queued line behind a card whose run is over.
+     */
+    fun runWorking(state: AgentUiState, plannerActive: Boolean, loopActive: Boolean): Boolean {
+        val task = state.rows.lastOrNull { it is Row.Task } as? Row.Task
+        // The row's ending wins over a loop that is still unwinding. A planner job is different: it may be the
+        // *next* send planning after this ended row, and that is real work.
+        if (task?.endedAt != null && !plannerActive) return false
+        return state.busy || plannerActive || loopActive
     }
 
     /**

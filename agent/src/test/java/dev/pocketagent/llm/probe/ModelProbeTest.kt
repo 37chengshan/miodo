@@ -445,6 +445,15 @@ class ModelProbeTest {
 
     /** OCR-F3: the same escape trick in a model-list error body. */
     @Test
+    fun aGeminiModelCannotMoveAProbeToAnotherTenantPrefix() = runBlocking {
+        val tenant = server.url("/tenant-a").toString().trimEnd('/')
+        val result = probe().testConnection("gemini", tenant, "../tenant-b/steal", key)
+
+        assertEquals(TestResult.NotFound, result)
+        assertEquals("the other prefix saw no request", 0, server.requestCount)
+    }
+
+    @Test
     fun aUnicodeEscapedKeyInAModelListErrorIsOmitted() = runBlocking {
         server.enqueue(
             MockResponse().setResponseCode(400)

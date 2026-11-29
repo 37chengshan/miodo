@@ -44,11 +44,21 @@ internal class PhoneCapability(
     val dwell = AppDwell(pacing, appTempo, appCapped, idle)
 
     override val id = PHONE
-    private val tools = PhoneGroup.tools
+    private val tools = PhoneGroup.tools.filter(::supports)
 
     override val folds = true
 
     override fun status(): CapabilityStatus = CapabilityStatus.Available
+
+    /** Whether this port can actually execute [tool]; the launch/list/open-link tools carry their own availability. */
+    internal fun supports(tool: AgentTool): Boolean = when (tool.name) {
+        "phone_set_alarm", "phone_set_timer", "phone_show_alarms",
+        "phone_add_calendar_event", "phone_calendar_bulk_insert" -> screen.supportsSystemActions
+        "phone_set_wheel" -> screen.supportsSetWheel
+        "phone_system_command" -> screen.supportsSystemCommand
+        "phone_share_text" -> screen.supportsShareText
+        else -> true
+    }
 
     override fun tools(): List<AgentTool> = tools
 

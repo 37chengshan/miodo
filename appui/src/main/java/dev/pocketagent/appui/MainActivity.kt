@@ -246,9 +246,8 @@ class MainActivity : ComponentActivity() {
                 steps = spec.split(";").map { it.trim() }.filter { it.isNotEmpty() },
             )
         }
-        // F5-B: the loop this launch uses. Debug builds only — a release APK reads neither the Intent nor the stored
-        // preference, so the engine choice cannot be reached there at all (FULL-PLAN §2 F7: the default flips only
-        // after the device gate passes).
+        // F5-B: the loop this launch uses. tt 11-28: the vivo gate (11-29) runs the Mika port, so Mika is the default
+        // everywhere; a debug build can still pick the old loop by Intent or stored preference, a release APK cannot.
         val debuggable = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
         val engineChoice = if (debuggable) {
             EnginePref.forLaunch(
@@ -257,7 +256,7 @@ class MainActivity : ComponentActivity() {
                 persist = intent.getBooleanExtra("enginePersist", false),
             )
         } else {
-            dev.pocketagent.agent.EngineChoice.Old
+            dev.pocketagent.agent.EngineChoice.Mika
         }
         // F7: a device case names its display mode (auto / full-vd / main); a debug build applies it here so the
         // manifest's mode is the mode the run used, not just a label. Persisted like the settings page does it.
@@ -292,7 +291,23 @@ class MainActivity : ComponentActivity() {
         if (autoSend) {
             val probe = java.io.File(filesDir, "probe.txt")
             lifecycleScope.launch {
-                kotlinx.coroutines.delay(800) // clock: test harness send
+                // F7: the harness force-stops the app before every case, and the accessibility service binds a
+                // moment *after* the activity starts. A fixed 800 ms raced that binding: the debug run sent
+                // before the engine was reachable and the card said "the engine is not responding"
+                // (msg01 20261129-121405, chr01 20261129-114604). Wait for the service, bounded, then send.
+                val serviceWaitStarted = System.currentTimeMillis()
+                val serviceDeadline = serviceWaitStarted + 15_000
+                while (dev.pocketagent.m0c.M0cService.instance == null &&
+                    System.currentTimeMillis() < serviceDeadline
+                ) {
+                    kotlinx.coroutines.delay(100)
+                }
+                android.util.Log.i(
+                    "M0C",
+                    "debug-send service=${dev.pocketagent.m0c.M0cService.instance != null} " +
+                        "waitedMs=${System.currentTimeMillis() - serviceWaitStarted}",
+                )
+                kotlinx.coroutines.delay(800) // clock: test harness send (and the card's first frame)
                 session.send(draft.ifBlank { "给测试收件人发消息" })
                 var bSent = false
                 while (true) {
@@ -300,8 +315,11 @@ class MainActivity : ComponentActivity() {
                     val task = st.rows.lastOrNull { it is dev.pocketagent.agent.Row.Task } as? dev.pocketagent.agent.Row.Task
                     val text = buildString {
                         append("STATE=").append(task?.state ?: "none").append('\n')
-                        append("WAITING=").append(when (st.waiting) {
-                            is dev.pocketagent.agent.Waiting.Approve -> "Approve"
+                        // CAP-2: the harness answers this card, so the line must say whether it is a send.
+                        // `send=false` is a non-send IME submit (a recipient confirmation); a send is denied.
+                        append("WAITING=").append(when (val w = st.waiting) {
+                            is dev.pocketagent.agent.Waiting.Approve ->
+                                if (w.send) "Approve send=true" else "Approve send=false"
                             is dev.pocketagent.agent.Waiting.Handoff -> "Handoff"
                             null -> "none"
                         }).append('\n')

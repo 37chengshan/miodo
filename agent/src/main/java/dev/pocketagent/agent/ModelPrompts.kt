@@ -20,7 +20,7 @@ object ModelPrompts {
      * Part of every evaluation record, so a measurement row says which bytes produced it. Bump it whenever
      * [plannerSystem] changes: a cached prefix and an older row would otherwise look like the same prompt.
      */
-    const val PLANNER_PROMPT_VERSION = "planner-v6"
+    const val PLANNER_PROMPT_VERSION = "planner-v7"
 
     /**
      * F2: the mark a search input carries on the screen's rows.
@@ -514,7 +514,9 @@ object ModelPrompts {
             "（不要写「(com.android.settings)」「若首页有…则…」）。" +
             "to / body 只有「替用户把一条消息发出去」的任务才填（to 是收件人，body 是正文）。" +
             "其它任务（打开某个 App 看看、改设置之类）把 to 和 body 留空字符串，不要编一个。" +
-            "只有主人明确要求发送且给出收件人和正文时才填；正文要等后续页面提供时留空，用证据槽，不要虚构。"
+            "只有主人明确要求发送且给出收件人和正文时才填；正文要等后续页面提供时留空，用证据槽，不要虚构。" +
+            "主人说「不要发送」或只要草稿时，to 和 body 也必须留空：收件人和正文写进 steps，不要填进这两个字段" +
+            "（填了就表示这是一条要发出去的消息，后面没发出去会被判为没完成）。"
     } else {
         "An app task is one JSON object: " +
             "{\"title\":string,\"app\":string,\"pkg\":string,\"to\":string,\"body\":string,\"steps\":[string]}. " +
@@ -529,7 +531,10 @@ object ModelPrompts {
             "For any other task (open an app and look, change a setting) leave both as empty strings — " +
             "do not invent a recipient. " +
             "Fill them only when the owner explicitly asks to send and provides both; when the body will come from a " +
-            "later observation, leave it empty and use an evidence slot instead of making it up."
+            "later observation, leave it empty and use an evidence slot instead of making it up. " +
+            "When the owner says not to send, or asks for a draft, `to` and `body` stay empty too: put the recipient " +
+            "and the text in the steps, never in those fields — filling them declares a send, and a run that then " +
+            "does not send is reported as unfinished."
     }
 
     /** Cross-app order and evidence slots: the parser enforces this shape, so the prompt has to describe it. */

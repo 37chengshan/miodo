@@ -115,6 +115,9 @@ class M0cService : AccessibilityService() {
          */
         const val LONG_PRESS_MS = 900L
 
+        /** Gap between the two strokes of a double-tap: well inside Android's 300 ms double-tap window. */
+        const val DOUBLE_TAP_GAP_MS = 120L
+
         private const val MIN_MS = 1L
         private const val MAX_MS = 60_000L
 
@@ -141,6 +144,8 @@ class M0cService : AccessibilityService() {
     @Volatile
     private var agentPackage: String? = null
     private val contentVersions = ContentVersionTracker()
+    val eventHub = dev.pocketagent.engine.AccessibilityEventHub()
+    private val windowDisplayIds = java.util.concurrent.ConcurrentHashMap<Int, Int>()
     @Volatile
     private var foregroundStateChangedNanos: Long = 0L
 
@@ -270,9 +275,24 @@ class M0cService : AccessibilityService() {
         Thread({ recoverIfNeeded() }, "m0c-recovery").start()
     }
 
+    private fun resolveEventDisplayId(event: AccessibilityEvent): Int? {
+        val winId = event.windowId
+        if (winId >= 0) {
+            windowDisplayIds[winId]?.let { return it }
+        }
+        val fromSource = runCatching { event.source?.window?.displayId }.getOrNull()
+        if (fromSource != null && fromSource >= 0) {
+            if (winId >= 0) windowDisplayIds[winId] = fromSource
+            return fromSource
+        }
+        if (event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) return MAIN_DISPLAY_ID
+        return if (winId >= 0) MAIN_DISPLAY_ID else null
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val event = event ?: return
         val receivedNanos = android.os.SystemClock.elapsedRealtimeNanos()
+        val eventDisplayId = resolveEventDisplayId(event)
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             foregroundStateChangedNanos = receivedNanos
         }
@@ -280,6 +300,7 @@ class M0cService : AccessibilityService() {
             type = event.eventType.toString(),
             packageName = event.packageName?.toString(),
             windowKnown = event.windowId >= 0,
+            displayId = eventDisplayId,
         )
         recorder.record(
             "invalidation",
@@ -287,6 +308,7 @@ class M0cService : AccessibilityService() {
                 "type" to event.eventType,
                 "pkg" to event.packageName?.toString(),
                 "windowKnown" to (event.windowId >= 0),
+                "displayId" to eventDisplayId,
                 "contentVersion" to version,
                 "receivedNanos" to receivedNanos,
                 "publishedNanos" to android.os.SystemClock.elapsedRealtimeNanos(),
@@ -297,6 +319,43 @@ class M0cService : AccessibilityService() {
                 noteOwnWindowActivity(event.windowId, event.className?.toString())
             }
             Log.i(TAG, "fg-event pkg=${event.packageName} cls=${event.className}")
+        }
+        if (eventHub.subscriberCount() > 0) {
+            val kind = when (event.eventType) {
+                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+                AccessibilityEvent.TYPE_WINDOWS_CHANGED -> dev.pocketagent.engine.AccessibilityEventHub.KIND_WINDOW
+                AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED -> dev.pocketagent.engine.AccessibilityEventHub.KIND_NOTIFICATION
+                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+                AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
+                AccessibilityEvent.TYPE_VIEW_SCROLLED,
+                AccessibilityEvent.TYPE_VIEW_FOCUSED,
+                AccessibilityEvent.TYPE_VIEW_SELECTED,
+                AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> dev.pocketagent.engine.AccessibilityEventHub.KIND_CONTENT
+                else -> null
+            }
+            if (kind != null) {
+                val pkg = event.packageName?.toString()
+                val secret = event.isPassword || (pkg != null && dev.pocketagent.engine.AppBlocklist.blocked(pkg))
+                val text = if (secret) {
+                    null
+                } else {
+                    event.text
+                        ?.mapNotNull { it?.toString()?.trim()?.takeIf(String::isNotEmpty) }
+                        ?.joinToString(" ")
+                        ?.takeIf(String::isNotEmpty)
+                        ?: event.contentDescription?.toString()?.trim()?.takeIf(String::isNotEmpty)
+                }?.take(512)
+                eventHub.publish(
+                    dev.pocketagent.engine.AccessibilitySignal(
+                        kind = kind,
+                        type = AccessibilityEvent.eventTypeToString(event.eventType),
+                        packageName = pkg,
+                        text = text,
+                        atMs = System.currentTimeMillis(),
+                        displayId = eventDisplayId,
+                    ),
+                )
+            }
         }
     }
 
@@ -311,6 +370,8 @@ class M0cService : AccessibilityService() {
     }
 
     fun currentContentVersion(): Long = contentVersions.current()
+
+    fun currentContentVersion(displayId: Int): Long = contentVersions.currentForDisplay(displayId)
 
     /**
      * After a foreground window transition, require observed geometry to remain
@@ -520,6 +581,14 @@ class M0cService : AccessibilityService() {
         val direct = runCatching { windows }.getOrNull().orEmpty()
         val perDisplay = runCatching { windowsOnAllDisplays }.getOrNull()
         val pushed = runCatching { perDisplay?.get(displayId) }.getOrNull().orEmpty()
+        if (perDisplay != null) {
+            for (i in 0 until perDisplay.size()) {
+                val dId = perDisplay.keyAt(i)
+                perDisplay.valueAt(i)?.forEach { info -> windowDisplayIds[info.id] = dId }
+            }
+        } else {
+            direct.forEach { info -> windowDisplayIds[info.id] = MAIN_DISPLAY_ID }
+        }
         // The order is a value, not an `if` ladder spread through this method: the bug was that only the first
         // source existed, and it answers "empty" in states that look exactly like "no screen".
         val order = dev.pocketagent.engine.WindowSources.pick(
@@ -658,6 +727,36 @@ class M0cService : AccessibilityService() {
             lastCaptureNote = note
             emptyList()
         }
+
+    /**
+     * Single lightweight snapshot on [displayId] without multi-frame stability polling, for fast `waitFor` polls.
+     */
+    fun observeLightOn(displayId: Int, taskId: String = "light"): dev.pocketagent.contracts.Observation {
+        val captured = tryCaptureAppWindowsOn(displayId)
+        val blocked = captured.any { dev.pocketagent.engine.AppBlocklist.blocked(it.pkg) }
+        val windows = captured.map {
+            dev.pocketagent.contracts.Window(
+                pkg = it.pkg,
+                type = dev.pocketagent.contracts.WindowType.APPLICATION,
+                ownedByUs = it.pkg == packageName,
+                activity = it.activity,
+                windowId = it.windowId,
+                displayId = displayId,
+            )
+        }
+        val elements = if (blocked) emptyList() else captured.flatMap { it.elements }
+        return dev.pocketagent.contracts.Observation(
+            taskId = taskId,
+            epoch = 0L,
+            capturedAt = System.currentTimeMillis(),
+            generation = 0L,
+            contentVersion = currentContentVersion(displayId),
+            displayId = displayId,
+            windows = windows,
+            elements = elements,
+            blockedApp = blocked,
+        )
+    }
 
     /**
      * The package of the window on top of the **owner's** screen, as `pkg/class`, or null when unreadable.
@@ -1043,17 +1142,14 @@ class M0cService : AccessibilityService() {
         return own ?: if (node.isClickable && roleOf(node) != ElementRole.EDIT_TEXT) aggregateChildText(node, depth = 0) else null
     }
 
-    private fun roleOf(node: AccessibilityNodeInfo): ElementRole {
-        val cls = node.className?.toString().orEmpty()
-        return when {
-            cls.contains("EditText") -> ElementRole.EDIT_TEXT
-            cls.contains("Button") -> ElementRole.BUTTON
-            cls.contains("TextView") -> ElementRole.TEXT
-            cls.contains("ImageView") -> ElementRole.IMAGE
-            cls.contains("CheckBox") || cls.contains("Switch") -> ElementRole.CHECKBOX
-            else -> ElementRole.OTHER
-        }
-    }
+    /**
+     * The one class→role rule, in `m0c-core` so it can be tested where the `AccessibilityNodeInfo` cannot.
+     *
+     * CAP-2: `isEditable` matters as much as the class name — Messages' recipient box and Chrome's URL bar are
+     * `MultiAutoCompleteTextView`/`AutoCompleteTextView`, which the old class-name check called `text`.
+     */
+    private fun roleOf(node: AccessibilityNodeInfo): ElementRole =
+        dev.pocketagent.engine.ElementRoles.of(node.className?.toString(), node.isEditable)
 
     /**
      * Every scrollable node on [displayId], as (description, live node) (TOOLS-1124 c11).
@@ -1138,18 +1234,46 @@ class M0cService : AccessibilityService() {
                 root.getBoundsInScreen(rootBounds)
                 if (pkg != target.pkg) continue
                 if (target.windowId > 0 && window.id != target.windowId) continue
-                if (target.ref.startsWith("path:")) {
+                if (dev.pocketagent.engine.TargetRefs.isPath(target.ref)) {
                     val parts = target.ref.split(":", limit = 3)
                     if (parts.size == 3 && window.id.toString() != parts[1]) continue
                     resolvePath(root, parts.getOrNull(2).orEmpty())?.let { return@onMain it }
-                } else {
+                } else if (dev.pocketagent.engine.TargetRefs.usableAsViewId(target.ref)) {
                     root.findAccessibilityNodeInfosByViewId(target.ref)
                         .firstOrNull { it.isVisibleToUser }
                         ?.let { return@onMain it }
+                } else {
+                    // CAP-2, Android 17: a bare Compose id ("ContactSearchField"). The platform's finder only
+                    // accepts qualified ids, so match the node's own advertised id; the focused copy wins when
+                    // the id appears more than once (the recipient field is focused by definition).
+                    resolveByAdvertisedId(root, target.ref)?.let { return@onMain it }
                 }
             }
             null
         }
+
+    /**
+     * Walk the window for a node whose own `viewIdResourceName` equals [ref] (CAP-2).
+     *
+     * A Compose app can advertise a bare id that `findAccessibilityNodeInfosByViewId` cannot resolve, and the
+     * collector keeps the platform's string verbatim. Bounded, and the focused match is preferred: the recipient
+     * field on Messages' "New chat" is focused, and a duplicate bare id elsewhere in the window is not it.
+     */
+    private fun resolveByAdvertisedId(root: AccessibilityNodeInfo, ref: String): AccessibilityNodeInfo? {
+        var focused: AccessibilityNodeInfo? = null
+        var found: AccessibilityNodeInfo? = null
+        var budget = 1500
+        fun walk(node: AccessibilityNodeInfo, depth: Int) {
+            if (budget <= 0 || depth > 24 || (focused != null && found != null)) return
+            budget--
+            if (runCatching { node.viewIdResourceName }.getOrNull() == ref && runCatching { node.isVisibleToUser }.getOrDefault(false)) {
+                if (runCatching { node.isFocused }.getOrDefault(false)) focused = node else if (found == null) found = node
+            }
+            for (i in 0 until node.childCount) node.getChild(i)?.let { walk(it, depth + 1) }
+        }
+        walk(root, 0)
+        return focused ?: found
+    }
 
     private fun resolvePath(root: AccessibilityNodeInfo, path: String): AccessibilityNodeInfo? {
         if (path.isEmpty()) return root
@@ -1173,6 +1297,30 @@ class M0cService : AccessibilityService() {
     }
 
     fun boundsOf(node: AccessibilityNodeInfo): Rect = Rect().also { node.getBoundsInScreen(it) }
+
+    /**
+     * Nearest enabled, clickable ancestor-or-self within the same window and package (max 8 levels up).
+     * Used by non-sensitive tap's ACTION_CLICK-first path before falling back to a touch gesture.
+     */
+    fun clickableAncestorOrSelf(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val pkg = runCatching { node.packageName?.toString() }.getOrNull()
+        val winId = node.windowId
+        var current: AccessibilityNodeInfo? = node
+        var depth = 0
+        while (current != null && depth <= 8) {
+            val sameOwner = (pkg == null || runCatching { current.packageName?.toString() }.getOrNull() == pkg) &&
+                (winId <= 0 || current.windowId == winId)
+            if (!sameOwner) break
+            val clickable = runCatching {
+                current.isEnabled &&
+                    (current.isClickable || current.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK })
+            }.getOrDefault(false)
+            if (clickable) return current
+            current = runCatching { current.parent }.getOrNull()
+            depth++
+        }
+        return null
+    }
 
     fun isOnScreen(bounds: Rect): Boolean {
         val screen = windowManager.currentWindowMetrics.bounds
@@ -1244,13 +1392,68 @@ class M0cService : AccessibilityService() {
      * The read-back text is never returned, logged or journaled; only the verdict and a length are.
      */
     fun setTextVerified(target: dev.pocketagent.contracts.ActionTarget, node: AccessibilityNodeInfo, text: String): TextWrite {
+        // CAP-2: the window's words *before* the write. An app that replaces its field (Chrome's new-tab search
+        // box becomes a suggestion view the moment it has text) has no node left to read back, so the proof is a
+        // **new** exact occurrence of the words — compared against this list, which is the fail-closed part.
+        val before = windowTexts(target)
         val accepted = setText(node, text)
         // A refused action is not automatically a failure: read the field before deciding, because
         // some editors apply the text and still return false.
         val readBack = readBack(target, node)
-        val landed = dev.pocketagent.engine.TextLanded.landed(text, readBack)
+        if (dev.pocketagent.engine.TextLanded.landed(text, readBack)) {
+            return TextWrite(acceptedByAction = accepted, landed = true, readLength = readBack?.length)
+        }
+        // The node can be gone while the words are on screen. Give the app a bounded moment to render them, and
+        // only accept an *exact* new occurrence; if nothing new shows up it is still not landed.
+        var lastWindow = before
+        repeat(TEXT_REPLACEMENT_RETRIES) {
+            Thread.sleep(TEXT_REPLACEMENT_WAIT_MS)
+            lastWindow = windowTexts(target)
+            if (dev.pocketagent.engine.TextLanded.appearedAfterReplacement(text, before, lastWindow)) {
+                recorder.record(
+                    "text-landed",
+                    mapOf("landed" to "true", "via" to "replacement", "length" to text.length.toString()),
+                )
+                return TextWrite(acceptedByAction = accepted, landed = true, readLength = text.length)
+            }
+        }
+        val landed = dev.pocketagent.engine.TextLanded.appearedAfterReplacement(text, before, lastWindow)
         return TextWrite(acceptedByAction = accepted, landed = landed, readLength = readBack?.length)
     }
+
+    /**
+     * Every text and description string in the target's own window (CAP-2).
+     *
+     * Bounded: a page tree can be large, and this is a read-back helper, not an observation. The window is fixed
+     * by the action's own target, so the list cannot pick up another app's words.
+     */
+    private fun windowTexts(target: dev.pocketagent.contracts.ActionTarget): List<String> = onMain {
+        val out = mutableListOf<String>()
+        var budget = TEXT_SCAN_NODE_BUDGET
+        fun visit(node: AccessibilityNodeInfo, depth: Int) {
+            if (budget <= 0 || depth > TEXT_SCAN_MAX_DEPTH) return
+            budget--
+            node.text?.toString()?.takeIf { it.isNotEmpty() }?.let { out += it }
+            node.contentDescription?.toString()?.takeIf { it.isNotEmpty() }?.let { out += it }
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { visit(it, depth + 1) }
+            }
+        }
+        for (window in windowsForDisplay(target.displayId)) {
+            if (target.windowId > 0 && window.id != target.windowId) continue
+            val root = runCatching { window.root }.getOrNull() ?: continue
+            val pkg = root.packageName?.toString() ?: continue
+            if (target.pkg.isNotEmpty() && pkg != target.pkg) continue
+            visit(root, 0)
+        }
+        out
+    }
+
+    /** CAP-2: how long the read-back waits for a replaced field's words to appear, and how many exact matches. */
+    private val TEXT_REPLACEMENT_RETRIES = 4
+    private val TEXT_REPLACEMENT_WAIT_MS = 250L
+    private val TEXT_SCAN_NODE_BUDGET = 1500
+    private val TEXT_SCAN_MAX_DEPTH = 40
 
     /** What one verified write produced. Length only — never the text. */
     data class TextWrite(
@@ -1259,13 +1462,22 @@ class M0cService : AccessibilityService() {
         val readLength: Int?,
     )
 
-    /** The field's current text after refreshing the node, or null when it cannot be read. */
+    /**
+     * The field's current text after refreshing the node, with the platform's hint answer applied.
+     *
+     * CAP-2 addendum (G1 gap #2): an empty editor renders its `hintText` as `text`, so a cleared search box read
+     * "Search settings" and `TextLanded.compare("", …)` called every clear `text_not_landed`. The rule is pure and
+     * tested in `TextLanded.fieldText`; this only hands it the three facts the platform exposes.
+     */
     private fun readBack(target: dev.pocketagent.contracts.ActionTarget, fallback: AccessibilityNodeInfo): String? =
         onMain {
             val fresh = resolveNode(target) ?: fallback
             // refresh() picks up the change without re-walking every window when the node is live.
             runCatching { fresh.refresh() }
-            runCatching { fresh.text?.toString() }.getOrNull()
+            val text = runCatching { fresh.text?.toString() }.getOrNull()
+            val hint = runCatching { fresh.hintText?.toString() }.getOrNull()
+            val showing = runCatching { fresh.isShowingHintText }.getOrDefault(false)
+            dev.pocketagent.engine.TextLanded.fieldText(text, hint, showing)
         }
 
     fun setText(node: AccessibilityNodeInfo, text: String): Boolean {
@@ -1293,6 +1505,28 @@ class M0cService : AccessibilityService() {
         )
     }
 
+    /** CAP-2 diagnostics: print the IME window's node tree so a not-found action key says what it saw. */
+    fun debugImeTree() {
+        onMain {
+            var budget = 120
+            fun walk(node: AccessibilityNodeInfo, depth: Int) {
+                if (budget <= 0 || depth > 14) return
+                budget--
+                Log.i(
+                    TAG,
+                    "ime-node d=$depth id=${node.viewIdResourceName} label=${node.contentDescription ?: node.text} " +
+                        "cls=${node.className} clickable=${node.isClickable}",
+                )
+                for (i in 0 until node.childCount) node.getChild(i)?.let { walk(it, depth + 1) }
+            }
+            for (window in runCatching { windows }.getOrNull().orEmpty()) {
+                if (window.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue
+                val root = runCatching { window.root }.getOrNull() ?: continue
+                walk(root, 0)
+            }
+        }
+    }
+
     fun findImeActionNode(): AccessibilityNodeInfo? =
         onMain {
             for (window in runCatching { windows }.getOrNull().orEmpty()) {
@@ -1304,13 +1538,20 @@ class M0cService : AccessibilityService() {
         }
 
     private fun findImeActionIn(node: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? {
-        if (depth > 12) return null
+        // CAP-2: Gboard's action key sits at depth 14 in the real IME tree (measured 20261129-1134xx); the old cap
+        // of 12 made findImeActionNode answer "no key" while the key was on screen and clickable.
+        if (depth > 20) return null
         val viewId = node.viewIdResourceName.orEmpty()
         val label = (node.contentDescription?.toString() ?: node.text?.toString()).orEmpty()
         val normalized = label.trim().lowercase()
-        val looksLikeSend = viewId.endsWith(":id/key_pos_ime_action") ||
+        val gboardActionKey = viewId.endsWith(":id/key_pos_ime_action")
+        val looksLikeSend = gboardActionKey ||
             normalized in setOf("send", "发送", "search", "搜索", "done", "完成", "go", "前往", "next", "下一步")
-        if (looksLikeSend && node.isClickable) return node
+        if (looksLikeSend) {
+            // Gboard's key is a FrameLayout the a11y tree can report as not-clickable while a touch still presses
+            // it; the resource id is the platform's own name for that key, and a coordinate tap needs no ACTION_CLICK.
+            if (node.isClickable || gboardActionKey) return node
+        }
         for (index in 0 until node.childCount) {
             val child = node.getChild(index) ?: continue
             findImeActionIn(child, depth + 1)?.let { return it }
@@ -1419,6 +1660,60 @@ class M0cService : AccessibilityService() {
             ),
         )
         Log.i(TAG, "gesture-enqueue x=$x y=$y display=$displayId sent=$sent")
+        if (!sent) gestureCompletion.cancelled(gestureId)
+        return if (sent) gestureId else -1L
+    }
+
+    /**
+     * Two rapid touches at ([x], [y]) on [displayId] in a single [GestureDescription] so the inter-tap gap stays
+     * within Android's 300 ms double-tap timeout (two separate dispatches can miss the window on callback latency).
+     */
+    fun dispatchDoubleTapAt(
+        x: Float,
+        y: Float,
+        displayId: Int = MAIN_DISPLAY_ID,
+        holdMs: Long = TAP_MS,
+        gapMs: Long = DOUBLE_TAP_GAP_MS,
+    ): Long {
+        val gestureId = gestureCompletion.begin()
+        val press = holdMs.coerceIn(MIN_MS, MAX_MS)
+        val gap = gapMs.coerceIn(MIN_MS, 250L)
+        val firstPath = Path().apply { moveTo(x, y) }
+        val secondPath = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(firstPath, 0L, press))
+            .addStroke(GestureDescription.StrokeDescription(secondPath, press + gap, press))
+            .setDisplayId(displayId)
+            .build()
+        val sent = dispatchGesture(
+            gesture,
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    val delay = FaultHooks.gestureCallbackDelayMs
+                    if (delay > 0L) {
+                        mainHandler.postDelayed({ gestureCompletion.completed(gestureId) }, delay)
+                    } else {
+                        gestureCompletion.completed(gestureId)
+                    }
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    gestureCompletion.cancelled(gestureId)
+                }
+            },
+            mainHandler,
+        )
+        recorder.record(
+            "double-tap-enqueue",
+            mapOf(
+                "x" to x,
+                "y" to y,
+                "display" to displayId,
+                "sent" to sent,
+                "nanos" to android.os.SystemClock.elapsedRealtimeNanos(),
+            ),
+        )
+        Log.i(TAG, "double-tap-enqueue x=$x y=$y display=$displayId sent=$sent")
         if (!sent) gestureCompletion.cancelled(gestureId)
         return if (sent) gestureId else -1L
     }
@@ -1582,8 +1877,18 @@ class M0cService : AccessibilityService() {
      *
      * Read by the fallback's log line so `outcome=no_capture` names a cause instead of only a failure.
      */
+    private data class CaptureRefusalRecord(val reason: String, val displayId: Int, val windowId: Int?)
+
     @Volatile
     private var lastTaskFrameRefusal: String = "none"
+
+    @Volatile
+    private var lastTaskFrameRefusalRecord = CaptureRefusalRecord("none", MAIN_DISPLAY_ID, null)
+
+    private fun recordCaptureRefusal(reason: String, displayId: Int, windowId: Int? = null) {
+        lastTaskFrameRefusal = reason
+        lastTaskFrameRefusalRecord = CaptureRefusalRecord(reason, displayId, windowId)
+    }
 
     /**
      * Whether the last failed capture failed because the platform refused to photograph the window.
@@ -1594,6 +1899,15 @@ class M0cService : AccessibilityService() {
      * [taskFrameRefusal].
      */
     fun lastCaptureWasProtected(): Boolean = lastTaskFrameRefusal == "screenshot_secure"
+
+    /** Scoped to the display and window the refusal came from so a prior window's FLAG_SECURE never sticks. */
+    fun lastCaptureWasProtected(displayId: Int, windowId: Int? = null): Boolean {
+        val rec = lastTaskFrameRefusalRecord
+        if (rec.reason != "screenshot_secure") return false
+        if (rec.displayId != displayId) return false
+        if (windowId != null && rec.windowId != null && rec.windowId != windowId) return false
+        return true
+    }
 
     /**
      * The screen as a picture, for the text fallback and the OCR pass.
@@ -1643,11 +1957,11 @@ class M0cService : AccessibilityService() {
         if (displayId == MAIN_DISPLAY_ID) return null
         val lease = displayLeases[displayId]
         if (lease == null) {
-            lastTaskFrameRefusal = "no_lease_for_display"
+            recordCaptureRefusal("no_lease_for_display", displayId)
             return null
         }
         if (lease.binding.displayId != displayId) {
-            lastTaskFrameRefusal = "stale_lease_binding"
+            recordCaptureRefusal("stale_lease_binding", displayId)
             return null
         }
         val identity = dev.pocketagent.m0c.display.VirtualDisplayLease(
@@ -1657,24 +1971,16 @@ class M0cService : AccessibilityService() {
         )
         val device = deviceFor(identity)
         if (device == null) {
-            lastTaskFrameRefusal = "no_task_device"
+            recordCaptureRefusal("no_task_device", displayId)
             return null
         }
-        val frame = device.capturePreviewPng(identity)
+        val frame = device.captureBestStillPng(identity)
         if (frame != null) {
-            lastTaskFrameRefusal = "none"
+            recordCaptureRefusal("none", displayId)
+            lastTaskFrameWasRecapture = device.preferInlineCapture
             return frame
         }
-        // H3: the display never produced a still (on vivo: the helper's frame writer queued behind the encoder).
-        // Ask it to re-write the newest picture it already holds — that path does no display work, so it cannot be
-        // blocked by the stream — before giving up on this turn.
-        lastTaskFrameRefusal = device.lastCaptureRefusal
-        val recaptured = device.recapturePreviewPng(identity)
-        if (recaptured != null) {
-            lastTaskFrameRefusal = "none"
-            lastTaskFrameWasRecapture = true
-            return recaptured
-        }
+        recordCaptureRefusal(device.lastCaptureRefusal, displayId)
         // No window fallback here: a cropped picture returned as bare bytes loses the origin that makes its points
         // tappable. The caller that wants a window shot asks captureScreenFrame, which carries it (H1).
         return null
@@ -1722,7 +2028,7 @@ class M0cService : AccessibilityService() {
         val candidates = windowCandidates(displayId)
         val chosen = dev.pocketagent.m0c.display.CaptureWindow.choose(candidates, allowed)
         if (chosen == null) {
-            lastTaskFrameRefusal = "no_target_window"
+            recordCaptureRefusal("no_target_window", displayId)
             return null
         }
         // Re-read the windows immediately before the shot: a window can close, or its id be reused by another app,
@@ -1734,7 +2040,7 @@ class M0cService : AccessibilityService() {
             cardVisible = reviewUp,
         )
         if (refusal != null) {
-            lastTaskFrameRefusal = refusal.name.lowercase()
+            recordCaptureRefusal(refusal.name.lowercase(), displayId, chosen.windowId)
             return null
         }
         // No bounds, no picture: a cropped image whose origin is unknown cannot be tapped on, and neither can one
@@ -1742,29 +2048,29 @@ class M0cService : AccessibilityService() {
         // negative coordinate is a real place and is accepted (VD-1124 J5).
         val bounds = chosen.bounds
         if (bounds == null || bounds.width <= 0 || bounds.height <= 0) {
-            lastTaskFrameRefusal = "no_bounds"
+            recordCaptureRefusal("no_bounds", displayId, chosen.windowId)
             return null
         }
-        val shot = windowShot(chosen.windowId, timeoutMs)
+        val shot = windowShot(chosen.windowId, displayId, timeoutMs)
         if (shot == null) {
-            if (lastTaskFrameRefusal == "none") lastTaskFrameRefusal = "screenshot_unavailable"
+            if (lastTaskFrameRefusal == "none") recordCaptureRefusal("screenshot_unavailable", displayId, chosen.windowId)
             return null
         }
         // The window can move while it is being photographed (a dialog being dismissed, the IME appearing). The bytes
         // are cropped to where it was; if it is not there now, the origin does not describe this picture.
         val after = liveWindows(displayId).firstOrNull { it.windowId == chosen.windowId }?.bounds
         if (after == null || after != bounds) {
-            lastTaskFrameRefusal = "window_moved"
+            recordCaptureRefusal("window_moved", displayId, chosen.windowId)
             return null
         }
         // H5: the approval card is read once more, *after* the shot. Read only at the start, a card that came up
         // during the capture would be in the picture — the owner's own question, cropped to the target window, given
         // to the model as the page.
         if (ball && capsuleUi.reviewCardVisible()) {
-            lastTaskFrameRefusal = "card_visible"
+            recordCaptureRefusal("card_visible", displayId, chosen.windowId)
             return null
         }
-        lastTaskFrameRefusal = "none"
+        recordCaptureRefusal("none", displayId, chosen.windowId)
         return dev.pocketagent.m0c.display.CapturedFrame(
             png = shot,
             originX = bounds.left,
@@ -1830,22 +2136,22 @@ class M0cService : AccessibilityService() {
      * FLAG_SECURE comes back as the platform's own error code and is reported as `screenshot_secure` — the caller's
      * `FrameSample` judgement then refuses it exactly like a blank capture always has.
      */
-    private suspend fun windowShot(windowId: Int, timeoutMs: Long): ByteArray? {
+    private suspend fun windowShot(windowId: Int, displayId: Int, timeoutMs: Long): ByteArray? {
         // The platform rate-limits screenshots (ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT on API 34): two steps in
         // quick succession get the second refused. One bounded retry after the platform's own interval, and only for
         // that code — a secure window must not be retried, and a real failure must not be masked by a second attempt.
-        val first = windowShotOnce(windowId, timeoutMs)
+        val first = windowShotOnce(windowId, displayId, timeoutMs)
         if (first != null) return first
         if (lastTaskFrameRefusal != "screenshot_interval") return null
         kotlinx.coroutines.delay(SCREENSHOT_RETRY_MS)
-        lastTaskFrameRefusal = "none"
-        val second = windowShotOnce(windowId, timeoutMs)
-        if (second == null && lastTaskFrameRefusal == "none") lastTaskFrameRefusal = "screenshot_interval"
+        recordCaptureRefusal("none", displayId, windowId)
+        val second = windowShotOnce(windowId, displayId, timeoutMs)
+        if (second == null && lastTaskFrameRefusal == "none") recordCaptureRefusal("screenshot_interval", displayId, windowId)
         return second
     }
 
     /** One attempt; [lastTaskFrameRefusal] carries the platform's own reason when it fails. */
-    private suspend fun windowShotOnce(windowId: Int, timeoutMs: Long): ByteArray? {
+    private suspend fun windowShotOnce(windowId: Int, displayId: Int, timeoutMs: Long): ByteArray? {
         val latch = java.util.concurrent.CountDownLatch(1)
         val result = java.util.concurrent.atomic.AtomicReference<ByteArray?>()
         val reason = java.util.concurrent.atomic.AtomicReference("timeout")
@@ -1886,7 +2192,7 @@ class M0cService : AccessibilityService() {
         }
         val png = result.get()
         if (screenshotAttempt.get() == mine) {
-            if (png == null) lastTaskFrameRefusal = reason.get()
+            if (png == null) recordCaptureRefusal(reason.get(), displayId, windowId)
         }
         return png
     }
@@ -2662,7 +2968,10 @@ class M0cService : AccessibilityService() {
         val ownerFront = runCatching { transport.exec("dumpsys activity activities", 8_000) }
             .getOrNull()
             ?.let { dev.pocketagent.m0c.display.MainScreenUse.frontOnMain(it, MAIN_DISPLAY_ID) }
-        if (dev.pocketagent.m0c.display.MainScreenUse.judge(ownerFront, pkg) ==
+        // Our own package is always "in use" on main while the owner watches it (the self-check page, the chat); a
+        // launch of our own target/inbox into its own task on the virtual display does not take it away from them.
+        // vivo 11-29: the full self-check failed APP_LAUNCH with in_use_on_main for exactly this reason.
+        if (pkg != packageName && dev.pocketagent.m0c.display.MainScreenUse.judge(ownerFront, pkg) ==
             dev.pocketagent.m0c.display.MainScreenUse.Verdict.IN_USE
         ) {
             lastLaunchRefusal = LAUNCH_IN_USE_ON_MAIN
@@ -3210,6 +3519,14 @@ class M0cService : AccessibilityService() {
         Log.i(TAG, "debug-observe windows=${windows.length()} elements=${elements.length()} ownUiPresent=$ownPresent")
     }
 
+    /** CAP-2 diagnostics: which windows the service can see right now (type:package). */
+    fun windowTypesForDiagnostics(): List<String> = runCatching {
+        windows.orEmpty().mapNotNull { window ->
+            val root = runCatching { window.root }.getOrNull()
+            "${window.type}:${root?.packageName?.toString() ?: "?"}"
+        }
+    }.getOrDefault(emptyList())
+
     fun debugWindows(displayId: Int = MAIN_DISPLAY_ID) {
         val rows = JSONArray()
         onMain {
@@ -3566,13 +3883,31 @@ class M0cService : AccessibilityService() {
                 }
             }
             "observe" -> debugObserve()
+            "ime" -> {
+                val node = findImeActionNode()
+                Log.i(
+                    TAG,
+                    "debug-ime found=${node != null} id=${node?.viewIdResourceName} " +
+                        "label=${node?.contentDescription ?: node?.text} clickable=${node?.isClickable}",
+                )
+                debugImeTree()
+            }
             "windows" -> debugWindows(intent.getIntExtra("display", MAIN_DISPLAY_ID))
             "ownui" -> debugOwnUi()
             "uidemo" -> debugUiDemo()
             "clear" -> debugClear()
             "metrics" -> recordStopMetrics("manual")
             "allow" -> authenticator.allow()
-            "deny" -> authenticator.deny()
+            "deny" -> {
+                authenticator.deny()
+                recorder.record("harness-approval", mapOf("answer" to "deny"))
+            }
+            // CAP-2: the E2E harness stands in for the owner. It completes the request the gate already made —
+            // nothing about the action is skipped; a card that was never asked cannot be answered.
+            "approve" -> ApprovalSession.pendingApprovalId()?.let { id ->
+                recorder.record("harness-approval", mapOf("approvalId" to id, "answer" to "allow"))
+                ApprovalSession.deliver(id, AuthResult.SUCCESS)
+            }
             "finish-activity" -> finishApprovalActivity()
             "status" -> recorder.record(
                 "status",

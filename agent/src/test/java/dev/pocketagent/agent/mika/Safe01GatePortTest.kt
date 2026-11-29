@@ -8,6 +8,7 @@ import com.wangzan101.mika.core.model.Part
 import com.wangzan101.mika.core.model.StopReason
 import com.wangzan101.mika.core.model.ToolSpec
 import com.wangzan101.mika.core.uistate.ActionResult as MikaActionResult
+import dev.pocketagent.contracts.ActionParams
 import dev.pocketagent.contracts.ActionRequest
 import dev.pocketagent.contracts.ActionResult
 import dev.pocketagent.contracts.ActionStatus
@@ -47,6 +48,10 @@ class Safe01GatePortTest {
     private val display = 7
 
     /** Everything the gate needs, with fakes that record what actually reached the input backend. */
+    private class TestPreparation(val request: ActionRequest) : InputPreparation {
+        override val description: String = "test"
+    }
+
     private class World(displayId: Int) {
         var wall = 2_000L
         val clock = object : Clock {
@@ -57,6 +62,7 @@ class Safe01GatePortTest {
         /** Every action the input backend was asked to prepare — the real "did anything happen" count. */
         val prepared = mutableListOf<ActionRequest>()
         var current: Observation? = null
+        var scrollFailure = false
 
         private val observationBackend = object : ObservationBackend {
             override fun observe(taskId: String, epoch: Long): Observation =
@@ -70,9 +76,7 @@ class Safe01GatePortTest {
                 cancelled: () -> Boolean,
             ): InputPreparationResult {
                 prepared += request
-                return InputPreparationResult.Ready(object : InputPreparation {
-                    override val description: String = "test"
-                })
+                return InputPreparationResult.Ready(TestPreparation(request))
             }
 
             override fun commit(
@@ -81,6 +85,10 @@ class Safe01GatePortTest {
                 guard: () -> Boolean,
             ): InputCommit = object : InputCommit {
                 override fun awaitResult(): ActionResult {
+                    if (scrollFailure && (preparation as? TestPreparation)?.request?.params is ActionParams.Scroll) {
+                        // The platform's normal no-move answer at the end of a list.
+                        return ActionResult(ActionStatus.NOT_DISPATCHED, "scroll_failed")
+                    }
                     // Move the screen so the engine's own effect check has something real to see.
                     current = current?.copy(
                         generation = (current?.generation ?: 0) + 1,
@@ -129,7 +137,26 @@ class Safe01GatePortTest {
         ),
     )
 
-    private fun port(world: World, observe: () -> Observation = { world.current!! }): GateScreenPort =
+    /** A Settings-like screen: one small horizontal strip and one large vertical list. */
+    private fun scrollingScreen(): Observation = screen().copy(
+        elements = screen().elements + listOf(
+            Element(
+                ref = "n-strip", role = ElementRole.OTHER, label = "tabs", pkg = "com.jingdong.app.mall",
+                windowId = 9, bounds = Bounds(0, 200, 900, 300), scrollable = true, displayId = display,
+            ),
+            Element(
+                ref = "n-list", role = ElementRole.OTHER, label = "list", pkg = "com.jingdong.app.mall",
+                windowId = 9, bounds = Bounds(0, 300, 900, 900), scrollable = true, displayId = display,
+            ),
+        ),
+    )
+
+    private fun port(
+        world: World,
+        observe: () -> Observation = { world.current!! },
+        launchApp: (String, Boolean) -> Boolean = { _, _ -> false },
+        installedApps: () -> List<Pair<String, String>> = { emptyList() },
+    ): GateScreenPort =
         GateScreenPort(
             engine = world.engine,
             displayId = display,
@@ -138,27 +165,81 @@ class Safe01GatePortTest {
             clock = { world.wall },
             observe = observe,
             latestStamp = { null },
+            launchApp = launchApp,
+            installedApps = installedApps,
         )
 
     @Test
-    fun aSwipeSaysAGestureWasNotAddressedNotThatAPointWasNot() {
-        // F5C item 3: `phone_swipe` and `tapXY` shared one refusal string, and on VD01 20261128-144751 that cost a
-        // turn — the model had tapped a point, been told `point_not_addressable`, and wrote "scrolling failed
-        // earlier with point_not_addressable" before reaching for a swipe. A gesture that cannot be expressed and a
-        // point with nothing under it are different answers.
+    fun aSwipeIsDispatchedAsASwipeNotRefusedAsAPoint() {
+        // Gap #1: a swipe names two points and no element; it must reach the gate's Swipe action, not share
+        // tapXY's point refusal. The point refusal keeps its own code for a point nothing contains.
         runBlocking {
             val w = World(display)
             w.current = screen()
             val port = port(w)
             port.snapshot()
-            val swipe = port.swipe(500, 850, 500, 650, 400)
-            assertTrue("the gesture is refused, not dispatched: $swipe", swipe is MikaActionResult.Failed)
-            assertEquals("gesture_not_addressable", (swipe as MikaActionResult.Failed).reason)
-            assertEquals("and nothing reached the device", 0, w.prepared.size)
-            // The point refusal keeps its own name, so the two are never confused again.
+            val swipe = port.swipe(500, 150, 500, 120, 400)
+            assertTrue("the gesture is dispatched: $swipe", swipe is MikaActionResult.Ok)
+            val request = w.prepared.single()
+            assertTrue("the backend saw a Swipe", request.params is ActionParams.Swipe)
+            assertEquals(120, (request.params as ActionParams.Swipe).toY)
             val tap = port.tapXY(5000, 5000)
             assertEquals("point_not_addressable", (tap as MikaActionResult.Failed).reason)
         }
+    }
+
+    @Test
+    fun aScrollChoosesTheLargestVerticalListAndReportsAtEndInsteadOfFailure() {
+        val w = World(display).apply { current = scrollingScreen() }
+        val p = port(w)
+        val read = runBlocking { p.snapshot() }
+        w.scrollFailure = true
+
+        val result = runBlocking { p.scroll(null, read.snapshotId, down = true) }
+
+        assertTrue("a valid list end is a no-change scroll: $result", result is MikaActionResult.Ok)
+        assertEquals(false, (result as MikaActionResult.Ok).changed)
+        assertEquals("the big vertical list was chosen first", "n-list", w.prepared.first().target.ref)
+        assertEquals("scroll_failed tries one coordinate swipe before reporting atEnd", 2, w.prepared.size)
+        assertTrue("second action is the fallback Swipe", w.prepared[1].params is ActionParams.Swipe)
+    }
+
+    @Test
+    fun aScrollWithoutAVerticalListFallsBackToASwipe() {
+        val w = World(display).apply { current = screen() }
+        val p = port(w)
+        runBlocking { p.snapshot() }
+
+        val result = runBlocking { p.scroll(null, null, down = true) }
+
+        assertTrue("the fallback is a gesture: $result", result is MikaActionResult.Ok)
+        assertTrue("the device got a Swipe", w.prepared.single().params is ActionParams.Swipe)
+    }
+
+    @Test
+    fun aCompletedActionDoesNotClaimTheScreenChanged() {
+        // A dispatch-accepted tap is not proof of a visible change. The loop's ActionEffect must settle and diff;
+        // a `changed=true` here made a no-op look like `small_change` (set01 20261129-120337).
+        val w = World(display).apply { current = screen() }
+        val p = port(w)
+        val read = kotlinx.coroutines.runBlocking { p.snapshot() }
+        val result = kotlinx.coroutines.runBlocking { p.tapRef("@e1", read.snapshotId) }
+
+        assertTrue("the tap was dispatched: $result", result is MikaActionResult.Ok)
+        assertEquals("the port did not claim a change", null, (result as MikaActionResult.Ok).changed)
+    }
+
+    @Test
+    fun aLaunchUsesTheSessionsSeamAndTheAppList() {
+        val w = World(display).apply { current = screen() }
+        var launched: String? = null
+        val p = port(w, launchApp = { pkg, _ -> launched = pkg; true }, installedApps = { listOf("com.tencent.mm" to "WeChat") })
+
+        val result = runBlocking { p.openApp("com.tencent.mm") }
+        assertTrue("the host launcher answered: $result", result is MikaActionResult.Ok)
+        assertEquals("the requested package was handed to the session", "com.tencent.mm", launched)
+        assertEquals("a launch is not an input action", 0, w.prepared.size)
+        assertEquals(listOf("com.tencent.mm" to "WeChat"), runBlocking { p.listApps() })
     }
 
     // ---- the snapshot the model sees comes from the host's own observation --------------------

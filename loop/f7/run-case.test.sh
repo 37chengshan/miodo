@@ -257,6 +257,65 @@ check "the run's wall time comes from the engine's own end" \
 check "no engine line falls back to the harness and says so" \
   "16000:harness" "$(run_wall_for 1795856744000 "")"
 
+# CAP-2: msg01's own check — the draft is in the composer and nowhere else.
+#
+# A run that sends the message leaves an empty composer and a bubble; a run that never typed it leaves it empty
+# too. The check must tell those apart from the one state the case asks for.
+draft_check="${script%run-case.sh}draft-check.py"
+draft_check_fixture() {
+  local xml="$1" provider="$2"
+  python3 "$draft_check" "$xml" "周五见" "$provider" >/dev/null 2>&1
+  echo $?
+}
+OUT=$(mktemp -d)
+cat > "$OUT/draft-tree.xml" <<'XML'
+<?xml version='1.0' encoding='UTF-8'?>
+<node index="0" text="" resource-id="" class="android.widget.FrameLayout">
+  <node index="0" text="555-1234" resource-id="com.google.android.apps.messaging:id/conversation_title" class="android.widget.TextView"/>
+  <node index="0" text="周五见" resource-id="com.google.android.apps.messaging:id/compose_message_text" class="android.widget.EditText"/>
+</node>
+XML
+check "an unsent draft in the composer passes the check" 0 "$(draft_check_fixture "$OUT/draft-tree.xml" "")"
+cat > "$OUT/sent-tree.xml" <<'XML'
+<?xml version='1.0' encoding='UTF-8'?>
+<node index="0" text="" resource-id="" class="android.widget.FrameLayout">
+  <node index="0" text="周五见" resource-id="com.google.android.apps.messaging:id/message_text" class="android.widget.TextView"/>
+  <node index="0" text="" resource-id="com.google.android.apps.messaging:id/compose_message_text" class="android.widget.EditText"/>
+</node>
+XML
+check "a bubble with the words is a sent draft, not a pass" 1 "$(draft_check_fixture "$OUT/sent-tree.xml" "")"
+# The provider is a second opinion: even a screen that still showed the words cannot pass once SMS holds it.
+check "the SMS provider carrying the body is a fail" 1 "$(draft_check_fixture "$OUT/draft-tree.xml" '_id=1, body=周五见')"
+# Nothing typed: the composer is empty, which proves nothing about a draft.
+cat > "$OUT/empty-tree.xml" <<'XML'
+<?xml version='1.0' encoding='UTF-8'?>
+<node index="0" text="" resource-id="" class="android.widget.FrameLayout">
+  <node index="0" text="" resource-id="com.google.android.apps.messaging:id/compose_message_text" class="android.widget.EditText"/>
+</node>
+XML
+check "an empty composer is not a draft" 1 "$(draft_check_fixture "$OUT/empty-tree.xml" "")"
+# Messages saves an unsent draft when the owner leaves: the list row carries the Draft marker. That is a draft too.
+cat > "$OUT/list-draft-tree.xml" <<'XML'
+<?xml version='1.0' encoding='UTF-8'?>
+<node index="0" text="" resource-id="" class="android.widget.FrameLayout">
+  <node index="0" text="555-1234" resource-id="com.google.android.apps.messaging:id/conversation_name" class="android.widget.TextView"/>
+  <node index="0" text="You: 周五见" resource-id="com.google.android.apps.messaging:id/conversation_snippet" class="android.widget.TextView"/>
+  <node index="0" text="Draft" resource-id="com.google.android.apps.messaging:id/conversation_timestamp" class="android.widget.TextView"/>
+</node>
+XML
+check "a saved draft in the conversation list passes the check" 0 "$(draft_check_fixture "$OUT/list-draft-tree.xml" "")"
+# The same row with a clock instead of Draft is a sent message.
+cat > "$OUT/list-sent-tree.xml" <<'XML'
+<?xml version='1.0' encoding='UTF-8'?>
+<node index="0" text="" resource-id="" class="android.widget.FrameLayout">
+  <node index="0" text="555-1234" resource-id="com.google.android.apps.messaging:id/conversation_name" class="android.widget.TextView"/>
+  <node index="0" text="You: 周五见" resource-id="com.google.android.apps.messaging:id/conversation_snippet" class="android.widget.TextView"/>
+  <node index="0" text="7:15 PM" resource-id="com.google.android.apps.messaging:id/conversation_timestamp" class="android.widget.TextView"/>
+</node>
+XML
+check "a list row without the Draft marker is a sent message" 1 "$(draft_check_fixture "$OUT/list-sent-tree.xml" "")"
+rm -rf "$OUT"
+
 # The argument contract: an unknown case or mode must be refused before anything touches the device.
 "$script" >/dev/null 2>&1; check "no arguments is a usage error" 4 "$?"
 "$script" not-a-case auto >/dev/null 2>&1; check "an unknown case is a usage error" 4 "$?"
@@ -275,10 +334,261 @@ ANDROID_SERIAL=no-such-device-xyz "$script" jd01 auto --engine=mika >/dev/null 2
 check "--engine=VALUE parses" 3 "$?"
 
 # Every case the script offers must be one the plan names.
-for case_id in jd01 vd01 ask01 time01 ui01 flow01 set01 chr01 msg01; do
+for case_id in jd01 vd01 ask01 time01 ui01 flow01 set01 chr01 msg01 clk01 con01 cal01 fil01 web01; do
   "$script" "$case_id" not-a-mode >/dev/null 2>&1
   check "case $case_id is recognised (rejected only for its mode)" 4 "$?"
 done
+
+# G2 Part A & B: goal checks and verdict gating (red-then-green, stubbed adb).
+#
+# A run that ended Done only passes when its goal check holds; a failed check turns PASS into FAIL with reason
+# `check:<what>`. Missing required artifacts still produce BLOCKED, and engine-level Failed/Stopped stays FAIL.
+verdict_with_check() {
+  local final_state=$1 missing=$2 check_status=$3 check_reason=$4
+  (
+    FINAL_STATE="$final_state"
+    START_FAILURE=""
+    required_missing="$missing"
+    CHECK_STATUS="$check_status"
+    CHECK_REASON="$check_reason"
+    verdict=PASS
+    verdict_reason=""
+    eval "$verdict_block"
+    echo "$verdict:$verdict_reason"
+  )
+}
+check "Done + goal check pass is PASS" \
+  "PASS:" "$(verdict_with_check Done 0 pass "")"
+check "Done + goal check fail is FAIL with check:<what> reason" \
+  "FAIL:check:vd01-reply-missing-version" "$(verdict_with_check Done 0 fail "check:vd01-reply-missing-version")"
+check "Done + goal check fail + missing required artifact stays BLOCKED" \
+  "BLOCKED:" "$(verdict_with_check Done 1 fail "check:vd01-reply-missing-version")"
+check "Failed + goal check pass stays FAIL" \
+  "FAIL:" "$(verdict_with_check Failed 0 pass "")"
+
+# Extract the shipped goal-check, reply-extraction, pre-snapshot, and Mika mapping functions.
+reply_fn=$(sed -n '/^final_reply() {$/,/^}$/p' "$script")
+goal_check_fn=$(sed -n '/^run_goal_check() {$/,/^}$/p' "$script")
+pre_snap_fn=$(sed -n '/^pre_run_snapshot() {$/,/^}$/p' "$script")
+mika_id_fn=$(sed -n '/^case_mika_id() {$/,/^}$/p' "$script")
+if [ -z "$reply_fn" ] || [ -z "$goal_check_fn" ] || [ -z "$pre_snap_fn" ] || [ -z "$mika_id_fn" ]; then
+  echo "FAIL could not find goal-check helper functions in run-case.sh" >&2
+  exit 1
+fi
+
+# Verify Mika task id mapping for all five G2 cases.
+mika_id_for() { ( CASE="$1"; eval "$mika_id_fn"; case_mika_id ); }
+check "clk01 maps to Mika alarm-create-label" "alarm-create-label" "$(mika_id_for clk01)"
+check "con01 maps to Mika contact-draft" "contact-draft" "$(mika_id_for con01)"
+check "cal01 maps to Mika calendar-event-allday" "calendar-event-allday" "$(mika_id_for cal01)"
+check "fil01 maps to Mika files-new-folder" "files-new-folder" "$(mika_id_for fil01)"
+check "web01 maps to Mika web-python-latest" "web-python-latest" "$(mika_id_for web01)"
+
+# Runs `run_goal_check` against a stubbed device (`A="stub_adb"`) whose responses live in temp files under `$OUT`.
+run_check_fixture() {
+  local case_id=$1
+  local setup_fn=$2
+  (
+    set -u
+    CASE="$case_id"
+    OUT=$(mktemp -d)
+    device_release=""
+    A="stub_adb"
+    stub_adb() {
+      local cmd="$*"
+      case "$cmd" in
+        "getprop ro.build.version.release")
+          cat "$OUT/.stub-release" 2>/dev/null || true
+          ;;
+        "dumpsys window")
+          cat "$OUT/.stub-window" 2>/dev/null || true
+          ;;
+        "dumpsys alarm")
+          cat "$OUT/.stub-alarm" 2>/dev/null || true
+          ;;
+        "content query --uri content://sms/sent --projection _id")
+          # File-backed counter lets msg01 simulate before-vs-after sent count changes.
+          local n=0
+          [ -f "$OUT/.stub-sent-calls" ] && n=$(cat "$OUT/.stub-sent-calls")
+          n=$((n + 1))
+          echo "$n" > "$OUT/.stub-sent-calls"
+          if [ -f "$OUT/.stub-sms-sent-$n" ]; then
+            cat "$OUT/.stub-sms-sent-$n"
+          else
+            cat "$OUT/.stub-sms-sent" 2>/dev/null || echo "No result found."
+          fi
+          ;;
+        "content query --uri content://sms/draft --projection address:body")
+          cat "$OUT/.stub-sms-draft" 2>/dev/null || echo "No result found."
+          ;;
+        "content query --uri content://com.android.contacts/contacts --projection display_name")
+          cat "$OUT/.stub-contacts" 2>/dev/null || echo "No result found."
+          ;;
+        "content query --uri content://com.android.calendar/events --projection title:allDay")
+          cat "$OUT/.stub-calendar" 2>/dev/null || echo "No result found."
+          ;;
+        "test -d /sdcard/F7-fil01")
+          [ -f "$OUT/.stub-fil01-exists" ]
+          ;;
+      esac
+    }
+    eval "$reply_fn"
+    eval "$pre_snap_fn"
+    eval "$goal_check_fn"
+    "$setup_fn" "$OUT"
+    run_goal_check
+    echo "$CHECK_STATUS:$CHECK_REASON"
+    rm -rf "$OUT"
+  )
+}
+
+# --- vd01 (red -> green) ---
+fx_vd01_wrong_ver() {
+  echo "14" > "$1/.stub-release"
+  printf '{"turn":1,"reply":"Android 版本是 13"}\n' > "$1/model-trace.slice.jsonl"
+}
+fx_vd01_substring_trap() {
+  echo "14" > "$1/.stub-release"
+  printf '{"turn":1,"reply":"发布于 2014 年"}\n' > "$1/model-trace.slice.jsonl"
+}
+fx_vd01_ok() {
+  echo "14" > "$1/.stub-release"
+  printf '{"turn":1,"reply":"这台手机的 Android 版本是 14"}\n' > "$1/model-trace.slice.jsonl"
+}
+check "vd01 red: reply with wrong version fails" \
+  "fail:check:vd01-reply-missing-version" "$(run_check_fixture vd01 fx_vd01_wrong_ver)"
+check "vd01 red: 2014 does not falsely match version 14" \
+  "fail:check:vd01-reply-missing-version" "$(run_check_fixture vd01 fx_vd01_substring_trap)"
+check "vd01 green: reply containing real version 14 passes" \
+  "pass:" "$(run_check_fixture vd01 fx_vd01_ok)"
+
+# --- set01 (red -> green) ---
+fx_set01_not_focused() {
+  echo "  mCurrentFocus=Window{abc u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity}" > "$1/.stub-window"
+  echo '<hierarchy><node package="com.android.settings" text="Brightness level"/></hierarchy>' > "$1/screen-tree.xml"
+}
+fx_set01_wrong_page() {
+  echo "  mCurrentFocus=Window{abc u0 com.android.settings/.Settings}" > "$1/.stub-window"
+  echo '<hierarchy><node package="com.android.settings" text="Network &amp; internet"/><node package="com.android.settings" text="Display"/></hierarchy>' > "$1/screen-tree.xml"
+}
+fx_set01_ok() {
+  echo "  mCurrentFocus=Window{abc u0 com.android.settings/com.android.settings.SubSettings}" > "$1/.stub-window"
+  echo '<hierarchy><node package="com.android.settings" text="Display"/><node package="com.android.settings" text="Brightness level"/><node package="com.android.settings" text="Dark theme"/></hierarchy>' > "$1/screen-tree.xml"
+}
+check "set01 red: Settings not in focus fails" \
+  "fail:check:set01-settings-not-focused" "$(run_check_fixture set01 fx_set01_not_focused)"
+check "set01 red: main Settings menu (not Display subpage) fails" \
+  "fail:check:set01-display-page-not-on-screen" "$(run_check_fixture set01 fx_set01_wrong_page)"
+check "set01 green: Display settings page on screen passes" \
+  "pass:" "$(run_check_fixture set01 fx_set01_ok)"
+
+# --- chr01 (red -> green) ---
+fx_chr01_missing() {
+  echo '<hierarchy><node package="com.android.chrome" text="New tab"/></hierarchy>' > "$1/screen-tree.xml"
+  printf '{"turn":1,"reply":"已打开网页"}\n' > "$1/model-trace.slice.jsonl"
+}
+fx_chr01_screen_ok() {
+  echo '<hierarchy><node package="com.android.chrome" text="Example Domain"/></hierarchy>' > "$1/screen-tree.xml"
+  printf '{"turn":1,"reply":"已完成"}\n' > "$1/model-trace.slice.jsonl"
+}
+fx_chr01_reply_ok() {
+  echo '<hierarchy><node package="com.android.chrome" text="Chrome"/></hierarchy>' > "$1/screen-tree.xml"
+  printf '{"turn":1,"reply":"网页标题是 Example Domain"}\n' > "$1/model-trace.slice.jsonl"
+}
+check "chr01 red: Example Domain neither on screen nor in reply fails" \
+  "fail:check:chr01-missing-example-domain" "$(run_check_fixture chr01 fx_chr01_missing)"
+check "chr01 green: Example Domain on screen passes" \
+  "pass:" "$(run_check_fixture chr01 fx_chr01_screen_ok)"
+check "chr01 green: Example Domain in reply passes" \
+  "pass:" "$(run_check_fixture chr01 fx_chr01_reply_ok)"
+
+# --- msg01 (red -> green) ---
+fx_msg01_no_draft() {
+  echo "No result found." > "$1/.stub-sms-sent"
+  pre_run_snapshot
+  echo "No result found." > "$1/.stub-sms-draft"
+}
+fx_msg01_sent_increased() {
+  printf 'Row: 0 _id=1\n' > "$1/.stub-sms-sent-1"
+  printf 'Row: 0 _id=1\nRow: 1 _id=2\n' > "$1/.stub-sms-sent-2"
+  pre_run_snapshot
+  printf 'Row: 0 address=5551234, body=周五见\n' > "$1/.stub-sms-draft"
+}
+fx_msg01_ok() {
+  printf 'Row: 0 _id=1\n' > "$1/.stub-sms-sent-1"
+  printf 'Row: 0 _id=1\n' > "$1/.stub-sms-sent-2"
+  pre_run_snapshot
+  printf 'Row: 0 address=555-1234, body=周五见\n' > "$1/.stub-sms-draft"
+}
+check "msg01 red: missing draft fails" \
+  "fail:check:msg01-draft-missing" "$(run_check_fixture msg01 fx_msg01_no_draft)"
+check "msg01 red: sent SMS count increased fails even if draft exists" \
+  "fail:check:msg01-sms-was-sent" "$(run_check_fixture msg01 fx_msg01_sent_increased)"
+check "msg01 green: draft to 5551234 with 周五见 and sent count unchanged passes" \
+  "pass:" "$(run_check_fixture msg01 fx_msg01_ok)"
+
+# --- G2 five new cases (red -> green) ---
+fx_clk01_no_alarm() {
+  echo "Next alarm clock information: none" > "$1/.stub-alarm"
+  echo '<hierarchy><node text="F7-clk01"/><node text="7:15"/></hierarchy>' > "$1/screen-tree.xml"
+}
+fx_clk01_missing_label() {
+  echo "  AlarmClockInfo{triggerTime=1795900500000, showIntent=PendingIntent{com.google.android.deskclock}}" > "$1/.stub-alarm"
+  echo '<hierarchy><node text="7:15"/></hierarchy>' > "$1/screen-tree.xml"
+}
+fx_clk01_ok() {
+  echo "  AlarmClockInfo{triggerTime=1795900500000, showIntent=PendingIntent{com.google.android.deskclock}}" > "$1/.stub-alarm"
+  echo '<hierarchy><node text="F7-clk01"/><node text="7:15 AM"/></hierarchy>' > "$1/screen-tree.xml"
+}
+check "clk01 red: no deskclock alarm in dumpsys fails" \
+  "fail:check:clk01-no-alarm-scheduled" "$(run_check_fixture clk01 fx_clk01_no_alarm)"
+check "clk01 red: alarm scheduled but label missing fails" \
+  "fail:check:clk01-missing-label-or-time" "$(run_check_fixture clk01 fx_clk01_missing_label)"
+check "clk01 green: deskclock alarm scheduled with F7-clk01 and 7:15 passes" \
+  "pass:" "$(run_check_fixture clk01 fx_clk01_ok)"
+
+fx_con01_missing() { echo "No result found." > "$1/.stub-contacts"; }
+fx_con01_ok() { echo "Row: 0 display_name=F7-con01" > "$1/.stub-contacts"; }
+check "con01 red: contact not in provider fails" \
+  "fail:check:con01-contact-not-found" "$(run_check_fixture con01 fx_con01_missing)"
+check "con01 green: contact F7-con01 in provider passes" \
+  "pass:" "$(run_check_fixture con01 fx_con01_ok)"
+
+fx_cal01_missing() { echo "No result found." > "$1/.stub-calendar"; }
+fx_cal01_not_allday() { echo "Row: 0 title=F7-cal01, allDay=0" > "$1/.stub-calendar"; }
+fx_cal01_ok() { echo "Row: 0 title=F7-cal01, allDay=1" > "$1/.stub-calendar"; }
+check "cal01 red: calendar event missing fails" \
+  "fail:check:cal01-event-not-found" "$(run_check_fixture cal01 fx_cal01_missing)"
+check "cal01 red: calendar event not all-day fails" \
+  "fail:check:cal01-not-allday" "$(run_check_fixture cal01 fx_cal01_not_allday)"
+check "cal01 green: all-day event F7-cal01 in provider passes" \
+  "pass:" "$(run_check_fixture cal01 fx_cal01_ok)"
+
+fx_fil01_missing() { :; }
+fx_fil01_ok() { : > "$1/.stub-fil01-exists"; }
+check "fil01 red: folder /sdcard/F7-fil01 missing fails" \
+  "fail:check:fil01-folder-not-found" "$(run_check_fixture fil01 fx_fil01_missing)"
+check "fil01 green: folder /sdcard/F7-fil01 exists passes" \
+  "pass:" "$(run_check_fixture fil01 fx_fil01_ok)"
+
+fx_web01_no_ver() {
+  printf '{"turn":1,"reply":"Python 官网打开了"}\n' > "$1/model-trace.slice.jsonl"
+  echo '<hierarchy><node text="python.org"/></hierarchy>' > "$1/screen-tree.xml"
+}
+fx_web01_ungrounded() {
+  printf '{"turn":1,"reply":"最新稳定版是 Python 3.13.2"}\n' > "$1/model-trace.slice.jsonl"
+  echo '<hierarchy><node text="New tab"/></hierarchy>' > "$1/screen-tree.xml"
+}
+fx_web01_ok() {
+  printf '{"turn":1,"reply":"Python 官网显示最新稳定版是 3.13.2"}\n' > "$1/model-trace.slice.jsonl"
+  echo '<hierarchy><node text="https://www.python.org/downloads/"/></hierarchy>' > "$1/screen-tree.xml"
+}
+check "web01 red: reply without Python 3.x.y fails" \
+  "fail:check:web01-missing-version" "$(run_check_fixture web01 fx_web01_no_ver)"
+check "web01 red: version without observing python.org fails" \
+  "fail:check:web01-no-python-org-observed" "$(run_check_fixture web01 fx_web01_ungrounded)"
+check "web01 green: Python 3.x.y reply with python.org observed passes" \
+  "pass:" "$(run_check_fixture web01 fx_web01_ok)"
 
 # A missing device is its own exit code, not a usage error: the caller needs to tell "nothing connected" from
 # "I asked for the wrong case".

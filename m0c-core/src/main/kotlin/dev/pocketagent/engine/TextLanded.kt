@@ -125,6 +125,48 @@ object TextLanded {
     }
 
     /**
+     * What the field's text should be read as after the platform's own hint answer is applied.
+     *
+     * An empty editor shows its `hintText` as `text`, and `isShowingHintText` is the platform's own flag for exactly
+     * that: a cleared Settings search box reads "Search settings", a cleared omnibox reads "Search or type web
+     * address". Comparing that to "" says the clear did not land (set01 20261129-094457, msg01 20261129-095514).
+     * A field that is showing a hint is empty by definition; so is a field whose text equals its hint even when the
+     * flag is missing, and a field with no readable text.
+     *
+     * Fail-closed is kept: this only turns "the field shows its placeholder" into "", it never invents text.
+     */
+    fun fieldText(text: String?, hint: String?, showingHint: Boolean): String? {
+        if (showingHint) return ""
+        if (text == null) return ""
+        if (hint != null && text == hint) return ""
+        return text
+    }
+
+    /**
+     * Chrome's new-tab search box (`com.android.chrome:id/search_box_text`) disappears the moment it has text: the
+     * omnibox becomes a suggestion view whose rows carry the typed words (`line_1`/`line_2`), and the field node
+     * the write was aimed at is gone by the time the read-back runs. A comparison against that stale node is
+     * therefore "not landed" for a write that plainly landed — measured on chr01, 3/3 runs
+     * (`text_not_landed` in the journal, while the suggestion list showed the URL and the page opened).
+     *
+     * The evidence here is a *new* exact occurrence of the words, compared with the screen as it was **before**
+     * the write. That distinction is the fail-closed part: a node that already said `example.com` (a top-site
+     * title, a history row, the previous field text) proves nothing, because it was there before the action; a
+     * different new string proves nothing either. Only words that were not on the screen before and are there
+     * now count, and the caller only asks this after the direct field read-back failed.
+     *
+     * @param expected the words the action asked to write.
+     * @param before every text/description string the target window held immediately before the write.
+     * @param after the same list, read again after the write.
+     */
+    fun appearedAfterReplacement(expected: String, before: List<String>, after: List<String>): Boolean {
+        val want = normalize(expected)
+        if (want.isEmpty()) return false
+        fun occurrences(list: List<String>): Int = list.count { normalize(it) == want }
+        return occurrences(after) > occurrences(before)
+    }
+
+    /**
      * How many characters of [readBack] may be recorded.
      *
      * The journal records a length and the verdict, never the text: a message can carry a phone

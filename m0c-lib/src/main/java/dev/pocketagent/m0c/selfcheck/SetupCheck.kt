@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * The three things the setup page proves by doing them, in order.
  *
  * Deliberately only three: the full compatibility self-check (`SelfCheck.kt`) is the deep one, and asking a person
- * who just wants to send a message to wait for twelve bounded items is how a setup page stops being read.
+ * who just wants to send a message to wait for thirteen items (ten of which run) is how a setup page stops being read.
  */
 enum class SetupStep(val key: String, val timeoutMs: Long) {
     /** Build the shell to the phone's own adbd (or confirm it is already up) and read one thing through it. */

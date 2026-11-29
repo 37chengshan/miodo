@@ -1,5 +1,7 @@
 package dev.pocketagent.engine
 
+import dev.pocketagent.contracts.ActionParams
+import dev.pocketagent.contracts.ActionRequest
 import dev.pocketagent.contracts.EffectDigest
 import dev.pocketagent.contracts.EffectDigests
 import dev.pocketagent.contracts.Element
@@ -66,6 +68,28 @@ object ObservationFacts {
         return EffectDigests.compute(recipient, body)
     }
 
+    /**
+     * CAP-2: the effect of **this action**, with one fallback the configured recipient/body pair cannot cover.
+     *
+     * An IME submit (Enter/Next) on a *recipient* field — Messages' "New conversation" — has no conversation title
+     * yet and no message body, so [effect] is null and the gate handed off `effect_unobservable` before the owner
+     * could even be asked (msg01 20261129-095514, 3/3 runs). What the owner is confirming there is the field's
+     * own words: the recipient that will get the conversation. The digest is (field text, empty body); the empty
+     * body is what tells [SubmitEffect] this is a non-send submit and [EffectVerifier] not to look for a bubble.
+     *
+     * The configured recipient/body pair always wins: a real conversation screen keeps the send-shaped digest even
+     * when a text field also exists.
+     */
+    fun effectFor(request: ActionRequest, observation: Observation, recipientRef: String?): EffectDigest? {
+        effect(observation, request.target.pkg, recipientRef)?.let { return it }
+        if (request.params !is ActionParams.EditorAction) return null
+        val target = observedTarget(request, observation) ?: return null
+        if (target.role != ElementRole.EDIT_TEXT) return null
+        val text = target.value?.trim().orEmpty()
+        if (text.isEmpty()) return null
+        return EffectDigests.compute(recipient = text, body = "")
+    }
+
     /** Number of visible text bubbles carrying [body] in the target conversation. */
     fun bubbleCount(observation: Observation, pkg: String, body: String): Int =
         observation.elements.count {
@@ -82,6 +106,7 @@ object ObservationFacts {
             // element's centre, so the element it acted on is the element at that point.
             dev.pocketagent.contracts.ActionParams.Tap,
             dev.pocketagent.contracts.ActionParams.LongPress,
+            dev.pocketagent.contracts.ActionParams.DoubleTap,
             -> elementsMatching(request, observation)
             is dev.pocketagent.contracts.ActionParams.TapAt -> observation.elements
                 .lastOrNull {

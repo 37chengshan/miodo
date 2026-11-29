@@ -1,0 +1,397 @@
+package dev.pocketagent.agent.mika
+
+import com.wangzan101.mika.core.uistate.ScreenCheck
+import com.wangzan101.mika.core.uistate.ScreenDiagnosis
+import com.wangzan101.mika.core.uistate.ScreenEvent
+import com.wangzan101.mika.core.uistate.ScreenFacts
+import com.wangzan101.mika.core.uistate.ScreenState
+import com.wangzan101.mika.core.uistate.VisibleTextLine
+import com.wangzan101.mika.core.uistate.normalize
+import com.wangzan101.mika.core.visual.FrameGrid
+import dev.pocketagent.contracts.Observation
+import dev.pocketagent.contracts.WindowType
+import dev.pocketagent.engine.AccessibilityEventHub
+import dev.pocketagent.m0c.display.OcrLine
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Pure-JVM frame wrapper so [ScreenObservationMedia] can be unit-tested without Android Bitmaps or [dev.pocketagent.m0c.M0cService].
+ */
+internal data class CapturedScreenFrame(
+    val png: ByteArray,
+    val originX: Int = 0,
+    val originY: Int = 0,
+    val windowWidth: Int = 0,
+    val windowHeight: Int = 0,
+)
+
+/**
+ * Media, diagnosis and event-stream backing for [GateScreenPort] (Gap #7).
+ *
+ * Bridges the host's existing device capabilities (`M0cService.captureScreenFrame`, `MlKitOcr`,
+ * `M0cService.eventHub`, `M0cService.currentContentVersion`) into Mika's [com.wangzan101.mika.core.uistate.ScreenPort]
+ * read-only observation methods:
+ *  - `screenshotPng` / `isProtected` / `frameGrid`
+ *  - `readVisibleText` (on-device OCR normalized to 0–999 screen coordinates)
+ *  - `checkScreen` (delegated to Mika's [ScreenDiagnosis.classify])
+ *  - `awaitChange` / `nextEvent` / `watchEvents` (subscriber-scoped accessibility event waiters)
+ *
+ * Every capture path refuses when [Observation.blockedApp] is true so blocked apps never leak pixels or text.
+ */
+internal class ScreenObservationMedia(
+    private val captureFrame: suspend (allowed: Set<String>) -> CapturedScreenFrame? = { null },
+    private val captureWasProtected: () -> Boolean = { false },
+    private val sampleGrid: (ByteArray) -> FrameGrid? = { null },
+    private val ocrRead: suspend (ByteArray) -> List<OcrLine> = { emptyList() },
+    private val displaySize: () -> Pair<Int, Int> = { 0 to 0 },
+    private val eventHub: AccessibilityEventHub? = null,
+    private val contentVersion: () -> Long? = { null },
+    private val nowMs: () -> Long = System::currentTimeMillis,
+    private val sleep: suspend (Long) -> Unit = { ms -> delay(ms) },
+    private val displayId: Int = dev.pocketagent.contracts.MAIN_DISPLAY_ID,
+    private val targetPackage: String? = null,
+    private val displayExists: () -> Boolean = { true },
+    private val mainScreenTopPackage: () -> String? = { null },
+    private val captureRefusal: () -> String = { "none" },
+    private val captureWasProtectedFor: (displayId: Int, windowId: Int?) -> Boolean = { _, _ -> captureWasProtected() },
+) {
+    fun lastCaptureRefusal(): String = runCatching { captureRefusal() }.getOrDefault("none")
+
+    private fun isProtectedRefusal(obs: Observation): Boolean =
+        runCatching { captureWasProtectedFor(displayId, foregroundWindowId(obs)) }.getOrDefault(false)
+
+    /**
+     * Specific, machine-readable reason why [obs] has no operable foreground window on [displayId],
+     * paired with [GateFailureMessages.hintFor] so the model never receives a vague "cannot read screen".
+     */
+    fun unreadableCode(obs: Observation): String {
+        if (obs.blockedApp) return "blocked_app"
+        if (isProtectedRefusal(obs)) return "screenshot_secure"
+        val onVirtual = displayId != dev.pocketagent.contracts.MAIN_DISPLAY_ID
+        if (onVirtual && !runCatching { displayExists() }.getOrDefault(true)) return "display_lost"
+        if (obs.windows.isEmpty()) {
+            val target = targetPackage?.takeIf { it.isNotBlank() }
+            val mainTop = if (onVirtual) runCatching { mainScreenTopPackage() }.getOrNull()?.takeIf { it.isNotBlank() } else null
+            if (target != null && mainTop == target) return "escaped_to_main"
+            if (onVirtual && target != null) return "app_process_gone"
+        }
+        return "no_foreground_window"
+    }
+
+    suspend fun screenshotPng(obs: Observation): ByteArray? {
+        if (obs.blockedApp) return null
+        return runCatching { captureFrame(allowedPackages(obs))?.png }.getOrNull()
+    }
+
+    /**
+     * Synchronous protected check for snapshot rendering: scoped to `(displayId, foregroundWindowId)` so a prior
+     * window's FLAG_SECURE refusal never sticks to a different window or display.
+     */
+    fun isProtectedCached(obs: Observation): Boolean = obs.blockedApp || isProtectedRefusal(obs)
+
+    /**
+     * Fresh protected check: never short-circuits on a stale previous capture refusal. When the prior refusal for
+     * this display+window was `screenshot_secure`, tries a fresh capture first and only reports `true` if that
+     * fresh capture still fails with `screenshot_secure`.
+     */
+    suspend fun isProtected(obs: Observation): Boolean {
+        if (obs.blockedApp) return true
+        if (!isProtectedRefusal(obs)) return false
+        val fresh = runCatching { captureFrame(allowedPackages(obs)) }.getOrNull()
+        if (fresh != null) return false
+        return isProtectedRefusal(obs)
+    }
+
+    suspend fun frameGrid(obs: Observation): FrameGrid? {
+        if (obs.blockedApp) return null
+        val png = screenshotPng(obs) ?: return null
+        return runCatching { sampleGrid(png) }.getOrNull()
+    }
+
+    suspend fun readVisibleText(obs: Observation, frameWidth: Int, frameHeight: Int): List<VisibleTextLine>? {
+        if (obs.blockedApp) return null
+        val frame = runCatching { captureFrame(allowedPackages(obs)) }.getOrNull() ?: return null
+        val lines = runCatching { ocrRead(frame.png) }.getOrNull() ?: return null
+        val (dispW, dispH) = displaySize()
+        val width = dispW.takeIf { it > 0 } ?: frameWidth.takeIf { it > 0 } ?: frame.windowWidth
+        val height = dispH.takeIf { it > 0 } ?: frameHeight.takeIf { it > 0 } ?: frame.windowHeight
+        return lines.mapNotNull { line ->
+            val text = line.text.trim()
+            if (text.isEmpty() || line.bounds.size < 4) return@mapNotNull null
+            val left = line.bounds[0] + frame.originX
+            val top = line.bounds[1] + frame.originY
+            val right = line.bounds[2] + frame.originX
+            val bottom = line.bounds[3] + frame.originY
+            VisibleTextLine(
+                text = text,
+                bounds = listOf(
+                    normalize(left, width),
+                    normalize(top, height),
+                    normalize(right, width),
+                    normalize(bottom, height),
+                ),
+                confidence = line.confidence,
+            )
+        }
+    }
+
+    suspend fun checkScreen(obs: Observation): ScreenCheck {
+        val currentApp = foregroundPkg(obs)
+        if (obs.blockedApp) {
+            return ScreenCheck(
+                state = ScreenState.PROTECTED,
+                currentApp = currentApp,
+                needsHuman = true,
+                takeoverReason = "protected",
+                cause = "App (${currentApp ?: targetPackage ?: "unknown"}) is on the protected blocklist (banking/wallet/password manager) and cannot be read.",
+            )
+        }
+        val onVirtual = displayId != dev.pocketagent.contracts.MAIN_DISPLAY_ID
+        if (onVirtual && !runCatching { displayExists() }.getOrDefault(true)) {
+            return ScreenCheck(
+                state = ScreenState.CAPTURE_UNAVAILABLE,
+                currentApp = currentApp ?: targetPackage,
+                needsHuman = true,
+                takeoverReason = "display_lost",
+                cause = "The virtual display (id=$displayId) is no longer present (wireless debugging or helper process disconnected).",
+            )
+        }
+        val hasWindow = obs.windows.isNotEmpty()
+        if (!hasWindow && onVirtual) {
+            val target = targetPackage?.takeIf { it.isNotBlank() }
+            val mainTop = runCatching { mainScreenTopPackage() }.getOrNull()?.takeIf { it.isNotBlank() }
+            if (target != null && mainTop == target) {
+                return ScreenCheck(
+                    state = ScreenState.BLANK,
+                    currentApp = target,
+                    needsHuman = true,
+                    takeoverReason = "escaped_to_main",
+                    cause = "Target app ($target) jumped to the main screen instead of the virtual display. Ask the user or continue on the main screen.",
+                )
+            }
+            if (target != null) {
+                return ScreenCheck(
+                    state = ScreenState.BLANK,
+                    currentApp = null,
+                    needsHuman = false,
+                    takeoverReason = null,
+                    cause = "Target app ($target) has no window on the virtual display (its window closed or the system killed the process). Relaunch the app or report that it closed.",
+                )
+            }
+        }
+        val readableElements = obs.elements.count { e ->
+            !e.sensitiveField && (
+                !e.label.isNullOrBlank() || !e.value.isNullOrBlank() || e.actionable || e.scrollable
+                )
+        }
+        val texts = obs.elements
+            .filterNot { it.sensitiveField }
+            .flatMap { listOfNotNull(it.label, it.value) }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        val passwordField = obs.elements.any { it.sensitiveField }
+
+        val v0 = contentVersion()
+        val changing = if (v0 != null) {
+            sleep(CHANGE_PROBE_MS)
+            contentVersion() != v0
+        } else {
+            false
+        }
+
+        // Probe via a fresh capture when a window has no readable elements OR when the prior refusal on this
+        // display+window was FLAG_SECURE — never short-circuit on a stale prior capture refusal.
+        val blackFrames = mutableListOf<Boolean>()
+        if (hasWindow && (readableElements == 0 || isProtectedRefusal(obs))) {
+            val freshPng = screenshotPng(obs)
+            if (freshPng == null) {
+                if (isProtectedRefusal(obs)) {
+                    return ScreenCheck(
+                        state = ScreenState.PROTECTED,
+                        currentApp = currentApp,
+                        needsHuman = true,
+                        takeoverReason = "protected",
+                        cause = "Current screen (${currentApp ?: targetPackage ?: "unknown"}) is protected by FLAG_SECURE and hides itself from screenshots.",
+                    )
+                }
+                if (readableElements == 0) {
+                    val refusal = lastCaptureRefusal().takeIf { it.isNotBlank() && it != "none" }
+                    if (refusal != null) {
+                        return ScreenCheck(
+                            state = ScreenState.CAPTURE_UNAVAILABLE,
+                            currentApp = currentApp,
+                            needsHuman = true,
+                            takeoverReason = ScreenDiagnosis.DISPLAY_CAPTURE,
+                            cause = "Window (${currentApp ?: "unknown"}) exposes 0 accessibility nodes and screen capture failed ($refusal). Do not spin blindly; call hand_to_user.",
+                        )
+                    }
+                }
+            } else if (readableElements == 0) {
+                val g1 = runCatching { sampleGrid(freshPng) }.getOrNull()
+                if (g1 != null) {
+                    blackFrames += isBlackFrame(g1)
+                    if (blackFrames.last()) {
+                        sleep(SECOND_FRAME_DELAY_MS)
+                        val g2 = frameGrid(obs)
+                        if (g2 != null) blackFrames += isBlackFrame(g2)
+                    }
+                }
+            }
+        }
+
+        return ScreenDiagnosis.classify(
+            ScreenFacts(
+                currentApp = currentApp,
+                hasWindow = hasWindow,
+                readableElements = readableElements,
+                changing = changing,
+                blackFrames = blackFrames,
+                texts = texts,
+                passwordField = passwordField,
+                anyWindow = hasWindow,
+                foregroundApp = currentApp,
+            ),
+        )
+    }
+
+    suspend fun awaitChange(timeoutMs: Long): Boolean {
+        val timeout = timeoutMs.coerceAtLeast(0L)
+        if (timeout == 0L) return false
+        val hub = eventHub
+        if (hub != null) {
+            val changed = CompletableDeferred<Boolean>()
+            val unsubscribe = hub.subscribe { signal ->
+                if (AccessibilityEventHub.matchesDisplay(signal, displayId)) changed.complete(true)
+            }
+            return try {
+                withTimeoutOrNull(timeout) { changed.await() } == true
+            } finally {
+                unsubscribe()
+            }
+        }
+        val startVersion = contentVersion()
+        if (startVersion != null) {
+            val deadline = nowMs() + timeout
+            while (nowMs() < deadline) {
+                if (contentVersion() != startVersion) return true
+                sleep(minOf(POLL_STEP_MS, (deadline - nowMs()).coerceAtLeast(1L)))
+            }
+            return contentVersion() != startVersion
+        }
+        sleep(timeout)
+        return false
+    }
+
+    suspend fun nextEvent(kind: String, packageName: String?, timeoutMs: Long): ScreenEvent? {
+        val hub = eventHub ?: return null
+        val timeout = timeoutMs.coerceAtLeast(0L)
+        val matched = CompletableDeferred<ScreenEvent>()
+        val unsubscribe = hub.subscribe { signal ->
+            if (AccessibilityEventHub.matches(signal, kind, packageName, displayId)) {
+                matched.complete(ScreenEvent(signal.type, signal.packageName, signal.text))
+            }
+        }
+        return try {
+            withTimeoutOrNull(timeout) { matched.await() }
+        } finally {
+            unsubscribe()
+        }
+    }
+
+    suspend fun watchEvents(
+        kind: String,
+        packageName: String?,
+        durationMs: Long,
+        maxEvents: Int,
+    ): List<ScreenEvent> {
+        val hub = eventHub ?: return emptyList()
+        val limit = maxEvents.coerceAtLeast(1)
+        val duration = durationMs.coerceAtLeast(0L)
+        val collected = mutableListOf<ScreenEvent>()
+        val reachedLimit = CompletableDeferred<Unit>()
+        val unsubscribe = hub.subscribe { signal ->
+            if (!AccessibilityEventHub.matches(signal, kind, packageName, displayId)) return@subscribe
+            val full = synchronized(collected) {
+                if (collected.size < limit) {
+                    collected += ScreenEvent(signal.type, signal.packageName, signal.text)
+                }
+                collected.size >= limit
+            }
+            if (full) reachedLimit.complete(Unit)
+        }
+        try {
+            withTimeoutOrNull(duration) { reachedLimit.await() }
+        } finally {
+            unsubscribe()
+        }
+        return synchronized(collected) { collected.toList() }
+    }
+
+    private fun allowedPackages(obs: Observation): Set<String> =
+        obs.windows.map { it.pkg }.filter { it.isNotBlank() }.toSet()
+
+    private fun foregroundWindow(obs: Observation) =
+        obs.windows.lastOrNull { it.type == WindowType.APPLICATION } ?: obs.windows.lastOrNull()
+
+    private fun foregroundPkg(obs: Observation): String? = foregroundWindow(obs)?.pkg
+
+    private fun foregroundWindowId(obs: Observation): Int? = foregroundWindow(obs)?.windowId
+
+    companion object {
+        private const val CHANGE_PROBE_MS = 120L
+        private const val SECOND_FRAME_DELAY_MS = 200L
+        private const val POLL_STEP_MS = 50L
+        private const val BLACK_LUMA_THRESHOLD = 12
+
+        internal fun isBlackFrame(grid: FrameGrid): Boolean =
+            grid.luma.isNotEmpty() && grid.luma.all { it <= BLACK_LUMA_THRESHOLD }
+
+        fun forService(
+            service: dev.pocketagent.m0c.M0cService,
+            displayId: Int,
+            fallbackPackage: String,
+        ): ScreenObservationMedia {
+            val ocr by lazy { dev.pocketagent.m0c.display.MlKitOcr() }
+            return ScreenObservationMedia(
+                captureFrame = { allowed ->
+                    val pkgs = allowed.ifEmpty {
+                        service.currentAllowedForCapture().ifEmpty {
+                            setOfNotNull(fallbackPackage.takeIf { it.isNotBlank() })
+                        }
+                    }
+                    service.captureScreenFrame(displayId, pkgs)?.let { frame ->
+                        CapturedScreenFrame(
+                            png = frame.png,
+                            originX = frame.originX,
+                            originY = frame.originY,
+                            windowWidth = frame.windowWidth,
+                            windowHeight = frame.windowHeight,
+                        )
+                    }
+                },
+                captureWasProtected = { service.lastCaptureWasProtected(displayId) },
+                captureWasProtectedFor = { dId, wId -> service.lastCaptureWasProtected(dId, wId) },
+                sampleGrid = { png ->
+                    val bmp = android.graphics.BitmapFactory.decodeByteArray(png, 0, png.size)
+                        ?: return@ScreenObservationMedia null
+                    try {
+                        FrameGrid.sample(bmp.width, bmp.height) { x, y -> bmp.getPixel(x, y) }
+                    } finally {
+                        bmp.recycle()
+                    }
+                },
+                ocrRead = { png -> ocr.read(png) },
+                displaySize = { service.displayWidth() to service.displayHeight() },
+                eventHub = service.eventHub,
+                contentVersion = { service.currentContentVersion(displayId) },
+                displayId = displayId,
+                targetPackage = fallbackPackage.takeIf { it.isNotBlank() },
+                displayExists = { displayId == dev.pocketagent.contracts.MAIN_DISPLAY_ID || service.displayExists(displayId) },
+                mainScreenTopPackage = { service.ownerScreenTop()?.substringBefore('/') },
+                captureRefusal = { service.taskFrameRefusal() },
+            )
+        }
+    }
+}

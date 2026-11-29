@@ -81,4 +81,12 @@
     <string name="ready_checked">实际检查过：%1$d / 3</string>
     <string name="ready_not_checked">还没实际检查过</string>
     <string name="ready_check_now">检查</string>
+    <string name="setup_full_title">完整自检</string>
+    <string name="setup_full_why">约 1 分钟：真的开一块虚拟屏、打开设置、点按、长按、输入中英文、滑动和返回，每一项看实际效果，再试一次模型。</string>
+    <string name="setup_full_footer">检查时屏幕上会闪过测试页，别动手机。</string>
+    <string name="setup_full_run">开始完整自检</string>
+    <string name="setup_full_stop">停止自检</string>
+    <string name="setup_full_all_ok">%1$d 项都真的做到了</string>
+    <string name="setup_full_some_failed">有 %1$d 项没做到，原因和办法写在那一行下面</string>
+    <string name="setup_full_skipped_by">跳过了：「%1$s」没通过</string>
 </resources>

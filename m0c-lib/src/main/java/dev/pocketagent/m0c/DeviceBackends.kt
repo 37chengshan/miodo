@@ -313,6 +313,11 @@ private data class GesturePreparation(
  * and must not read anything: the key goes to the display the action was planned against, even if the front window
  * has moved since.
  */
+private const val IME_ACTION_KEY_WAIT_MS = 600L
+
+/** After a focus tap Gboard can take seconds on a loaded emulator; measured 20261129-112300. */
+private const val IME_AFTER_FOCUS_WAIT_MS = 4_000L
+
 private data class KeyPreparation(
     val request: ActionRequest,
     val keyCode: Int,
@@ -403,6 +408,11 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                 ActionParams.LongPress -> when {
                     sensitive -> failed("sensitive_long_press_refused")
                     else -> prepareLongPress(request, cancelled)
+                }
+                // Same rule as LongPress: a sensitive target never gets a coordinate double-tap primitive.
+                ActionParams.DoubleTap -> when {
+                    sensitive -> failed("sensitive_double_tap_refused")
+                    else -> prepareDoubleTap(request, cancelled)
                 }
                 is ActionParams.EditorAction -> prepareEditor(request, sensitive, cancelled)
                 // Back names no element: nothing to resolve, nothing that can be relabelled under us.
@@ -636,6 +646,19 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         )
     }
 
+    private fun prepareDoubleTap(
+        request: ActionRequest,
+        cancelled: () -> Boolean,
+    ): InputPreparationResult {
+        if (!service.settleBeforeCommit(cancelled)) return failed("cancelled_before_commit")
+        val node = service.resolveNode(request.target) ?: return failed("node_missing")
+        val bounds = service.boundsOf(node)
+        if (!service.isOnScreen(bounds)) return failed("double_tap_target_offscreen")
+        return InputPreparationResult.Ready(
+            GesturePreparation(request, sensitive = false, x = bounds.exactCenterX(), y = bounds.exactCenterY(), kind = "double_tap"),
+        )
+    }
+
     private fun prepareTapAt(
         request: ActionRequest,
         sensitive: Boolean,
@@ -768,6 +791,21 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         )
     }
 
+    /**
+     * CAP-2: Enter/Next is an editor action on the field, and the field does not always show a keyboard.
+     *
+     * `ACTION_SET_TEXT` (what the model's `phone_type_text` uses) does not raise the soft keyboard. Measured on
+     * Messages' "New conversation" (20261129-095514): the recipient field held the number, `mInputShown` stayed
+     * false, and the 6 s wait for an IME action key ended in `ime_action_unavailable` — the gate had approved an
+     * action bound to a field, and the device layer refused to run it. Chrome's omnibox has the same shape.
+     *
+     * The approved action is still bound to exactly one element and the gate's checks are unchanged, so when the
+     * keyboard's action key is not on screen the same press is made as a key event (the old loop's EditorAction
+     * does the same thing through `KeyPreparation`). A key on a focused field is what the IME key would send.
+     *
+     * The wait is short on purpose: if a keyboard is going to appear it appears with focus, and six seconds of
+     * `Thread.sleep` per Enter is six seconds the model waits for nothing.
+     */
     private fun prepareEditor(
         request: ActionRequest,
         sensitive: Boolean,
@@ -776,27 +814,68 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         val input = service.resolveNode(request.target) ?: return failed("node_missing")
         if (!service.isEditable(input)) return failed("editor_target_not_editable")
         if (!service.settleBeforeCommit(cancelled)) return failed("cancelled_before_commit")
-        val deadline = SystemClock.uptimeMillis() + 6000L
+        // Focus first: a field that was never tapped has no input focus, and the IME key only appears for one
+        // that has. This is not an action — the gate already approved the field.
+        runCatching { input.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_FOCUS) }
+        fun imeKey(): InputPreparationResult? {
+            val key = service.findImeActionNode() ?: return null
+            val bounds = service.boundsOf(key)
+            if (!service.isOnScreen(bounds)) return null
+            service.recorder.record(
+                "editor-action",
+                mapOf("actionId" to request.actionId, "via" to "ime-key"),
+            )
+            return InputPreparationResult.Ready(
+                GesturePreparation(
+                    request = request,
+                    sensitive = sensitive,
+                    x = bounds.exactCenterX(),
+                    y = bounds.exactCenterY(),
+                    kind = "ime-key",
+                ),
+            )
+        }
+        var deadline = SystemClock.uptimeMillis() + IME_ACTION_KEY_WAIT_MS
         while (SystemClock.uptimeMillis() <= deadline) {
             if (cancelled()) return failed("cancelled_before_commit")
-            val key = service.findImeActionNode()
-            if (key != null) {
-                val bounds = service.boundsOf(key)
-                if (service.isOnScreen(bounds)) {
-                    return InputPreparationResult.Ready(
-                        GesturePreparation(
-                            request = request,
-                            sensitive = sensitive,
-                            x = bounds.exactCenterX(),
-                            y = bounds.exactCenterY(),
-                            kind = "ime-key",
-                        ),
-                    )
-                }
-            }
+            imeKey()?.let { return it }
             Thread.sleep(100)
         }
-        return failed("ime_action_unavailable")
+        // Focus alone does not raise the soft keyboard; a tap does (measured on Messages' recipient field:
+        // `mInputShown` became true only after the tap). The tap is on the element this action already names, so it
+        // is how the approved editor action is executed, not a second action.
+        val bounds = service.boundsOf(input)
+        if (service.isOnScreen(bounds)) {
+            service.dispatchGestureAt(bounds.exactCenterX(), bounds.exactCenterY(), request.target.displayId)
+            service.recorder.record("editor-focus", mapOf("actionId" to request.actionId))
+        }
+        deadline = SystemClock.uptimeMillis() + IME_AFTER_FOCUS_WAIT_MS
+        while (SystemClock.uptimeMillis() <= deadline) {
+            if (cancelled()) return failed("cancelled_before_commit")
+            imeKey()?.let { return it }
+            Thread.sleep(100)
+        }
+        android.util.Log.i(
+            M0cService.TAG,
+            "editor-ime-missing actionId=${request.actionId} windows=" +
+                runCatching { service.windowTypesForDiagnostics() }.getOrDefault(emptyList()).joinToString(","),
+        )
+        // The owner's own display has no shell to inject a key with (`pressKeyOnDisplay` answers only Back on MAIN),
+        // so a submit without a keyboard has no honest mechanism here: say which mechanism is missing.
+        if (request.target.displayId == dev.pocketagent.contracts.MAIN_DISPLAY_ID) {
+            return failed("ime_action_unavailable")
+        }
+        val action = (request.params as? ActionParams.EditorAction)?.action.orEmpty()
+        val code = when (action) {
+            "enter" -> dev.pocketagent.contracts.KeySpec.ENTER.keyCode
+            "search" -> dev.pocketagent.contracts.KeySpec.SEARCH.keyCode
+            else -> return failed("ime_action_unavailable")
+        }
+        service.recorder.record(
+            "editor-action",
+            mapOf("actionId" to request.actionId, "via" to "key", "keyCode" to code.toString()),
+        )
+        return InputPreparationResult.Ready(KeyPreparation(request, code, request.target.displayId))
     }
 
     override fun commit(
@@ -1035,10 +1114,29 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         // window can have arrived since the screen was observed, and the tap would land on it.
         val putBack = service.letGestureThrough(prep.request.target.displayId)
         hitTestRefusal(prep)?.let { putBack(); return ImmediateCommit(it) }
-        // The kind decides how long the finger stays down: a "long_press" gesture that used the tap duration would
-        // report a hold it never made.
-        val holdMs = if (prep.kind == "long_press") M0cService.LONG_PRESS_MS else M0cService.TAP_MS
-        val gestureId = service.dispatchGestureAt(prep.x, prep.y, prep.request.target.displayId, holdMs)
+        // Gap #9: for a non-sensitive element tap, try semantic ACTION_CLICK on the clickable ancestor-or-self first;
+        // if the node is missing, not clickable, or ACTION_CLICK returns false, fall back to a coordinate touch.
+        // Sensitive taps never reach here (they go through commitSemantic with a single ACTION_CLICK and no fallback).
+        if (prep.kind == "tap" && !prep.sensitive) {
+            val clickable = runCatching {
+                service.resolveNode(prep.request.target)?.let(service::clickableAncestorOrSelf)
+            }.getOrNull()
+            val clicked = clickable != null &&
+                runCatching { clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
+            if (clicked) {
+                service.recordPhysicalEvent(prep.request, "accessibility_click", sensitive = false)
+                putBack()
+                return ImmediateCommit(ActionResult(ActionStatus.COMPLETED, "accessibility_click"))
+            }
+        }
+        val gestureId = if (prep.kind == "double_tap") {
+            service.dispatchDoubleTapAt(prep.x, prep.y, prep.request.target.displayId)
+        } else {
+            // The kind decides how long the finger stays down: a "long_press" gesture that used the tap duration would
+            // report a hold it never made.
+            val holdMs = if (prep.kind == "long_press") M0cService.LONG_PRESS_MS else M0cService.TAP_MS
+            service.dispatchGestureAt(prep.x, prep.y, prep.request.target.displayId, holdMs)
+        }
         val sent = gestureId >= 0L
         if (sent) {
             service.recordPhysicalEvent(prep.request, prep.kind, prep.sensitive)

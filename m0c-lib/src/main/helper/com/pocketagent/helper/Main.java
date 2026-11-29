@@ -70,6 +70,8 @@ public final class Main {
     private static volatile boolean outputBroken = false;
 
     private static volatile VirtualDisplay ownedDisplay = null;
+    private static volatile DisplayAwake displayAwake = null;
+    private static volatile java.util.concurrent.ScheduledExecutorService awakeExecutor = null;
 
     /**
      * Writes one protocol line, and gives the display back if the write fails.
@@ -90,8 +92,61 @@ public final class Main {
         }
     }
 
+    /**
+     * Writes [png] to [targetPath] atomically via a sibling `.tmp` file so readers never observe a half-written PNG.
+     * Falls back to direct write if rename fails on a restrictive filesystem, and always emits an explicit
+     * `ERROR frame-write ...` line on failure so the app does not spin until `file_never_appeared`.
+     */
+    private static boolean writeAtomically(String targetPath, byte[] png) {
+        java.io.File target = new java.io.File(targetPath);
+        java.io.File tmp = new java.io.File(targetPath + ".tmp");
+        try {
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(png);
+                out.getFD().sync();
+            }
+            if (tmp.renameTo(target)) {
+                return true;
+            }
+            // Some tmpfs/FUSE mounts refuse rename over an existing path; retry after delete or fall back.
+            //noinspection ResultOfMethodCallIgnored
+            target.delete();
+            if (tmp.renameTo(target)) {
+                return true;
+            }
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            try (FileOutputStream out = new FileOutputStream(target)) {
+                out.write(png);
+                out.getFD().sync();
+            }
+            return true;
+        } catch (Throwable t) {
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            emit("ERROR frame-write " + t.getClass().getSimpleName() + ":" + t.getMessage());
+            return false;
+        }
+    }
+
     /** Gives the display back exactly once, whichever path ends this process. */
     private static synchronized void releaseOwnedDisplay() {
+        DisplayAwake awake = displayAwake;
+        displayAwake = null;
+        if (awake != null) {
+            try {
+                awake.stopAll("released");
+            } catch (Throwable ignored) {
+            }
+        }
+        java.util.concurrent.ScheduledExecutorService exec = awakeExecutor;
+        awakeExecutor = null;
+        if (exec != null) {
+            try {
+                exec.shutdownNow();
+            } catch (Throwable ignored) {
+            }
+        }
         VirtualDisplay display = ownedDisplay;
         ownedDisplay = null;
         if (display != null) {
@@ -227,6 +282,86 @@ public final class Main {
                 set.invoke(wm, displayId, 2 /* DISPLAY_IME_POLICY_HIDE */);
             }
         } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * Reads `DisplayInfo.displayGroupId` (hidden field) via `DisplayManagerGlobal.getDisplayInfo(displayId)`.
+     * Returns null when unavailable; `DisplayAwake.needed` then falls back to the `OWN_DISPLAY_GROUP` flag bit.
+     */
+    private static Integer readDisplayGroupId(Object displayManagerGlobal, int displayId) {
+        try {
+            Object info = displayManagerGlobal.getClass()
+                    .getMethod("getDisplayInfo", int.class)
+                    .invoke(displayManagerGlobal, displayId);
+            if (info == null) return null;
+            return info.getClass().getField("displayGroupId").getInt(info);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * Starts Mika-ported keep-awake (`DisplayAwake`, Apache-2.0) when the virtual display owns its display group.
+     * Logs one line at start and one line at stop under tag `MiodoAwake`.
+     */
+    private static void startDisplayAwakeIfNeeded(Object displayManagerGlobal, int displayId, int usedFlags) {
+        int ownGroupFlag = DisplayFlags.ownDisplayGroupFlag(DisplayFlags.platform());
+        Integer groupId = readDisplayGroupId(displayManagerGlobal, displayId);
+        if (!DisplayAwake.needed(usedFlags, ownGroupFlag, groupId)) {
+            return;
+        }
+        final Object power;
+        final Method userActivity;
+        try {
+            Class<?> serviceManager = Class.forName("android.os.ServiceManager");
+            android.os.IBinder binder = (android.os.IBinder) serviceManager
+                    .getMethod("getService", String.class).invoke(null, "power");
+            power = Class.forName("android.os.IPowerManager$Stub")
+                    .getMethod("asInterface", android.os.IBinder.class).invoke(null, binder);
+            userActivity = power != null ? DisplayAwake.userActivityMethod(power.getClass()) : null;
+            if (power == null || userActivity == null) {
+                android.util.Log.w(DisplayAwake.LOG_TAG,
+                        "unavailable display=" + displayId + " reason=no_per_display_userActivity");
+                return;
+            }
+        } catch (Throwable t) {
+            android.util.Log.w(DisplayAwake.LOG_TAG,
+                    "unavailable display=" + displayId + " reason=" + t.getClass().getSimpleName());
+            return;
+        }
+        java.util.concurrent.ScheduledExecutorService exec =
+                java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                    Thread t = new Thread(r, "pa-display-awake");
+                    t.setDaemon(true);
+                    return t;
+                });
+        DisplayAwake awake = new DisplayAwake(
+                id -> {
+                    try {
+                        userActivity.invoke(power, id, android.os.SystemClock.uptimeMillis(),
+                                DisplayAwake.EVENT_TOUCH, 0);
+                        return true;
+                    } catch (Throwable t) {
+                        android.util.Log.w(DisplayAwake.LOG_TAG,
+                                "poke-failed display=" + id + " cause=" + t.getClass().getSimpleName());
+                        return false;
+                    }
+                },
+                (periodMs, task) -> {
+                    java.util.concurrent.ScheduledFuture<?> f = exec.scheduleWithFixedDelay(
+                            task, 0L, periodMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+                    return () -> f.cancel(false);
+                },
+                DisplayAwake.DEFAULT_PERIOD_MS,
+                msg -> android.util.Log.i(DisplayAwake.LOG_TAG, msg)
+        );
+        awakeExecutor = exec;
+        displayAwake = awake;
+        if (!awake.start(displayId)) {
+            displayAwake = null;
+            awakeExecutor = null;
+            exec.shutdownNow();
         }
     }
 
@@ -388,6 +523,7 @@ public final class Main {
         // launched, and the IME is kept on this display instead of popping up on the owner's screen.
         setFullscreenWindowingMode(displayId);
         hideImeOn(displayId);
+        startDisplayAwakeIfNeeded(global, displayId, usedFlags);
         emit("OK display=" + live.getDisplay().getDisplayId()
                 + " size=" + width + "x" + height + " flags=" + usedFlags);
         if (outputBroken) abandonBecauseOwnerGone("ok-line");
@@ -397,10 +533,12 @@ public final class Main {
         // The main thread blocks on stdin below, so the listener needs its own looper.
         android.os.HandlerThread frameThread = new android.os.HandlerThread("pa-frames");
         frameThread.start();
+        final android.os.Handler frameHandler = new android.os.Handler(frameThread.getLooper());
         final Bitmap[] latest = new Bitmap[1];
         // The last still written for this display. A capture whose file went missing (a cleanup, a race with the
         // app's own `rm`) can be answered from here instead of spending another five seconds compressing.
         final byte[][] lastStill = new byte[1][];
+        final int[] lastStillDims = new int[2];
         // VD-1124 §2: "an empty display must never emit the phone's screen". The old set mirrored display 0 even
         // with setWindowManagerMirroringEnabled(false) (VIVO-FINDINGS-1123PM, "空屏镜像主屏"); OWN_DISPLAY_GROUP in
         // the trusted set is what actually stops it — the vivo probe's trusted rows show "无帧（不镜像）". So the
@@ -478,7 +616,7 @@ public final class Main {
             } finally {
                 image.close();
             }
-        }, new android.os.Handler(frameThread.getLooper()));
+        }, frameHandler);
 
 
         // A line a second. A helper with nothing to do otherwise writes nothing, and a closed stdout is
@@ -523,56 +661,102 @@ public final class Main {
             if (line.equals("stop")) {
                 break;
             }
-            if (line.startsWith("frame")) {
-                String path = line.length() > 6 ? line.substring(6).trim() : "/data/local/tmp/pa-frame.png";
-                // The compression runs on the frame thread, never on this one.
-                //
-                // This loop is the helper's reader of stdin, and ADB refuses a write whose window the reader has
-                // not drained. Compressing a 118 KB PNG here took long enough that the *next* command was
-                // refused (`write refused: 0x45545257`) and the reply arrived too late to be read — which looked
-                // like a timeout from the app side (2026-11-19, 5560). Handing the work to the looper that
-                // already owns the bitmaps keeps the reader responsive, and the reply still comes after the file
-                // is on disk, because that is what the caller waits for.
-                final String framePath = path;
+            if (line.equals("frameb64")) {
                 frameWrites.post(() -> {
-                    boolean wrote = false;
-                    int fw = 0, fh = 0;
-                    // Recycling and using the frame are one critical section: the ImageReader recycles the
-                    // previous bitmap the moment a new one arrives, so compressing outside the lock read freed
-                    // memory.
+                    byte[] png = null;
+                    int fw = 0;
+                    int fh = 0;
+                    Bitmap snapshot = null;
                     synchronized (latest) {
-                        Bitmap bitmap = latest[0];
-                        if (bitmap != null) {
-                            // Compress to memory first, then write once: a failed write must not leave a truncated
-                            // file that the app's whole-PNG check would poll for.
-                            java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream(1 << 17);
-                            try {
-                                bitmap.compress(Bitmap.CompressFormat.PNG, 100, buffer);
-                            } catch (Throwable t) {
-                                emit("ERROR frame-encode " + t.getClass().getSimpleName());
-                                System.out.flush();
-                                return;
-                            }
-                            byte[] png = buffer.toByteArray();
-                            try (FileOutputStream out = new FileOutputStream(framePath)) {
-                                out.write(png);
-                            } catch (Throwable t) {
-                                emit("ERROR frame-write " + t.getClass().getSimpleName());
-                                System.out.flush();
-                                return;
-                            }
-                            lastStill[0] = png;
-                            fw = bitmap.getWidth();
-                            fh = bitmap.getHeight();
-                            wrote = true;
+                        Bitmap current = latest[0];
+                        if (current != null && !current.isRecycled()) {
+                            snapshot = current.copy(Bitmap.Config.ARGB_8888, false);
                         }
                     }
-                    if (!wrote) {
-                        emit("NOFRAME");
+                    if (snapshot != null) {
+                        fw = snapshot.getWidth();
+                        fh = snapshot.getHeight();
+                        try {
+                            java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream(1 << 17);
+                            snapshot.compress(Bitmap.CompressFormat.PNG, 100, buffer);
+                            png = buffer.toByteArray();
+                        } catch (Throwable t) {
+                            emit("ERROR frame-encode " + t.getClass().getSimpleName() + ":" + t.getMessage());
+                            return;
+                        } finally {
+                            snapshot.recycle();
+                        }
+                        synchronized (lastStill) {
+                            lastStill[0] = png;
+                            lastStillDims[0] = fw;
+                            lastStillDims[1] = fh;
+                        }
                     } else {
-                        emit("FRAME " + framePath + " " + fw + "x" + fh);
+                        synchronized (lastStill) {
+                            png = lastStill[0];
+                            fw = lastStillDims[0];
+                            fh = lastStillDims[1];
+                        }
                     }
-                    System.out.flush();
+                    if (png == null || png.length == 0) {
+                        emit("NOFRAME");
+                        return;
+                    }
+                    final int maxInlineBytes = 4 * 1024 * 1024;
+                    if (png.length > maxInlineBytes) {
+                        emit("ERROR frame-inline-too-large " + png.length);
+                        return;
+                    }
+                    String b64 = android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP);
+                    if (!emit("FRAMEB64_BEGIN " + png.length + " " + fw + "x" + fh)) return;
+                    final int chunkSize = 4096;
+                    for (int off = 0; off < b64.length(); off += chunkSize) {
+                        int end = Math.min(off + chunkSize, b64.length());
+                        if (!emit("FRAMEB64_DATA " + b64.substring(off, end))) return;
+                    }
+                    emit("FRAMEB64_END");
+                });
+                continue;
+            }
+            if (line.equals("frame") || line.startsWith("frame ")) {
+                String path = line.length() > 6 ? line.substring(6).trim() : "/data/local/tmp/pa-frame.png";
+                final String framePath = path;
+                frameWrites.post(() -> {
+                    // Copy the latest bitmap under the lock and release immediately so pa-frames never stalls
+                    // behind PNG compression or disk I/O.
+                    Bitmap snapshot = null;
+                    synchronized (latest) {
+                        Bitmap current = latest[0];
+                        if (current != null && !current.isRecycled()) {
+                            snapshot = current.copy(Bitmap.Config.ARGB_8888, false);
+                        }
+                    }
+                    if (snapshot == null) {
+                        emit("NOFRAME");
+                        return;
+                    }
+                    int fw = snapshot.getWidth();
+                    int fh = snapshot.getHeight();
+                    byte[] png;
+                    try {
+                        java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream(1 << 17);
+                        snapshot.compress(Bitmap.CompressFormat.PNG, 100, buffer);
+                        png = buffer.toByteArray();
+                    } catch (Throwable t) {
+                        emit("ERROR frame-encode " + t.getClass().getSimpleName() + ":" + t.getMessage());
+                        return;
+                    } finally {
+                        snapshot.recycle();
+                    }
+                    if (!writeAtomically(framePath, png)) {
+                        return;
+                    }
+                    synchronized (lastStill) {
+                        lastStill[0] = png;
+                        lastStillDims[0] = fw;
+                        lastStillDims[1] = fh;
+                    }
+                    emit("FRAME " + framePath + " " + fw + "x" + fh);
                 });
                 continue;
             }
@@ -580,21 +764,50 @@ public final class Main {
                 String path = line.length() > 9 ? line.substring(9).trim() : "/data/local/tmp/pa-frame.png";
                 final String stillPath = path;
                 frameWrites.post(() -> {
-                    byte[] png = lastStill[0];
+                    byte[] png;
+                    int fw;
+                    int fh;
+                    synchronized (lastStill) {
+                        png = lastStill[0];
+                        fw = lastStillDims[0];
+                        fh = lastStillDims[1];
+                    }
+                    // If no previous `frame` succeeded yet, compress the live bitmap directly instead of
+                    // answering NOFRAME while the H.264 stream is actively receiving frames.
                     if (png == null) {
-                        emit("NOFRAME");
-                        System.out.flush();
+                        Bitmap snapshot = null;
+                        synchronized (latest) {
+                            Bitmap current = latest[0];
+                            if (current != null && !current.isRecycled()) {
+                                snapshot = current.copy(Bitmap.Config.ARGB_8888, false);
+                            }
+                        }
+                        if (snapshot == null) {
+                            emit("NOFRAME");
+                            return;
+                        }
+                        fw = snapshot.getWidth();
+                        fh = snapshot.getHeight();
+                        try {
+                            java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream(1 << 17);
+                            snapshot.compress(Bitmap.CompressFormat.PNG, 100, buffer);
+                            png = buffer.toByteArray();
+                        } catch (Throwable t) {
+                            emit("ERROR frame-encode " + t.getClass().getSimpleName() + ":" + t.getMessage());
+                            return;
+                        } finally {
+                            snapshot.recycle();
+                        }
+                        synchronized (lastStill) {
+                            lastStill[0] = png;
+                            lastStillDims[0] = fw;
+                            lastStillDims[1] = fh;
+                        }
+                    }
+                    if (!writeAtomically(stillPath, png)) {
                         return;
                     }
-                    try (FileOutputStream out = new FileOutputStream(stillPath)) {
-                        out.write(png);
-                    } catch (Throwable t) {
-                        emit("ERROR frame-write " + t.getClass().getSimpleName());
-                        System.out.flush();
-                        return;
-                    }
-                    emit("FRAME " + stillPath);
-                    System.out.flush();
+                    emit("FRAME " + stillPath + " " + fw + "x" + fh);
                 });
                 continue;
             }
@@ -619,10 +832,14 @@ public final class Main {
                     }
                 }
                 String verdict = encoder.start(requested);
-                frameWrites.post(() -> {
+                // Paint on frameHandler (not frameWrites/stillThread) and outside `synchronized (latest)` so
+                // encoder upload stalls can never block still captures or contend on `latest`.
+                frameHandler.post(() -> {
+                    Bitmap toDraw;
                     synchronized (latest) {
-                        if (latest[0] != null) encoder.draw(latest[0], true);
+                        toDraw = latest[0];
                     }
+                    if (toDraw != null) encoder.draw(toDraw, true);
                 });
                 emit(verdict);
                 System.out.flush();
@@ -643,11 +860,14 @@ public final class Main {
             // one when it attaches, so a window opened mid-stream is not left waiting for the next GOP.
             if (line.startsWith("keyframe")) {
                 encoder.requestKeyframe();
-                // A static screen produces no new image, so the requested I frame would never come: repaint.
-                frameWrites.post(() -> {
+                // A static screen produces no new image, so the requested I frame would never come: repaint
+                // on frameHandler outside `synchronized (latest)` so stillThread stays unblocked.
+                frameHandler.post(() -> {
+                    Bitmap toDraw;
                     synchronized (latest) {
-                        if (latest[0] != null) encoder.draw(latest[0], true);
+                        toDraw = latest[0];
                     }
+                    if (toDraw != null) encoder.draw(toDraw, true);
                 });
                 emit("KEYFRAME");
                 System.out.flush();

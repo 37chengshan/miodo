@@ -1,5 +1,9 @@
 package dev.pocketagent.agent.queue
 
+import dev.pocketagent.agent.AgentUiState
+import dev.pocketagent.agent.Row
+import dev.pocketagent.agent.TaskState
+import dev.pocketagent.agent.Waiting
 import dev.pocketagent.agent.WaitingForOwner
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,14 +12,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * F6c / QUEUE01: where a line the owner says lands, and when a queued one may start.
+ * F6c / QUEUE01 / H9: where a line the owner says lands, and when a queued one may start.
  *
- * The three sentences the acceptance names, one group each:
- *  1. **"a line during a task is queued, can be edited and cancelled, and starts at a defined moment"** —
- *     [theIntakeOrder] and [anEditAndACancelBothStopAtTheStartBoundary];
- *  2. **"a line said while the run asks a question is the answer, not a new queued task"** (device bug H9) —
- *     [aQuestionTakesTheNextLineAsItsAnswer] and [onlyAWaitThatTakesARepliesTakesALine];
- *  3. **"a task that already ended must not show as queued"** — [aFreeSessionStartsInsteadOfQueueing].
+ * The rules:
+ *  1. a line said while the run asks a question is the answer, not a queued task;
+ *  2. a line said after a task ended starts — never "queued", even if its terminal `thinking` flag was left on;
+ *  3. only a run that is actually working queues a new line; an older queue entry is not a reason to queue one more.
  */
 class QueueIntakeTest {
 
@@ -35,21 +37,33 @@ class QueueIntakeTest {
         startedAtMs = 0L,
     )
 
+    private fun taskRow(state: TaskState, endedAt: Long?) = Row.Task(
+        id = 1L,
+        title = "任务",
+        app = "App",
+        pkg = "com.example",
+        steps = emptyList(),
+        upcoming = emptyList(),
+        state = state,
+        startedAt = 0L,
+        endedAt = endedAt,
+    )
+
     // --- the intake order -------------------------------------------------------------------------------------
 
-    /** A sentence said while the run is frozen on a question is the answer — checked before "busy" (H9). */
+    /** A sentence said while the run is frozen on a question is the answer — checked before "working" (H9). */
     @Test
     fun aQuestionTakesTheNextLineAsItsAnswer() {
         val intake = QueueIntake.decide(
             text = "用工作账号",
             hasAttachments = false,
-            busy = true,
+            working = true,
             waiting = askingQuestion(),
         )
         assertEquals(SendIntake.Answer, intake)
     }
 
-    /** A captcha card is cleared on the card, not by typing: a line said then is a new task. */
+    /** A captcha card is cleared on the card, not by typing: a line said then is not an answer. */
     @Test
     fun onlyAWaitThatTakesARepliesTakesALine() {
         assertFalse(QueueIntake.acceptsAnswer(captcha()))
@@ -57,46 +71,76 @@ class QueueIntakeTest {
         assertFalse(QueueIntake.acceptsAnswer(null))
         assertEquals(
             SendIntake.Queue(SendIntake.QueueReason.Busy),
-            QueueIntake.decide("再试一次", hasAttachments = false, busy = true, waiting = captcha()),
+            QueueIntake.decide("再试一次", hasAttachments = false, working = true, waiting = captcha()),
         )
     }
 
-    /** The order is the content: answer beats busy beats pending-ahead beats start. */
+    /** The order is the content: answer beats working. */
     @Test
     fun theIntakeOrder() {
-        // An answer wins over a busy task and over lines already waiting.
         assertEquals(
             SendIntake.Answer,
-            QueueIntake.decide("A", false, busy = true, waiting = askingQuestion(), pendingAhead = 3),
+            QueueIntake.decide("A", false, working = true, waiting = askingQuestion()),
         )
-        // Busy queues, and says which kind of waiting it is.
         assertEquals(
             SendIntake.Queue(SendIntake.QueueReason.Busy),
-            QueueIntake.decide("B", false, busy = true, pendingAhead = 2),
-        )
-        // Not busy, but lines are already waiting: this one does not overtake them.
-        assertEquals(
-            SendIntake.Queue(SendIntake.QueueReason.PendingAhead),
-            QueueIntake.decide("C", false, busy = false, pendingAhead = 1),
+            QueueIntake.decide("B", false, working = true),
         )
     }
 
-    /** QUEUE01's own sentence: a task that already ended must not show as queued — a free session starts. */
+    /** H9: a task that already ended must start, even when its old terminal event left `thinking` on. */
     @Test
-    fun aFreeSessionStartsInsteadOfQueueing() {
-        assertEquals(SendIntake.Start, QueueIntake.decide("新任务", false, busy = false, pendingAhead = 0))
+    fun anEndedTaskWithLeftoverThinkingStartsInsteadOfQueueing() {
+        val ended = AgentUiState(thinking = true, rows = listOf(taskRow(TaskState.Done, endedAt = 1L)))
+        assertFalse("the row's endedAt is the authoritative ending", QueueIntake.runWorking(ended, false, false))
+        assertEquals(
+            SendIntake.Start,
+            QueueIntake.decide("新任务", false, working = QueueIntake.runWorking(ended, false, false)),
+        )
+    }
+
+    /** A handoff card on an ended task is still an ended task: the next sentence starts a new one. */
+    @Test
+    fun anEndedHandoffCardDoesNotQueueTheNextSentence() {
+        val ended = AgentUiState(
+            waiting = Waiting.Handoff,
+            rows = listOf(taskRow(TaskState.NeedsYou, endedAt = 1L)),
+        )
+        assertFalse(QueueIntake.runWorking(ended, false, false))
+        assertEquals(SendIntake.Start, QueueIntake.decide("再做一件", false, working = false, waiting = null))
+    }
+
+    /** A new planning job after the previous task ended is real work: a second line waits behind it. */
+    @Test
+    fun aPlanningJobAfterAnEndedTaskIsStillWorking() {
+        val ended = AgentUiState(thinking = true, rows = listOf(taskRow(TaskState.Done, endedAt = 1L)))
+        assertTrue(QueueIntake.runWorking(ended, plannerActive = true, loopActive = false))
+    }
+
+    /** An approval card is an in-flight run, not an ended one: a new line queues behind it. */
+    @Test
+    fun anApprovalWaitIsStillWorking() {
+        val approval = AgentUiState(
+            waiting = Waiting.Approve("App", "to", "body"),
+            rows = listOf(taskRow(TaskState.NeedsYou, endedAt = null)),
+        )
+        assertTrue(QueueIntake.runWorking(approval, plannerActive = false, loopActive = false))
+        assertEquals(
+            SendIntake.Queue(SendIntake.QueueReason.Busy),
+            QueueIntake.decide("新任务", false, working = true),
+        )
     }
 
     @Test
     fun anEmptyLineIsRefusedRatherThanQueued() {
         assertEquals(
             SendIntake.Refuse(SendIntake.RefuseReason.Empty),
-            QueueIntake.decide("   ", hasAttachments = false, busy = false),
+            QueueIntake.decide("   ", hasAttachments = false, working = false),
         )
         // An attachment with no words is a real send (an image to describe).
         assertEquals(
             SendIntake.Start,
-            QueueIntake.decide("   ", hasAttachments = true, busy = false),
+            QueueIntake.decide("   ", hasAttachments = true, working = false),
         )
     }
 
@@ -104,7 +148,7 @@ class QueueIntakeTest {
     fun aClosedSessionQueuesNothing() {
         assertEquals(
             SendIntake.Refuse(SendIntake.RefuseReason.Closed),
-            QueueIntake.decide("x", false, busy = false, closed = true),
+            QueueIntake.decide("x", false, working = false, closed = true),
         )
     }
 
@@ -147,13 +191,10 @@ class QueueIntakeTest {
         val queue = FollowUpQueue()
         queue.add(QueuedFollowUp("q3", "c1", "开始了吗"))
         val claimed = queue.claimNext(isFree = { true }, onlyConversation = "c1").single()
-        // `claimNext` returns the item as it was queued; the *queue* is what now says claimed, which is what the strip
-        // reads and what the boundary below is about.
         assertEquals("开始了吗", claimed.text)
         assertTrue("the queue marks it claimed", queue.changes.value.single().claimed)
         assertTrue(QueueEdits.edit(queue, "q3", "改成别的") is QueueEdit.Started)
         assertTrue(QueueEdits.cancel(queue, "q3") is QueueEdit.Started)
-        // And nothing changed on disk.
         assertEquals("开始了吗", queue.changes.value.single().text)
     }
 
@@ -190,18 +231,7 @@ class QueueIntakeTest {
         val item = QueuedFollowUp("q5", "c1", "plan goal", source = QueuedSource.Scheduled, windowKey = "plan1:5")
         assertFalse(QueueDrainGate.mayStart(item) { key -> key == "plan1:5" })
         assertTrue(QueueDrainGate.mayStart(item) { key -> key != "plan1:5" })
-        // An ordinary line has no window: always startable.
         assertTrue(QueueDrainGate.mayStart(QueuedFollowUp("q6", "c1", "typed")) { _ -> true })
-    }
-
-    /** The two queue reasons read differently, which is the whole point of having two. */
-    @Test
-    fun theTwoQueueReasonsAreDistinct() {
-        val busy = QueueIntake.decide("x", false, busy = true)
-        val ahead = QueueIntake.decide("x", false, busy = false, pendingAhead = 1)
-        assertEquals(SendIntake.Queue(SendIntake.QueueReason.Busy), busy)
-        assertEquals(SendIntake.Queue(SendIntake.QueueReason.PendingAhead), ahead)
-        assertTrue(busy != ahead)
     }
 
     @Test

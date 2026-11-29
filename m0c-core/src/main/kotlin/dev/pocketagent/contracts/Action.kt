@@ -20,6 +20,9 @@ enum class ActionKind {
     /** Press and hold. Same coordinate path as [TAP_XY]; refused for a sensitive target. */
     LONG_PRESS,
 
+    /** Two rapid taps in one gesture (within Android's 300 ms double-tap window). Refused for a sensitive target. */
+    DOUBLE_TAP,
+
     /**
      * A swipe across the screen (TOOLS-1124 §2).
      *
@@ -90,6 +93,13 @@ sealed interface ActionParams {
      * press is refused at prepare time rather than being given a new path through the gate.
      */
     data object LongPress : ActionParams
+
+    /**
+     * Two rapid taps on the target element, delivered as a single two-stroke gesture so the inter-tap gap stays
+     * inside Android's 300 ms double-tap window. Same gate rules as [LongPress]: classified like [Tap] and refused
+     * at prepare time for a sensitive target.
+     */
+    data object DoubleTap : ActionParams
 
     /**
      * One key press, from a closed set (TOOLS-1124 §2).
@@ -182,6 +192,7 @@ val ActionParams.kind: ActionKind
         is ActionParams.Back -> ActionKind.BACK
         is ActionParams.Scroll -> ActionKind.SCROLL
         ActionParams.LongPress -> ActionKind.LONG_PRESS
+        ActionParams.DoubleTap -> ActionKind.DOUBLE_TAP
         is ActionParams.Swipe -> ActionKind.SWIPE
         is ActionParams.Key -> ActionKind.KEY
         is ActionParams.System -> ActionKind.SYSTEM_INTENT

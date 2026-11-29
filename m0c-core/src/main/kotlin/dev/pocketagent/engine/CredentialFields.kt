@@ -77,17 +77,48 @@ object CredentialFields {
         "smsOTPCode",
     )
 
-    /** `InputType` variations that mean "password" (`TYPE_*_VARIATION_PASSWORD`). */
-    private val passwordVariations: Set<Int> = setOf(
-        0x00000010, // TYPE_NUMBER_VARIATION_PASSWORD
+    /**
+     * `InputType` variations that mean "password" for a **text** field (`TYPE_TEXT_VARIATION_*`).
+     *
+     * The class bits matter: `0x10` is `TYPE_TEXT_VARIATION_URI` for a text field and
+     * `TYPE_NUMBER_VARIATION_PASSWORD` only for a number field. Masking the variation alone
+     * called Chrome's URL bar a password box and refused every write into it
+     * (`sensitive_field`, measured 20261129-114604).
+     */
+    private val textPasswordVariations: Set<Int> = setOf(
         0x00000080, // TYPE_TEXT_VARIATION_PASSWORD
         0x00000090, // TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-        0x000000b0, // TYPE_TEXT_VARIATION_WEB_PASSWORD
         0x000000e0, // TYPE_TEXT_VARIATION_WEB_PASSWORD
+        // 0xb0 (TYPE_TEXT_VARIATION_FILTER) was here and is not a password variation; it refused filter/search
+        // fields the same way 0x10 refused the omnibox.
     )
 
-    /** `InputType.TYPE_MASK_VARIATION` — the bits `passwordVariations` is compared against. */
+    /** `InputType.TYPE_MASK_VARIATION`. */
     private const val VARIATION_MASK = 0x00000ff0
+
+    /** `InputType.TYPE_MASK_CLASS`. */
+    private const val CLASS_MASK = 0x0000000f
+    private const val CLASS_TEXT = 0x00000001
+    private const val CLASS_NUMBER = 0x00000002
+
+    /** `TYPE_NUMBER_VARIATION_PASSWORD` — only a password when the field is a number field. */
+    private const val NUMBER_VARIATION_PASSWORD = 0x00000010
+
+    /**
+     * Whether [inputType] says "password".
+     *
+     * A field with no class bits (a caller that passed the bare variation) is judged by the text rules, which is
+     * what every existing caller and test meant; `0x10` is deliberately **not** among them, because without a
+     * number class it is the URI variation — the omnibox, not a password.
+     */
+    private fun inputTypeIsPassword(inputType: Int): Boolean {
+        val variation = inputType and VARIATION_MASK
+        return when (inputType and CLASS_MASK) {
+            CLASS_NUMBER -> variation == NUMBER_VARIATION_PASSWORD
+            CLASS_TEXT -> variation in textPasswordVariations
+            else -> variation in textPasswordVariations
+        }
+    }
 
     /**
      * True when [element]'s hint, resource id, autofill hints or input type name a password.
@@ -103,7 +134,7 @@ object CredentialFields {
         inputType: Int? = null,
     ): Boolean {
         if (isPassword) return true
-        if (inputType != null && (inputType and VARIATION_MASK) in passwordVariations) return true
+        if (inputType != null && inputTypeIsPassword(inputType)) return true
         if (autofillHints?.any { it.equals("password", ignoreCase = true) } == true) return true
         return containsAny(hint, passwordWords) ||
             containsAny(resourceId, passwordWords) ||

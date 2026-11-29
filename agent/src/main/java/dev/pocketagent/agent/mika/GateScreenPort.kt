@@ -1,22 +1,29 @@
 package dev.pocketagent.agent.mika
 
 import com.wangzan101.mika.core.uistate.ActionResult
+import com.wangzan101.mika.core.uistate.BackAffordance
+import com.wangzan101.mika.core.uistate.ElementLocator
+import com.wangzan101.mika.core.uistate.Relocation
 import com.wangzan101.mika.core.uistate.ScreenPort
 import com.wangzan101.mika.core.uistate.ScreenSnapshot
 import com.wangzan101.mika.core.uistate.UiElement
+import com.wangzan101.mika.core.uistate.UiStates
 import com.wangzan101.mika.core.uistate.normalize
+import com.wangzan101.mika.core.uistate.relocate
 import dev.pocketagent.contracts.ActionParams
 import dev.pocketagent.contracts.ActionRequest
 import dev.pocketagent.contracts.ActionStatus
 import dev.pocketagent.contracts.ActionTarget
 import dev.pocketagent.contracts.Element
 import dev.pocketagent.contracts.ElementRole
+import dev.pocketagent.contracts.KeySpec
 import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.ObservationStamp
 import dev.pocketagent.contracts.Window
 import dev.pocketagent.contracts.WindowType
 import dev.pocketagent.engine.ApprovalEngine
 import dev.pocketagent.engine.FlowResult
+import dev.pocketagent.engine.ObservationFacts
 
 /**
  * F5: the one action path between Mika's loop and this app's gate.
@@ -75,14 +82,16 @@ internal class GateScreenPort(
      * neither the port uses its own sequence, which is unique per action too.
      */
     private val toolCallId: () -> String? = { null },
-    /**
-     * V-04: the host's launch seam for `phone_launch_app`, or null on a host that has no device layer.
-     *
-     * A launch is not an input event: it does not create an [ActionRequest] and must not be routed through the
-     * action gate. It still has to be the host's one launch path (the session's, with the display, the blocklist
-     * and the launch-order fix), which is why this is a callback rather than a second implementation here.
-     */
-    private val openApp: (suspend (String, Boolean) -> Boolean)? = null,
+    /** Event-driven quiet-window waiter for [waitStable] and [waitFor]; default no-op when unwired. */
+    private val waiter: ScreenQuietWaiter = ScreenQuietWaiter(contentVersion = { null }),
+    /** The session's own launch seam; false is a refusal, never a second launcher. */
+    private val launchApp: (suspend (packageName: String, cold: Boolean) -> Boolean) = { _, _ -> false },
+    /** The installed-app list for `phone_list_apps`; empty when the host has no list. */
+    private val installedApps: () -> List<Pair<String, String>> = { emptyList() },
+    /** Media and event-stream backing for screenshotPng, frameGrid, OCR, checkScreen, and event waiters. */
+    private val media: ScreenObservationMedia = ScreenObservationMedia(),
+    /** Lightweight single-snapshot read (no multi-frame stability wait) used by `waitFor` polling. */
+    private val observeLight: () -> Observation = observe,
 ) : ScreenPort {
 
     /** One action as the gate saw it, for the run record and for a test to assert on. */
@@ -153,6 +162,15 @@ internal class GateScreenPort(
     @Volatile
     var currentCallId: String? = null
 
+    /**
+     * CAP-2: the field the last text write went into.
+     *
+     * A submitting key names no element of its own, and the read the model holds was captured before the write, so
+     * its `focused` flag cannot answer "which field is focused now". This is the one fact the port itself knows.
+     */
+    @Volatile
+    private var lastTyped: Element? = null
+
     private fun callId(): String? = currentCallId ?: toolCallId()
 
     /**
@@ -187,56 +205,199 @@ internal class GateScreenPort(
         return render(obs, read)
     }
 
-    override suspend fun screenshotPng(): ByteArray? = null
+    /** Single lightweight snapshot without renumbering or multi-frame stability polling (for `waitFor` loops). */
+    private fun peekLight(): ScreenSnapshot {
+        val obs = observeLight()
+        val read = current ?: issue(obs)
+        return render(obs, read)
+    }
+
+    override suspend fun screenshotPng(): ByteArray? = media.screenshotPng(observe())
+
+    override suspend fun isProtected(): Boolean = media.isProtected(observe())
+
+    override suspend fun frameGrid(): com.wangzan101.mika.core.visual.FrameGrid? = media.frameGrid(observe())
+
+    override suspend fun readVisibleText(): List<com.wangzan101.mika.core.uistate.VisibleTextLine>? {
+        val obs = observe()
+        val read = current
+        return media.readVisibleText(obs, read?.frameWidth ?: 0, read?.frameHeight ?: 0)
+    }
+
+    override suspend fun checkScreen(): com.wangzan101.mika.core.uistate.ScreenCheck = media.checkScreen(observe())
+
+    override suspend fun awaitChange(timeoutMs: Long): Boolean = media.awaitChange(timeoutMs)
+
+    override suspend fun nextEvent(
+        kind: String,
+        packageName: String?,
+        timeoutMs: Long,
+    ): com.wangzan101.mika.core.uistate.ScreenEvent? = media.nextEvent(kind, packageName, timeoutMs)
+
+    override suspend fun watchEvents(
+        kind: String,
+        packageName: String?,
+        durationMs: Long,
+        maxEvents: Int,
+    ): List<com.wangzan101.mika.core.uistate.ScreenEvent> = media.watchEvents(kind, packageName, durationMs, maxEvents)
 
     override suspend fun tapRef(ref: String, snapshotId: String): ActionResult {
-        val read = lookup(snapshotId) ?: return refused(unknownSnapshot(snapshotId), snapshotId)
-        val named = read.byAlias[ref] ?: return refuse(ref, "tap", "ref_not_in_observation", snapshotId)
-        // A row's words are usually a child TextView that the accessibility click does nothing on; the thing to tap
-        // is the control around it. Same rule as a point tap, applied to the element's own centre, so an alias and a
-        // point on one row cannot disagree about which element the tap means.
-        val target = named.takeIf { it.actionable }
-            ?: controlAt(read, centreX(named), centreY(named), named)
+        val resolved = when (val res = resolveElementForAction(ref, "tap", snapshotId)) {
+            is ElementResolution.Refused -> return res.result
+            is ElementResolution.Found -> res.resolved
+        }
+        val target = resolved.element.takeIf { it.actionable }
+            ?: clickableAncestorFor(resolved.read, resolved.element)
             ?: return refuse(ref, "tap", "element_not_actionable", snapshotId)
-        return submit(target, ref, "tap", ActionParams.Tap, read)
+        val (flow, firstResult) = submitWithFlow(target, ref, "tap", ActionParams.Tap, resolved.read)
+        // Gap #9 + RFIX P0 #2: if a non-sensitive ACTION_CLICK returned COMPLETED, wait briefly for the screen to
+        // settle (~300 ms bounded) before deciding it had no effect. Never fall back for toggles/checkable/selected
+        // controls, and only fall back when the same target is still present with unchanged state and bounds.
+        val finalResult = if (firstResult is ActionResult.Ok &&
+            flow?.approval == null &&
+            flow?.action?.reason == "accessibility_click" &&
+            !isToggleLike(target) &&
+            !isToggleLike(resolved.element)
+        ) {
+            waiter.waitStable(TAP_FALLBACK_SETTLE_MS)
+            val afterObs = observe()
+            val afterElements = exposed(afterObs)
+            val sameTargetUnchanged = ObservationFacts.screenSignature(afterObs) == resolved.beforeSig &&
+                afterElements.any { sameElementUnchanged(target, it) }
+            if (sameTargetUnchanged) {
+                val fallbackRead = Issued(
+                    id = resolved.read.id,
+                    generation = afterObs.generation,
+                    elements = afterElements,
+                    byAlias = resolved.read.byAlias,
+                    frameWidth = resolved.read.frameWidth,
+                    frameHeight = resolved.read.frameHeight,
+                )
+                submit(target, ref, "tap_fallback", ActionParams.TapAt(centreX(target), centreY(target)), fallbackRead, keySuffix = ":fallback")
+            } else {
+                firstResult
+            }
+        } else {
+            firstResult
+        }
+        return withRelocation(finalResult, resolved.relocatedTo)
     }
 
     /**
-     * F5C item 2: a point tap, in the frame the observation advertised.
+     * F5C item 2 + Gap #9: a point tap, in the frame the observation advertised.
      *
-     * The loop converts the model's 0–999 coordinates with `toPx(x, snapshot.width)`, so what arrives here is device
-     * pixels in exactly that frame (`render` advertises the read's own frame, never a new one). The point is
-     * hit-tested against the read the model was given and becomes a tap on the smallest actionable element that
-     * contains it; `point_not_addressable` is only for a point nothing actionable contains.
+     * The point is hit-tested against the read the model was given and becomes a tap on the smallest actionable
+     * element containing it; when it lands inside a non-actionable child (e.g. an overhanging TextView or nested
+     * path node), it resolves to that child's nearest clickable ancestor before refusing `point_not_addressable`.
      */
     override suspend fun tapXY(x: Int, y: Int): ActionResult {
         val read = current ?: return refused("point_not_addressable", null)
-        val hit = controlAt(read, x, y, null) ?: return refused("point_not_addressable", read.id)
+        val hit = clickableTargetAt(read, x, y) ?: return refused("point_not_addressable", read.id)
         // Submitted as an element tap: the gate judges a named element, which is the thing the point landed on.
         return submit(hit, null, "tap", ActionParams.Tap, read)
+    }
+
+    /** Gap #10: double-tap by ref, with relocation and clickable-ancestor resolution, gated through ApprovalEngine. */
+    override suspend fun doubleTapRef(ref: String, snapshotId: String): ActionResult {
+        val resolved = when (val res = resolveElementForAction(ref, "double_tap", snapshotId)) {
+            is ElementResolution.Refused -> return res.result
+            is ElementResolution.Found -> res.resolved
+        }
+        val target = resolved.element.takeIf { it.actionable }
+            ?: clickableAncestorFor(resolved.read, resolved.element)
+            ?: return refuse(ref, "double_tap", "element_not_actionable", snapshotId)
+        val result = submit(target, ref, "double_tap", ActionParams.DoubleTap, resolved.read)
+        return withRelocation(result, resolved.relocatedTo)
+    }
+
+    /** Gap #10: double-tap by pixel coordinate, resolving to the clickable target and gated through ApprovalEngine. */
+    override suspend fun doubleTapXY(x: Int, y: Int): ActionResult {
+        val read = current ?: return refused("point_not_addressable", null)
+        val hit = clickableTargetAt(read, x, y) ?: return refused("point_not_addressable", read.id)
+        return submit(hit, null, "double_tap", ActionParams.DoubleTap, read)
     }
 
     override suspend fun typeText(ref: String?, snapshotId: String?, text: String): ActionResult {
         val named = ref ?: return refused("no_target_ref", snapshotId)
         val read = lookup(snapshotId ?: current?.id) ?: return refused(unknownSnapshot(snapshotId), snapshotId)
         val element = read.byAlias[named] ?: return refuse(named, "type", "ref_not_in_observation", read.id)
-        return submit(element, named, "type", ActionParams.SetText(text), read)
+        val result = submit(element, named, "type", ActionParams.SetText(text), read)
+        // A write the gate refused did not reach the screen; one the device accepted (even if its own read-back
+        // could not prove it) did. Only the former must not be offered as an Enter target.
+        if (result !is ActionResult.Failed || result.reason == "text_not_landed") lastTyped = element
+        return result
     }
 
+    /**
+     * Clear a field.
+     *
+     * CAP-2 addendum (G1 gap #2): `ref = null` is Mika's "the focused field" — `ScreenPort.clearAt` calls
+     * `tapXY` then `clearText(null, null)`, and refusing it meant a point-based clear could never work. The
+     * focused editor of the read the model is looking at is the field; with none focused the refusal is typed.
+     */
     override suspend fun clearText(ref: String?, snapshotId: String?): ActionResult {
-        val named = ref ?: return refused("no_target_ref", snapshotId)
         val read = lookup(snapshotId ?: current?.id) ?: return refused(unknownSnapshot(snapshotId), snapshotId)
-        val element = read.byAlias[named] ?: return refuse(named, "clear", "ref_not_in_observation", read.id)
-        return submit(element, named, "clear", ActionParams.SetText(""), read)
+        val element = if (ref != null) {
+            read.byAlias[ref] ?: return refuse(ref, "clear", "ref_not_in_observation", read.id)
+        } else {
+            read.elements.firstOrNull { it.focused && it.role == ElementRole.EDIT_TEXT }
+                ?: return refused("no_focused_field", read.id)
+        }
+        return submit(element, ref, "clear", ActionParams.SetText(""), read)
     }
 
     override suspend fun scroll(ref: String?, snapshotId: String?, down: Boolean): ActionResult {
         val requested = snapshotId ?: current?.id
         val read = lookup(requested) ?: return refused(unknownSnapshot(snapshotId), snapshotId)
         val named = ref?.let { r -> read.byAlias[r] ?: return refuse(r, "scroll", "ref_not_in_observation", read.id) }
-        val target = named ?: read.elements.firstOrNull { it.scrollable }
-        ?: return refused("no_scrollable_target", read.id)
-        return submit(target, ref, "scroll", ActionParams.Scroll(if (down) "forward" else "backward"), read)
+        // Unlike the old first-scrollable pick, a bar or a horizontal carousel must not win over the list the
+        // owner is actually looking at: choose the largest visible vertical scrollable. If there is none, the
+        // touch path is the same fallback Mika's ScrollTools uses.
+        val target = named ?: read.elements
+            .filter {
+                // A vertical viewport is usually wider than it is tall (it spans the phone width), while a
+                // horizontal carousel is a thin strip. The half-width rule keeps a full-width list and drops the
+                // strip; a node with an explicit direction is not available in the observation contract.
+                it.visible && it.scrollable &&
+                    (it.bounds.bottom - it.bounds.top) >= (it.bounds.right - it.bounds.left) / 2
+            }
+            .maxByOrNull { (it.bounds.right - it.bounds.left).toLong() * (it.bounds.bottom - it.bounds.top) }
+        if (target == null) {
+            if (read.frameWidth <= 0 || read.frameHeight <= 0) return refused("no_scrollable_target", read.id)
+            val x = read.frameWidth / 2
+            val (fromY, toY) = if (down) {
+                (read.frameHeight * 3 / 4) to (read.frameHeight / 4)
+            } else {
+                (read.frameHeight / 4) to (read.frameHeight * 3 / 4)
+            }
+            return swipe(x, fromY, x, toY, 400L)
+        }
+        val result = submit(target, ref, "scroll", ActionParams.Scroll(if (down) "forward" else "backward"), read)
+        // RFIX P2 #8: ACTION_SCROLL_* returning false can mean either true end-of-list OR a custom/non-standard
+        // scrollable view. Try one coordinate swipe across the container before reporting atEnd (changed = false).
+        if (result is ActionResult.Failed && result.reason == "scroll_failed") {
+            val beforeSig = ObservationFacts.screenSignature(observe())
+            val boxWidth = target.bounds.right - target.bounds.left
+            val boxHeight = target.bounds.bottom - target.bounds.top
+            val (x, fromY, toY) = if (boxWidth > 0 && boxHeight > 40) {
+                val cx = centreX(target)
+                val pad = (boxHeight / 5).coerceAtLeast(10)
+                val topY = target.bounds.top + pad
+                val botY = target.bounds.bottom - pad
+                if (down) Triple(cx, botY, topY) else Triple(cx, topY, botY)
+            } else if (read.frameWidth > 0 && read.frameHeight > 0) {
+                val cx = read.frameWidth / 2
+                if (down) Triple(cx, read.frameHeight * 3 / 4, read.frameHeight / 4)
+                else Triple(cx, read.frameHeight / 4, read.frameHeight * 3 / 4)
+            } else {
+                return ActionResult.Ok(changed = false)
+            }
+            val swipeResult = swipe(x, fromY, x, toY, 400L)
+            if (swipeResult is ActionResult.Failed) return swipeResult
+            val afterSig = ObservationFacts.screenSignature(observe())
+            return ActionResult.Ok(changed = afterSig != beforeSig)
+        }
+        return result
     }
 
     /**
@@ -252,19 +413,21 @@ internal class GateScreenPort(
      * *gesture* read as the refusal of a *scroll*. A tool that cannot do something says which tool cannot.
      */
     override suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): ActionResult =
-        refused("gesture_not_addressable", current?.id)
+        submitGlobal(
+            "swipe",
+            ActionParams.Swipe(fromX = x1, fromY = y1, toX = x2, toY = y2, durationMs = durationMs),
+        )
 
     /**
-     * F5C item 3: back, through the old loop's own global-action path (`ActionParams.Back`, the window as target).
-     *
-     * Not a tap on a guessed "up" control: back names no element, which is why the gate can judge it and why it can
-     * never reach something the model was not shown. It goes through [submitTarget] like every other action, so the
-     * stop latch, the ledger and the display binding are the same ones.
+     * One or two simultaneous paths. The host action model has one path, so a one-path gesture is that swipe; a
+     * two-path gesture is refused explicitly rather than silently folded into one finger.
      */
-    override suspend fun back(): ActionResult = submitGlobal("back", ActionParams.Back)
-
-    /** One key press, same path as [back]; the gate owns the rules (a submit key with no field is a typed refusal). */
-    override suspend fun pressKey(keyCode: Int): ActionResult = submitGlobal("key", ActionParams.Key(keyCode))
+    override suspend fun gesture(paths: List<List<Pair<Int, Int>>>, durationMs: Long): ActionResult {
+        if (paths.size != 1) return refused("multi_touch_unsupported", current?.id)
+        val points = paths.single()
+        if (points.size < 2) return refused("gesture_not_addressable", current?.id)
+        return swipe(points.first().first, points.first().second, points.last().first, points.last().second, durationMs)
+    }
 
     /** The engine this port currently submits through. */
     fun currentEngine(): ApprovalEngine = engine
@@ -284,92 +447,103 @@ internal class GateScreenPort(
     }
 
     /**
-     * V-04: a launch is not an input event, so it does not go through this port's gate.
-     *
-     * The host's own launch seam does the work: it owns the display, the blocklist and the ordered
-     * app-options/shell attempts. A host without one (a replay, a test) keeps the old typed refusal rather than
-     * pretending; a real refusal says which one it was so the model can report it rather than retry forever.
+     * F5C item 3 + Gap #10: back, through `ActionParams.Back`, falling back to an on-screen back/up affordance
+     * ([BackAffordance.find]) when global back is swallowed (screen unchanged) or unavailable. The fallback tap
+     * still submits through [ApprovalEngine], so it can never bypass approval or the stop latch.
      */
-    override suspend fun openApp(packageName: String, cold: Boolean): ActionResult {
-        val launch = openApp ?: return refused("launch_not_an_input", null)
-        return if (launch(packageName, cold)) {
-            ActionResult.Ok(changed = true)
-        } else {
-            ActionResult.Failed("launch_blocked_by_system")
-        }
+    override suspend fun back(): ActionResult {
+        val beforeObs = observe()
+        val beforeSig = ObservationFacts.screenSignature(beforeObs)
+        val (flow, firstResult) = submitGlobalWithFlow("back", ActionParams.Back, beforeObs)
+        if (flow?.action?.reason == "stopped") return firstResult
+        val afterObs = observe()
+        val swallowed = (firstResult is ActionResult.Ok && ObservationFacts.screenSignature(afterObs) == beforeSig) ||
+            (firstResult is ActionResult.Failed && firstResult.reason == "back_unavailable")
+        if (!swallowed) return firstResult
+        val backTarget = findBackAffordance(afterObs) ?: return firstResult
+        val baseRead = current ?: issue(afterObs).also { current = it }
+        val fallbackRead = Issued(
+            id = baseRead.id,
+            generation = afterObs.generation,
+            elements = exposed(afterObs),
+            byAlias = baseRead.byAlias,
+            frameWidth = baseRead.frameWidth,
+            frameHeight = baseRead.frameHeight,
+        )
+        return submit(backTarget, null, "back_fallback", ActionParams.Tap, fallbackRead, keySuffix = ":fallback")
     }
-
-    override suspend fun waitStable(timeoutMs: Long): Boolean = true
 
     /**
-     * V-28: alarm/timer/calendar intents go through the same gate every action does.
+     * One key press.
      *
-     * The engine's system-intent path resolves the system handler, pins the package (so OriginOS cannot show its
-     * chooser or open a vivo duplicate) and launches on the display the intent belongs to. This port supplies only
-     * the mapping from Mika's [com.wangzan101.mika.core.uistate.SystemAction]; a kind with no host intent yet is
-     * refused honestly rather than pretended.
+     * A key that **submits** (Enter, Search) sends whatever is focused, so the gate refuses a bare one by name
+     * (`key_submit_needs_field`): there is no element an approval could be bound to. The engine already models the
+     * correct shape — an [ActionParams.EditorAction] on the field the text went into (`DisplayAgentStep.kt:1349`) —
+     * and the device layer turns it into a tap on the keyboard's own action key (or, when the IME is not shown, the
+     * same ENTER press the old loop makes). This port binds it to the focused editable field of the read the model
+     * is looking at, or failing that to the field the last write went into, and only refuses when there is no such
+     * field at all. Approval is unchanged: the gate classifies an editor action as `IME_SUBMIT` and asks the
+     * authenticator (hands-off still only covers what the send guard does not call a send).
+     *
+     * Measured: Messages 20261129-095514 typed the recipient and then `phone_press_key` Enter was refused, so the
+     * run could not confirm the recipient and ended "not done"; Chrome 20261129-094931 typed the URL and its Enter
+     * was refused as well. Mika's own `phone_type_text` calls this for `pressEnter`, so the refusal also made that
+     * argument dead on this path.
      */
-    override suspend fun systemAction(
-        action: com.wangzan101.mika.core.uistate.SystemAction,
-    ): com.wangzan101.mika.core.uistate.SystemActionResult {
-        val intent = when (action) {
-            is com.wangzan101.mika.core.uistate.SystemAction.SetAlarm ->
-                dev.pocketagent.sysintent.SystemIntent.SetAlarm(
-                    hour = action.hour,
-                    minute = action.minute,
-                    label = action.label,
-                    days = action.days,
-                    vibrate = action.vibrate ?: false,
-                )
-            is com.wangzan101.mika.core.uistate.SystemAction.SetTimer ->
-                dev.pocketagent.sysintent.SystemIntent.SetTimer(action.seconds, action.label)
-            is com.wangzan101.mika.core.uistate.SystemAction.AddCalendarEvent ->
-                dev.pocketagent.sysintent.SystemIntent.AddEvent(
-                    title = action.title,
-                    beginMs = action.beginMs,
-                    endMs = action.endMs,
-                    allDay = action.allDay,
-                    location = action.location,
-                    description = action.description,
-                )
-            com.wangzan101.mika.core.uistate.SystemAction.ShowAlarms ->
-                dev.pocketagent.sysintent.SystemIntent.ShowAlarms
-        }
-        val obs = observe()
-        val window = foreground(obs)
-            ?: return com.wangzan101.mika.core.uistate.SystemActionResult(
-                ActionResult.Failed("no_foreground_window"),
-            )
-        val read = current ?: issue(obs).also { current = it }
-        val request = ActionRequest(
-            actionId = "$runId-sys-${clock()}",
-            toolCallId = key(),
-            observationGeneration = read.generation,
-            target = ActionTarget(
-                ref = "",
-                pkg = window.pkg,
-                windowId = window.windowId,
-                windowType = window.type,
-                displayId = displayId,
-            ),
-            params = ActionParams.System(intent),
-            deadline = clock() + ACTION_DEADLINE_MS,
-        )
-        val result = runCatching { engine.submit(request) }.getOrElse {
-            return com.wangzan101.mika.core.uistate.SystemActionResult(ActionResult.Failed("gate_error"))
-        }
-        val status = result.action.status
-        return com.wangzan101.mika.core.uistate.SystemActionResult(
-            result = when (status) {
-                ActionStatus.COMPLETED, ActionStatus.DISPATCHED -> ActionResult.Ok(changed = true)
-                ActionStatus.UNKNOWN -> ActionResult.Failed("unknown_outcome")
-                ActionStatus.NOT_DISPATCHED -> ActionResult.Failed(result.action.reason ?: "refused")
-            },
-            handledBy = window.pkg.takeIf { status == ActionStatus.COMPLETED },
-        )
+    override suspend fun pressKey(keyCode: Int): ActionResult {
+        val spec = KeySpec.of(keyCode)
+        if (spec == null || !spec.submits) return submitGlobal("key", ActionParams.Key(keyCode))
+        val read = current ?: return refused("key_submit_needs_field", null)
+        val typed = lastTyped
+        val field = read.elements.firstOrNull { it.role == ElementRole.EDIT_TEXT && it.focused }
+            ?: typed?.let { t -> read.elements.firstOrNull { it.ref == t.ref && it.pkg == t.pkg && it.windowId == t.windowId } }
+            ?: return refused("key_submit_needs_field", read.id)
+        return submit(field, null, "editor", ActionParams.EditorAction(spec.wire), read)
     }
 
-    override suspend fun listApps(): List<Pair<String, String>> = emptyList()
+    /**
+     * A launch is not an input event, so it does not go through this port's gate.
+     *
+     * The host supplies its own launcher seam (`EngineSession.openAppDuringRun`), which applies the blocklist,
+     * approved-package and installed-app rules. This adapter only calls it; a failure is typed here, not disguised
+     * as an input. An already-front app is a no-op so a single-app run does not waste a turn.
+     */
+    override suspend fun openApp(packageName: String, cold: Boolean): ActionResult {
+        if (packageName.isBlank()) return ActionResult.Failed("invalid_package", GateFailureMessages.hintFor("invalid_package"))
+        val window = foreground(observe())
+        if (!cold && window?.pkg == packageName) return ActionResult.Ok(changed = null)
+        return if (launchApp(packageName, cold)) {
+            ActionResult.Ok(changed = null)
+        } else {
+            ActionResult.Failed("launch_refused", GateFailureMessages.hintFor("launch_refused"))
+        }
+    }
+
+    override suspend fun waitStable(timeoutMs: Long): Boolean = waiter.waitStable(timeoutMs)
+
+    override suspend fun waitFor(condition: String, value: String?, timeoutMs: Long): Boolean =
+        waiter.waitFor(
+            condition = condition,
+            value = value,
+            timeoutMs = timeoutMs,
+            peek = ::peekLight,
+            hasActivity = { wanted ->
+                val obs = observeLight()
+                !obs.blockedApp && obs.windows.any { w ->
+                    w.activity?.contains(wanted, ignoreCase = true) == true ||
+                        w.pkg.contains(wanted, ignoreCase = true)
+                }
+            },
+        )
+
+    override suspend fun listApps(): List<Pair<String, String>> = installedApps()
+
+    // Gap #4 hygiene: these methods are still default `unsupported` in this port. Do not advertise tools that can
+    // only fail; launch/list/open-link are either implemented above or gated by the host's own flags.
+    override val supportsSystemActions: Boolean get() = false
+    override val supportsSetWheel: Boolean get() = false
+    override val supportsSystemCommand: Boolean get() = false
+    override val supportsShareText: Boolean get() = false
 
     // ---- the one place an input is asked for -------------------------------------------------
 
@@ -389,7 +563,17 @@ internal class GateScreenPort(
         kind: String,
         params: ActionParams,
         read: Issued,
-    ): ActionResult = submitTarget(
+        keySuffix: String = "",
+    ): ActionResult = submitWithFlow(element, alias, kind, params, read, keySuffix).second
+
+    private fun submitWithFlow(
+        element: Element,
+        alias: String?,
+        kind: String,
+        params: ActionParams,
+        read: Issued,
+        keySuffix: String = "",
+    ): Pair<FlowResult?, ActionResult> = submitTargetWithFlow(
         ActionTarget(
             ref = element.ref,
             pkg = element.pkg,
@@ -401,7 +585,7 @@ internal class GateScreenPort(
             // display must say so or it would be refused as "wrong display" for a screen that is exactly right.
             displayId = displayId,
         ),
-        alias, kind, params, read,
+        alias, kind, params, read, keySuffix,
     )
 
     /**
@@ -411,11 +595,17 @@ internal class GateScreenPort(
      * front now. No readable window is a refusal rather than a guessed package; a back the gate cannot bind to an app
      * is not one it should dispatch.
      */
-    private fun submitGlobal(kind: String, params: ActionParams): ActionResult {
-        val obs = observe()
-        val window = foreground(obs) ?: return refused("no_foreground_window", current?.id)
+    private fun submitGlobal(kind: String, params: ActionParams): ActionResult =
+        submitGlobalWithFlow(kind, params, observe()).second
+
+    private fun submitGlobalWithFlow(
+        kind: String,
+        params: ActionParams,
+        obs: Observation,
+    ): Pair<FlowResult?, ActionResult> {
+        val window = foreground(obs) ?: return null to refused(media.unreadableCode(obs), current?.id)
         val read = current ?: issue(obs).also { current = it }
-        return submitTarget(
+        return submitTargetWithFlow(
             ActionTarget(
                 ref = "",
                 pkg = window.pkg,
@@ -427,14 +617,16 @@ internal class GateScreenPort(
         )
     }
 
-    private fun submitTarget(
+    private fun submitTargetWithFlow(
         target: ActionTarget,
         alias: String?,
         kind: String,
         params: ActionParams,
         read: Issued,
-    ): ActionResult {
-        val key = callId()?.takeIf { it.isNotBlank() } ?: "a${++actionSeq}"
+        keySuffix: String = "",
+    ): Pair<FlowResult?, ActionResult> {
+        val baseKey = callId()?.takeIf { it.isNotBlank() } ?: "a${++actionSeq}"
+        val key = if (keySuffix.isEmpty()) baseKey else "$baseKey$keySuffix"
         val request = ActionRequest(
             actionId = "$runId-$key-${clock()}",
             // F5C item 4: the model's call, never the target ref. Two taps on one row are two calls.
@@ -450,20 +642,27 @@ internal class GateScreenPort(
         // The gate may refuse for any of its own reasons; the loop only ever sees a typed result.
         val result: FlowResult = runCatching { engine.submit(request) }.getOrElse {
             synchronized(actions) { if (at < actions.size) actions.removeAt(at) }
-            return refuse(alias, kind, "gate_error", read.id)
+            return null to refuse(alias, kind, "gate_error", read.id)
         }
         val status = result.action.status
         val code = result.action.reason
         val final = GateAction(key, alias, kind, status, code, clock(), read.id)
         synchronized(actions) { if (at < actions.size && actions[at].toolCallId == key) actions[at] = final else actions += final }
         onAction(final)
-        return when (status) {
-            ActionStatus.COMPLETED -> ActionResult.Ok(changed = true)
+        val actionResult = when (status) {
+            // A completed injection is not a changed screen. Leaving `changed` null lets ScreenSession settle,
+            // diff before/after and classify Done / SmallChange / NoEffect honestly; claiming true here made a tap
+            // that did nothing look like `small_change`, so the model never retried (set01 20261129-120337).
+            ActionStatus.COMPLETED -> ActionResult.Ok(changed = null)
             ActionStatus.DISPATCHED -> ActionResult.Ok(changed = null)
             // The host cannot say what happened: the model must reconcile, never be told it worked.
-            ActionStatus.UNKNOWN -> ActionResult.Failed("unknown_outcome")
-            ActionStatus.NOT_DISPATCHED -> ActionResult.Failed(code ?: "refused")
+            ActionStatus.UNKNOWN -> ActionResult.Failed("unknown_outcome", GateFailureMessages.hintFor("unknown_outcome"))
+            ActionStatus.NOT_DISPATCHED -> {
+                val reason = code ?: "refused"
+                ActionResult.Failed(reason, GateFailureMessages.hintFor(reason))
+            }
         }
+        return result to actionResult
     }
 
     // ---- aliases ------------------------------------------------------------------------------
@@ -512,15 +711,23 @@ internal class GateScreenPort(
         // to whatever now sits at the same index.
         val aliasOf = read.byAlias.entries.associate { (a, e) -> identity(e) to a }
         val window = foreground(obs)
+        val isProtectedScreen = media.isProtectedCached(obs)
+        val captureErr = if (!isProtectedScreen && obs.windows.isNotEmpty() && elements.isEmpty()) {
+            media.lastCaptureRefusal().takeIf { it.isNotBlank() && it != "none" }
+        } else {
+            null
+        }
         return ScreenSnapshot(
             snapshotId = read.id,
             packageName = window?.pkg ?: packageName,
             elements = elements.map { e -> toElement(e, aliasOf[identity(e)] ?: e.ref, read.frameWidth, read.frameHeight) },
             width = read.frameWidth,
             height = read.frameHeight,
-            // A blocked app is not readable: the loop must not be handed its labels.
-            protected = obs.blockedApp,
+            // A blocked app or FLAG_SECURE window is not readable: the loop must not be handed its labels.
+            protected = isProtectedScreen,
             hasWindow = obs.windows.isNotEmpty(),
+            windows = ObservationWindowTree.build(obs, { e -> aliasOf[identity(e)] }, read.frameWidth, read.frameHeight),
+            captureError = captureErr,
         )
     }
 
@@ -533,6 +740,172 @@ internal class GateScreenPort(
      * Smallest, not largest: a page-level container contains every point on the screen and tapping it is a tap on
      * nothing. Null when nothing actionable contains the point — the one case that is `point_not_addressable`.
      */
+    private data class ResolvedElement(
+        val element: Element,
+        val read: Issued,
+        val relocatedTo: String?,
+        val beforeSig: String,
+    )
+
+    private sealed interface ElementResolution {
+        data class Found(val resolved: ResolvedElement) : ElementResolution
+        data class Refused(val result: ActionResult) : ElementResolution
+    }
+
+    private fun isToggleLike(e: Element): Boolean =
+        e.checked != null || e.selected || e.role == ElementRole.CHECKBOX
+
+    private fun sameElementUnchanged(before: Element, after: Element): Boolean =
+        before.ref == after.ref &&
+            before.pkg == after.pkg &&
+            before.windowId == after.windowId &&
+            before.bounds == after.bounds &&
+            before.checked == after.checked &&
+            before.selected == after.selected &&
+            before.enabled == after.enabled &&
+            before.label == after.label &&
+            before.value == after.value
+
+    /**
+     * Gap #9 + RFIX P2 #9: resolves [ref] in [snapshotId] against the live screen, relocating the element via Mika's
+     * [relocate] when it moved/shifted since [snapshot] was taken. Old snapshotIds are still refused as
+     * `snapshot_stale`. Returns a sealed [ElementResolution] with no shared mutable failure field.
+     */
+    private fun resolveElementForAction(ref: String, kind: String, snapshotId: String): ElementResolution {
+        val read = lookup(snapshotId)
+            ?: return ElementResolution.Refused(refused(unknownSnapshot(snapshotId), snapshotId))
+        val named = read.byAlias[ref]
+            ?: return ElementResolution.Refused(refuse(ref, kind, "ref_not_in_observation", snapshotId))
+        val live = observe()
+        val beforeSig = ObservationFacts.screenSignature(live)
+        val liveElements = exposed(live)
+        val namedId = identity(named)
+        if (liveElements.any { identity(it) == namedId }) {
+            return ElementResolution.Found(ResolvedElement(named, read, relocatedTo = null, beforeSig = beforeSig))
+        }
+        val prevIdx = read.elements.indexOfFirst { it === named }.takeIf { it >= 0 }
+            ?: read.elements.indexOfFirst { identity(it) == namedId }
+        if (prevIdx < 0) {
+            return ElementResolution.Refused(refuse(ref, kind, "ref_expired", snapshotId))
+        }
+        val beforeLocators = locatorsOf(read.elements)
+        val afterLocators = locatorsOf(liveElements)
+        val shortSide = minOf(read.frameWidth, read.frameHeight).coerceAtLeast(1)
+        return when (val r = relocate(beforeLocators[prevIdx], beforeLocators, afterLocators, shortSide)) {
+            is Relocation.Found -> {
+                val moved = liveElements[r.index]
+                val liveRead = Issued(
+                    id = read.id,
+                    generation = live.generation,
+                    elements = liveElements,
+                    byAlias = read.byAlias,
+                    frameWidth = read.frameWidth,
+                    frameHeight = read.frameHeight,
+                )
+                ElementResolution.Found(
+                    ResolvedElement(moved, liveRead, relocatedTo = moved.label ?: moved.value.orEmpty(), beforeSig = beforeSig),
+                )
+            }
+            else -> ElementResolution.Refused(refuse(ref, kind, "ref_expired", snapshotId))
+        }
+    }
+
+    private fun locatorsOf(elements: List<Element>): List<ElementLocator> {
+        var lastNamed: String? = null
+        return elements.map { e ->
+            val name = e.label ?: e.value.orEmpty()
+            val loc = ElementLocator(
+                role = roleOf(e),
+                name = name,
+                resourceId = e.ref.takeUnless { it.startsWith("path:") },
+                centerX = centreX(e),
+                centerY = centreY(e),
+                context = lastNamed,
+            )
+            if (name.isNotBlank()) lastNamed = name
+            loc
+        }
+    }
+
+    private fun withRelocation(result: ActionResult, relocatedTo: String?): ActionResult =
+        if (result is ActionResult.Ok && relocatedTo != null) {
+            result.copy(relocated = true, relocatedTo = relocatedTo)
+        } else {
+            result
+        }
+
+    /**
+     * Gap #9: resolves a point tap to the smallest actionable element containing ([x], [y]), or — when the point
+     * lands inside a non-actionable child — to that child's nearest clickable ancestor (by path prefix or center).
+     */
+    private fun clickableTargetAt(read: Issued, x: Int, y: Int): Element? {
+        controlAt(read, x, y, null)?.let { return it }
+        val child = read.elements
+            .filter { e ->
+                e.visible && !e.actionable &&
+                    x >= e.bounds.left && x < e.bounds.right && y >= e.bounds.top && y < e.bounds.bottom
+            }
+            .minByOrNull { (it.bounds.right - it.bounds.left).toLong() * (it.bounds.bottom - it.bounds.top) }
+            ?: return null
+        return clickableAncestorFor(read, child)
+    }
+
+    /** Finds the nearest clickable ancestor of a non-actionable [child] in [read]. */
+    private fun clickableAncestorFor(read: Issued, child: Element): Element? {
+        if (child.ref.startsWith("path:")) {
+            val parts = child.ref.split(":", limit = 3)
+            if (parts.size == 3 && parts[2].isNotEmpty()) {
+                val prefix = "path:${parts[1]}:"
+                var segs = parts[2]
+                while (segs.contains('.')) {
+                    segs = segs.substringBeforeLast('.')
+                    val candidateRef = prefix + segs
+                    read.elements.firstOrNull {
+                        it !== child && it.visible && it.actionable &&
+                            it.pkg == child.pkg && it.windowId == child.windowId && it.ref == candidateRef
+                    }?.let { return it }
+                }
+            }
+        }
+        return controlAt(read, centreX(child), centreY(child), child)
+    }
+
+    /** Gap #10: locates an on-screen back/up affordance in [obs] via Mika's [BackAffordance.find]. */
+    private fun findBackAffordance(obs: Observation): Element? {
+        val elements = exposed(obs)
+        if (elements.isEmpty()) return null
+        val width = elements.maxOfOrNull { it.bounds.right } ?: return null
+        val height = elements.maxOfOrNull { it.bounds.bottom } ?: return null
+        if (width <= 0 || height <= 0) return null
+        val byIndex = elements.mapIndexed { i, e -> i to toBackUiElement(e, i, width, height) }
+        val picked = BackAffordance.find(byIndex.map { it.second }, width, height) ?: return null
+        val idx = picked.ref.removePrefix("#b").toIntOrNull() ?: return null
+        return elements.getOrNull(idx)
+    }
+
+    /** Lightweight projection for [BackAffordance.find] only (keeps [toElement] untouched). */
+    private fun toBackUiElement(e: Element, index: Int, width: Int, height: Int): UiElement = UiElement(
+        ref = "#b$index",
+        role = when (e.role) {
+            ElementRole.IMAGE -> "Image"
+            ElementRole.BUTTON -> "ImageButton"
+            else -> roleOf(e)
+        },
+        name = e.label ?: e.value.orEmpty(),
+        centerX = centreX(e),
+        centerY = centreY(e),
+        bounds = listOf(
+            normalize(e.bounds.left, width), normalize(e.bounds.top, height),
+            normalize(e.bounds.right, width), normalize(e.bounds.bottom, height),
+        ),
+        resourceId = e.ref.takeUnless { it.startsWith("path:") },
+        clickable = e.actionable,
+        editable = e.role == ElementRole.EDIT_TEXT,
+        scrollable = e.scrollable,
+        focused = e.focused,
+        secret = e.sensitiveField,
+    )
+
     private fun controlAt(read: Issued, x: Int, y: Int, exclude: Element?): Element? =
         read.elements
             .filter { e ->
@@ -550,12 +923,12 @@ internal class GateScreenPort(
 
     private fun refused(code: String, snapshotId: String?): ActionResult {
         record(key(), null, "refused", ActionStatus.NOT_DISPATCHED, code, snapshotId)
-        return ActionResult.Failed(code)
+        return ActionResult.Failed(code, GateFailureMessages.hintFor(code))
     }
 
     private fun refuse(ref: String?, kind: String, code: String, snapshotId: String?): ActionResult {
         record(key(), ref, kind, ActionStatus.NOT_DISPATCHED, code, snapshotId)
-        return ActionResult.Failed(code)
+        return ActionResult.Failed(code, GateFailureMessages.hintFor(code))
     }
 
     private fun key(): String = callId()?.takeIf { it.isNotBlank() } ?: "a${++actionSeq}"
@@ -580,6 +953,17 @@ internal class GateScreenPort(
      * the frame are in that same pixel space and become the 0–999 grid the model's coordinates use, so a point, a
      * row's centre and the loop's `toPx` all mean the same place.
      */
+    /**
+     * The host's element as Mika's [UiElement], with every fact the table can print (CAP-2 addendum, G1 gap #3).
+     *
+     * `resourceId`, `states`, `hint`/`placeholder`, `searchField` and `editable` were dropped here: the model could
+     * not see that a switch is on, `ActionEffect` could not see a toggle happen, and `phone_extract`/`phone_dialog`
+     * read the (still empty) window tree. `editable` is the host's own answer: after CAP-2 the host role is
+     * `EDIT_TEXT` exactly when the node reports `isEditable` (ACTION_SET_TEXT) or is an EditText —
+     * `ElementRoles.of`. `ScreenSnapshot.windows` stays empty for now: the observation carries no window tree, so
+     * `phone_extract`/`phone_dialog` still answer empty until a later task builds it; the port can only say that
+     * much.
+     */
     private fun toElement(e: Element, alias: String, width: Int, height: Int): UiElement = UiElement(
         ref = alias,
         role = roleOf(e),
@@ -590,13 +974,36 @@ internal class GateScreenPort(
             normalize(e.bounds.left, width), normalize(e.bounds.top, height),
             normalize(e.bounds.right, width), normalize(e.bounds.bottom, height),
         ),
-        resourceId = null,
+        resourceId = readableResourceId(e.ref),
         clickable = e.actionable,
         editable = e.role == ElementRole.EDIT_TEXT,
         scrollable = e.scrollable,
+        // The words on an empty field are its placeholder, not content: `hint` marks the row, `placeholder` is the
+        // text. Both come from the collector's own `hint` (ElementCollect.kt), never from the label.
+        hint = e.role == ElementRole.EDIT_TEXT && e.value.isNullOrEmpty() && !e.hint.isNullOrEmpty(),
         focused = e.focused,
         secret = e.sensitiveField,
+        placeholder = e.hint?.takeIf { e.role == ElementRole.EDIT_TEXT },
+        searchField = e.searchField,
+        states = buildSet {
+            if (e.checked == true) add(UiStates.CHECKED)
+            if (e.selected) add(UiStates.SELECTED)
+            if (!e.enabled) add(UiStates.DISABLED)
+        },
     )
+
+    /**
+     * Mika's `readableResourceId` (`ScreenReader.kt:310`): the short id after the last `/`, only when it is a word
+     * (`^[A-Za-z0-9_]{4,}$` with at least three letters) — `android:id/title` is a word too, but so is every row
+     * on Settings; the value is the extract/query contract, not an identity. A positional `path:` ref is never an id.
+     */
+    private fun readableResourceId(ref: String): String? {
+        if (ref.startsWith("path:")) return null
+        val short = ref.substringAfterLast('/')
+        return short.takeIf {
+            Regex("^[A-Za-z0-9_]{4,}$").matches(it) && Regex("[A-Za-z]{3}").containsMatchIn(it)
+        }
+    }
 
     /** The host's role names, as the strings Mika's element table prints. */
     private fun roleOf(e: Element): String = when (e.role) {
@@ -615,6 +1022,9 @@ internal class GateScreenPort(
 
         /** How many reads the port remembers, so a refusal can say "stale" rather than "unknown". */
         const val ISSUED_MEMORY = 8
+
+        /** Bounded quiet settle budget before deciding ACTION_CLICK had no effect (RFIX P0 #2). */
+        const val TAP_FALLBACK_SETTLE_MS = 300L
     }
 }
 

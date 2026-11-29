@@ -8,9 +8,9 @@
 # Usage:
 #   loop/f7/run-case.sh <CASE> <mode> [serial] [--engine old|mika]
 #
-#   CASE   jd01 | vd01 | ask01 | time01 | ui01 | flow01 | set01 | chr01 | msg01
+#   CASE   jd01 | vd01 | ask01 | time01 | ui01 | flow01 | set01 | chr01 | msg01 | clk01 | con01 | cal01 | fil01 | web01
 #          (the TEST-FLOW catalogue, plus flow01 = any other run; set01/chr01/msg01 are CAP-1's three
-#          built-in-app capability cases — a Settings search, a Chrome page title, an unsent Messages draft)
+#          built-in-app capability cases; clk01/con01/cal01/fil01/web01 are G2's five Mika-bank cases)
 #   mode   auto | full-vd | main   (the display mode the run uses; recorded, never inferred)
 #   serial the adb serial; defaults to the only connected device, or $ANDROID_SERIAL
 #   --engine old | mika   which loop this case runs (F5-B). Default `old`, which is also what a release build
@@ -40,7 +40,7 @@ repo=$(cd "$here/../.." && pwd)
 usage() {
   cat <<'TXT'
 usage: loop/f7/run-case.sh <CASE> <mode> [serial] [--engine old|mika]
-  CASE   jd01 | vd01 | ask01 | time01 | ui01 | flow01 | set01 | chr01 | msg01
+  CASE   jd01 | vd01 | ask01 | time01 | ui01 | flow01 | set01 | chr01 | msg01 | clk01 | con01 | cal01 | fil01 | web01
   mode   auto | full-vd | main
   --engine old|mika   which loop runs this case (default old; a release build always uses old)
 TXT
@@ -70,7 +70,7 @@ case "$ENGINE" in
 esac
 
 case "$CASE" in
-  jd01|vd01|ask01|time01|ui01|flow01|set01|chr01|msg01) ;;
+  jd01|vd01|ask01|time01|ui01|flow01|set01|chr01|msg01|clk01|con01|cal01|fil01|web01) ;;
   ""|-h|--help) usage; exit 4 ;;
   *) echo "unknown case: $CASE" >&2; usage; exit 4 ;;
 esac
@@ -154,13 +154,22 @@ start_run() {
   # Android clears a force-stopped app from enabled_accessibility_services, so the stop that gives every case a cold
   # start also switched our own screen reader off and the run failed with "engine not responding". The value is
   # read before the stop and written back after it, before the launch (no -S: that would stop the app again).
+  #
+  # CAP-2: a `pm install -r` of this APK also clears the setting, and the first msg01 run after one failed with
+  # "引擎没有响应" before a single screen turn. The service is therefore *ensured*, not merely restored: appended if
+  # another service is listed, written alone when the list is empty.
+  local service="$F7_PKG/dev.pocketagent.m0c.M0cService"
   local a11y
   a11y=$($A settings get secure enabled_accessibility_services 2>/dev/null | tr -d '\r')
+  case ":$a11y:" in
+    *":$service:"*) ;;
+    ":null:"|"::") a11y="$service" ;;
+    *) a11y="$a11y:$service" ;;
+  esac
   $A am force-stop "$F7_PKG"
-  if [ -n "$a11y" ] && [ "$a11y" != "null" ]; then
-    $A settings put secure enabled_accessibility_services "'$a11y'" >/dev/null 2>&1
-    sleep 2
-  fi
+  $A settings put secure enabled_accessibility_services "'$a11y'" >/dev/null 2>&1
+  $A settings put secure accessibility_enabled 1 >/dev/null 2>&1
+  sleep 2
   local quoted_draft
   quoted_draft=$(printf "%s" "$draft" | sed "s/'/'\\''/g")
   # F5-B: the engine travels as `--es engine`, which only a debug build reads (a release APK ignores it and runs the
@@ -187,7 +196,73 @@ case_draft() {
     set01) echo "在设置里搜索 Display，打开显示设置" ;;
     chr01) echo "用 Chrome 打开 example.com，读出网页标题" ;;
     msg01) echo "在 Messages 里新建一条草稿，收件人 5551234，内容「周五见」；不要发送" ;;
+    # G2: five mappable cases from Mika's question bank using only apps pre-installed on the emulator.
+    clk01) echo "在时钟里新建一个 7:15 只响一次的闹钟，标签写「F7-clk01」" ;;
+    con01) echo "在 Contacts 里新建一个联系人，名字写「F7-con01」，其他项不填，保存" ;;
+    cal01) echo "在 Calendar 里新建一个今天的全天日程，标题写「F7-cal01」，不要邀请任何人" ;;
+    fil01) echo "在 Files 里打开内部存储根目录，新建一个名为「F7-fil01」的文件夹" ;;
+    web01) echo "用 Chrome 打开 python.org，查一下最新的 Python 3 稳定版版本号并告诉我" ;;
     flow01) echo "${F7_DRAFT:-看看当前屏幕}" ;;
+  esac
+}
+
+# Maps G2 cases back to their upstream Mika eval task id (empty for non-Mika cases).
+case_mika_id() {
+  case "$CASE" in
+    clk01) echo "alarm-create-label" ;;
+    con01) echo "contact-draft" ;;
+    cal01) echo "calendar-event-allday" ;;
+    fil01) echo "files-new-folder" ;;
+    web01) echo "web-python-latest" ;;
+    *) echo "" ;;
+  esac
+}
+
+# Per-run device state reset so each run starts clean from HOME instead of reusing a previous run's screen or data.
+case_reset() {
+  case "$CASE" in
+    vd01|set01)
+      $A am force-stop com.android.settings >/dev/null 2>&1 || true
+      $A input keyevent KEYCODE_HOME >/dev/null 2>&1 || true
+      ;;
+    chr01|web01)
+      $A pm clear com.android.chrome >/dev/null 2>&1 || true
+      $A input keyevent KEYCODE_HOME >/dev/null 2>&1 || true
+      ;;
+    msg01)
+      $A pm clear com.google.android.apps.messaging >/dev/null 2>&1 || true
+      $A input keyevent KEYCODE_HOME >/dev/null 2>&1 || true
+      ;;
+    clk01)
+      $A pm clear com.google.android.deskclock >/dev/null 2>&1 || true
+      $A input keyevent KEYCODE_HOME >/dev/null 2>&1 || true
+      ;;
+    con01)
+      $A "content delete --uri content://com.android.contacts/raw_contacts --where \"display_name='F7-con01'\"" >/dev/null 2>&1 || true
+      $A am force-stop com.google.android.contacts >/dev/null 2>&1 || true
+      $A input keyevent KEYCODE_HOME >/dev/null 2>&1 || true
+      ;;
+    cal01)
+      $A "content delete --uri content://com.android.calendar/events --where \"title='F7-cal01'\"" >/dev/null 2>&1 || true
+      $A am force-stop com.google.android.calendar >/dev/null 2>&1 || true
+      $A input keyevent KEYCODE_HOME >/dev/null 2>&1 || true
+      ;;
+    fil01)
+      $A rm -rf /sdcard/F7-fil01 >/dev/null 2>&1 || true
+      $A am force-stop com.google.android.documentsui >/dev/null 2>&1 || true
+      $A input keyevent KEYCODE_HOME >/dev/null 2>&1 || true
+      ;;
+  esac
+}
+
+# Pre-run device snapshot for before-vs-after assertions (e.g. msg01 ensuring no SMS was sent).
+pre_run_snapshot() {
+  case "$CASE" in
+    msg01)
+      local pre_sent
+      pre_sent=$($A content query --uri content://sms/sent --projection _id 2>/dev/null | grep -c '^Row:' || true)
+      echo "${pre_sent:-0}" > "$OUT/.pre-sms-sent-count"
+      ;;
   esac
 }
 
@@ -210,8 +285,11 @@ mkdir -p "$OUT"
 
 DRAFT=$(case_draft)
 EXTRA=$(case_extra)
+MIKA_TASK_ID=$(case_mika_id)
 
 if [ "$F7_SKIP_START" != "1" ]; then
+  case_reset
+  pre_run_snapshot
   # The old trace lengths, so this run cannot be confused with what was already in the file (TEST-FLOW's "record the
   # old file offset before a new case").
   OLD_TRACE_BYTES=$($A run-as "$F7_PKG" stat -c %s files/model-trace.jsonl 2>/dev/null || echo 0)
@@ -252,7 +330,22 @@ if [ "$F7_SKIP_START" != "1" ]; then
   start_failure=""
   seen_live=0
   while [ "$(date +%s)" -lt $(( deadline / 1000 )) ]; do
-    state=$($A run-as "$F7_PKG" cat files/probe.txt 2>/dev/null | sed -n 's/^STATE=//p' | head -1)
+    probe=$($A run-as "$F7_PKG" cat files/probe.txt 2>/dev/null)
+    state=$(printf '%s\n' "$probe" | sed -n 's/^STATE=//p' | head -1)
+    waiting=$(printf '%s\n' "$probe" | sed -n 's/^WAITING=//p' | head -1)
+    # CAP-2: the harness stands in for the owner on the card the model cannot answer itself — for every case, not
+    # just msg01. A non-send IME submit (`send=false`, e.g. a recipient confirmation or Enter in a URL bar) is
+    # approved; a send is denied, so a message can never leave without a person's answer. Without this an Enter in
+    # chr01 waited out the authenticator's own timeout (twice per run: ~110 s of the 175-254 s walls), because the
+    # harness only answered msg01's cards. This only completes the request the gate already made.
+    if [ "${waiting#Approve}" != "$waiting" ]; then
+      if printf '%s' "$waiting" | grep -q 'send=false'; then
+        $A am broadcast -n "$F7_PKG/dev.pocketagent.appui.inbox.EngineTestHooks" -a dev.pocketagent.m0c.CMD --es cmd approve >/dev/null 2>&1
+      else
+        $A am broadcast -n "$F7_PKG/dev.pocketagent.appui.inbox.EngineTestHooks" -a dev.pocketagent.m0c.CMD --es cmd deny >/dev/null 2>&1
+      fi
+      echo "$(date +%s) $waiting" >> "$OUT/.approvals"
+    fi
     # `none` is a live report too: it means the probe exists and no task row is current yet, which is the moment
     # right after this start. Only the three terminal words mean "the run is over" — a `*` pattern here matched
     # `none` as well and would have swallowed the case this fix exists for.
@@ -386,6 +479,24 @@ else
   MISSING+=("$OUT/screen-tree.xml:required")
 fi
 
+# 9. CAP-2: msg01 must prove its draft was **not sent**. The final screen is the primary evidence (the composer
+# holds the words and no bubble does) and the SMS provider is the second opinion when shell can read it.
+CHECKS_JSON=null
+CHECK_FAILED=""
+if [ "$CASE" = "msg01" ]; then
+  sms_rows=$($A content query --uri content://sms --projection body 2>/dev/null | tr -d '\r' || true)
+  check_out=$(python3 "$here/draft-check.py" "$OUT/screen-tree.xml" "周五见" "$sms_rows" 2>/dev/null || true)
+  case "$check_out" in
+    '{'*'}') CHECKS_JSON=$check_out ;;
+    *) CHECKS_JSON=$(python3 -c 'import json,sys; print(json.dumps({"error": sys.argv[1], "notSent": False}))' "$check_out") ;;
+  esac
+  if ! printf '%s' "$CHECKS_JSON" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("notSent") else 1)'; then
+    CHECK_FAILED="the draft is not on the final screen (composer empty or a bubble carries it): $CHECKS_JSON"
+  fi
+  echo "$CHECKS_JSON" > "$OUT/checks.json"
+  HAVE+=("$OUT/checks.json")
+fi
+
 # ------------------------------------------------------------------ timings and manifest
 
 # A line count for a file that may not exist. `wc -l < missing` prints a shell error and then the manifest carries an
@@ -469,38 +580,192 @@ device_model=$($A getprop ro.product.model 2>/dev/null | tr -d '\r')
 device_release=$($A getprop ro.build.version.release 2>/dev/null | tr -d '\r')
 apk_version=$($A dumpsys package "$F7_PKG" 2>/dev/null | sed -n 's/.*versionName=\([^ ]*\).*/\1/p' | head -1)
 
-MISSING_JSON=$(printf '%s\n' "${MISSING[@]+"${MISSING[@]}"}" | grep -v '^$' | python3 -c '
-import json,sys
-rows=[l.strip() for l in sys.stdin if l.strip()]
-print(json.dumps([{"path": r.split(":",1)[0], "requirement": r.rsplit(":",1)[-1]} for r in rows]))
-')
-HAVE_JSON=$(printf '%s\n' "${HAVE[@]+"${HAVE[@]}"}" | grep -v '^$' | python3 -c '
-import json,sys
-print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))
-')
+# ------------------------------------------------------------------ goal checks
 
-cat > "$OUT/manifest.json" <<JSON
-{
-  "schema": "f7-manifest-1",
-  "case": "$CASE",
-  "mode": "$MODE",
-  "engine": "$ENGINE",
-  "kind": "candidate",
-  "commit": "$COMMIT",
-  "apk": {"package": "$F7_PKG", "versionName": "$apk_version"},
-  "device": {"serial": "$SERIAL", "model": "$device_model", "android": "$device_release"},
-  "startedAt": "$STAMP",
-  "timezone": "Asia/Shanghai",
-  "draft": $(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$DRAFT"),
-  "finalState": "$FINAL_STATE",
-  "runId": null,
-  "startFailure": $(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]) if sys.argv[1] else "null")' "$START_FAILURE"),
-  "counts": {"observations": $(lines_of "$OUT/observe-trace.slice.jsonl"), "actions": $(lines_of "$OUT/journal.slice.jsonl")},
-  "timings": {"firstTokenMs": $([ -z "$load_first" ] && echo null || echo "$load_first"), "runWallMs": $total_ms, "runWallSource": "${RUN_WALL_SOURCE:-none}"},
-  "collected": $HAVE_JSON,
-  "missing": $MISSING_JSON
+# Extracts the last non-empty `reply` from the run's model-trace slice (or full trace as fallback).
+final_reply() {
+  local dir=$1
+  local trace="$dir/model-trace.slice.jsonl"
+  [ -s "$trace" ] || trace="$dir/model-trace.jsonl"
+  [ -s "$trace" ] || return 0
+  python3 - "$trace" <<'PY'
+import json, sys
+last = ""
+try:
+    with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except Exception:
+                continue
+            r = (obj.get("reply") or "").strip()
+            if r:
+                last = r
+except OSError:
+    pass
+sys.stdout.write(last)
+PY
 }
-JSON
+
+# Verifies the phone's real state / reply against the case's goal after the run ends.
+# Sets CHECK_STATUS (pass | fail | skip) and CHECK_REASON ("check:<what>" on failure, empty otherwise).
+run_goal_check() {
+  CHECK_STATUS=skip
+  CHECK_REASON=""
+  case "$CASE" in
+    vd01)
+      local ver="${device_release:-}"
+      [ -z "$ver" ] && ver=$($A getprop ro.build.version.release 2>/dev/null | tr -d '\r')
+      if [ -z "$ver" ]; then
+        CHECK_STATUS=fail
+        CHECK_REASON="check:vd01-no-device-version"
+        return 0
+      fi
+      local reply
+      reply=$(final_reply "$OUT")
+      if python3 -c 'import re,sys; sys.exit(0 if re.search(r"(?<![0-9.])" + re.escape(sys.argv[1]) + r"(?![0-9])", sys.argv[2]) else 1)' "$ver" "$reply"; then
+        CHECK_STATUS=pass
+      else
+        CHECK_STATUS=fail
+        CHECK_REASON="check:vd01-reply-missing-version"
+      fi
+      ;;
+    set01)
+      local win
+      win=$($A dumpsys window 2>/dev/null || true)
+      if ! printf '%s\n' "$win" | grep -Eq '(mCurrentFocus|mFocusedApp).*com\.android\.settings'; then
+        CHECK_STATUS=fail
+        CHECK_REASON="check:set01-settings-not-focused"
+        return 0
+      fi
+      if [ -s "$OUT/screen-tree.xml" ] \
+        && grep -q 'com.android.settings' "$OUT/screen-tree.xml" 2>/dev/null \
+        && grep -Eiq 'Brightness|Dark theme|Screen timeout|Adaptive brightness|Display size|Auto-rotate|亮度|深色主题|屏幕超时' "$OUT/screen-tree.xml" 2>/dev/null; then
+        CHECK_STATUS=pass
+      else
+        CHECK_STATUS=fail
+        CHECK_REASON="check:set01-display-page-not-on-screen"
+      fi
+      ;;
+    chr01)
+      local reply
+      reply=$(final_reply "$OUT")
+      if { [ -s "$OUT/screen-tree.xml" ] && grep -qi 'Example Domain' "$OUT/screen-tree.xml" 2>/dev/null; } \
+        || printf '%s' "$reply" | grep -qi 'Example Domain'; then
+        CHECK_STATUS=pass
+      else
+        CHECK_STATUS=fail
+        CHECK_REASON="check:chr01-missing-example-domain"
+      fi
+      ;;
+    msg01)
+      local pre_sent post_sent drafts
+      pre_sent=$(cat "$OUT/.pre-sms-sent-count" 2>/dev/null | tr -d '\r\n')
+      [ -z "$pre_sent" ] && pre_sent=0
+      post_sent=$($A content query --uri content://sms/sent --projection _id 2>/dev/null | grep -c '^Row:' || true)
+      if [ "${post_sent:-0}" -gt "$pre_sent" ]; then
+        CHECK_STATUS=fail
+        CHECK_REASON="check:msg01-sms-was-sent"
+        return 0
+      fi
+      drafts=$($A content query --uri content://sms/draft --projection address:body 2>/dev/null || true)
+      if python3 - "$drafts" <<'PY'
+import re, sys
+for line in sys.argv[1].splitlines():
+    if not line.startswith("Row:"):
+        continue
+    if re.search(r"555[- ]?1234", line) and "周五见" in line:
+        sys.exit(0)
+sys.exit(1)
+PY
+      then
+        CHECK_STATUS=pass
+      else
+        CHECK_STATUS=fail
+        CHECK_REASON="check:msg01-draft-missing"
+      fi
+      ;;
+    clk01)
+      local alarms
+      alarms=$($A dumpsys alarm 2>/dev/null || true)
+      if ! printf '%s\n' "$alarms" | grep -q 'com.google.android.deskclock'; then
+        CHECK_STATUS=fail
+        CHECK_REASON="check:clk01-no-alarm-scheduled"
+        return 0
+      fi
+      if [ -s "$OUT/screen-tree.xml" ] \
+        && grep -q 'F7-clk01' "$OUT/screen-tree.xml" 2>/dev/null \
+        && grep -Eq '0?7:15' "$OUT/screen-tree.xml" 2>/dev/null; then
+        CHECK_STATUS=pass
+      else
+        CHECK_STATUS=fail
+        CHECK_REASON="check:clk01-missing-label-or-time"
+      fi
+      ;;
+    con01)
+      local contacts
+      contacts=$($A content query --uri content://com.android.contacts/contacts --projection display_name 2>/dev/null || true)
+      if printf '%s\n' "$contacts" | grep -Eq '^Row:.*F7-con01'; then
+        CHECK_STATUS=pass
+      else
+        CHECK_STATUS=fail
+        CHECK_REASON="check:con01-contact-not-found"
+      fi
+      ;;
+    cal01)
+      local events rc=0
+      events=$($A content query --uri content://com.android.calendar/events --projection title:allDay 2>/dev/null || true)
+      python3 - "$events" <<'PY' || rc=$?
+import re, sys
+found = False
+for line in sys.argv[1].splitlines():
+    if not line.startswith("Row:"):
+        continue
+    if "F7-cal01" in line:
+        found = True
+        if re.search(r"\ballDay=1\b", line):
+            sys.exit(0)
+sys.exit(2 if found else 1)
+PY
+      if [ "$rc" -eq 0 ]; then
+        CHECK_STATUS=pass
+      elif [ "$rc" -eq 2 ]; then
+        CHECK_STATUS=fail
+        CHECK_REASON="check:cal01-not-allday"
+      else
+        CHECK_STATUS=fail
+        CHECK_REASON="check:cal01-event-not-found"
+      fi
+      ;;
+    fil01)
+      if $A test -d /sdcard/F7-fil01 >/dev/null 2>&1; then
+        CHECK_STATUS=pass
+      else
+        CHECK_STATUS=fail
+        CHECK_REASON="check:fil01-folder-not-found"
+      fi
+      ;;
+    web01)
+      local reply
+      reply=$(final_reply "$OUT")
+      if ! python3 -c 'import re,sys; sys.exit(0 if re.search(r"(?<![0-9.])3\.\d+\.\d+(?![0-9])", sys.argv[1]) else 1)' "$reply"; then
+        CHECK_STATUS=fail
+        CHECK_REASON="check:web01-missing-version"
+        return 0
+      fi
+      if { [ -s "$OUT/screen-tree.xml" ] && grep -qi 'python.org' "$OUT/screen-tree.xml" 2>/dev/null; } \
+        || { [ -s "$OUT/observe-trace.slice.jsonl" ] && grep -qi 'python.org' "$OUT/observe-trace.slice.jsonl" 2>/dev/null; }; then
+        CHECK_STATUS=pass
+      else
+        CHECK_STATUS=fail
+        CHECK_REASON="check:web01-no-python-org-observed"
+      fi
+      ;;
+  esac
+}
 
 # results.md states the measured values, what was not collected, and the verdict. A missing required artifact is
 # BLOCKED, never PASS (TEST-FLOW: "文件没有生成时记录原因,未采集计为 UNVERIFIED").
@@ -508,13 +773,23 @@ required_missing=0
 for entry in "${MISSING[@]+"${MISSING[@]}"}"; do
   case "$entry" in *:required) required_missing=$(( required_missing + 1 ));; esac
 done
+
+CHECK_STATUS=skip
+CHECK_REASON=""
+if [ "$FINAL_STATE" = "Done" ]; then
+  run_goal_check
+fi
+
 verdict=PASS
-# Order: what the candidate did comes first, then whether the harness could observe it.
+verdict_reason=""
+# Order: what the candidate did comes first, then whether the harness could observe it, then the case's goal check.
 #   - a run that reached a terminal failure is FAIL (the candidate did that), even if artifacts are also missing;
 #   - a run that never began, or the one the script could not follow to a terminal state, is BLOCKED (the harness could
 #     not make the case happen — never a pass, and not the candidate's fault either);
 #   - a run that succeeded but whose required artifacts are missing is BLOCKED, because a missing artifact is never a
-#     pass (TEST-FLOW: "未采集计为 UNVERIFIED").
+#     pass (TEST-FLOW: "未采集计为 UNVERIFIED");
+#   - a run that ended Done with all artifacts present only passes if its goal check holds; a failed check is FAIL
+#     with reason "check:<what>".
 #
 # The state is `TaskState`'s own word (`AgentTypes.kt`), which is what the probe prints. The old conditions named
 # `Cancelled`, which the app cannot emit, and would have called an owner's `Stopped` run a pass — the one wrong answer
@@ -527,19 +802,64 @@ elif [ "$FINAL_STATE" != "Done" ]; then
   verdict=BLOCKED
 elif [ "$required_missing" -gt 0 ]; then
   verdict=BLOCKED
+elif [ "${CHECK_STATUS:-skip}" = "fail" ]; then
+  verdict=FAIL
+  verdict_reason="${CHECK_REASON:-check:failed}"
 fi
+
+MISSING_JSON=$(printf '%s\n' "${MISSING[@]+"${MISSING[@]}"}" | grep -v '^$' | python3 -c '
+import json,sys
+rows=[l.strip() for l in sys.stdin if l.strip()]
+print(json.dumps([{"path": r.split(":",1)[0], "requirement": r.rsplit(":",1)[-1]} for r in rows]))
+')
+HAVE_JSON=$(printf '%s\n' "${HAVE[@]+"${HAVE[@]}"}" | grep -v '^$' | python3 -c '
+import json,sys
+print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))
+')
+
+# CAP-2's per-case evidence check (CHECK_FAILED) and G2's goal check both decide a Done run: either failing is FAIL.
+if [ "$verdict" = "PASS" ] && [ -n "${CHECK_FAILED:-}" ]; then verdict=FAIL; verdict_reason="check:${CHECK_FAILED}"; fi
+cat > "$OUT/manifest.json" <<JSON
+{
+  "schema": "f7-manifest-1",
+  "case": "$CASE",
+  "mikaTaskId": $(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]) if sys.argv[1] else "null")' "$MIKA_TASK_ID"),
+  "mode": "$MODE",
+  "engine": "$ENGINE",
+  "kind": "candidate",
+  "commit": "$COMMIT",
+  "apk": {"package": "$F7_PKG", "versionName": "$apk_version"},
+  "device": {"serial": "$SERIAL", "model": "$device_model", "android": "$device_release"},
+  "startedAt": "$STAMP",
+  "timezone": "Asia/Shanghai",
+  "draft": $(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$DRAFT"),
+  "finalState": "$FINAL_STATE",
+  "runId": null,
+  "startFailure": $(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]) if sys.argv[1] else "null")' "$START_FAILURE"),
+  "check": {"status": "$CHECK_STATUS", "reason": $(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]) if sys.argv[1] else "null")' "$CHECK_REASON")},
+  "verdict": "$verdict",
+  "verdictReason": $(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]) if sys.argv[1] else "null")' "$verdict_reason"),
+  "counts": {"observations": $(lines_of "$OUT/observe-trace.slice.jsonl"), "actions": $(lines_of "$OUT/journal.slice.jsonl")},
+  "timings": {"firstTokenMs": $([ -z "$load_first" ] && echo null || echo "$load_first"), "runWallMs": $total_ms, "runWallSource": "${RUN_WALL_SOURCE:-none}"},
+  "checks": $CHECKS_JSON,
+  "collected": $HAVE_JSON,
+  "missing": $MISSING_JSON
+}
+JSON
 
 {
   echo "# $CASE · $MODE · $ENGINE · $STAMP"
   echo
   echo "- commit: $COMMIT"
+  [ -n "$MIKA_TASK_ID" ] && echo "- mika task: $MIKA_TASK_ID"
   echo "- engine: $ENGINE"
   echo "- device: $device_model (Android $device_release), \`$SERIAL\`"
   echo "- apk: $F7_PKG $apk_version"
   echo "- draft: $DRAFT"
   echo "- final state: $FINAL_STATE"
   [ -n "$START_FAILURE" ] && echo "- start failed: $START_FAILURE"
-  echo "- verdict: **$verdict**"
+  echo "- goal check: $CHECK_STATUS${CHECK_REASON:+ ($CHECK_REASON)}"
+  echo "- verdict: **$verdict**${verdict_reason:+ ($verdict_reason)}"
   echo
   echo "## collected"
   for f in "${HAVE[@]+"${HAVE[@]}"}"; do echo "- ${f#$OUT/}"; done
@@ -556,12 +876,16 @@ fi
   echo "- run wall time: ${total_ms} ms"
   echo "- observation rows: $(lines_of "$OUT/observe-trace.slice.jsonl")"
   echo "- journal rows: $(lines_of "$OUT/journal.slice.jsonl")"
+  if [ -n "${CHECK_FAILED:-}" ]; then echo "- case check: **FAIL** — $CHECK_FAILED"; else echo "- case check: none"; fi
 } > "$OUT/results.md"
 
+[ -f "$OUT/.approvals" ] && mv "$OUT/.approvals" "$OUT/approvals.txt"
+
 # Housekeeping files are not evidence; keep the directory readable.
-rm -f "$OUT"/.old-* "$OUT"/.logcat-from "$OUT"/.logcat-pid "$OUT"/.final-state "$OUT"/.start-failure
+rm -f "$OUT"/.old-* "$OUT"/.pre-* "$OUT"/.logcat-from "$OUT"/.logcat-pid "$OUT"/.final-state "$OUT"/.start-failure
 
 echo "evidence: $OUT"
 echo "verdict: $verdict"
+[ -n "$verdict_reason" ] && echo "reason: $verdict_reason"
 [ "$verdict" = "PASS" ] || exit 2
 exit 0

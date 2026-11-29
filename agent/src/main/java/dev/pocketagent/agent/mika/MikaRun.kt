@@ -105,6 +105,10 @@ internal class MikaRun(
         val onFinished: (Finished) -> Unit = {},
         /** The gate this run submits through; the session's own engine for this app and display. */
         val engine: dev.pocketagent.engine.ApprovalEngine,
+        /** The session's launcher; it applies the blocklist, the approved set and the installed check. */
+        val launchApp: (suspend (packageName: String, cold: Boolean) -> Boolean) = { _, _ -> false },
+        /** The installed-app list for `phone_list_apps`; the session supplies its own app-scope view. */
+        val listApps: () -> List<Pair<String, String>> = { emptyList() },
         /** The backend's stamp right now, for the submit-time staleness check. */
         val latestStamp: () -> dev.pocketagent.contracts.ObservationStamp? = { null },
         /**
@@ -124,6 +128,14 @@ internal class MikaRun(
          * a file — writes nothing.
          */
         val observeTrace: dev.pocketagent.agent.display.ObserveTraceWriter? = null,
+        /** Live accessibility content-version counter for event-driven [GateScreenPort.waitStable]. */
+        val contentVersion: () -> Long? = { null },
+        /** Speed flags for Mika's loop; defaults to the gate-safe subset ([DEFAULT_SPEED_FLAGS]). */
+        val flags: SpeedFlags = DEFAULT_SPEED_FLAGS,
+        /** Media/event bridge for screenshotPng, frameGrid, OCR, checkScreen, and event waiters. */
+        val media: ScreenObservationMedia = ScreenObservationMedia(),
+        /** Tool names withheld from the model because this host does not back them yet. */
+        val disabledTools: Set<String> = UNBACKED_PHONE_TOOLS,
         /**
          * G3a/C1/C7: the earlier turns of this conversation, through Mika's own history mechanism.
          *
@@ -175,6 +187,8 @@ internal class MikaRun(
          * wait (a host with no owner card).
          */
         val confirmationQuestion: ((ConfirmationRequest) -> Pair<String, List<String>>)? = null,
+        /** Lightweight single-snapshot read (no stability loop) used by `phone_wait` appear/disappear polls. */
+        val observeLight: (() -> dev.pocketagent.contracts.Observation)? = null,
         /**
          * Review #3 (c): builds the gate for the app `open_app` moved this run to.
          *
@@ -184,14 +198,6 @@ internal class MikaRun(
          * through it and reads the new display's backend. Null means a host that cannot rebind (tests, replays).
          */
         val rebuildEngineFor: (suspend (String) -> dev.pocketagent.engine.ApprovalEngine?)? = null,
-        /**
-         * V-04: the host's launch seam for `phone_launch_app` (the session's `openAppDuringRun`).
-         *
-         * Null keeps the old typed refusal for a host with no device layer. On the device it is the one launch path
-         * that knows this task's display and the ordered app-options/shell attempts, so the model's launch tool and
-         * the planned target's launch cannot take two different routes.
-         */
-        val openApp: (suspend (String, Boolean) -> Boolean)? = null,
     )
 
     /** What a finished run tells the session. [status] is the loop's own ending, not a sentence. */
@@ -349,30 +355,33 @@ internal class MikaRun(
             observe = { guard.read().also { lastRead = it; observeTrace.read(it) } },
             latestStamp = { latestStampForRun() },
             onAction = { action -> publishAction(action) },
-            openApp = options.openApp?.let { launch ->
-                { pkg: String, cold: Boolean ->
-                    val opened = launch(pkg, cold)
-                    if (!opened) {
-                        false
+            waiter = ScreenQuietWaiter(contentVersion = options.contentVersion),
+            launchApp = { pkg, cold ->
+                val opened = options.launchApp(pkg, cold)
+                if (!opened) {
+                    false
+                } else {
+                    val rebuild = options.rebuildEngineFor
+                    if (rebuild == null) {
+                        true
                     } else {
-                        val rebuild = options.rebuildEngineFor
-                        if (rebuild == null) {
-                            true
+                        val next = runCatching { rebuild(pkg) }.getOrNull()
+                        if (next == null) {
+                            DisplayPlanningView.logger("mika-launch rebind failed pkg=$pkg")
+                            false
                         } else {
-                            val next = runCatching { rebuild(pkg) }.getOrNull()
-                            if (next == null) {
-                                DisplayPlanningView.logger("mika-launch rebind failed pkg=$pkg")
-                                false
-                            } else {
-                                boundEngine = next
-                                holder[0]?.rebind(next, pkg)
-                                DisplayPlanningView.logger("mika-launch rebind pkg=$pkg engine=ok")
-                                true
-                            }
+                            boundEngine = next
+                            holder[0]?.rebind(next, pkg)
+                            DisplayPlanningView.logger("mika-launch rebind pkg=$pkg engine=ok")
+                            true
                         }
                     }
                 }
             },
+            // CAP-3's live list when the host gives one, else MSP's list captured at task start: one source for the model.
+            installedApps = { options.listApps().ifEmpty { options.installedApps } },
+            media = options.media,
+            observeLight = options.observeLight ?: { guard.read() },
         )
         holder[0] = port
         return port
@@ -412,7 +421,11 @@ internal class MikaRun(
         options.plan.forEachIndexed { i, _ ->
             publish(RunUiEvent.Step(options.runId, nextSeq(), startedAt, i, dev.pocketagent.agent.runui.StepUiState.Pending))
         }
-        val tools = toolDispatcher(port)
+        val tools = toolDispatcher(
+            port,
+            inlineScreen = options.flags.inlineScreen,
+            disabledTools = options.disabledTools,
+        )
         // F5C item 4: the model's call id, not the target ref, is what an action is recorded under. The dispatcher
         // knows it as it starts each call; the port reads it when it builds the request, which is inside that call.
         tools.onCallId = { id -> port.currentCallId = id }
@@ -424,11 +437,8 @@ internal class MikaRun(
             // has to kill, and Mika's own default is meant for a supervised agent.
             maxSteps = options.maxSteps,
             sink = EventBridge(),
-            // A single transient failure (a network timeout, one 5xx) gets one retry; a provider that keeps failing
-            // must not spend the task's whole wall budget on backoff. Non-transient answers (401, a bad request) are
-            // not retried at all — see RetryPolicy.transient.
             retry = RetryPolicy(maxRetries = 1),
-            flags = SpeedFlags.OFF,
+            flags = options.flags,
             clock = options.clock,
             // C4/C6: the same installed list the old planner puts in its prompt, for Mika's knowledge matching and
             // app-name labels. The prompt block above is what the model reads; this is what the loop's own matching
@@ -897,7 +907,7 @@ internal class MikaRun(
         )
     }
 
-    private companion object {
+    internal companion object {
         const val MAX_STEPS = 40
 
         /** The same budget, visible to [Options]' default without a second number to keep in step. */
@@ -905,6 +915,38 @@ internal class MikaRun(
         const val SUMMARY_CHARS = 160
         const val STOP_ACCEPT_TIMEOUT_MS = 2_000L
 
+        /**
+         * Gate-safe speed flags enabled by default on the Mika path:
+         * - `inlineScreen = true`: post-action screen returns inside the tool result (only after `GateScreenPort` ->
+         *   `ApprovalEngine.submit` succeeds, and through `boundObservation`), avoiding an extra `phone_observe` turn.
+         * - `tablesAtBirth = true`: model-facing JSON table packing in history only; does not affect the gate.
+         * - `batchSteps = false`: kept off because Mika's `do_steps` only pre-checks Mika's own `IrreversibleDetector`,
+         *   whereas our host's `ApprovalEngine` gates a broader set of actions (e.g. sends/outward intents) that must
+         *   never ride inside a multi-step batch.
+         */
+        val DEFAULT_SPEED_FLAGS = SpeedFlags(
+            inlineScreen = true,
+            batchSteps = false,
+            tablesAtBirth = true,
+        )
+
+        /**
+         * Phone tools whose [ScreenPort] methods are not backed by the host gate/device layer today.
+         *
+         * Withholding them from the offered tool list prevents the model from spending turns on calls that
+         * can only return `unsupported` or `no_app_open`, while keeping all backed tools and CAP-2/CAP-3/G4
+         * tools intact.
+         */
+        val UNBACKED_PHONE_TOOLS: Set<String> = setOf(
+            "phone_set_wheel",
+            "phone_system_command",
+            "phone_share_text",
+            "phone_set_alarm",
+            "phone_set_timer",
+            "phone_show_alarms",
+            "phone_add_calendar_event",
+            "phone_calendar_bulk_insert",
+        )
         /** F3: what the model is told when "handled it" left the screen exactly where the refused step found it. */
         const val OWNER_HANDLED_UNCHANGED =
             "The owner says they handled it, but the screen has not changed: the same step will be refused again. " +

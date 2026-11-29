@@ -133,14 +133,14 @@ class MikaPathWiringTest {
     @Test
     fun theReleaseBuildCannotReachThePreference() {
         // The debug gate is in the host, and it has to be a gate: `EnginePref.forLaunch` behind a debuggable check,
-        // with Old as the only answer otherwise.
+        // with the default loop as the only answer otherwise (tt 11-28: Mika, for the vivo gate).
         val activity = java.io.File("../appui/src/main/java/dev/pocketagent/appui/MainActivity.kt").readText()
         assertTrue(
             "MainActivity must check FLAG_DEBUGGABLE before reading the engine preference",
             "FLAG_DEBUGGABLE) != 0" in activity && "EnginePref.forLaunch(" in activity,
         )
         val branch = activity.substringAfter("val engineChoice = if (debuggable)", "").take(400)
-        assertTrue("and a non-debug build must be Old", "EngineChoice.Old" in branch)
+        assertTrue("and a non-debug build must be the default, Mika", "EngineChoice.Mika" in branch.substringAfter("} else {"))
     }
 
     @Test

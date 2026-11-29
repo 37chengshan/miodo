@@ -309,7 +309,20 @@ Portions derived from Mika (Apache-2.0) — W5e
   Files:    core/src/main/kotlin/com/wangzan101/mika/core/selfcheck/{SelfCheck,SelfCheckRunner}.kt
             core/src/main/kotlin/com/wangzan101/mika/core/record/Redactor.kt
             app/src/main/java/com/wangzan101/mika/about/DiagnosticsCollector.kt (shape only)
+            app/src/main/java/com/wangzan101/mika/selfcheck/AndroidSelfCheck.kt (the per-item judgements:
+              accessibility states, own-focus display, Settings-on-main, blank frame, keyboard-aware back)
+            app/src/main/java/com/wangzan101/mika/selfcheck/SelfCheckTargetActivity.kt (the target page's shape:
+              a count button, an input, a ticking line, a strip that changes and a scrollable row list)
+            app/src/main/java/com/wangzan101/mika/cap/phone/display/FrameMath.kt (the frame grid, black and
+              blank rules)
                                                           → m0c-core/.../selfcheck/, m0c-core/.../diagnostics/
+                                                          → m0c-core/.../selfcheck/{SelfCheckJudge,FrameMath,SelfCheckTarget}.kt
+                                                          → appui/.../inbox/SelfCheckPage.java
+
+The target page is this app's bundled inbox in a short-lived, display-scoped mode rather than Mika's separate
+exported activity: the product's launch path takes a component and no extras, and the engine's co-hosted target
+whitelist names the inbox. The page, its marker and the mode are therefore this repository's own shape; the
+count/input/tick/strip/rows that give each check an observable effect follow Mika's page.
 
 Portions derived from Mika (Apache-2.0) — F6a (setup, reconnection, notifications)
 ---------------------------------------------------------------------------------

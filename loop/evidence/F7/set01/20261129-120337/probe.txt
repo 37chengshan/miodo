@@ -1,0 +1,4 @@
+STATE=Failed
+WAITING=none
+LAST_REJECTED=none
+Failed Open Settings
