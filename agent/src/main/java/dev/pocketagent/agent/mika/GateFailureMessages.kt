@@ -15,6 +15,7 @@ internal object GateFailureMessages {
         "snapshot_stale" to "The screen has moved on since that snapshotId. Read the screen again (or use the latest screen field) and retry with the new ref and snapshotId.",
         "snapshot_unknown" to "That snapshotId is unknown or too old. Call phone_observe and use the snapshotId and refs it returns.",
         "ref_not_in_observation" to "That ref is not in the current snapshot. Read the current element list and pass a valid @eN ref from the latest snapshotId.",
+        "target_not_found" to "The named Send control is not on this screen. Observe again and tap the app's own Send button (a real element from the latest snapshotId), or hand the composer back to the user.",
         "element_not_actionable" to "That element cannot be tapped directly and has no clickable container around it. Tap a nearby clickable row/button or scroll to bring the control into view.",
         "point_not_addressable" to "No actionable element sits under that point. Observe the screen and tap an element ref or a control's center.",
         "gesture_not_addressable" to "A gesture path needs at least 2 points (start and end). Use phone_swipe for a single drag, or phone_scroll, phone_tap, or phone_back instead.",

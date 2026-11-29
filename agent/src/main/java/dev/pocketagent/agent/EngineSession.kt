@@ -505,28 +505,62 @@ class EngineSession(
      * evidence; every other app keeps the existing `chatEvidence` route.
      */
     private val sendConversations = ConversationReader { observation ->
-        if (dev.pocketagent.engine.ObservationFacts.foregroundPackage(observation) ==
-            dev.pocketagent.agent.crossapp.WeChatConversation.PACKAGE
-        ) {
-            dev.pocketagent.agent.crossapp.WeChatConversation.read(observation)
-        } else {
-            inboxConversations.of(observation)
+        when (dev.pocketagent.engine.ObservationFacts.foregroundPackage(observation)) {
+            dev.pocketagent.agent.crossapp.WeChatConversation.PACKAGE ->
+                dev.pocketagent.agent.crossapp.WeChatConversation.read(observation)
+            // B6/B7: Messages has no `conv:` marker; the To field/header was turned into one by the evidence
+            // adapter, so the reader sees the same route the gate's backend and the card were built from.
+            dev.pocketagent.engine.SmsObservationEvidence.PACKAGE ->
+                // A stage screen read is raw; the evidence adapter is applied here so the reader sees the To-field
+                // route the gate's own backend will also produce.
+                dev.pocketagent.agent.crossapp.SmsEvidence.conversations()
+                    .of(dev.pocketagent.agent.crossapp.SmsEvidence.withEvidence(observation))
+            else -> inboxConversations.of(observation)
         }
     }
-    private val sendBubbles = BubbleReader.byEvidence { it.chatEvidence }
+
+    /**
+     * B6/B7: an SMS bubble's direction comes from the id/geometry the evidence adapter added, not from the raw
+     * element (Messages' rows carry no `chatEvidence` until [SmsObservationEvidence] runs).
+     */
+    private val sendBubbles = BubbleReader { element ->
+        if (element.pkg == dev.pocketagent.engine.SmsObservationEvidence.PACKAGE) {
+            dev.pocketagent.agent.crossapp.SmsEvidence.bubbles().of(element)
+        } else {
+            dev.pocketagent.agent.crossapp.BubbleReader.byEvidence { it.chatEvidence }.of(element)
+        }
+    }
+    /** 完全放手: read at every check, never cached (a mid-run switch must apply to the next send). */
+    private fun handsOffNow(): Boolean =
+        runCatching { settingsPort?.read(setOf(SettingId.ApprovalMode))?.get(SettingId.ApprovalMode) }
+            .getOrNull() == "hands_off"
+
+    /** Who answered a card: the one fact only the authenticator knows. */
+    private val sendOwnerAuth = OwnerAuth { approval ->
+        if (engine()?.authenticator?.confirmedByOwner(approval) == true) ApprovalOrigin.Owner
+        else ApprovalOrigin.Unknown
+    }
+
+    /**
+     * B6/B7: Lane B's phone contract over the same durable book and ledger. The SMS send stage uses it so an SMS send
+     * is one card on the production gate, not a second approval path.
+     */
+    private val phoneApproval by lazy {
+        dev.pocketagent.agent.crossapp.PhoneApprovalContract(
+            drafts = sendDrafts,
+            ledger = sendLedger,
+            ownerAuth = sendOwnerAuth,
+            handsOff = { handsOffNow() },
+        )
+    }
+
     private val sendGuard: dev.pocketagent.engine.SendGuard by lazy {
         SendWiring.guard(sendDrafts, SendWiring.SendGuardOptions(
-            handsOff = {
-                runCatching { settingsPort?.read(setOf(SettingId.ApprovalMode))?.get(SettingId.ApprovalMode) }
-                    .getOrNull() == "hands_off"
-            },
+            handsOff = { handsOffNow() },
             ledger = sendLedger,
             conversations = sendConversations,
             bubbles = sendBubbles,
-            ownerAuth = OwnerAuth { approval ->
-                if (engine()?.authenticator?.confirmedByOwner(approval) == true) ApprovalOrigin.Owner
-                else ApprovalOrigin.Unknown
-            },
+            ownerAuth = sendOwnerAuth,
             requireProvenConversation = true,
             // VD-1124 a15: when a cross-app send stage has confirmed a conversation, the card must be for that one.
             // A single-app run never calls confirmConversation, so this answers true and nothing changes for it.
@@ -6428,11 +6462,18 @@ class EngineSession(
         // virtual one. The proof the owner's screen still needs is the same one every other send needs: the guard's
         // fresh `check`, which runs at dispatch.
         val planner = runCatching { modelDisplayPlanner(pkg, runId = runId) }.getOrElse { return unverified }
+        // B6/B7: Messages' send stage uses Lane B's phone contract over the same book/ledger; every other stage
+        // keeps the ordinary send guard. Neither is a second gate — both submit through this ApprovalEngine.
+        val stageGuard = if (pkg == dev.pocketagent.engine.SmsObservationEvidence.PACKAGE) {
+            phoneApproval.sendGuard()
+        } else {
+            sendStageGuard
+        }
         val engineHandle = runCatching {
             service.newEngine(
                 taskId = runId,
                 displayId = displayId,
-                sendGuard = sendStageGuard,
+                sendGuard = stageGuard,
                 targetPackageOverride = pkg,
             )
         }.getOrNull() ?: return unverified

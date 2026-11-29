@@ -3146,10 +3146,28 @@ class M0cService : AccessibilityService() {
     }
 
     /** The backend for the display the task is bound to, or null for the hands-off path. */
-    private fun observationBackendFor(displayId: Int): ObservationBackend =
-        displayId.takeIf { it != dev.pocketagent.contracts.MAIN_DISPLAY_ID }
+    private fun observationBackendFor(displayId: Int, pkg: String = targetPackage): ObservationBackend {
+        val base = displayId.takeIf { it != dev.pocketagent.contracts.MAIN_DISPLAY_ID }
             ?.let { displayLeases[it]?.backend }
-            ?: DeviceObservationBackend(this, targetPackage, waitForTarget = true)
+            ?: DeviceObservationBackend(this, pkg, waitForTarget = true)
+        // B6/B7: the gate's own backend is where `DraftSendGuard` reads the recipient and body. Android Messages'
+        // tree has no conversation route and puts the To field first, so without this the send card is built from
+        // the composer text (`recipient=周五见, body=""`). The model's copy is enriched in GateScreenPort already;
+        // this makes the gate and the model read the same evidence.
+        return if (pkg == dev.pocketagent.engine.SmsObservationEvidence.PACKAGE) {
+            SmsEvidenceObservationBackend(base)
+        } else {
+            base
+        }
+    }
+
+    /** Delegates every backend member, wrapping [observe] with the SMS recipient/body evidence. */
+    private class SmsEvidenceObservationBackend(
+        private val delegate: ObservationBackend,
+    ) : ObservationBackend by delegate {
+        override fun observe(taskId: String, epoch: Long): Observation =
+            dev.pocketagent.engine.SmsObservationEvidence.withEvidence(delegate.observe(taskId, epoch))
+    }
 
     /**
      * The conversation-title ref this app's engine asks for (M08b).
@@ -3194,7 +3212,12 @@ class M0cService : AccessibilityService() {
             targetPackage = stageTarget,
             epoch = 1L,
             approvalTtlMillis = 120_000L,
-            recipientRef = if (stageTarget == "com.tencent.mm") "ocr:title" else "$stageTarget:id/title",
+            recipientRef = when (stageTarget) {
+                dev.pocketagent.engine.SmsObservationEvidence.PACKAGE ->
+                    dev.pocketagent.engine.SmsObservationEvidence.RECIPIENT_REF
+                "com.tencent.mm" -> "ocr:title"
+                else -> "$stageTarget:id/title"
+            },
             targetActivity = if (stageTarget == packageName) inboxComponent() else null,
             serviceSessionId = serviceSessionId,
             displayBindings = displayBindings,
@@ -3212,7 +3235,7 @@ class M0cService : AccessibilityService() {
         if (agentPackage == null) agentPackage = packageName
         return ApprovalEngine(
             config = config,
-            observationBackend = observationBackendFor(displayId),
+            observationBackend = observationBackendFor(displayId, stageTarget),
             inputBackend = DeviceInputBackend(this),
             authenticator = authenticator,
             clock = WallClock,
