@@ -83,6 +83,9 @@ F7_ROOT=${F7_ROOT:-"$repo/loop/evidence/F7"}
 F7_PKG=${F7_PKG:-dev.pocketagent.appui.proto}
 F7_WAIT_MS=${F7_WAIT_MS:-300000}
 F7_SKIP_START=${F7_SKIP_START:-0}
+# A cross-app plan is a real owner card. The F7 debug entry can stand in for the owner only when asked, and the
+# probe names the wait so a runner never mistakes it for a missing task row. Set 0 to test the refusal path.
+F7_AUTO_CROSS_APP=${F7_AUTO_CROSS_APP:-1}
 
 # ------------------------------------------------------------------ device
 
@@ -200,6 +203,7 @@ start_run() {
   # old loop). Written for both values rather than only for mika: a manifest that says `old` should be the same
   # launch the old-loop cases always made, and one extra extra cannot change what a release build does.
   local cmd="am start -W -n $F7_PKG/dev.pocketagent.appui.MainActivity --ez skipWelcome true --ez autoSend true --es engine $ENGINE --es runMode $MODE --es draft '$quoted_draft'"
+  [ "$F7_AUTO_CROSS_APP" = "1" ] && cmd="$cmd --ez autoApproveCrossApp true"
   [ -n "$extra" ] && cmd="$cmd $extra"
   adb -s "$SERIAL" shell "$cmd" >/dev/null 2>&1
 }
@@ -363,10 +367,29 @@ if [ "$F7_SKIP_START" != "1" ]; then
   state=""
   start_failure=""
   seen_live=0
+  cross_wait=0
   while [ "$(date +%s)" -lt $(( deadline / 1000 )) ]; do
     probe=$($A run-as "$F7_PKG" cat files/probe.txt 2>/dev/null)
     state=$(printf '%s\n' "$probe" | sed -n 's/^STATE=//p' | head -1)
     waiting=$(printf '%s\n' "$probe" | sed -n 's/^WAITING=//p' | head -1)
+    cross_app=$(printf '%s\n' "$probe" | sed -n 's/^CROSS_APP=//p' | head -1)
+    # A cross-app card is a real owner wait, not a missing run. The debug entry auto-approves only when the runner
+    # asked; if it is still awaiting after a short grace, end the wait with the card's requestId instead of spending
+    # the whole budget and calling it "no run reached a terminal state". No uiautomator is used here: its dumps
+    # rebind our own accessibility service and can null the engine while a plan is in flight.
+    if printf '%s' "$cross_app" | grep -q 'awaiting'; then
+      cross_wait=$((cross_wait + 1))
+      if [ "$cross_wait" -ge 3 ]; then
+        if [ "$F7_AUTO_CROSS_APP" = "1" ]; then
+          start_failure="autoApproveCrossApp did not settle: $cross_app"
+        else
+          start_failure="cross-app approval awaiting owner: $cross_app"
+        fi
+        break
+      fi
+    else
+      cross_wait=0
+    fi
     # CAP-2: the harness stands in for the owner on the card the model cannot answer itself — for every case, not
     # just msg01. A non-send IME submit (`send=false`, e.g. a recipient confirmation or Enter in a URL bar) is
     # approved; a send is denied, so a message can never leave without a person's answer. Without this an Enter in
@@ -562,6 +585,9 @@ lines_of() {
 START_FAILURE=""
 if [ -s "$OUT/.start-failure" ]; then
   START_FAILURE=$(sed -n 's/.*plan-failed //p' "$OUT/.start-failure" | head -1)
+  # Not every early ending is a `plan-failed` log line: a cross-app card waiting on its owner is a named reason from
+  # the probe. Keep that whole line rather than replacing it with the generic no-terminal-state sentence below.
+  [ -z "$START_FAILURE" ] && START_FAILURE=$(head -1 "$OUT/.start-failure")
 fi
 FINAL_STATE=$(cat "$OUT/.final-state" 2>/dev/null || echo "unknown")
 # A run that reached no terminal state and did not log a refusal is also unexplained; the manifest and results both say

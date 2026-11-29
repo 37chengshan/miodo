@@ -294,6 +294,10 @@ class MainActivity : ComponentActivity() {
         val autoSend = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
             intent.getBooleanExtra("autoSend", false)
         val bStart = autoSend && intent.getBooleanExtra("bStart", false)
+        // F7 harness only: a cross-app plan is a real owner decision. The probe reports it, and a debug entry may
+        // stand in for the owner only when the runner explicitly asked; release builds never reach autoSend.
+        val autoApproveCrossApp = autoSend && BuildConfig.DEBUG &&
+            intent.getBooleanExtra("autoApproveCrossApp", false)
         if (autoSend) {
             val probe = java.io.File(filesDir, "probe.txt")
             lifecycleScope.launch {
@@ -329,11 +333,33 @@ class MainActivity : ComponentActivity() {
                             is dev.pocketagent.agent.Waiting.Handoff -> "Handoff"
                             null -> "none"
                         }).append('\n')
+                        // F7: a cross-app plan waits on its own owner card, not on `Waiting.Approve`; without this
+                        // the runner sees only STATE=none and calls a correct card a missing task.
+                        append("CROSS_APP=").append(when (val c = st.crossApp) {
+                            null -> "none"
+                            else -> if (c.state == dev.pocketagent.agent.CrossAppPrompt.State.AwaitingOwner) {
+                                "awaiting requestId=${c.requestId}"
+                            } else {
+                                "state=${c.state}"
+                            }
+                        }).append('\n')
                         val rejected = (session as? EngineSession)?.lastRejectedRunId ?: "none"
                         append("LAST_REJECTED=").append(rejected).append('\n')
                         task?.steps?.forEach { append(it.state).append(' ').append(it.text).append('\n') }
                     }
                     runCatching { probe.writeText(text) }
+                    if (autoApproveCrossApp) {
+                        val card = st.crossApp
+                        if (card?.state == dev.pocketagent.agent.CrossAppPrompt.State.AwaitingOwner) {
+                            // The probe line above names the request; this answer is the owner's role for this one
+                            // debug run. `approveCrossApp` is the same entry the card's button uses.
+                            session.approveCrossApp(card.requestId)
+                            android.util.Log.i(
+                                "M0C",
+                                "debug-cross-app approve requestId=${card.requestId}",
+                            )
+                        }
+                    }
                     if (bStart && !bSent && st.waiting is dev.pocketagent.agent.Waiting.Approve) {
                         bSent = true
                         val svc = dev.pocketagent.m0c.M0cService.instance
