@@ -459,7 +459,7 @@ class RfixReviewFindingsTest {
         // Red before: MikaRun.UNBACKED_PHONE_TOOLS included "phone_gesture", hiding GateScreenPort.gesture().
         assertFalse("phone_gesture must not be in UNBACKED_PHONE_TOOLS", "phone_gesture" in MikaRun.UNBACKED_PHONE_TOOLS)
 
-        val screen = obs(listOf(el("e1", "Map")))
+        val screen = obs(listOf(el("e1", "Map", bounds = Bounds(100, 700, 900, 900))))
         val w = World(screen)
         val port = GateScreenPort(
             engine = w.engine,
@@ -475,7 +475,7 @@ class RfixReviewFindingsTest {
 
         port.snapshot()
         // Single-finger gesture routes through ApprovalEngine as ActionParams.Swipe.
-        val single = port.gesture(listOf(listOf(200 to 500, 200 to 300)), durationMs = 350L) // inside the test screen (SC fb5734f6)
+        val single = port.gesture(listOf(listOf(200 to 800, 200 to 300)), durationMs = 350L) // starts on the Map control (C 9fd3526c)
         assertTrue("single-finger gesture must succeed, was $single", single is MikaActionResult.Ok)
         assertEquals(ActionKind.SWIPE, w.prepared.single().params.kind)
 

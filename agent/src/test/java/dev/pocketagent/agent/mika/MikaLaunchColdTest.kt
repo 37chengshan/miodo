@@ -8,6 +8,7 @@ import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.Window
 import dev.pocketagent.contracts.WindowType
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlinx.coroutines.runBlocking
 

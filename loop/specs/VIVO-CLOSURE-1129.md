@@ -69,3 +69,19 @@ A1 A2 A4 A5 B1 B3 D1 D2 D3 E1（UI/配对/帧拷贝/诊断）；F4 canTakeScreen
   - DiagnosticSource 适配器和两个调用点（EngineSession 运行结束时、UI 的导出按钮）
   - 等 Gemini 审完 UI 两批后做下一批（审批卡 / OwnerCard / NoticeStrips 退场、触控区域 ≥44dp、MenuScrim 淡入淡出）
 - 需上 vivo 才能验证：VIRTUAL_KEY 是否真的震、DisplayAwake 保活、微信 OCR 读和发、输入框真机尺寸。
+
+## 11-29 00:38 集成第二批（六模块单测全绿）
+- 合入：
+  - Lane A a8579f0f（A1 帧新鲜度 at/seq、frameAgeMs；A2 AgentRunService 启动结果和前台等待）。
+    - 主控接线 e1abab81：规划前先 start；startForeground 被拒或失败时，本次发送带原因结束；等待在发送旁边跑，不阻塞规划；没起任务的发送会把服务交还。
+  - Lane B 01d6aac5（B4 发送状态跨进程保留；断链后 Unknown 永不自动重发）+ 1d15ef0c（B5 无树页面矩阵）。B6 已派：短信发送动作 + 给 C 用的审批/提交契约 + API 37 跑 msg01/msg02。
+  - Lane C 9fd3526c（C1 MikaSystemActions 装饰器、C2 MikaFolderFiles）。冲突保留集成侧（SC OCR enrich、MSP openApp、V-28 systemAction）。
+  - Lane D：D1 已合；D2 冷启动闹钟交接（主控接线 9aff1448：session 建好后 drain）；D3 记忆接口 + 排队附件持久化；D4 语音测试补齐。D5 已派。
+- 主控待接线：
+  - B4 `sendRecovery.pending()`：任务卡显示"可能已发、未确认"
+  - C1 SystemActionScreenPort + 宿主 AlarmManager 回读（目前走 V-28 门禁直发，没有闹钟回读）
+  - C2 sandbox 注入 MikaRun.Options
+  - D1 DiagnosticSource 适配器
+  - D3 记忆块进 Mika RunSpec
+  - D2 冷进程里起 EngineSession（目前闹钟在无 Activity 时只记交接，下次开 app 才跑；超过 10 分钟标"需要你"）
+- 未在设备上验证：A2 前台等待、D2 冷链、B4 进程被杀矩阵、C1 日历（宿主 AddEvent 走主屏，适配器会如实拒绝）。

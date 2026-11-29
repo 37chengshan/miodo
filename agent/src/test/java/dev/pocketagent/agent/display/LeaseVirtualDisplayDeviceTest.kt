@@ -5,6 +5,7 @@ import dev.pocketagent.m0c.display.DisplayCreation
 import dev.pocketagent.m0c.display.DisplayFailure
 import dev.pocketagent.m0c.display.DisplayLaunch
 import dev.pocketagent.m0c.display.DisplaySpec
+import dev.pocketagent.m0c.display.HelperProtocol
 import dev.pocketagent.m0c.display.LaunchComponent
 import dev.pocketagent.m0c.display.LeaseVirtualDisplayDevice
 import dev.pocketagent.m0c.display.ShellSession
@@ -34,6 +35,14 @@ class LeaseVirtualDisplayDeviceTest {
             sent += line
             // Answer the commands the device sends after the start reply.
             when {
+                // Inline-first capture asks for the latest PNG over stdout; a fake that only answered the file
+                // command made the live-first-frame test exercise a path the product no longer takes first.
+                line == HelperProtocol.FRAME_B64_COMMAND -> {
+                    val png = pngOf(100)
+                    reply.addLast("FRAMEB64_BEGIN ${png.size} 10x10")
+                    reply.addLast("FRAMEB64_DATA " + java.util.Base64.getEncoder().encodeToString(png))
+                    reply.addLast("FRAMEB64_END")
+                }
                 line.startsWith("frame") -> reply.addLast("FRAME /data/local/tmp/x.png 4x4")
                 line == "stop" -> { reply.addLast("RELEASED"); alive = false }
                 line == "streamstop" -> reply.addLast("STREAMSTOPPED")
