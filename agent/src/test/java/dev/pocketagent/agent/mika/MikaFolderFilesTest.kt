@@ -54,7 +54,7 @@ import java.io.File
  */
 class MikaFolderFilesTest {
 
-    private class MockFolders : FolderGrants, FolderFiles {
+    internal class MockFolders : FolderGrants, FolderFiles {
         val grants = mutableListOf<FolderGrant>()
         val files = mutableMapOf<String, ByteArray>()
         var readCalls = 0
@@ -110,7 +110,7 @@ class MikaFolderFilesTest {
      * The minimal sandbox port for the folder tools: a ready environment (so the group is offered), and the adapter
      * as the one `folderFiles` backend. Everything the folder tools never touch is deliberately unsupported.
      */
-    private class FolderSandbox(private val adapter: MikaFolderFilesPort) : SandboxPort {
+    internal class FolderSandbox(private val adapter: MikaFolderFilesPort) : SandboxPort {
         override val folderFiles: MikaFolderFilesPort get() = adapter
         override val tree = SandboxTree()
         override val files = WorkspaceFileGate(NioFdSys)
