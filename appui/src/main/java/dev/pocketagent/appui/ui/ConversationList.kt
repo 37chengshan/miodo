@@ -295,9 +295,9 @@ private fun TaskStatusLine(task: Row.Task, projected: TaskRunCard?, lead: Row.Th
     val label = when {
         waits -> androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.needs_you)
         thought != null -> null
-        // UIREVIEW3 P0: the card right below shows the step under way; the line says "working", not the step again.
-        view.steps.any { it.state == dev.pocketagent.agent.StepState.Current } -> androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.status_working)
-        else -> null
+        // The step under way stays here (UI-AUDIT F1, UI-SYSTEM rule 4): a folded card shows no rail, so this line is the
+        // only progress in the chat. The card's own mark breathes instead of turning (UIREVIEW3), so only this ball spins.
+        else -> view.steps.firstOrNull { it.state == dev.pocketagent.agent.StepState.Current }?.text
     }
     val reasoning = (listOfNotNull(lead?.text) + view.log.filterIsInstance<ProcessLog.Thought>().map { it.text })
         .filter { it.isNotBlank() }.joinToString("\n\n")
