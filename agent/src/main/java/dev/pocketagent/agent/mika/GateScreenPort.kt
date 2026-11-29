@@ -1029,8 +1029,8 @@ internal class GateScreenPort(
     private fun isSyntheticSendTarget(ref: String): Boolean {
         val value = ref.trim().lowercase()
         if (value == "compose:draft:send") return true
-        if (value == "send" || value == "send sms" || value == "发送" || value.startsWith("send to ")) return true
-        return ("send" in value || "发送" in value) &&
+        if (value == "send" || value == "send sms" || value == "发送" || value.startsWith("send to ")) return true // i18n-allow: matched control word, never shown
+        return ("send" in value || "发送" in value) && // i18n-allow: matched control word, never shown
             ("draft" in value || "compose" in value || "sms" in value || "element" in value || "target" in value)
     }
 
@@ -1055,7 +1055,7 @@ internal class GateScreenPort(
     /** The words the SMS send control carries, in the two languages the harness measured. */
     private fun isSendWord(element: Element): Boolean {
         val words = listOfNotNull(element.label, element.value).joinToString(" ").trim().lowercase()
-        return words == "send" || words == "send sms" || words == "发送" || words.startsWith("send to ")
+        return words == "send" || words == "send sms" || words == "发送" || words.startsWith("send to ") // i18n-allow: matched control word, never shown
     }
 
     private fun locatorsOf(elements: List<Element>): List<ElementLocator> {

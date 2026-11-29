@@ -143,8 +143,13 @@ class CrossAppSendStageTest {
         val check = body.indexOf("CrossAppSendStage.decide(")
         val engine = body.indexOf("service.newEngine(")
         assertTrue("the fresh-screen check runs before the engine exists", check in 0 until engine)
-        assertTrue("the send stage uses the real guard", body.contains("sendGuard = sendStageGuard,") &&
-            session.contains("object : SendGuard by sendGuard"))
+        // B6/B7: Messages' stage uses Lane B's phone contract over the same book/ledger; every other app still gets
+        // the real send-stage guard. Both submit through this engine's one gate.
+        val guardChoice = body.substringAfter("val stageGuard = if (").substringBefore("val engineHandle")
+        assertTrue("Messages uses the phone contract", "phoneApproval.sendGuard()" in guardChoice)
+        assertTrue("other apps keep the real send-stage guard", "sendStageGuard" in guardChoice)
+        assertTrue("the engine is built with the chosen guard", "sendGuard = stageGuard," in body)
+        assertTrue(session.contains("object : SendGuard by sendGuard"))
         // 11-22 (OCR): hands-off approves a sensitive tap the send rules did not recognise; in a cross-app run that
         // tap may be the send. Both stages make every sensitive action the owner's.
         assertEquals(2, Regex("override fun requiresOwner\\(request: ActionRequest, observation: Observation\\): Boolean = true").findAll(session).count())
