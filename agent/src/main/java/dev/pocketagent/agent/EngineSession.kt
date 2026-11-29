@@ -3121,6 +3121,8 @@ class EngineSession(
                     plan = plan.steps,
                     stopped = { activeRunId != runId },
                     engine = engine,
+                    launchApp = { pkg, _ -> openAppDuringRun(pkg) },
+                    listApps = { appsForNaming?.installed()?.map { it.pkg to it.label }.orEmpty() },
                     latestStamp = { engine.latestStampForRun() },
                     turnSource = turns,
                     contentVersion = { engine()?.currentContentVersion() },

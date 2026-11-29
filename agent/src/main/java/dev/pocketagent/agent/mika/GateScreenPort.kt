@@ -82,6 +82,10 @@ internal class GateScreenPort(
     private val toolCallId: () -> String? = { null },
     /** Event-driven quiet-window waiter for [waitStable] and [waitFor]; default no-op when unwired. */
     private val waiter: ScreenQuietWaiter = ScreenQuietWaiter(contentVersion = { null }),
+    /** The session's own launch seam; false is a refusal, never a second launcher. */
+    private val launchApp: (packageName: String, cold: Boolean) -> Boolean = { _, _ -> false },
+    /** The installed-app list for `phone_list_apps`; empty when the host has no list. */
+    private val installedApps: () -> List<Pair<String, String>> = { emptyList() },
 ) : ScreenPort {
 
     /** One action as the gate saw it, for the run record and for a test to assert on. */
@@ -271,9 +275,36 @@ internal class GateScreenPort(
         val requested = snapshotId ?: current?.id
         val read = lookup(requested) ?: return refused(unknownSnapshot(snapshotId), snapshotId)
         val named = ref?.let { r -> read.byAlias[r] ?: return refuse(r, "scroll", "ref_not_in_observation", read.id) }
-        val target = named ?: read.elements.firstOrNull { it.scrollable }
-        ?: return refused("no_scrollable_target", read.id)
-        return submit(target, ref, "scroll", ActionParams.Scroll(if (down) "forward" else "backward"), read)
+        // Unlike the old first-scrollable pick, a bar or a horizontal carousel must not win over the list the
+        // owner is actually looking at: choose the largest visible vertical scrollable. If there is none, the
+        // touch path is the same fallback Mika's ScrollTools uses.
+        val target = named ?: read.elements
+            .filter {
+                // A vertical viewport is usually wider than it is tall (it spans the phone width), while a
+                // horizontal carousel is a thin strip. The half-width rule keeps a full-width list and drops the
+                // strip; a node with an explicit direction is not available in the observation contract.
+                it.visible && it.scrollable &&
+                    (it.bounds.bottom - it.bounds.top) >= (it.bounds.right - it.bounds.left) / 2
+            }
+            .maxByOrNull { (it.bounds.right - it.bounds.left).toLong() * (it.bounds.bottom - it.bounds.top) }
+        if (target == null) {
+            if (read.frameWidth <= 0 || read.frameHeight <= 0) return refused("no_scrollable_target", read.id)
+            val x = read.frameWidth / 2
+            val (fromY, toY) = if (down) {
+                (read.frameHeight * 3 / 4) to (read.frameHeight / 4)
+            } else {
+                (read.frameHeight / 4) to (read.frameHeight * 3 / 4)
+            }
+            return swipe(x, fromY, x, toY, 400L)
+        }
+        val result = submit(target, ref, "scroll", ActionParams.Scroll(if (down) "forward" else "backward"), read)
+        // At the end of a valid list the accessibility action legitimately returns false. That is not a scroll
+        // error: report a no-change gesture so ScreenSession can classify NoEffect and emit atEnd=true.
+        return if (result is ActionResult.Failed && result.reason == "scroll_failed") {
+            ActionResult.Ok(changed = false)
+        } else {
+            result
+        }
     }
 
     /**
@@ -289,7 +320,21 @@ internal class GateScreenPort(
      * *gesture* read as the refusal of a *scroll*. A tool that cannot do something says which tool cannot.
      */
     override suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): ActionResult =
-        refused("gesture_not_addressable", current?.id)
+        submitGlobal(
+            "swipe",
+            ActionParams.Swipe(fromX = x1, fromY = y1, toX = x2, toY = y2, durationMs = durationMs),
+        )
+
+    /**
+     * One or two simultaneous paths. The host action model has one path, so a one-path gesture is that swipe; a
+     * two-path gesture is refused explicitly rather than silently folded into one finger.
+     */
+    override suspend fun gesture(paths: List<List<Pair<Int, Int>>>, durationMs: Long): ActionResult {
+        if (paths.size != 1) return refused("multi_touch_unsupported", current?.id)
+        val points = paths.single()
+        if (points.size < 2) return refused("gesture_not_addressable", current?.id)
+        return swipe(points.first().first, points.first().second, points.last().first, points.last().second, durationMs)
+    }
 
     /**
      * F5C item 3 + Gap #10: back, through `ActionParams.Back`, falling back to an on-screen back/up affordance
@@ -322,13 +367,22 @@ internal class GateScreenPort(
     override suspend fun pressKey(keyCode: Int): ActionResult = submitGlobal("key", ActionParams.Key(keyCode))
 
     /**
-     * A launch is not an input event, so it does not go through this port.
+     * A launch is not an input event, so it does not go through this port's gate.
      *
-     * The host launches apps through its own seam (`EngineSession`'s launcher, which checks the app is installed and
-     * allowed); routing it through the action gate here would be a second launch path with its own rules. Mika's
-     * phone_launch_app tool is therefore supplied by the host adapter, and this port refuses it rather than pretend.
+     * The host supplies its own launcher seam (`EngineSession.openAppDuringRun`), which applies the blocklist,
+     * approved-package and installed-app rules. This adapter only calls it; a failure is typed here, not disguised
+     * as an input. An already-front app is a no-op so a single-app run does not waste a turn.
      */
-    override suspend fun openApp(packageName: String, cold: Boolean): ActionResult = refused("launch_not_an_input", null)
+    override suspend fun openApp(packageName: String, cold: Boolean): ActionResult {
+        if (packageName.isBlank()) return ActionResult.Failed("invalid_package")
+        val window = foreground(observe())
+        if (!cold && window?.pkg == packageName) return ActionResult.Ok(changed = null)
+        return if (launchApp(packageName, cold)) {
+            ActionResult.Ok(changed = null)
+        } else {
+            ActionResult.Failed("launch_refused")
+        }
+    }
 
     override suspend fun waitStable(timeoutMs: Long): Boolean = waiter.waitStable(timeoutMs)
 
@@ -347,7 +401,14 @@ internal class GateScreenPort(
             },
         )
 
-    override suspend fun listApps(): List<Pair<String, String>> = emptyList()
+    override suspend fun listApps(): List<Pair<String, String>> = installedApps()
+
+    // Gap #4 hygiene: these methods are still default `unsupported` in this port. Do not advertise tools that can
+    // only fail; launch/list/open-link are either implemented above or gated by the host's own flags.
+    override val supportsSystemActions: Boolean get() = false
+    override val supportsSetWheel: Boolean get() = false
+    override val supportsSystemCommand: Boolean get() = false
+    override val supportsShareText: Boolean get() = false
 
     // ---- the one place an input is asked for -------------------------------------------------
 
