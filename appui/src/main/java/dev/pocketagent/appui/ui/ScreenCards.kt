@@ -222,7 +222,7 @@ fun NoticeStrips(notices: List<SessionNotice>, onDismiss: (Long) -> Unit, onPair
                         }
                         if (go != null) BasicText(stringResource(go.first), Modifier.heightIn(min = 48.dp).clickable(enabled = !leaving, role = Role.Button, onClick = go.second).padding(horizontal = 8.dp, vertical = 14.dp),
                             style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
-                        Box(Modifier.size(48.dp).clip(CircleShape).clickable(enabled = !leaving, role = Role.Button) { leave() } // R: not tappable while it folds away.semantics { contentDescription = close }, contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(48.dp).clip(CircleShape).clickable(enabled = !leaving, role = Role.Button) { leave() }.semantics { contentDescription = close }, contentAlignment = Alignment.Center) {
                             GlyphIcon(Glyph.Cross, t.secondaryLabel, size = 12.dp)
                         }
                     }
