@@ -2100,6 +2100,16 @@ class M0cService : AccessibilityService() {
     private var armAttempt: ArmAttempt? = null
 
     /**
+     * F6: the last attempt found no ADB port at all.
+     *
+     * `discoverAdbPort` answering null is not "adbd is still coming up" — there is nowhere to connect, and the next
+     * attempt would run the same mDNS lookup plus port walk again. The old behaviour spent the whole 8 s budget
+     * (three attempts and two 2 s pauses) on it; this fact lets [ArmPolicy.hopeless] stop after the first.
+     */
+    @Volatile
+    private var armNoAdbPort: Boolean = false
+
+    /**
      * Builds the shell a virtual display may be launched through, from the pairing this owner already made.
      *
      * The product path: the app talks to its own adbd over TLS with the key its pairing produced, so no
@@ -2169,7 +2179,9 @@ class M0cService : AccessibilityService() {
                     recorder.record("transport-arm-attempt", mapOf("attempt" to attempt, "ok" to ok))
                 },
                 deadlineAtMs = deadlineAt,
-                hopeless = { !wirelessDebuggingOn() },
+                // A port that does not exist cannot appear by sleeping; wireless debugging off is the same kind of
+                // fact. Both stop the retries instead of spending the rest of the 8 s budget.
+                hopeless = { ArmPolicy.hopeless(armNoAdbPort, wirelessDebuggingOn()) },
             )
             mine.result = ok
             recorder.record(
@@ -2190,8 +2202,10 @@ class M0cService : AccessibilityService() {
     /** One arming attempt: find the port, build the shell, and prove it with `id`. */
     private fun armOnce(deadlineAtMs: Long): Boolean {
         val dir = pairingStoreDir()
+        armNoAdbPort = false
         val port = discoverAdbPort(deadlineAtMs)
         if (port == null) {
+            armNoAdbPort = true
             Log.w(TAG, "transport-arm refused reason=no_adb_port")
             recorder.record("transport-arm", mapOf("ok" to false, "reason" to "no_adb_port"))
             return false
