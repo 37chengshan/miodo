@@ -267,9 +267,10 @@ internal fun Bubble(
                                 onClick = {},
                             )
                             .widthIn(max = if (outgoing) 320.dp else 600.dp)
-                            .then(if (outgoing) Modifier.clip(shape).background(t.blue) else Modifier.solidCard(shape))
+                            // Grok reference (tt 11-29): the agent's reply is text on the page, no bubble; yours keeps its blue one.
+                            .then(if (outgoing) Modifier.clip(shape).background(t.blue) else Modifier)
                             .then(if (hl > 0f) Modifier.background(t.blueSoft.copy(alpha = hl * .9f), shape) else Modifier)
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .padding(horizontal = if (outgoing) 14.dp else 4.dp, vertical = if (outgoing) 10.dp else 2.dp)
                         // Figma A (tt 11-28): the agent's reply is Markdown — lists, tables, code, links; yours stays plain.
                         if (outgoing) BasicText(AnnotatedString(text), chrome,
                             style = TextStyle(color = Color.White, fontSize = IosType.body, lineHeight = IosType.body * 1.3f))

@@ -73,7 +73,8 @@ class ThinkingGateTest {
         compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithText("Thinking", useUnmergedTree = true).assertExists()
         compose.onNodeWithText(" · 2s", useUnmergedTree = true).assertExists()
-        compose.onNodeWithText(reasoning, useUnmergedTree = true).assertExists()
+        // Grok reference (tt 11-29): live is one line, its newest sentence beside the head.
+        compose.onNodeWithText(ThinkText.latest(reasoning)!!, useUnmergedTree = true).assertExists()
         compose.onNode(hasClickAction()).assertDoesNotExist()
     }
 
