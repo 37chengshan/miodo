@@ -43,7 +43,13 @@
   "apk_bytes": 117180958,
   "unseeded": true,
   "runner_tests": {
-    "passed": 101,
+    "passed": 104,
     "failed": 0
+  },
+  "harness_recheck": {
+    "gradle": "BUILD SUCCESSFUL",
+    "elapsed": "2s",
+    "all_tasks_up_to_date": true,
+    "application_code_unchanged": true
   }
 }

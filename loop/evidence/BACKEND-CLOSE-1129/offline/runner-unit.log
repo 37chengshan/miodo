@@ -34,6 +34,9 @@ ok   a bubble with the words is a sent draft, not a pass
 ok   an empty composer is not a draft
 ok   a provider draft row alone is not the acceptance
 ok   a saved-draft list row with the recipient passes
+ok   draft numeric counts preserve existing sent messages
+ok   draft numeric counts reject a new send
+ok   draft numeric counts reject unexplained row removal
 ok   a list row without the recipient is not proof
 ok   exactly one sent row with the words passes the send check
 ok   numeric provider counts retain a one-send delta
@@ -100,4 +103,4 @@ ok   web01 red: version without observing python.org fails
 ok   web01 green: Python 3.x.y reply with python.org observed passes
 ok   an unusable serial is refused (3)
 
-101 passed, 0 failed
+104 passed, 0 failed

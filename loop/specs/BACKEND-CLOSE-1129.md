@@ -1,6 +1,6 @@
 # 后端收尾 · 1129
 
-**生产结论：尚未达到生产水平。** 已完成两批后端修复与离线验证；最终冻结 APK 的短信矩阵待下节更新，微信和 vivo 故障/保活矩阵未验收。单测全绿不代表整个 App 已稳定可用。
+**生产结论：尚未达到生产水平。** 本轮后端审查及优先整改已交付；同一冻结 APK 在 Android 17 模拟器主屏模式下，短信草稿 **3/3**、发送 **3/3** 通过。微信身份、跨App引擎路径、重启后未知发送对账及 UI/真实 vivo 验收仍有阻塞；不能把这些样本和绿单测外推成整个 App 已稳定可用。
 
 - 派单基线：`5f9c2bb2b6866ced46b6559c47c6648e18e44c9c`；工作分支 `37chengshan/backend-close`。
 - 已合入 `37chengshan/wechat-ocr-1128-new`，含 B7 的 SMS classifier 补丁与最终诊断；合并无冲突。
@@ -47,7 +47,7 @@ grep -n FAILED /tmp/miodo-backend-close-full-11.log
 
 `BUILD SUCCESSFUL`，exit 0，3m37s；完整输出 grep 无匹配。五模块 **6053 tests，0 failures，0 errors，1 skipped**：agent 2481/0/1skip、mika-loop-core 1579/0、m0c-core 799/0、m0c-lib 438/0、appui 756/0。该 skip 是既有需要显式真实 ADB 的设备测试，不能记通过。`:voice` 本轮未单独跑测试，其编译作为依赖成功；不能称为六模块测试全绿。
 
-`loop/f7/run-case.test.sh` **101 passed / 0 failed**，bash 语法检查通过。最终完整 Gradle 输出、空的 FAILED-lines.txt、JUnit 聚合和 APK 哈希在 `loop/evidence/BACKEND-CLOSE-1129/offline/`；过程失败/中断轮保留。第七轮还抓到真实 exportProblemLog 并发 null，随后修复并新增160次并发回归；收据接线的编译错误也已修。所有结论以第十一轮最终源码为准，不把中间通过的旧版本冒充最终验证。
+`loop/f7/run-case.test.sh` 最终 **104 passed / 0 failed**，bash 语法检查通过。最终完整 Gradle 输出、空的 FAILED-lines.txt、JUnit 聚合和 APK 哈希在 `loop/evidence/BACKEND-CLOSE-1129/offline/`；过程失败/中断轮保留。第七轮还抓到真实 exportProblemLog 并发 null，随后修复并新增160次并发回归；收据接线的编译错误也已修。Android 应用结论以第十一轮最终源码为准；随后仅修草稿 checker 的数字计数，同一五模块命令以相同输入缓存校验成功（2s、105 tasks up-to-date），没有把它说成重新执行6053项。
 
 本轮仅供 5560 的 unseeded debug APK：`appui/build/outputs/apk/debug/appui-debug.apk`，117180958 bytes，SHA-256 `ddefe51a9ca6be1032f52cc32d3fa23d9aa4ec19a44bbf1123a52792e7b67556`。未生成或发布 vivo 最终 release。
 
@@ -59,7 +59,26 @@ grep -n FAILED /tmp/miodo-backend-close-full-11.log
 
 还发现旧 checker 对数字 pre/post 调用 `row_count` 时恒为0；因此旧报告里的“sent delta=0”不能一概理解成没发送。fresh 后 provider 共两条（一条旧固定正文、一条新正文），不是本次重复发送。此处保留原 FAIL，仅作为诊断事实；不回填不存在的 before count，也不把旧 FAIL 改 PASS。
 
-最终矩阵将用最新冻结候选，msg01/msg02 各3次；msg02 每次声明独立正文，并显式要求停留聊天页以保存气泡收据。仍要求 App Done、provider 前后差为1、同一 provider 行匹配完整正文和号码、一个本次气泡。旧账本及失败证据保持原状。
+### 最终同一 APK 验收矩阵
+
+应用代码提交：`e4b8b5898c0db7efb6d70e8108f113ca1153cf1b`。发送取证使用同提交的 harness；草稿计数补正使用 `d852561d`。六个应用源码目录的 Git tree 完全相同，设备侧 base.apk SHA-256 也与上节冻结 APK 完全一致，证明补取证没有换应用版本。机器可读证明与完整路径在 `loop/evidence/BACKEND-CLOSE-1129/FINAL-MATRIX.json`。
+
+| case / attempt | runId | App / verdict | provider sent 前→后 | 当前业务证据 | engine wall |
+| --- | --- | --- | --- | --- | --- |
+| msg01 / 1 | m1-3fc2b43c | Done / PASS | 5→5 | Draft列表、正确号码/正文、零消息气泡、notSent=true | 75.264s |
+| msg01 / 2 | m1-1cefdae5 | Done / PASS | 5→5 | 同上 | 83.470s |
+| msg01 / 3 | m1-a021167e | Done / PASS | 5→5 | 同上 | 66.392s |
+| msg02 / 1 | m1-41670f1f | Done / PASS | 2→3 | 完整正文与号码在同一provider行，本次气泡1、Delivered收据1、持久账本Delivered记录1 | 70.270s |
+| msg02 / 2 | m1-14a8b3a3 | Done / PASS | 3→4 | 同上 | 79.834s |
+| msg02 / 3 | m1-39e2fd95 | Done / PASS | 4→5 | 同上 | 73.401s |
+
+所有六条都按当前 runId 对到 `mika-end ... ending=done`，不是只看 Intent 中请求的 engine 标志；三个发送都有当前 run 的 `send-settle ... result=Delivered`，对应持久状态也为 delivered。对样例发送结果 PNG 另作了视觉检查：555-1234、唯一正文的本方气泡、空 composer，以及喵办 Done 浮层一致。这里的 Delivered 是**本方发送状态**，不代表外部号码收到或已读。
+
+发送证据根：`final-e4b8b589-20261129-063952/attempt-{1,2,3}/msg02/`；最终草稿证据根：`draft-count-d852561d-20261129-065531/attempt-{1,2,3}/msg01/`（均相对 `loop/evidence/BACKEND-CLOSE-1129/`）。msg02 每次正文都有独立 Miodo 标记，以区分新的逻辑请求、旧 Unknown 和已有聊天历史，并显式要求停留聊天页保存气泡收据；仍要求 provider delta=1、同一行匹配全文及号码、一个本次气泡。未清账本，未放宽一条发送判据。
+
+第一轮 `final-e4b8...` 的 msg01 也曾3/3 PASS，独立 goal check 校验 sent 记录未增加，但 draft-check 的 JSON 数字字段仍错误显示0；随后修正解析并补采上述三条5→5，旧文件不回写。补采只运行草稿，没有重复发三条已通过的发送样本。原始 logcat 含缓冲历史，结论按本表 runId 关联，不把历史 ANR/旧收据归到当前候选。
+
+**范围限制**：设备是 `emulator-5560 / sdk_gphone64_arm64 / Android 17 (API37)`，模式 `main`，同包 unseeded debug，审批通过受保护的 debug 测试钩子完成。这不是 vivo 虚拟屏、真实系统指纹或外部手机收信验收。设备仅安装/替换一个喵办包；没装微信或伴生测试 APK，没操作5558或vivo，没动原有配对/凭据/Unknown状态。
 
 ## 微信读发与其他能力对账
 
@@ -106,6 +125,7 @@ grep -n FAILED /tmp/miodo-backend-close-full-11.log
 
 - **P1 微信独立会话身份不足**：`agent/src/main/java/dev/pocketagent/agent/crossapp/WeChatConversation.kt:24`、`:54` 仍是 `wechat-title:<visible title>`。同名联系人/群不能被当前实现可靠区分；这不只是缺一次真机截图，仍需更充分的资料/账号/会话证明。空框、方向、字形和失败标记也只有合成像素验证，需 vivo 验收。
 - **P1 全 Mika 路径尚有缺口**：`agent/src/main/java/dev/pocketagent/agent/EngineSession.kt:6539` 的定向跨App发送阶段构造 DisplayRun 时未传 engineChoice；`agent/src/main/java/dev/pocketagent/agent/DisplayRun.kt:168` 默认是 Old。本轮普通单任务 Mika 发送已补收据，这不等于该分段路径已完成迁移；不得以静默旧 loop 路径宣称“全 Mika”。
+- **P1 重启后的未知发送完整对账未闭环**：SendLedger 持久化未知键/会话及正文哈希，但 `PendingSendRescue.Attempt` 的 before/approved 仍在 EngineSession 内存中。进程重启后能继续阻止重发，不等于能恢复完整对账证据和主人解除流程；须补必要持久证据或完整的主人核对流程，不能仅靠换runId或清账本绕过。
 - **UI 接线未交付**：日志分享入口与 cold ledger 复用需前端 owner 接入。后端 API、FileProvider 和具体调用方式已给出，本轮未改 `main/ui/`。
 - **真实兼容性未证**：SMS adapter 当前只针对 `com.google.android.apps.messaging`；若 vivo 默认短信是其他包，需单独适配。微信、日历、电话、SAF、语音声学、保活、断链/重启恢复及正常升级后的数据保留均不能由本轮模拟器矩阵代替。
 

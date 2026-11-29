@@ -1,0 +1,271 @@
+{
+  "device": "emulator-5560",
+  "api": 37,
+  "mode": "main",
+  "appSourceCommit": "e4b8b5898c0db7efb6d70e8108f113ca1153cf1b",
+  "draftHarnessCommit": "d852561d",
+  "installedApkSha256": "ddefe51a9ca6be1032f52cc32d3fa23d9aa4ec19a44bbf1123a52792e7b67556",
+  "sameApplicationCode": true,
+  "debugApprovalHook": true,
+  "rows": [
+    {
+      "case": "msg01",
+      "attempt": 1,
+      "runIds": [
+        "m1-3fc2b43c"
+      ],
+      "manifestCommit": "d852561d320b4f53d60d6bc5aa406c56725df1c2",
+      "verdict": "PASS",
+      "finalState": "Done",
+      "mode": "main",
+      "actualMikaDone": true,
+      "verifiedSendReceipts": 0,
+      "sentRowsBefore": 5,
+      "sentRowsAfter": 5,
+      "sentRowsDelta": 0,
+      "expectedBody": "周五见",
+      "wallMs": 75264,
+      "evidence": "loop/evidence/BACKEND-CLOSE-1129/draft-count-d852561d-20261129-065531/attempt-1/msg01/20261129-225532"
+    },
+    {
+      "case": "msg01",
+      "attempt": 2,
+      "runIds": [
+        "m1-1cefdae5"
+      ],
+      "manifestCommit": "d852561d320b4f53d60d6bc5aa406c56725df1c2",
+      "verdict": "PASS",
+      "finalState": "Done",
+      "mode": "main",
+      "actualMikaDone": true,
+      "verifiedSendReceipts": 0,
+      "sentRowsBefore": 5,
+      "sentRowsAfter": 5,
+      "sentRowsDelta": 0,
+      "expectedBody": "周五见",
+      "wallMs": 83470,
+      "evidence": "loop/evidence/BACKEND-CLOSE-1129/draft-count-d852561d-20261129-065531/attempt-2/msg01/20261129-225658"
+    },
+    {
+      "case": "msg01",
+      "attempt": 3,
+      "runIds": [
+        "m1-a021167e"
+      ],
+      "manifestCommit": "d852561d320b4f53d60d6bc5aa406c56725df1c2",
+      "verdict": "PASS",
+      "finalState": "Done",
+      "mode": "main",
+      "actualMikaDone": true,
+      "verifiedSendReceipts": 0,
+      "sentRowsBefore": 5,
+      "sentRowsAfter": 5,
+      "sentRowsDelta": 0,
+      "expectedBody": "周五见",
+      "wallMs": 66392,
+      "evidence": "loop/evidence/BACKEND-CLOSE-1129/draft-count-d852561d-20261129-065531/attempt-3/msg01/20261129-225832"
+    },
+    {
+      "case": "msg02",
+      "attempt": 1,
+      "runIds": [
+        "m1-41670f1f"
+      ],
+      "manifestCommit": "e4b8b5898c0db7efb6d70e8108f113ca1153cf1b",
+      "verdict": "PASS",
+      "finalState": "Done",
+      "mode": "main",
+      "actualMikaDone": true,
+      "verifiedSendReceipts": 1,
+      "sentRowsBefore": 2,
+      "sentRowsAfter": 3,
+      "sentRowsDelta": 1,
+      "expectedBody": "周五见 Miodo-lfmgoaiebokh",
+      "wallMs": 70270,
+      "evidence": "loop/evidence/BACKEND-CLOSE-1129/final-e4b8b589-20261129-063952/attempt-1/msg02/20261129-224349",
+      "durableDeliveredRecords": 1
+    },
+    {
+      "case": "msg02",
+      "attempt": 2,
+      "runIds": [
+        "m1-14a8b3a3"
+      ],
+      "manifestCommit": "e4b8b5898c0db7efb6d70e8108f113ca1153cf1b",
+      "verdict": "PASS",
+      "finalState": "Done",
+      "mode": "main",
+      "actualMikaDone": true,
+      "verifiedSendReceipts": 1,
+      "sentRowsBefore": 3,
+      "sentRowsAfter": 4,
+      "sentRowsDelta": 1,
+      "expectedBody": "周五见 Miodo-cgfnchhihoin",
+      "wallMs": 79834,
+      "evidence": "loop/evidence/BACKEND-CLOSE-1129/final-e4b8b589-20261129-063952/attempt-2/msg02/20261129-224509",
+      "durableDeliveredRecords": 1
+    },
+    {
+      "case": "msg02",
+      "attempt": 3,
+      "runIds": [
+        "m1-39e2fd95"
+      ],
+      "manifestCommit": "e4b8b5898c0db7efb6d70e8108f113ca1153cf1b",
+      "verdict": "PASS",
+      "finalState": "Done",
+      "mode": "main",
+      "actualMikaDone": true,
+      "verifiedSendReceipts": 1,
+      "sentRowsBefore": 4,
+      "sentRowsAfter": 5,
+      "sentRowsDelta": 1,
+      "expectedBody": "周五见 Miodo-klgkklnfcffm",
+      "wallMs": 73401,
+      "evidence": "loop/evidence/BACKEND-CLOSE-1129/final-e4b8b589-20261129-063952/attempt-3/msg02/20261129-224639",
+      "durableDeliveredRecords": 1
+    }
+  ],
+  "ledgerStateMetadata": [
+    {
+      "state": "dispatching",
+      "runId": "m1-88388e04"
+    },
+    {
+      "state": "delivered",
+      "runId": "m1-39e2fd95"
+    },
+    {
+      "state": "approving",
+      "runId": "m1-88388e04"
+    },
+    {
+      "state": "approving",
+      "runId": "m1-c87a6785"
+    },
+    {
+      "state": "approving",
+      "runId": "m1-c87a6785"
+    },
+    {
+      "state": "approving",
+      "runId": "m1-3a5a5162"
+    },
+    {
+      "state": "delivered",
+      "runId": "m1-41670f1f"
+    },
+    {
+      "state": "approving",
+      "runId": "m1-3159a782"
+    },
+    {
+      "state": "approving",
+      "runId": "m1-088f8b26"
+    },
+    {
+      "state": "approving",
+      "runId": "m1-30d16b60"
+    },
+    {
+      "state": "approving",
+      "runId": "m1-3f592fc6"
+    },
+    {
+      "state": "approving",
+      "runId": "m1-c87a6785"
+    },
+    {
+      "state": "approving",
+      "runId": "m1-ec2b99f6"
+    },
+    {
+      "state": "delivered",
+      "runId": "m1-14a8b3a3"
+    },
+    {
+      "state": "approving",
+      "runId": "m1-3f592fc6"
+    },
+    {
+      "state": "approving",
+      "runId": "m1-3f592fc6"
+    },
+    {
+      "state": "dispatching",
+      "runId": "m1-88388e04"
+    },
+    {
+      "state": "approving",
+      "runId": "m1-3f592fc6"
+    },
+    {
+      "state": "approving",
+      "runId": "m1-30d16b60"
+    },
+    {
+      "state": "approving",
+      "runId": "m1-3159a782"
+    },
+    {
+      "state": "approving",
+      "runId": "m1-3a5a5162"
+    },
+    {
+      "state": "dispatching",
+      "runId": "m1-bee6969f"
+    },
+    {
+      "state": "approving",
+      "runId": "m1-ec2b99f6"
+    },
+    {
+      "state": "approving",
+      "runId": "m1-ec2b99f6"
+    },
+    {
+      "state": "approving",
+      "runId": "m1-ec2b99f6"
+    },
+    {
+      "state": "approving",
+      "runId": "m1-88388e04"
+    },
+    {
+      "state": "approving",
+      "runId": "m1-3f592fc6"
+    }
+  ],
+  "productionReady": false,
+  "sameApplicationCodeProof": {
+    "agent/src": {
+      "app_commit_tree": "1494792bc8fb87ca6236edc671fea616d344b24b",
+      "harness_commit_tree": "1494792bc8fb87ca6236edc671fea616d344b24b"
+    },
+    "mika-loop-core/src": {
+      "app_commit_tree": "196a5c4e8a863ca3fa82613d6d98e5ac98d39fb5",
+      "harness_commit_tree": "196a5c4e8a863ca3fa82613d6d98e5ac98d39fb5"
+    },
+    "m0c-core/src": {
+      "app_commit_tree": "3a368a8861e5741a4755ba222b2043fcd0f7f076",
+      "harness_commit_tree": "3a368a8861e5741a4755ba222b2043fcd0f7f076"
+    },
+    "m0c-lib/src": {
+      "app_commit_tree": "dd76fb9b4f9d052d742610df8b1bcfd071526de4",
+      "harness_commit_tree": "dd76fb9b4f9d052d742610df8b1bcfd071526de4"
+    },
+    "voice/src": {
+      "app_commit_tree": "00a8bb70781eef17e8861d25867dfc50664037c9",
+      "harness_commit_tree": "00a8bb70781eef17e8861d25867dfc50664037c9"
+    },
+    "appui/src": {
+      "app_commit_tree": "ba59b4b53ed0300f73b361c0648f989548d62e69",
+      "harness_commit_tree": "ba59b4b53ed0300f73b361c0648f989548d62e69"
+    }
+  },
+  "runnerTests": {
+    "passed": 104,
+    "failed": 0
+  },
+  "installedApkHashVerifiedByDeviceShell": true
+}
