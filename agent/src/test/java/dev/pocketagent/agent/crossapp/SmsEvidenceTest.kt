@@ -82,6 +82,13 @@ class SmsEvidenceTest {
         )
         assertTrue("the real Send control is still a send", SendEvidence.isSendClass(sendTap(), compose()))
     }
+
+    @Test fun enterInTheComposerIsASendButChoosingTheRecipientIsNot() {
+        fun enter(ref: String) = sendTap().let { it.copy(target = it.target.copy(ref = "$pkg:id/$ref"),
+            params = ActionParams.EditorAction("enter")) }
+        assertTrue(SendEvidence.isSendClass(enter("compose_message_text"), compose()))
+        assertFalse(SendEvidence.isSendClass(enter("recipient_text_view"), compose()))
+    }
     private fun approval() = Approval(
         approvalId = "ap-1", taskId = "run-1", epoch = 1L, ttl = now + 60_000, action = sendTap(),
         targetDigest = TargetDigest(pkg, 10, "send", ElementRole.BUTTON, "Send", "digest", 4),
@@ -112,6 +119,17 @@ class SmsEvidenceTest {
             element("conversation_title", ElementRole.TEXT, label = "妈妈", y = 80),
         )))
         assertEquals(ConversationRead.Unreadable, SmsEvidence.conversations().of(noNumber))
+    }
+
+    @Test
+    fun numbersInsideMessagesAndDraftSnippetsCannotBecomeTheRecipient() {
+        for ((ref, text) in listOf("message_text" to "Call 5551234 tomorrow",
+            "message_text" to "5551234", "snippet_text" to "5551234", "other" to "code 123456")) {
+            val page = SmsEvidence.withEvidence(compose(recipient = null,
+                extra = listOf(element(ref, ElementRole.TEXT, label = text, y = 500))))
+            assertEquals("a message is not a recipient chip", ConversationRead.Unreadable,
+                SmsEvidence.conversations().of(page))
+        }
     }
 
     @Test

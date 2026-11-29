@@ -59,6 +59,13 @@ class SmsDraftCompletionTest {
         assertEquals(BeforeAccept.Accept, check.check())
     }
 
+    @Test fun aChineseMessagesDraftUsesTheSamePersistenceProof() = runBlocking {
+        val current = screen(row("conversation_name", "555-1234"),
+            row("snippet_text", "我：see you Friday", 140), row("timestamp", "草稿"))
+        val check = SmsDraftCompletion(goal, pkg, { current }) { error("already saved") }
+        assertEquals(BeforeAccept.Accept, check.check())
+    }
+
     @Test fun sendTasksAndOtherAppsKeepTheirOwnEnding() = runBlocking {
         for ((task, app) in listOf("send a message" to pkg, goal to "other.app")) {
             val check = SmsDraftCompletion(task, app, { error("unrelated task") }) { error("unrelated task") }

@@ -318,7 +318,15 @@ object SendEvidence {
     fun isSendClass(request: ActionRequest, observation: Observation): Boolean {
         val params = request.params
         if (params is ActionParams.EditorAction) {
-            return params.action.trim().lowercase() in SEND_ACTIONS
+            val action = params.action.trim().lowercase()
+            if (action in SEND_ACTIONS) return true
+            if (action != "enter") return false
+            val field = dev.pocketagent.engine.SensitivityRules.targetElement(request, observation) ?: return false
+            // Enter in the recipient/search field commits navigation; Enter in a message composer may send.
+            return (SmsEvidence.isSms(observation) &&
+                (field.ref.contains("compose_message_text") || field.ref.contains("message_input"))) ||
+                (field.pkg == WeChatConversation.PACKAGE &&
+                    WeChatConversation.inputElement(observation)?.ref == field.ref)
         }
         // A tap resolves through the same fact reader the gate uses, so the guard and the risk classifier agree
         // about which element the press hits.

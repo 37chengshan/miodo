@@ -114,11 +114,13 @@ object SmsObservationEvidence {
         if (id.contains("conversation_title") || id.contains("conversation_name") || id.contains("contact_name")) {
             return false
         }
+        if (id.contains("message_text") || id.contains("message_body") || id.contains("message_content") ||
+            id.contains("snippet")) return false
         return id.contains("recipient_text_view") ||
             id.contains("recipient_edit_text") ||
             id.contains("recipient") ||
             // A chip whose own words are a number is a recipient, not a title.
-            (PHONE.containsMatchIn(element.label.orEmpty()) && element.role != ElementRole.EDIT_TEXT)
+            (PHONE.matches(element.label.orEmpty().trim()) && element.role != ElementRole.EDIT_TEXT)
     }
 
     private fun isBody(element: Element): Boolean {

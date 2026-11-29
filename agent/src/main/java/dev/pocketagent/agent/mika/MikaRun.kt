@@ -36,6 +36,10 @@ import dev.pocketagent.contracts.ActionStatus
 import dev.pocketagent.engine.EvidenceLedger
 import dev.pocketagent.engine.ObservationFacts
 import dev.pocketagent.engine.ApprovalEngine
+import dev.pocketagent.contracts.Approval
+import dev.pocketagent.contracts.Observation
+import dev.pocketagent.agent.SendSettled
+import dev.pocketagent.agent.display.LoopResult
 import dev.pocketagent.m0c.display.TaskMove
 import dev.pocketagent.obstacle.HumanReason
 import kotlinx.coroutines.CancellationException
@@ -95,6 +99,8 @@ internal class MikaRun(
         val approvals: String,
         val taskRowId: Long,
         val model: com.wangzan101.mika.core.model.ChatModel,
+        val expectsSend: Boolean = false,
+        val settleSend: ((Approval, Observation, Observation?) -> LoopResult)? = null,
         val capabilities: Capabilities,
         val observe: () -> dev.pocketagent.contracts.Observation,
         val bindsTo: (dev.pocketagent.contracts.Observation) -> Boolean,
@@ -305,6 +311,7 @@ internal class MikaRun(
 
     private val started = AtomicBoolean(false)
     private val stopping = AtomicBoolean(false)
+    private val sendSettlement = SendSettled()
 
     /**
      * F5C item 6: the last observation the port was handed, for the observe trace.
@@ -453,6 +460,13 @@ internal class MikaRun(
             // The frame's OCR becomes the read only when the tree has no elements; a real tree always wins.
             enrich = { obs -> OcrObservation.enrich(obs, options.media) },
             ocrFallback = true,
+            settleSend = options.settleSend?.let { callback ->
+                { approval: Approval, before: Observation, after: Observation? ->
+                    sendSettlement.wrap { _, start, end -> callback(approval, start, end) }(
+                        approval.approvalId, before, after,
+                    )
+                }
+            },
         )
         holder[0] = port
         return port
@@ -637,8 +651,13 @@ internal class MikaRun(
                 )
                 // Mika's last-step conclusion deliberately skips beforeAccept; it still cannot turn a missing
                 // persisted SMS draft into Done when its step budget is exhausted.
+                val receipt = if (result is MikaTaskState.Succeeded) {
+                    sendSettlement.verdict(LoopResult.Done(result.answer), options.expectsSend)
+                } else null
                 if (result is MikaTaskState.Succeeded && smsDraft.check() is com.wangzan101.mika.core.agent.BeforeAccept.Continue) {
                     MikaTaskState.Failed("sms_draft_not_saved", FailKind.Guard)
+                } else if (receipt is LoopResult.HandedBack) {
+                    MikaTaskState.Failed(receipt.detail ?: SendSettled.UNCONFIRMED, FailKind.Guard)
                 } else result
             } catch (e: CancellationException) {
                 ownerWatcher?.cancel()

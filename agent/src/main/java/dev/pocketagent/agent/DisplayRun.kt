@@ -554,6 +554,11 @@ internal fun mikaEndingOf(ending: dev.pocketagent.agent.mika.MikaRun.Finished): 
                 com.wangzan101.mika.core.agent.FailKind.TokenLimit,
                 com.wangzan101.mika.core.agent.FailKind.TimeLimit,
                 -> dev.pocketagent.agent.display.LoopHandback.STEP_BUDGET
+                com.wangzan101.mika.core.agent.FailKind.Guard -> when (status.reason) {
+                    "send_unknown", "send_unconfirmed", "send_ticket_missing" ->
+                        dev.pocketagent.agent.display.LoopHandback.UNCERTAIN
+                    else -> dev.pocketagent.agent.display.LoopHandback.LOOP_GAVE_UP
+                }
                 else -> dev.pocketagent.agent.display.LoopHandback.LOOP_GAVE_UP
             },
             status.reason,

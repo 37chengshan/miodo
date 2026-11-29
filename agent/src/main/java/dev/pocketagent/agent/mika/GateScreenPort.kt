@@ -14,6 +14,7 @@ import dev.pocketagent.contracts.ActionParams
 import dev.pocketagent.contracts.ActionRequest
 import dev.pocketagent.contracts.ActionStatus
 import dev.pocketagent.contracts.ActionTarget
+import dev.pocketagent.contracts.Approval
 import dev.pocketagent.contracts.Element
 import dev.pocketagent.contracts.ElementRole
 import dev.pocketagent.contracts.KeySpec
@@ -24,6 +25,7 @@ import dev.pocketagent.contracts.WindowType
 import dev.pocketagent.agent.crossapp.SmsEvidence
 import dev.pocketagent.agent.crossapp.WeChatConversation
 import dev.pocketagent.agent.display.DisplayPlanningView
+import dev.pocketagent.agent.display.LoopResult
 import dev.pocketagent.engine.ApprovalEngine
 import dev.pocketagent.engine.FlowResult
 import dev.pocketagent.engine.ObservationFacts
@@ -104,6 +106,8 @@ internal class GateScreenPort(
     private val enrich: suspend (Observation) -> Observation? = { null },
     /** True only when this run's empty tree is expected to come from OCR; direct ports keep their old NO_VIEW. */
     private val ocrFallback: Boolean = false,
+    /** The session's real receipt/ledger path, shared with its other send routes. */
+    private val settleSend: ((Approval, Observation, Observation?) -> LoopResult)? = null,
 ) : ScreenPort {
 
     /** One action as the gate saw it, for the run record and for a test to assert on. */
@@ -676,6 +680,12 @@ internal class GateScreenPort(
             com.wangzan101.mika.core.uistate.SystemAction.ShowAlarms ->
                 dev.pocketagent.sysintent.SystemIntent.ShowAlarms
         }
+        if (dev.pocketagent.sysintent.SystemIntents.targetDisplay(intent, displayId) != displayId) {
+            return com.wangzan101.mika.core.uistate.SystemActionResult(
+                ActionResult.Failed("system_intent_requires_main_display",
+                    "This shortcut would open on the owner's screen. Open the calendar app on the task display and use its UI instead."),
+            )
+        }
         val obs = observe()
         val window = foreground(obs)
             ?: return com.wangzan101.mika.core.uistate.SystemActionResult(
@@ -722,7 +732,7 @@ internal class GateScreenPort(
     private fun unknownSnapshot(snapshotId: String?): String =
         if (snapshotId != null && issued.containsKey(snapshotId)) "snapshot_stale" else "snapshot_unknown"
 
-    private fun submit(
+    private suspend fun submit(
         element: Element,
         alias: String?,
         kind: String,
@@ -731,7 +741,7 @@ internal class GateScreenPort(
         keySuffix: String = "",
     ): ActionResult = submitWithFlow(element, alias, kind, params, read, keySuffix).second
 
-    private fun submitWithFlow(
+    private suspend fun submitWithFlow(
         element: Element,
         alias: String?,
         kind: String,
@@ -760,10 +770,10 @@ internal class GateScreenPort(
      * front now. No readable window is a refusal rather than a guessed package; a back the gate cannot bind to an app
      * is not one it should dispatch.
      */
-    private fun submitGlobal(kind: String, params: ActionParams): ActionResult =
+    private suspend fun submitGlobal(kind: String, params: ActionParams): ActionResult =
         submitGlobalWithFlow(kind, params, observe()).second
 
-    private fun submitGlobalWithFlow(
+    private suspend fun submitGlobalWithFlow(
         kind: String,
         params: ActionParams,
         obs: Observation,
@@ -782,7 +792,7 @@ internal class GateScreenPort(
         )
     }
 
-    private fun submitTargetWithFlow(
+    private suspend fun submitTargetWithFlow(
         target: ActionTarget,
         alias: String?,
         kind: String,
@@ -801,6 +811,9 @@ internal class GateScreenPort(
             params = params,
             deadline = clock() + ACTION_DEADLINE_MS,
         )
+        val beforeSend = if (settleSend != null &&
+            (params is ActionParams.Tap || params is ActionParams.TapAt || params is ActionParams.EditorAction)
+        ) SmsEvidence.withEvidence(observe()) else null
         // Recorded as *dispatched* before the call returns: an input the device has accepted is in flight from the
         // moment it is handed over, and stop has to be able to report that fact even if the commit is still running.
         val at = record(key, alias, kind, ActionStatus.DISPATCHED, null, read.id)
@@ -825,6 +838,21 @@ internal class GateScreenPort(
             ActionStatus.NOT_DISPATCHED -> {
                 val reason = code ?: "refused"
                 ActionResult.Failed(reason, GateFailureMessages.hintFor(reason))
+            }
+        }
+        val approval = result.approval
+        if (approval?.isSend == true && beforeSend != null && settleSend != null &&
+            status in setOf(ActionStatus.COMPLETED, ActionStatus.DISPATCHED, ActionStatus.UNKNOWN)
+        ) {
+            waiter.waitStable(1_500L)
+            val after = runCatching { SmsEvidence.withEvidence(observe()) }.getOrNull()
+            val outcome = settleSend.invoke(approval, beforeSend, after)
+            return result to when (outcome) {
+                is LoopResult.Done -> ActionResult.Ok(changed = null, settled = true,
+                    hint = "The host verified a new outgoing message here. This does not prove the recipient received or read it.")
+                is LoopResult.HandedBack -> ActionResult.Failed(outcome.detail ?: "send_unknown",
+                    "The send is unconfirmed. Do not resend automatically; ask the owner to check it.")
+                else -> ActionResult.Failed("send_unknown")
             }
         }
         return result to actionResult

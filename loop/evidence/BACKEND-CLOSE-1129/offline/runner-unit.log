@@ -1,3 +1,10 @@
+ok   msg01 default body is unchanged
+ok   msg02 default body is unchanged
+ok   custom draft body stays literal
+ok   custom send body stays literal
+ok   the send case can explicitly retain its receipt screen
+ok   msg01 snapshots existing sent rows
+ok   msg02 snapshots existing sent rows instead of assuming zero
 ok   a clean run is PASS
 ok   a run that failed is FAIL
 ok   a stopped run is FAIL, not a pass
@@ -29,6 +36,10 @@ ok   a provider draft row alone is not the acceptance
 ok   a saved-draft list row with the recipient passes
 ok   a list row without the recipient is not proof
 ok   exactly one sent row with the words passes the send check
+ok   numeric provider counts retain a one-send delta
+ok   existing provider messages do not count as this run's sends
+ok   recipient and text in different provider rows do not prove delivery
+ok   a provider text prefix is not the exact approved text
 ok   two sent rows are a duplicate send, not a pass
 ok   no sent row means nothing went out
 ok   two bubbles are a duplicate send, not a pass
@@ -89,4 +100,4 @@ ok   web01 red: version without observing python.org fails
 ok   web01 green: Python 3.x.y reply with python.org observed passes
 ok   an unusable serial is refused (3)
 
-90 passed, 0 failed
+101 passed, 0 failed

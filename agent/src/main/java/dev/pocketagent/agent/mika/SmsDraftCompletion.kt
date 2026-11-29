@@ -40,7 +40,9 @@ internal class SmsDraftCompletion(
         val expected = body?.let(::fold) ?: return false
         if (!SmsObservationEvidence.isSms(screen)) return false
         val rows = screen.elements.filter { it.visible && it.pkg == SmsObservationEvidence.PACKAGE }
-        val drafts = rows.filter { it.label?.trim()?.equals("Draft", ignoreCase = true) == true }
+        val drafts = rows.filter { it.label?.trim()?.let { label ->
+            label.equals("Draft", ignoreCase = true) || label == "\u8349\u7a3f"
+        } == true }
         return drafts.any { marker ->
             // A different row's old draft must not satisfy this run. Match the snippet and recipient in the
             // same conversation-list band as the Draft marker, rather than any three strings on the page.
@@ -50,7 +52,7 @@ internal class SmsDraftCompletion(
                         (marker.bounds.top + marker.bounds.bottom) / 2) <= marker.bounds.let { (it.bottom - it.top).coerceAtLeast(1) * 4 }
             }
             band.any { row ->
-                row.ref.contains("snippet") && fold(row.label.orEmpty().removePrefix("You:").trim()) == expected
+                row.ref.contains("snippet") && fold(draftText(row.label.orEmpty())) == expected
             } && (recipient == null || band.any { row ->
                 row.ref.contains("conversation_name") && row.label.orEmpty().filter(Char::isDigit) == recipient
             })
@@ -64,4 +66,10 @@ internal class SmsDraftCompletion(
     )
 
     private fun fold(text: String): String = text.trim().replace(Regex("\\s+"), " ")
+
+    private fun draftText(text: String): String {
+        val prefix = listOf("You:", "\u6211\uFF1A", "\u6211:", "\u60a8\uFF1A", "\u60a8:", "\u4f60\uFF1A", "\u4f60:")
+            .firstOrNull { text.startsWith(it) }
+        return if (prefix == null) text else text.removePrefix(prefix).trim()
+    }
 }

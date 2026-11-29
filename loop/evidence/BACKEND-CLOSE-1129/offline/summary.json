@@ -3,10 +3,16 @@
   "FAILED_matches": 0,
   "modules": {
     "agent": {
-      "tests": 2473,
+      "tests": 2481,
       "failures": 0,
       "errors": 0,
       "skipped": 1
+    },
+    "mika-loop-core": {
+      "tests": 1579,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
     },
     "m0c-core": {
       "tests": 799,
@@ -20,12 +26,6 @@
       "errors": 0,
       "skipped": 0
     },
-    "mika-loop-core": {
-      "tests": 1579,
-      "failures": 0,
-      "errors": 0,
-      "skipped": 0
-    },
     "appui": {
       "tests": 756,
       "failures": 0,
@@ -34,12 +34,16 @@
     }
   },
   "total": {
-    "tests": 6045,
+    "tests": 6053,
     "failures": 0,
     "errors": 0,
     "skipped": 1
   },
-  "apk_sha256": "e9b1ee1ec00ac30efa72830cdc45a8d6e8e9f8500093d1108e108a24934d7b13",
-  "apk_bytes": 115817809,
-  "unseeded": true
+  "apk_sha256": "ddefe51a9ca6be1032f52cc32d3fa23d9aa4ec19a44bbf1123a52792e7b67556",
+  "apk_bytes": 117180958,
+  "unseeded": true,
+  "runner_tests": {
+    "passed": 101,
+    "failed": 0
+  }
 }

@@ -37,6 +37,16 @@ import kotlinx.coroutines.runBlocking
  * hand-built object.
  */
 class MikaSystemActionsTest {
+    @Test fun aVirtualCalendarShortcutIsRefusedBeforeItCanOpenTheOwnersScreen() = runBlocking {
+        val w = world()
+        val before = w.engine.journalEvents.size
+        val result = port(w).systemAction(SystemAction.AddCalendarEvent(
+            title = "Calendar test", beginMs = 1_800_000_000_000L, endMs = 1_800_003_600_000L,
+        ))
+        assertTrue(result.result is ActionResult.Failed)
+        assertEquals("system_intent_requires_main_display", (result.result as ActionResult.Failed).reason)
+        assertEquals(before, w.engine.journalEvents.size)
+    }
 
     private val display = 7
 

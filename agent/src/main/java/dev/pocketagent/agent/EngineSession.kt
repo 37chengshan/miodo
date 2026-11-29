@@ -3731,6 +3731,7 @@ class EngineSession(
         service: dev.pocketagent.m0c.M0cService,
         /** C4: the owner's attachment bytes for this run; the first user message carries what they become. */
         attachments: List<OutgoingAttachment>,
+        sendOutcome: (String, dev.pocketagent.contracts.Observation, dev.pocketagent.contracts.Observation?) -> dev.pocketagent.agent.display.LoopResult,
     ): suspend (String, dev.pocketagent.engine.ApprovalEngine, Int) -> dev.pocketagent.agent.mika.MikaRun.Finished {
         return { userText, engine, displayId ->
             val ledger = dev.pocketagent.agent.runui.TaskRunHold.current()
@@ -3818,6 +3819,15 @@ class EngineSession(
                     approvals = "",
                     taskRowId = taskRowFor(runId),
                     model = model,
+                    expectsSend = plan.sendsMessage,
+                    settleSend = { approval, before, after ->
+                        val ticket = sendDrafts.current()?.takeIf {
+                            it.runId == runId && it.approvalId == approval.approvalId
+                        }
+                        if (ticket == null) dev.pocketagent.agent.display.LoopResult.HandedBack(
+                            dev.pocketagent.agent.display.LoopHandback.UNCERTAIN, "send_ticket_missing",
+                        ) else sendOutcome(ticket.ledgerKey, before, after)
+                    },
                     capabilities = runCaps,
                     // C4: what the adapter read joins this run's first user message; its failures are notices above.
                     attachmentParts = attachmentParts.parts,
@@ -4259,6 +4269,7 @@ class EngineSession(
                             models = runModels,
                             service = service,
                             attachments = attachments,
+                            sendOutcome = settlement.wrap(::finishSend),
                         )
                     } else {
                         null
@@ -5979,8 +5990,8 @@ class EngineSession(
             pendingSendRescue.settled(key)
         }
         // Ids and booleans only: why a send settled as it did, without its words or its recipient.
-        Log.i("EngineSession", "send-settle pending=$pending after=${after != null} approvedConv=${approved?.conversation} " +
-            "afterConv=${afterConversation?.ref} same=${afterConversation?.ref == approved?.conversation} " +
+        Log.i("EngineSession", "send-settle run=${approved?.runId ?: "unknown"} pending=$pending after=${after != null} approvedConv=${approved?.conversation != null} " +
+            "afterConv=${afterConversation != null} same=${afterConversation?.ref == approved?.conversation} " +
             "newOut=${approved != null && after != null && hasNewOutgoingMessage(before, after, approved.pkg, approved.body)} " +
             "inputBlank=${after?.let { dev.pocketagent.engine.ObservationFacts.body(it, approved?.pkg ?: "") }.isNullOrBlank()} result=$delivery")
         return when (delivery) {
@@ -5998,12 +6009,9 @@ class EngineSession(
 
     /** An existing bubble relaid by the app, or an identical inbound bubble, cannot prove a send. */
     private fun hasNewOutgoingMessage(before: Observation, after: Observation, pkg: String, body: String): Boolean {
-        fun messages(screen: Observation) = screen.elements.filter { element ->
-            element.pkg == pkg && element.visible && !element.sensitive &&
-                element.chatEvidence?.startsWith("out:") == true
-        }
-        val known = messages(before).map { it.chatEvidence }.toSet()
-        return messages(after).any { it.chatEvidence !in known && it.label == body }
+        // Messages reuses the bare message_text id for every row. Compare matching outgoing occurrences,
+        // not resource ids; the receipt classifier uses this same definition of "new".
+        return SendEvidence.bubblesBetween(before, after, pkg, body, sendBubbles).newOutgoing > 0
     }
 
     private fun actionOutcomeKey(detail: String?): TextKey? = when (detail) {

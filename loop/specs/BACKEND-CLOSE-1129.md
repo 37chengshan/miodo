@@ -1,6 +1,6 @@
 # 后端收尾 · 1129
 
-状态：代码修复和最终离线验证完成，短信六次设备复测进行中；尚未形成 vivo 全功能通过结论。
+**生产结论：尚未达到生产水平。** 已完成两批后端修复与离线验证；最终冻结 APK 的短信矩阵待下节更新，微信和 vivo 故障/保活矩阵未验收。单测全绿不代表整个 App 已稳定可用。
 
 - 派单基线：`5f9c2bb2b6866ced46b6559c47c6648e18e44c9c`；工作分支 `37chengshan/backend-close`。
 - 已合入 `37chengshan/wechat-ocr-1128-new`，含 B7 的 SMS classifier 补丁与最终诊断；合并无冲突。
@@ -32,23 +32,34 @@
 | ColdDispatch | 新 `MiodoApplication` 在进程启动时安装 bootstrap；AgentRunService 先进入前台，再在确有 cold entry 时通过原 SessionHolder/EngineHost 创建 Mika session，原 drain 随后接同一 window。冷 host 不再把服务拒绝当成功，删除被拒 entry；同 window 去重，take 写失败不执行。 | ColdDispatchTest、AgentRunServiceTest |
 | 首轮附件 | OCR/PDF/文本预处理发生在 entry planner 之前；planner 与 Mika 用同一 run 缓存的已提取 parts。无视觉模型不再先发原图片，PDF 不先变乱码，失败以可读声明进入 planner 并发 notice。队列原始 bytes 存储保留。 | MikaAttachmentsTest、AttachmentProblemNoticeTest、QueuedAttachmentSeamTest、既有 vision snapshot 测试 |
 | 问题日志分享 | 保留 EngineSession.exportProblemLog 的无正文脱敏 summary；新增 ProblemLogs.shareIntent、只覆盖 diagnostics/ 的非导出 FileProvider，附 content URI/ClipData/只读临时 grant。不会暴露 files/、配对或任意路径。 | ProblemLogsTest 的 URI 读回与私有目录拒绝 |
+| Mika 发送收据漏接 | 真机链路审查和 fresh SMS 冒烟发现：Mika `done` 后外层 SendSettled 仍未收到结算，真实发送后误报 Failed。现将 GateScreenPort 的实际批准发送接回原 finishSend/ledger，比较发送前后同会话、正文、清空输入和新增本方气泡；Mika 的终态也受该收据约束，Unknown 不能被模型后续 Done 覆盖。 | SmsSendTargetTest、SendSettledTest、真实六次矩阵 |
+| Enter 与重用消息 ID | Enter 只在真实 SMS/微信 composer 内归入发送，选收件人仍是导航。新增气泡按同正文的本方条数增加判断，不拿每条复用的 message_text viewId 当消息唯一 ID；正文/摘要中的号码不能成为 recipient。 | SmsEvidenceTest、既有重复消息/方向矩阵 |
+| 日历跳主屏 | 虚拟屏 system shortcut 在 submit 前核对目标 display；需要主屏的旧 AddEvent 路线直接返回具体失败与虚拟屏日历 UI 路线提示，不先打扰主屏再报告失败。 | MikaSystemActionsTest，零 engine INTENT |
+| 导出并发竞态 | run-end 自动导出与手动分享会用同秒同名 tmp/target，竞争可返回 null 或删除成功文件。现对一次完整写入加同步保护，连目录创建/替换也在同一保护内。 | DiagnosticExportTest：8线程×20次，共160次，所有调用均得到有效 JSON 文件 |
+| F7 验收计数与隔离 | send-check 兼容数字和原始 Row 计数；msg02 同 msg01 一样保存 provider before count。收件人与正文须在同一条 provider 行，正文完整匹配，composer 不算气泡，仍要求 delta=1 和一个气泡。F7_SMS_BODY 可声明独立消息，F7_SMS_STAY 可要求留在收据页面；默认正文不变，绝不清 Unknown 账本。 | runner 101项，包括数字计数、已有短信、跨行假证明、前缀正文和脚本字面量 |
 
 最终一轮执行：
 
 ```sh
 ANDROID_HOME=/Users/cc/Library/Android/sdk ./gradlew :agent:testDebugUnitTest :mika-loop-core:test :m0c-core:test :m0c-lib:testDebugUnitTest :appui:testDebugUnitTest :appui:assembleDebug -Pmiodo.unseeded --offline --continue
-grep -n FAILED /tmp/miodo-backend-close-full-6.log
+grep -n FAILED /tmp/miodo-backend-close-full-11.log
 ```
 
-`BUILD SUCCESSFUL`，exit 0，4m16s；完整输出 grep 无匹配。五模块 **6045 tests，0 failures，0 errors，1 skipped**：agent 2473/0/1skip、mika-loop-core 1579/0、m0c-core 799/0、m0c-lib 438/0、appui 756/0。该 skip 是既有需要显式真实 ADB 的设备测试，不能记通过。`:voice` 本轮未单独跑测试，其编译作为依赖成功；不能称为六模块测试全绿。
+`BUILD SUCCESSFUL`，exit 0，3m37s；完整输出 grep 无匹配。五模块 **6053 tests，0 failures，0 errors，1 skipped**：agent 2481/0/1skip、mika-loop-core 1579/0、m0c-core 799/0、m0c-lib 438/0、appui 756/0。该 skip 是既有需要显式真实 ADB 的设备测试，不能记通过。`:voice` 本轮未单独跑测试，其编译作为依赖成功；不能称为六模块测试全绿。
 
-`loop/f7/run-case.test.sh` **90 passed / 0 failed**，bash 语法检查通过。最终完整 Gradle 输出、空的 FAILED-lines.txt、JUnit 聚合和 APK 哈希在 `loop/evidence/BACKEND-CLOSE-1129/offline/`；中间失败/中断轮 `attempt-01..05.log` 全部保留并标明过程，不能挑第五轮通过代替第六轮的最终源码。中间问题包括新增测试参数、未准备服务的旧 fixture、缺 import、旧 OCR 首行标题假设和 helper 签名，均已修并重跑。
+`loop/f7/run-case.test.sh` **101 passed / 0 failed**，bash 语法检查通过。最终完整 Gradle 输出、空的 FAILED-lines.txt、JUnit 聚合和 APK 哈希在 `loop/evidence/BACKEND-CLOSE-1129/offline/`；过程失败/中断轮保留。第七轮还抓到真实 exportProblemLog 并发 null，随后修复并新增160次并发回归；收据接线的编译错误也已修。所有结论以第十一轮最终源码为准，不把中间通过的旧版本冒充最终验证。
 
-本轮仅供 5560 的 unseeded debug APK：`appui/build/outputs/apk/debug/appui-debug.apk`，115817809 bytes，SHA-256 `e9b1ee1ec00ac30efa72830cdc45a8d6e8e9f8500093d1108e108a24934d7b13`。未生成或发布 vivo 最终 release。
+本轮仅供 5560 的 unseeded debug APK：`appui/build/outputs/apk/debug/appui-debug.apk`，117180958 bytes，SHA-256 `ddefe51a9ca6be1032f52cc32d3fa23d9aa4ec19a44bbf1123a52792e7b67556`。未生成或发布 vivo 最终 release。
 
 ## msg01/msg02 复测矩阵
 
-尚未运行。本轮目标是各3次，完整保留每次 results/checks/trace/journal/画面与失败原因；不因报告 Done 判通过。
+第一批候选 `e40658e1`：msg01 **3/3 PASS**，133619/105870/78430ms，均 `draftInList=true`、`notSent=true`、sent delta=0。msg02 固定正文 **0/3**（Running/BLOCKED、Failed/FAIL、Failed/FAIL），原结果不回写。
+
+诊断证据在 `device-e40658e1-20261129-042209/`：首次矩阵中存在旧 run `m1-88388e04` 的两条 Dispatching，而三次当前 run 分别是 `m1-3f592fc6`、`m1-ec2b99f6`、`m1-3a5a5162`。旧 Unknown 不自动清除。随后 `fresh-smoke-e40658e1/` 使用新正文 `周五见 Miodo-plbjgmpflhkc`，实际 provider 中该正文恰有一条，journal 中批准与物理提交各一次，但 App 仍 Failed；logcat 是 Mika ending=done，外层因为未触发 SendSettled 降为 unconfirmed。
+
+还发现旧 checker 对数字 pre/post 调用 `row_count` 时恒为0；因此旧报告里的“sent delta=0”不能一概理解成没发送。fresh 后 provider 共两条（一条旧固定正文、一条新正文），不是本次重复发送。此处保留原 FAIL，仅作为诊断事实；不回填不存在的 before count，也不把旧 FAIL 改 PASS。
+
+最终矩阵将用最新冻结候选，msg01/msg02 各3次；msg02 每次声明独立正文，并显式要求停留聊天页以保存气泡收据。仍要求 App Done、provider 前后差为1、同一 provider 行匹配完整正文和号码、一个本次气泡。旧账本及失败证据保持原状。
 
 ## 微信读发与其他能力对账
 
@@ -63,7 +74,7 @@ grep -n FAILED /tmp/miodo-backend-close-full-6.log
 | B5 | WeChatNoTreeMatrixTest 覆盖多行、重复气泡、空输入框无收据等；本轮补实际窗口/像素框与 gate 的生产路径。 | 否，左右对齐的方向判据和字体/皮肤仍要真实截图确认。 |
 | B6 | SmsObservationEvidence 在 M0cService backend 包装、recipientRef=sms:recipient、EngineSession readers 与 PhoneApprovalContract guard、真实 send target 解析已接。 | API37六次矩阵在下节；不能代替 vivo Messages/微信。 |
 | B7 | 先合诊断/局部 classifier 后本轮修共享 TERM、草稿保存、预留时点；保留 checker，不把目标检查改松。 | 以重跑结果为准。 |
-| C1 | AlarmReadbackPort 经 V-28 宿主 gate，提供系统动作与 nextAlarm 回读。现有 AddCalendarEvent 宿主仍按旧主屏 handoff，adapter 会拒绝不相容目标。 | **日历虚拟屏创建尚有缺口**，不能宣称完整 C1；时钟/设置还需 vivo。 |
+| C1 | AlarmReadbackPort 经 V-28 宿主 gate，提供系统动作与 nextAlarm 回读；本轮阻止旧 AddCalendarEvent 主屏路线实际执行，提示改走虚拟屏日历 UI。 | 快捷路线的越屏已阻止；**虚拟屏日历 UI 创建尚未验收**，不能宣称完整 C1。 |
 | C2 | MikaFolderFiles/sandbox 从 session folder grants 注入 TaskTools；授权检查与撤权留在现有 FileSandbox。 | 否，SAF 系统选择器→持久 URI→实际读写需真机；不是仅有模块文件。 |
 | C3 | browserOpen 走 openBrowserLinkOnRunDisplay；BrowserScreenPort 记录真实地址栏来源，deepLinks 启用；没有走旧主屏 OpenLink。 | 否，登录态、动态页面、下载需 vivo；已有 chr01 只覆盖有限网页。 |
 | C4 | queued attachment bytes、PDF renderer/OCR、RunSpec.first-turn parts 均接；本轮补被遗漏的 entry planner 前处理。 | 否，图片/PDF与 URI重启/撤权需设备；明确不承诺未实现格式。 |
@@ -73,7 +84,7 @@ grep -n FAILED /tmp/miodo-backend-close-full-6.log
 | D3 | MikaMemoryForRun 的 rendered block 进入 RunSpec.memory→AgentLoop ContextBuilder；队列与 checkpoint 路径存在。 | 否，忘记下一轮失效/跨会话/重启仍需最终候选场景验证。 |
 | D4 | ASR/TTS 与 RealCallController、mic lease/认证关麦/队列存在；文字/语音共用 session。 | 否，本轮未作声学实测，不把 Fake ASR/TTS 过当作免提打断通过。 |
 | D5 | 已有 frozen model chain、具体失败类别、取消/failover、用量账本与迁移测试；本轮探测 5560 既有 trace 模型 ID 为 eco，未读取任何 key。 | 否，实际各 provider 故障不能由一次 HTTP200代表；语音 key 隔离继续要求。 |
-| D6 / D6b | 已核 EngineSession→MikaRun→M0cService→DeviceBackends→TaskTools 的系统/文件/浏览器/附件/记忆/route/收据接线；本轮修正了 OCR gate、像素物理发送、FGS、cold host 与 entry planner 这些漏点。 | 接线闭环与 vivo 验收分开；本报告不作全功能已验收声明。 |
+| D6 / D6b | 已核普通单任务 EngineSession→MikaRun→M0cService→DeviceBackends→TaskTools 的系统/文件/浏览器/附件/记忆/route/收据接线；本轮修正了 OCR gate、像素物理发送、FGS、cold host、entry planner 和发送收据。 | 接线闭环与 vivo 验收分开；跨App定向发送阶段仍有下述旧 loop 路径，不能声称整包已迁移。 |
 
 标准审查：沿现有模块依赖方向，OCR/gate 类型留 core、Android调用留 m0c-lib、业务 adapter 留 agent、Application/FileProvider 留 appui 非 UI 目录。没有给模型暴露新的审批旁路，没有新网络搜索/付费模型接口；主要维护成本是共享大类 EngineSession，改动集中为依赖/缓存与生命周期接缝。
 
@@ -81,7 +92,7 @@ grep -n FAILED /tmp/miodo-backend-close-full-6.log
 
 ## UI 接口（本轮没有修改 main/ui/）
 
-在界面协程中调用 `ProblemLogs.shareIntent(context, session as EngineSession)`；非真实 session 应先 `as? EngineSession`，返回 null 时显示“暂无可导出的任务日志”。有 Intent 时 `startActivity(Intent.createChooser(intent, null))`。API 自行在 IO dispatcher 导出，不要在 UI 线程同步读文件，也不传 file:// 或手动放开目录权限。现有 `EngineSession.exportProblemLog()` 仍可供仅需要本地 File 的调用方使用。
+在界面协程中调用 `ProblemLogs.shareIntent(context, session as EngineSession)`；非真实 session 应先 `as? EngineSession`，返回 null 时显示“暂无日志或暂时无法导出”。有 Intent 时 `startActivity(Intent.createChooser(intent, null))`。API 自行在 IO dispatcher 导出，不要在 UI 线程同步读文件，也不传 file:// 或手动放开目录权限。现有 `EngineSession.exportProblemLog()` 仍可供仅需要本地 File 的调用方使用。
 
 冷任务先于 Activity 建立 session 时，前端应复用 `TaskRunHold.current()` 的 ledger：`MainActivity` 目前字段直接新建 `TaskRunLedger()`，而 SessionHolder 会返回已存在的 cold session，可能使新界面拿到另一份空 ledger。请 UI owner 将入口改为 `TaskRunHold.current() ?: TaskRunLedger()`，并在替换整个 session 时同步处理 ledger 生命周期。后端已提供同一 session 和其状态，不需要另开或重跑冷任务来显示它。本轮不改与前端并行开发的入口呈现。
 
@@ -90,3 +101,12 @@ grep -n FAILED /tmp/miodo-backend-close-full-6.log
 实际微信 OCR 字形/输入法/方向判断、联系人消歧、系统认证、提交后断链对账，以及 vivo 长时保活都由协调端在冻结候选上实测。这里不会以模拟器或单测替代。
 
 优先顺序：①微信空框→中文草稿→主人确认→一次气泡/正确会话；②同名联系人/群与账号切换（现有 route 仍只绑定可见标题，不能证明微信内部 ID，同名两个会话的独立身份未闭环）；③发送提交后断无线调试，Unknown 不重发；④已证明配对后切无线调试与 Wi-Fi，看到 shell cleared reason=link_lost、重新 shell proof 和新 lease；⑤主屏熄灭下60s/5min/30min后动作与前台服务；⑥冷进程一次提醒和一次只读任务；⑦SAF/附件和日志分享。日历创建不能用“打开编辑页/主屏 handoff”冒充虚拟屏建成。
+
+## 当前生产阻塞（不能用绿单测关闭）
+
+- **P1 微信独立会话身份不足**：`agent/src/main/java/dev/pocketagent/agent/crossapp/WeChatConversation.kt:24`、`:54` 仍是 `wechat-title:<visible title>`。同名联系人/群不能被当前实现可靠区分；这不只是缺一次真机截图，仍需更充分的资料/账号/会话证明。空框、方向、字形和失败标记也只有合成像素验证，需 vivo 验收。
+- **P1 全 Mika 路径尚有缺口**：`agent/src/main/java/dev/pocketagent/agent/EngineSession.kt:6539` 的定向跨App发送阶段构造 DisplayRun 时未传 engineChoice；`agent/src/main/java/dev/pocketagent/agent/DisplayRun.kt:168` 默认是 Old。本轮普通单任务 Mika 发送已补收据，这不等于该分段路径已完成迁移；不得以静默旧 loop 路径宣称“全 Mika”。
+- **UI 接线未交付**：日志分享入口与 cold ledger 复用需前端 owner 接入。后端 API、FileProvider 和具体调用方式已给出，本轮未改 `main/ui/`。
+- **真实兼容性未证**：SMS adapter 当前只针对 `com.google.android.apps.messaging`；若 vivo 默认短信是其他包，需单独适配。微信、日历、电话、SAF、语音声学、保活、断链/重启恢复及正常升级后的数据保留均不能由本轮模拟器矩阵代替。
+
+可做受控真机验收候选；这些阻塞关闭前不能宣布全功能完善或生产可用，也不能用用户自己的真实联系人进行无监督外发验收。
