@@ -121,9 +121,9 @@ fun RecordingBar(
                     )
                 }
                 Wave(1f, Modifier.weight(1f).padding(horizontal = Space.xs)) { phase.level }
-                // Secondary: stop & transcribe into draft (subtle tonal fill); Primary: stop & send (prominent brand blue).
+                // Secondary: stop & transcribe into draft (subtle tonal fill); Primary: stop & send, ink like every primary (UI-SYSTEM D1).
                 BarAction(Glyph.Stop, stringResource(R.string.voice_bar_stop), t.tertiaryFill, t.label, 34.dp, onClick = onStop)
-                BarAction(Glyph.ArrowUp, stringResource(R.string.voice_bar_send), t.blue, Color.White, 40.dp, onClick = onSend)
+                BarAction(Glyph.ArrowUp, stringResource(R.string.voice_bar_send), t.solid, t.onSolid, 40.dp, onClick = onSend)
             }
             BarPhase.Transcribing -> {
                 val pulse = if (reduce) null else rememberInfiniteTransition(label = "transcribing")
@@ -154,7 +154,8 @@ private fun Wave(scale: Float, modifier: Modifier, level: () -> Float) {
     val ph = if (reduce) null else rememberInfiniteTransition(label = "wave").animateFloat(
         0f, 6.2832f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "w", // ambient: waveform clock
     )
-    val colour = if (scale > 0.9f) t.blue else t.secondaryLabel.copy(alpha = .7f)
+    // Live status stays neutral ink, not brand blue (UI-SYSTEM D1).
+    val colour = if (scale > 0.9f) t.label else t.secondaryLabel.copy(alpha = .7f)
     // Symmetric organic height envelope matching Poki's dense waveform cadence.
     val profile = remember { floatArrayOf(0.28f, 0.44f, 0.68f, 0.92f, 0.58f, 0.80f, 1.0f, 0.72f, 0.52f, 0.88f, 0.64f, 0.95f, 0.74f, 0.48f, 0.66f, 0.42f, 0.30f, 0.22f) }
     Box(modifier.height(24.dp).clearAndSetSemantics {}.drawBehind {
@@ -183,10 +184,14 @@ private fun Wave(scale: Float, modifier: Modifier, level: () -> Float) {
 private fun BarAction(glyph: Glyph, label: String, ground: Color, ink: Color, size: androidx.compose.ui.unit.Dp, enabled: Boolean = true, onClick: () -> Unit) {
     val t = tint
     val source = remember { MutableInteractionSource() }
-    Box(Modifier.size(size).pressableScale(source, shape = CircleShape).clip(CircleShape).background(if (enabled) ground else t.tertiaryFill)
+    // The disc keeps its size; the finger gets the full 48dp around it (UI-SYSTEM rule 7).
+    Box(Modifier.size(Space.x4).clip(CircleShape)
         .clickable(source, null, enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
         .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
-        GlyphIcon(glyph, if (enabled) ink else t.tertiaryLabel, size = size * 0.46f, weight = 2.3.dp)
+        Box(Modifier.size(size).pressableScale(source, shape = CircleShape).clip(CircleShape).background(if (enabled) ground else t.tertiaryFill),
+            contentAlignment = Alignment.Center) {
+            GlyphIcon(glyph, if (enabled) ink else t.tertiaryLabel, size = size * 0.46f, weight = IconStroke.bold)
+        }
     }
 }
 

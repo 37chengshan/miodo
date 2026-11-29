@@ -297,7 +297,7 @@ fun Composer(
                     onStop = { voiceBar?.stop(send = false) },
                     onSend = { voiceBar?.stop(send = true) },
                     onSettings = { voiceBar?.openMicSettings() },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                 )
             } else {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
