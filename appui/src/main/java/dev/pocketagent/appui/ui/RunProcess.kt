@@ -253,7 +253,7 @@ private fun StepText(s: ProcessStep, detail: String?, live: Boolean = false) {
     val t = tint
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         // The step under way carries the same blue sweep as "Thinking": the agent is on it now.
-        BasicText(s.text, if (live && s.state == StepState.Current && !s.inserted) Modifier.shimmer(t.blue) else Modifier, style = TextStyle(
+        BasicText(s.text, if (live && s.state == StepState.Current && !s.inserted) Modifier.shimmer(t.label) else Modifier, style = TextStyle(
             color = if (s.state == null || s.state == StepState.Done || s.inserted) t.secondaryLabel else if (s.state == StepState.Failed) t.red else t.label,
             fontSize = if (s.inserted) IosType.footnote else IosType.subheadline,
             fontWeight = if (s.state == StepState.Current || s.state == StepState.Waiting) FontWeight.Medium else FontWeight.Normal,
