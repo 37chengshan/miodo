@@ -165,7 +165,7 @@ private fun ProcessSummary(view: ProcessView, open: Boolean) {
     val t = tint
     val parts = listOfNotNull(
         view.thinkMs?.let { stringResource(R.string.process_think, ThinkText.seconds(0, it)) },
-        view.stepCount.takeIf { it > 0 }?.let { stringResource(R.string.process_steps, it) },
+        view.stepCount.takeIf { it > 0 }?.let { androidx.compose.ui.res.pluralStringResource(R.plurals.process_steps, it, it) },
     )
     Row(Modifier.fillMaxWidth().heightIn(min = 24.dp), verticalAlignment = Alignment.CenterVertically) {
         if (view.thoughts) GlyphIcon(Glyph.Sparkle, t.tertiaryLabel, Modifier.padding(end = 6.dp), size = 12.dp)
@@ -193,7 +193,7 @@ private fun StepRail(steps: List<ProcessStep>, tone: Tone, over: Boolean, fold: 
     val rows = (if (hidden > 0) 1 else 0) + shown.size
     Column {
         if (hidden > 0) RailRow(first = true, last = rows == 1, reached = true, done = true) {
-            BasicText(stringResource(R.string.process_earlier, hidden), style = TextStyle(color = tint.tertiaryLabel, fontSize = IosType.footnote))
+            BasicText(androidx.compose.ui.res.pluralStringResource(R.plurals.process_earlier, hidden, hidden), style = TextStyle(color = tint.tertiaryLabel, fontSize = IosType.footnote))
         }
         shown.forEachIndexed { i, s ->
             val index = i + (if (hidden > 0) 1 else 0)
