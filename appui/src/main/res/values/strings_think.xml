@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="think_live">思考中</string>
+    <string name="think_live">正在思考</string>
     <string name="think_secs">%1$d 秒</string>
-    <string name="think_done">已思考 %1$d 秒</string>
+    <string name="think_done">思考了 %1$d 秒</string>
     <string name="think_untimed">思考过程</string>
     <string name="process_think">思考 %1$d 秒</string>
     <plurals name="process_steps"><item quantity="other">做了 %1$d 步</item></plurals>

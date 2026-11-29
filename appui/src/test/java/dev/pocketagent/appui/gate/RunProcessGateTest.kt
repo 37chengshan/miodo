@@ -100,7 +100,9 @@ class RunProcessGateTest {
         show(running, "process-running")
         compose.onNodeWithText("打开「待收货」").assertExists()
         compose.onNodeWithText("读取最新一单的物流").assertExists()
-        compose.onNodeWithText("思考中", useUnmergedTree = true).assertExists()
+        // 11-29 (F1): the live thought moved out of the card to the turn's status line above it (TaskStatusLine), so
+        // the card alone no longer says it; one line per turn, Grok-style.
+        compose.onNodeWithText("正在思考", substring = true, useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithText("查看过程").assertDoesNotExist()
     }
 
