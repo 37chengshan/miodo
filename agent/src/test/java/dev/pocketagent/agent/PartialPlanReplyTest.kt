@@ -21,6 +21,17 @@ import org.junit.Test
  */
 class PartialPlanReplyTest {
 
+    @Test fun planningProgressOnlyReadsItsOwnRootField() {
+        assertNull(PartialPlanThought.visible("Title: metadata"))
+        assertNull(PartialPlanThought.visible("""{"title":"metadata","meta":{"thought":"metadata"}}"""))
+        assertNull(PartialPlanThought.visible("""{"reply":"quoted \"thought\":\"metadata\""}"""))
+        assertEquals("Read Wi-Fi", PartialPlanThought.visible("""{"meta":{"thought":"metadata"},"thought":"Read Wi-Fi"}"""))
+        assertEquals("second", PartialPlanThought.visible("""{"thought":"first","meta":{"thought":"metadata"},"thought":"second"}"""))
+        assertEquals("Explain Title:", PartialPlanThought.visible("""{"thought":"Explain Title:"}"""))
+        assertEquals("😀", PartialPlanThought.visible("""{"thought":"\ud83d\ude00"}"""))
+        assertEquals("a", PartialPlanThought.visible("""{"thought":"a\u4f"""))
+    }
+
     private fun visible(text: String) = PartialPlanReply.visible(text)
 
     @Test

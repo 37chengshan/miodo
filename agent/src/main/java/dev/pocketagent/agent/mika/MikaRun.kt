@@ -127,6 +127,11 @@ internal class MikaRun(
         val turnSource: MikaTurnSource? = null,
         /** The loop's step budget, so a run that spent it can say so in its ending. */
         val maxSteps: Int = MAX_STEPS_FOR_OPTIONS,
+        /** The task's budget and card continue across package/display segments. */
+        val budgetMeter: dev.pocketagent.agent.display.BudgetMeter? = null,
+        val publishEvent: ((RunUiEvent) -> Unit)? = null,
+        /** A staged fill leaves text in the composer for the separately approved send stage. */
+        val persistSmsDraft: Boolean = true,
         /**
          * F5C item 6: where a Mika observation's raw → filtered → prompt row goes.
          *
@@ -586,12 +591,14 @@ internal class MikaRun(
         // F5C item 4: the model's call id, not the target ref, is what an action is recorded under. The dispatcher
         // knows it as it starts each call; the port reads it when it builds the request, which is inside that call.
         tools.onCallId = { id -> port.currentCallId = id }
-        val smsDraft = SmsDraftCompletion(options.goal, options.pkg, options.observe) { port.back() }
+        val smsDraft = if (options.persistSmsDraft) {
+            SmsDraftCompletion(options.goal, options.pkg, options.observe) { port.back() }
+        } else null
         val loop = AgentLoop(
             model = options.model,
             tools = tools,
             basePrompt = basePromptWithApps(),
-            beforeAccept = { smsDraft.check() },
+            beforeAccept = { smsDraft?.check() ?: com.wangzan101.mika.core.agent.BeforeAccept.Accept },
             // A step budget is the host's, not the loop's default: a screen loop that never ends is a run the owner
             // has to kill, and Mika's own default is meant for a supervised agent.
             maxSteps = options.maxSteps,
@@ -654,7 +661,7 @@ internal class MikaRun(
                 val receipt = if (result is MikaTaskState.Succeeded) {
                     sendSettlement.verdict(LoopResult.Done(result.answer), options.expectsSend)
                 } else null
-                if (result is MikaTaskState.Succeeded && smsDraft.check() is com.wangzan101.mika.core.agent.BeforeAccept.Continue) {
+                if (result is MikaTaskState.Succeeded && smsDraft?.check() is com.wangzan101.mika.core.agent.BeforeAccept.Continue) {
                     MikaTaskState.Failed("sms_draft_not_saved", FailKind.Guard)
                 } else if (receipt is LoopResult.HandedBack) {
                     MikaTaskState.Failed(receipt.detail ?: SendSettled.UNCONFIRMED, FailKind.Guard)
@@ -810,7 +817,8 @@ internal class MikaRun(
      * that threw is "no answer" and is handled by the caller as one.
      */
     private suspend fun ownerAnswer(block: suspend () -> OwnerAnswer?): OwnerAnswer? = try {
-        block()
+        options.budgetMeter?.pause()
+        try { block() } finally { options.budgetMeter?.resume() }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -870,10 +878,15 @@ internal class MikaRun(
      * readers of one stream cannot disagree about what happened.
      */
     private inner class EventBridge : RunSink {
+        private var chargedStep = -1
         override fun event(e: RunEvent) {
             evidence.event(e)
             when (e) {
                 is RunEvent.ModelReply -> {
+                    if (e.step != chargedStep) {
+                        chargedStep = e.step
+                        options.budgetMeter?.spendTurns()
+                    }
                     e.tool?.let { name ->
                         lastTool = "${e.toolCallId ?: name}/$name"
                         // F5C item 4: the card pairs a result with its call by the call's id, so the running entry
@@ -1080,7 +1093,7 @@ internal class MikaRun(
     private fun nextSeq(): Long = seq.incrementAndGet()
 
     private fun publish(event: RunUiEvent) {
-        ledger.publish(event)
+        options.publishEvent?.invoke(event) ?: ledger.publish(event)
     }
 
     private fun publishAction(action: GateScreenPort.GateAction) {

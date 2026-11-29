@@ -24,7 +24,7 @@ class VoiceConversationTest {
         val conversation = VoiceConversation(source = ScriptedSource(emptyList()), asr = RecordingAsr(),
             tts = tts, onUserSaid = { "合成回复" }, speakTimeoutMs = 0)
         assertEquals(VoiceConversation.Turn.Silent, conversation.onHeard("测试"))
-        assertEquals(PlaybackState.Stopped, tts.playbacks.single().state.value)
+        assertEquals(PlaybackState.Stopped, tts.awaitPlayback().state.value)
         assertEquals(ConvState.Listening(), conversation.state.value)
     }
 
@@ -84,12 +84,14 @@ class VoiceConversationTest {
      * conversation waits for a *terminal* state, and a fixture that begins in a non-terminal one is
      * how a test ends up asserting the wrong thing about when a sentence is over.
      */
-    private class TestTts : TtsEngine {
-        val lines = ArrayList<String>()
-        val playbacks = ArrayList<TestPlayback>()
+    private class TestTts(private val beforeCreate: () -> Unit = {}) : TtsEngine {
+        val lines = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val playbacks = java.util.concurrent.CopyOnWriteArrayList<TestPlayback>()
+        private val playbackReady = java.util.concurrent.CountDownLatch(1)
         var failNext = false
 
         override fun speak(text: String, voice: String?): Playback {
+            beforeCreate()
             lines.add(text)
             val playback = TestPlayback(PlaybackState.Buffering)
             playbacks.add(playback)
@@ -97,7 +99,13 @@ class VoiceConversationTest {
                 failNext = false
                 playback.fail()
             }
+            playbackReady.countDown()
             return playback
+        }
+
+        fun awaitPlayback(): TestPlayback {
+            check(playbackReady.await(5, java.util.concurrent.TimeUnit.SECONDS)) { "TTS never published its playback" }
+            return playbacks.single()
         }
     }
 
@@ -169,11 +177,12 @@ class VoiceConversationTest {
         val turn = background { conversation.onHeard("把它发出去") }
         awaitState(conversation) { it is ConvState.Speaking }
         assertEquals("the sentence the user said reached the caller verbatim", "把它发出去", heard)
+        tts.awaitPlayback()
         assertEquals(listOf("已发送"), tts.lines)
         assertEquals(ConvState.Speaking("已发送"), conversation.state.value)
 
         // When the sentence finishes, listening resumes and the turn reports what happened.
-        tts.playbacks.single().finish()
+        tts.awaitPlayback().finish()
         assertEquals(VoiceConversation.Turn.Spoken, turn.get(10, java.util.concurrent.TimeUnit.SECONDS))
         awaitState(conversation) { it is ConvState.Listening }
     }
@@ -210,7 +219,7 @@ class VoiceConversationTest {
             conversation.onHeard("开始播报")
         }
         awaitState(conversation) { it is ConvState.Speaking }
-        val playback = tts.playbacks.single()
+        val playback = tts.awaitPlayback()
 
         // The user talks over the cat, loudly, for longer than bargeMs.
         val over = AudioFixtures.speechOverEcho(
@@ -306,7 +315,7 @@ class VoiceConversationTest {
             conversation.onHeard("正在说")
         }
         awaitState(conversation) { it is ConvState.Speaking }
-        val playback = tts.playbacks.single()
+        val playback = tts.awaitPlayback()
 
         conversation.end()
         assertEquals("the player is silenced", 1, playback.stops)
@@ -363,6 +372,29 @@ class VoiceConversationTest {
     // ---- confirm window ----------------------------------------------------------------------
 
     @Test
+    fun aSpeakingStateDoesNotPromiseThatTtsHasAlreadyReturnedAHandle() = runBlocking {
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val tts = TestTts {
+            entered.countDown()
+            check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        }
+        val conversation = conversation(tts = tts, confirmMs = 2_000)
+        conversation.start()
+        val waiting = background { conversation.speakAndAwaitConfirm("要发送吗") }
+        try {
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertTrue(conversation.state.value is ConvState.Speaking)
+            assertTrue("the real publication order permits this window", tts.playbacks.isEmpty())
+            assertNull("an unplayed prompt cannot be confirmed", conversation.onConfirmHeard("确认发送"))
+        } finally { release.countDown() }
+        tts.awaitPlayback().finish()
+        awaitState(conversation) { it is ConvState.AwaitingConfirm }
+        assertEquals("CONFIRMED", conversation.onConfirmHeard("确认发送")?.name)
+        assertEquals("CONFIRMED", waiting.get(10, java.util.concurrent.TimeUnit.SECONDS).name)
+    }
+
+    @Test
     fun aConfirmWindowDoesNotOpenUntilThePromptFinishedPlaying() = runBlocking {
         val tts = TestTts()
         val conversation = conversation(tts = tts, confirmMs = 2_000)
@@ -381,7 +413,7 @@ class VoiceConversationTest {
             Thread.sleep(2)
         }
 
-        tts.playbacks.single().finish()
+        tts.awaitPlayback().finish()
         awaitState(conversation, description = "window open") { it is ConvState.AwaitingConfirm }
         assertEquals("CONFIRMED", conversation.onConfirmHeard("确认发送")?.name)
         assertEquals("CONFIRMED", waiting.get(10, java.util.concurrent.TimeUnit.SECONDS).name)
@@ -397,7 +429,7 @@ class VoiceConversationTest {
         }
         awaitState(conversation) { it is ConvState.Speaking }
         // A barge-in cuts the prompt: the user never heard it, so there is nothing to confirm.
-        tts.playbacks.single().stop()
+        tts.awaitPlayback().stop()
 
         val answer = waiting.get(10, java.util.concurrent.TimeUnit.SECONDS)
         assertEquals("an unheard prompt is not a confirmation", "TIMEOUT", answer.name)
@@ -413,7 +445,7 @@ class VoiceConversationTest {
             conversation.speakAndAwaitConfirm("要发送吗")
         }
         awaitState(conversation) { it is ConvState.Speaking }
-        tts.playbacks.single().finish()
+        tts.awaitPlayback().finish()
         awaitState(conversation) { it is ConvState.AwaitingConfirm }
 
         assertEquals("DENIED", conversation.onConfirmHeard("取消")?.name)
@@ -429,7 +461,7 @@ class VoiceConversationTest {
             conversation.speakAndAwaitConfirm("要发送吗")
         }
         awaitState(conversation) { it is ConvState.Speaking }
-        tts.playbacks.single().finish()
+        tts.awaitPlayback().finish()
         awaitState(conversation) { it is ConvState.AwaitingConfirm }
 
         // "再读一遍" is a normal thing to say: it must not close the window, and it must not confirm.
@@ -454,7 +486,7 @@ class VoiceConversationTest {
             conversation.speakAndAwaitConfirm("要发送吗")
         }
         awaitState(conversation) { it is ConvState.Speaking }
-        tts.playbacks.single().finish()
+        tts.awaitPlayback().finish()
         awaitState(conversation) { it is ConvState.AwaitingConfirm }
 
         now = 2_000L

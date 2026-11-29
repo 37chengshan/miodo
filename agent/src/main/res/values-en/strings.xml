@@ -301,9 +301,14 @@
     <string name="thinking_depth_saved">Thinking depth updated.</string>
     <string name="thinking_depth_failed">Could not save thinking depth.</string>
     <string name="attachment_resend">The queued attachments are no longer available. Select them again and resend.</string>
-    <string name="agent_send_recovery_pending">A message from an earlier run may already have gone out and could not be confirmed. Check that conversation before sending again.</string>
+    <string name="agent_send_recovery_pending">An earlier message may already have been sent. Check the original conversation, then type “Review unconfirmed sends” to record what you found.</string>
     <string name="agent_send_recovery_confirmed">When the screen came back I checked: the message did go out.</string>
     <string name="agent_send_recovery_not_sent">When the screen came back I checked: the message was not sent.</string>
     <string name="agent_send_recovery_unknown">The screen came back, but I still cannot tell whether the message went out. Check the conversation.</string>
     <string name="agent_attachment_problem">The attachment “%1$s” could not be read by this run (%2$s).</string>
+    <string name="agent_send_review_owner_only">Send recovery must be reviewed by you. Queued or scheduled tasks cannot resolve an unknown send.</string>
+    <string name="agent_send_review_unavailable">No readable send-review record is available. Existing unknown sends remain protected against replay.</string>
+    <string name="agent_send_review_prompt">First check the original conversation in %1$s.\nRecipient: %2$s\nOriginal message: %3$s\n\nReply “sent”, “not sent”, or “unsure”. This records the outcome without sending a message.</string>
+    <string name="agent_send_review_saved">Your review was recorded. No message was sent; another send still needs a new task and approval.</string>
+    <string name="agent_send_review_kept">The send remains unconfirmed and was not repeated. You can review it again after checking the conversation.</string>
 </resources>

@@ -101,6 +101,10 @@ interface SendGuard {
      */
     fun onDispatchAuthorized(request: ActionRequest, approval: Approval?): SendProblem? = null
 
+    /** The final revalidated screen, for durable recovery evidence in the same write-ahead transaction. */
+    fun onDispatchAuthorized(request: ActionRequest, approval: Approval?, fresh: Observation): SendProblem? =
+        onDispatchAuthorized(request, approval)
+
     /**
      * Called with the approval and the screen the approval was issued against, before the token is spent.
      *

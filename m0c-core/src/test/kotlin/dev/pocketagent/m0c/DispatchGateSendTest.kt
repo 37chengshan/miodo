@@ -168,6 +168,7 @@ class DispatchGateSendTest {
     /** The M08c hook: how many times the gate told it "this send is authorised and about to become physical". */
     private class RecordingGuard(private val approvedBody: String) : SendGuard {
         var authorised = 0
+        var authorisedScreen: Observation? = null
         val authorisedBeforePrepare = mutableListOf<Int>()
 
         override fun isSend(request: ActionRequest, observation: Observation): Boolean =
@@ -176,8 +177,9 @@ class DispatchGateSendTest {
         override fun check(request: ActionRequest, fresh: Observation, approval: Approval?): SendProblem? =
             if (ObservationFacts.body(fresh, pkg = TARGET_PKG) == approvedBody) null else SendProblem.BodyChanged
 
-        override fun onDispatchAuthorized(request: ActionRequest, approval: Approval?): SendProblem? {
+        override fun onDispatchAuthorized(request: ActionRequest, approval: Approval?, fresh: Observation): SendProblem? {
             authorised++
+            authorisedScreen = fresh
             return null
         }
     }
@@ -196,8 +198,10 @@ class DispatchGateSendTest {
         assertFalse(refused.dispatched, "a mismatched draft is not dispatched")
         assertEquals(0, guard.authorised, "nothing is written for a refused send")
 
-        val outcome = gate.send(observation("原文"))
+        val finalScreen = observation("原文").copy(capturedAt = clock.now() + 1)
+        val outcome = gate.send(finalScreen)
         assertTrue(outcome.dispatched, "a matching draft dispatches")
+        assertEquals(finalScreen, guard.authorisedScreen, "the write-ahead receives the final revalidated screen, not the old fallback")
         assertEquals(1, guard.authorised, "exactly one write-ahead for one dispatch")
         assertEquals(listOf(0), guard.authorisedBeforePrepare, "preparation cannot leave a phantom send reservation")
         assertEquals(1, input.prepared.size, "and exactly one action reached the input layer")

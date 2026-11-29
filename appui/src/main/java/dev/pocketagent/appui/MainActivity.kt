@@ -84,7 +84,10 @@ object SessionHolder {
         private set
 
     /** UI-gate tests only: each test gets a fresh scripted session. */
-    internal fun resetForTest() { session = null }
+    internal fun resetForTest() {
+        session = null
+        dev.pocketagent.agent.runui.TaskRunHold.clear()
+    }
 
     /**
      * Notification-receiver tests only: hand the holder a session without an Activity.
@@ -94,6 +97,7 @@ object SessionHolder {
      */
     internal fun installForTest(s: AgentSession) { session = s }
 
+    @Synchronized
     fun get(app: android.content.Context, create: () -> AgentSession): AgentSession = session ?: create().also { s ->
         val n = TaskNotifier(app).also { notifier = it }
         dev.pocketagent.agent.AgentRunService.notificationFactory = { n.foreground() }
@@ -123,7 +127,7 @@ class MainActivity : ComponentActivity() {
      * the loop (through `TaskRunHold`) and `ChatPage` hold the same object — two ledgers would be two cards, one of
      * which never moves.
      */
-    private val runLedger = dev.pocketagent.agent.runui.TaskRunLedger()
+    private val runLedger = dev.pocketagent.agent.runui.TaskRunHold.getOrCreate()
 
     override fun onStart() { super.onStart(); SessionHolder.foreground = true; dev.pocketagent.m0c.OwnChatVisibility.set(true) }
     override fun onStop() { SessionHolder.foreground = false; dev.pocketagent.m0c.OwnChatVisibility.set(false); super.onStop() }

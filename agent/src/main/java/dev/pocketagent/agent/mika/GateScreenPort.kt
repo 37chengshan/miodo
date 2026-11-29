@@ -169,6 +169,11 @@ internal class GateScreenPort(
 
     private var minted = 0
     private var actionSeq = 0
+    /** A new segment may reuse provider call IDs or a wall-clock tick; its journal actions still differ. */
+    private val dispatchNamespace = java.util.UUID.randomUUID().toString()
+    private val dispatchSequence = java.util.concurrent.atomic.AtomicLong()
+
+    private fun nextActionId(key: String): String = "$runId-$dispatchNamespace-${dispatchSequence.incrementAndGet()}-$key"
 
     /**
      * The model's id for the call being executed, set by the adapter as the dispatcher starts each one
@@ -693,7 +698,7 @@ internal class GateScreenPort(
             )
         val read = current ?: issue(obs).also { current = it }
         val request = ActionRequest(
-            actionId = "$runId-sys-${clock()}",
+            actionId = nextActionId("sys"),
             toolCallId = key(),
             observationGeneration = read.generation,
             target = ActionTarget(
@@ -803,7 +808,7 @@ internal class GateScreenPort(
         val baseKey = callId()?.takeIf { it.isNotBlank() } ?: "a${++actionSeq}"
         val key = if (keySuffix.isEmpty()) baseKey else "$baseKey$keySuffix"
         val request = ActionRequest(
-            actionId = "$runId-$key-${clock()}",
+            actionId = nextActionId(key),
             // F5C item 4: the model's call, never the target ref. Two taps on one row are two calls.
             toolCallId = key,
             observationGeneration = read.generation,

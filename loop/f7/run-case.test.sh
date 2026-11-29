@@ -177,7 +177,17 @@ wait_for_probe() {
     # `\/` inside single quotes is a literal backslash, not the `/` the script prints: this replace never matched,
     # so the poll ceiling was dead from the day it was written and a non-breaking word ran the stub to the clock
     # instead (99 polls on the stale case). The pattern below is the line exactly as `run-case.sh` has it.
-    bounded=${wait_block/'-lt $(( deadline / 1000 )) ]; do'/'-lt $(( deadline / 1000 )) ] && [ "$(cat "$probe_counter")" -lt "$polls_max" ]; do'}
+    # Bash 3.2 evaluates the arithmetic embedded in a pattern replacement before this block defines deadline.
+    # Keep this a literal replacement on macOS as well as Bash 5; the shipped loop and its verdict are unchanged.
+    bounded=$(F7_WAIT_BLOCK="$wait_block" python3 - <<'PY'
+import os
+block = os.environ["F7_WAIT_BLOCK"]
+old = '-lt $(( deadline / 1000 )) ]; do'
+new = '-lt $(( deadline / 1000 )) ] && [ "$(cat "$probe_counter")" -lt "$polls_max" ]; do'
+assert block.count(old) == 1, "the shipped wait condition changed"
+print(block.replace(old, new))
+PY
+)
     eval "$bounded"
     # The poll count is part of the answer: a terminal word the loop does not recognise still *ends* here (the poll
     # ceiling), so the state alone cannot tell "broke out at once" from "sat out the whole budget". VD01
@@ -385,6 +395,22 @@ check "a provider text prefix is not the exact approved text" 1 "$(send_check_fi
 check "two sent rows are a duplicate send, not a pass" 1 "$(send_check_fixture "$OUT/sent-once-tree.xml" "" "Row: id=1
 Row: id=2" "Row: address=555-1234 body=周五见")"
 check "no sent row means nothing went out" 1 "$(send_check_fixture "$OUT/sent-once-tree.xml" "" "" "")"
+sed 's/text="" resource-id="com.google.android.apps.messaging:id\/compose_message_text"/text="still typed" resource-id="com.google.android.apps.messaging:id\/compose_message_text"/' "$OUT/sent-once-tree.xml" > "$OUT/uncleared-send.xml"
+check "a sent provider row cannot hide an uncleared composer" 1 "$(send_check_fixture "$OUT/uncleared-send.xml" 0 1 "Row: address=555-1234 body=周五见")"
+sed '/id\/compose_message_text/d' "$OUT/sent-once-tree.xml" > "$OUT/no-composer-send.xml"
+check "a missing composer is not an observed empty composer" 1 "$(send_check_fixture "$OUT/no-composer-send.xml" 0 1 "Row: address=555-1234 body=周五见")"
+sed 's/text="555-1234"/text="999-9999"/' "$OUT/sent-once-tree.xml" > "$OUT/wrong-peer-send.xml"
+check "a bubble in a different conversation is not this send receipt" 1 "$(send_check_fixture "$OUT/wrong-peer-send.xml" 0 1 "Row: address=555-1234 body=周五见")"
+cat > "$OUT/compose-sent-tree.xml" <<'XML'
+<hierarchy><node class="android.view.View">
+  <node resource-id="top_app_bar_title_row"><node text="555-1234" class="android.widget.TextView"/></node>
+  <node resource-id="message_text" text="周五见" content-desc="You said 周五见" class="android.widget.TextView"/>
+  <node resource-id="Compose:Draft:Send"><node content-desc="Show record a voice message screen"/></node>
+</node></hierarchy>
+XML
+check "Messages Compose empty voice slot proves a cleared composer" 0 "$(send_check_fixture "$OUT/compose-sent-tree.xml" 0 1 "Row: address=555-1234 body=周五见")"
+sed 's@</hierarchy>@<node class="android.widget.EditText" text="not cleared"/></hierarchy>@' "$OUT/compose-sent-tree.xml" > "$OUT/compose-not-cleared.xml"
+check "a visible draft overrides an empty-state affordance" 1 "$(send_check_fixture "$OUT/compose-not-cleared.xml" 0 1 "Row: address=555-1234 body=周五见")"
 cat > "$OUT/two-bubble-tree.xml" <<'XML'
 <?xml version='1.0' encoding='UTF-8'?>
 <node index="0" text="" resource-id="" class="android.widget.FrameLayout">

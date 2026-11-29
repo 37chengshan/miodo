@@ -695,6 +695,20 @@ class MikaRefContractTest {
     // ---- item 4: the model's call id --------------------------------------------------------
 
     @Test
+    fun stagedPortsCannotMergeJournalActionsWhenClockAndProviderCallIdsRepeat() = runBlocking {
+        val w = World(observation())
+        repeat(2) {
+            val p = port(w) { "call_1" }
+            val snap = p.snapshot()
+            val alias = snap.elements.first { it.name == "About emulated device" }.ref
+            p.tapRef(alias, snap.snapshotId)
+        }
+        assertEquals(2, w.prepared.size)
+        assertEquals("provider call IDs are retained", listOf("call_1", "call_1"), w.prepared.map { it.toolCallId })
+        assertEquals("different stages are different physical journal entries", 2, w.prepared.map { it.actionId }.distinct().size)
+    }
+
+    @Test
     fun twoTapsOnOneElementAreTwoDifferentCalls() = runBlocking {
         val w = World(observation())
         var call = "call_1"

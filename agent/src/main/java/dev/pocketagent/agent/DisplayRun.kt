@@ -158,12 +158,8 @@ internal class DisplayRun(
      * instead, through the same gate, the same stop latch and the same observation backend — see [runMika]. There is
      * no third path: the choice is one value, read once, and a preference changed mid-run cannot reach this object.
      *
-     * **Only the first segment of a task picks Mika.** A continuation (escape to the owner's screen), a cross-app
-     * stage and a staged plan's sub-step are all built without this parameter and therefore run the old loop, by
-     * design: Mika's loop here has no `open_app`, no staged subtasks and no escape continuation, so a run that reached
-     * one of those would either drive the wrong screen or lose the state the old path carries across segments. That
-     * is a scope boundary, not an oversight — MIKA-04 is where a Mika task may acquire those, and until then a staged
-     * or escaped task finishes on the loop that started it.
+     * Every segment receives the task's frozen choice explicitly. Package switches and display continuations
+     * keep the same approval gate, task-wide budget and card timeline; a missing Mika factory refuses the run.
      */
     private val engineChoice: EngineChoice = EngineChoice.Old,
     /**
@@ -407,7 +403,15 @@ internal class DisplayRun(
     private suspend fun runMika(userText: String): LoopResult {
         val factory = mikaRun
             ?: return LoopResult.HandedBack(dev.pocketagent.agent.display.LoopHandback.ENGINE, "mika_not_wired")
-        val ending = factory(userText, engine, displayId)
+        val meter = budgetMeter ?: dev.pocketagent.agent.display.BudgetMeter(budget, clock)
+        meter.spentLimit()?.let { return LoopResult.HandedBack(it) }
+        meter.begin()
+        val ending = try {
+            dev.pocketagent.agent.mika.withinMikaBudget(meter) { factory(userText, engine, displayId) }
+        } catch (_: dev.pocketagent.agent.mika.MikaBudgetTimeout) {
+            return LoopResult.HandedBack(dev.pocketagent.agent.display.LoopHandback.TIME, "task_time_budget")
+        }
+        submittedAny = ending.actions.any { mayHaveHadAnEffect(it.status) }
         // Mika's terminal states are Succeeded / Cancelled / Failed. A Cancelled run is one the owner stopped, and
         // the session's stop path already cancels this coroutine: `DisplayRun.run` never returns for it (the
         // CancellationException propagates, exactly as it does on the old path). So Cancelled is not mapped to a

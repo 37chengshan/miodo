@@ -16,7 +16,7 @@ package dev.pocketagent.agent.mika
  * one step and does not tell the model which try it is, so the only fact available at the adapter is "this is the
  * nth call at step N". That is exactly the meaning the trace's `attempt` has for one run.
  */
-class MikaTurnSource(private val runId: String) {
+class MikaTurnSource(private val runId: String, private val turnOffset: Int = 0) {
 
     /** The loop's state, published by [MikaRun] once it has built the loop; null before then. */
     @Volatile
@@ -46,6 +46,6 @@ class MikaTurnSource(private val runId: String) {
             attemptsAtTurn = 0
         }
         attemptsAtTurn++
-        MikaRunContext(runId = runId, turn = turn, phase = phase, attempt = attemptsAtTurn)
+        MikaRunContext(runId = runId, turn = turnOffset + turn, phase = phase, attempt = attemptsAtTurn)
     }
 }

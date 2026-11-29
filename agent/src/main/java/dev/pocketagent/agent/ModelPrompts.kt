@@ -360,6 +360,8 @@ object ModelPrompts {
         val chinese = language.startsWith("zh")
         return listOf(
             "You plan one Android task. Reply with one JSON object only.",
+            if (chinese) "每个 JSON 对象先写顶层 thought 字符串：用简体中文简短说明接下来要查看或处理什么。它是展示给用户的进度，不是任务标题；不要填入标题、包名、字段名或格式推导。其余 schema 示例省略了这个公共字段。"
+            else "Start every JSON object with a top-level thought string: one short English sentence about what you will inspect or do next. This is progress for the owner, separate from task titles, package names, schema labels and private format reasoning. The schema examples below omit this common field.",
             reasoningLine(chinese),
             classificationBlock(chinese),
             taskBlock(chinese),

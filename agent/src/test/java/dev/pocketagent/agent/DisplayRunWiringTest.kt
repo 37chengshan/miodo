@@ -125,7 +125,7 @@ class DisplayRunWiringTest {
     /** A fill stage that changed apps was given the single-app guard, under which a send can be approved. */
     @Test
     fun aStageKeepsItsOwnGuardWhenItChangesApps() {
-        val stage = constructions("DisplayRun(").map { it.second }.single { "afterAnswer = bringBackAfterAnswer(service, displayId, runId)" in it && "sendOutcome" !in it }
+        val stage = constructions("DisplayRun(").map { it.second }.single { "stageGuard = draftStageGuard" in it }
         assertTrue("rebuildEngineFor(target, service, displayId, runId, draftStageGuard)" in stage)
         assertTrue("mayFollow(" in stage)
     }

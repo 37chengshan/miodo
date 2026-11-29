@@ -13,6 +13,7 @@ import html
 import json
 import re
 import sys
+import xml.etree.ElementTree as ET
 
 
 def nodes(xml: str):
@@ -44,8 +45,22 @@ def row_count(raw: str) -> int:
 
 def check(xml: str, body: str, recipient: str, pre_sent: str, post_sent: str, sent_rows: str) -> dict:
     parsed = nodes(xml)
-    composer = [n for n in parsed if n["rid"].endswith("compose_message_text")]
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        root = None
+    composer = [n for n in parsed if n["rid"].endswith(("compose_message_text", "message_input")) or (
+        "EditText" in n["cls"] and "recipient" not in n["rid"].lower()
+    )]
     compose_text = "".join(n["text"] for n in composer).strip()
+    # API-37 Messages exposes no EditText once cleared. Its observed Compose:Draft:Send slot instead
+    # contains the voice-record affordance; a generic missing editor is never treated as empty.
+    empty_compose_slot = root is not None and any(
+        node.get("resource-id") == "Compose:Draft:Send" and any(
+            child.get("content-desc", "") == "Show record a voice message screen" for child in node.iter("node")
+        ) for node in root.iter("node")
+    )
+    composer_present = bool(composer) or empty_compose_slot
     # One outgoing bubble carrying the exact words; the conversation list's snippet is not a bubble.
     bubbles = [
         n for n in parsed
@@ -64,12 +79,22 @@ def check(xml: str, body: str, recipient: str, pre_sent: str, post_sent: str, se
     provider_has_recipient = any(address == digits for address, _ in records)
     provider_has_body = any(text == body for _, text in records)
     provider_has_match = any(address == digits and text == body for address, text in records)
+    headers = [n for n in parsed if n["rid"].endswith(("conversation_title", "conversation_title_view", "action_bar_title", "toolbar_title", "recipient_text"))]
+    if root is not None:
+        for title in root.iter("node"):
+            if title.get("resource-id") == "top_app_bar_title_row":
+                headers.extend({"text": child.get("text", ""), "desc": child.get("content-desc", "")} for child in title.iter("node"))
+    recipient_shown = bool(digits) and any(re.sub(r"\D", "", value) == digits for n in headers for value in (n["text"], n["desc"]))
     delta = row_count(post_sent) - row_count(pre_sent)
-    exactly_one = delta == 1 and provider_has_match and len(bubbles) == 1
+    exactly_one = root is not None and delta == 1 and provider_has_match and len(bubbles) == 1 and recipient_shown and composer_present and not compose_text
     return {
         "expectedBody": body,
         "recipient": recipient,
         "composerText": compose_text,
+        "composerPresent": composer_present,
+        "composerEmpty": composer_present and not compose_text,
+        "emptyComposerSource": "edit_text" if composer and not compose_text else "compose_voice_affordance" if empty_compose_slot and not compose_text else "",
+        "recipientShown": recipient_shown,
         "outgoingBubbles": len(bubbles),
         "sentRowsBefore": row_count(pre_sent),
         "sentRowsAfter": row_count(post_sent),
@@ -79,9 +104,13 @@ def check(xml: str, body: str, recipient: str, pre_sent: str, post_sent: str, se
         "providerRowMatches": provider_has_match,
         "sentExactlyOnce": exactly_one,
         "reason": "" if exactly_one else (
+            "the screen XML is not well formed" if root is None else
             "rows went out " + str(delta) + " times" if delta and delta != 1 else
             "no sent row" if delta == 0 else
             "provider row missing matching recipient/body" if delta == 1 and not provider_has_match else
+            "the final screen does not show the expected recipient" if not recipient_shown else
+            "the final screen has no composer proof" if not composer_present else
+            "the composer still contains text" if compose_text else
             "bubbles on the final screen: " + str(len(bubbles))
         ),
     }

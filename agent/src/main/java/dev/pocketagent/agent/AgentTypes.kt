@@ -362,7 +362,10 @@ data class PlanContext(
      * parameter after them would capture those lambdas (a bug a compile is kind enough to show, but at every caller).
      */
     val requestId: String? = null,
+    /** User-visible planning progress from the explicit top-level thought field; a complete snapshot. */
+    val thought: (String) -> Unit = {},
     val reply: (String) -> Unit = {},
+    /** Raw provider reasoning for diagnostics; it can contain naming/routing metadata. */
     val reasoning: (String) -> Unit = {},
 )
 

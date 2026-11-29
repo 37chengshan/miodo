@@ -32,7 +32,7 @@ class EngineThoughtTest {
     /** A planner that blocks until the test releases it, so the live state can be observed. */
     private class HoldingPlanner : Planner {
         private val gate = java.util.concurrent.CountDownLatch(1)
-        /** Counted down once both pieces were handed over, so a test can stop after the second one, not before. */
+        /** Counted down once both snapshots were handed over, so a test can stop after the second one, not before. */
         val wrote = java.util.concurrent.CountDownLatch(1)
         var lastContext: PlanContext? = null
         var failWith: Throwable? = null
@@ -42,8 +42,8 @@ class EngineThoughtTest {
 
         override fun plan(userText: String, context: PlanContext): AgentPlan {
             lastContext = context
-            context.reasoning("先想")
-            context.reasoning("一下")
+            context.thought("先想")
+            context.thought("先想一下")
             wrote.countDown()
             gate.await()
             failWith?.let { throw it }
@@ -133,7 +133,7 @@ class EngineThoughtTest {
 
     @Test
     fun stoppingKeepsAPieceTheThrottleHadNotPublishedYet() {
-        // The planner writes both pieces inside one 250 ms window: only the first is ever published.
+        // The planner writes both snapshots inside one 250 ms window: only the first is ever published.
         // Stop must close the row with the buffer's text, not with the last visible slice, or the
         // second piece is gone for good (THINK-FIX1: EngineSession Stop closes the row).
         val planner = HoldingPlanner()
@@ -141,7 +141,7 @@ class EngineThoughtTest {
         try {
             session.send("x")
             awaitRows { session.state.value.rows.filterIsInstance<Row.Thought>().single().text == "先想" }
-            // The second piece is written on the planner's thread: under load it can still be on its way when the
+            // The second snapshot is written on the planner's thread: under load it can still be on its way when the
             // first is published. Stop only after it was handed over — that is the case this test is about.
             awaitPlanner(planner.wrote, "the planner wrote both pieces")
             session.stop()
@@ -232,7 +232,7 @@ class EngineThoughtTest {
     }
 
     /**
-     * A planner that ignores interruption, so its reasoning callback really does arrive after Stop
+     * A planner that ignores interruption, so its progress callback really does arrive after Stop
      * (that is the race the contract allows: an in-flight callback may still reach the session).
      */
     private class RacingPlanner : Planner {
@@ -242,11 +242,11 @@ class EngineThoughtTest {
         val plan = AgentPlan("t", "M0 Inbox", "dev.pocketagent.m0target", "测试收件人", "b", listOf("s"))
 
         override fun plan(userText: String, context: PlanContext): AgentPlan {
-            context.reasoning("before")
+            context.thought("before")
             entered.countDown()
             // Spin, not await(): an interrupt (the cancel) must not shorten the race window.
             while (!go) Thread.onSpinWait()
-            context.reasoning(" after stop")
+            context.thought("before after stop")
             lateCallbackDelivered = true
             return plan
         }
@@ -300,8 +300,8 @@ class EngineThoughtTest {
         fun release() = hold.countDown()
 
         override fun plan(userText: String, context: PlanContext): AgentPlan {
-            context.reasoning("先想")
-            context.reasoning("一下")
+            context.thought("先想")
+            context.thought("先想一下")
             planning.countDown()
             hold.await()
             return plan
@@ -316,7 +316,7 @@ class EngineThoughtTest {
         val session = session(planner).also { probe = it }
         try {
             session.send("x")
-            awaitPlanner(planner.planning, "both pieces were produced")
+            awaitPlanner(planner.planning, "both snapshots were produced")
             // The flush is a coroutine delay on the main looper: advancing its clock is what fires it.
             val deadline = System.currentTimeMillis() + 3_000
             while (System.currentTimeMillis() < deadline &&

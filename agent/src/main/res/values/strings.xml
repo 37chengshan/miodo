@@ -302,9 +302,14 @@
     <string name="thinking_depth_saved">已更新思考深度。</string>
     <string name="thinking_depth_failed">无法保存思考深度。</string>
     <string name="attachment_resend">排队时添加的附件已不可用，请重新选择后发送。</string>
-    <string name="agent_send_recovery_pending">上一次有一条消息可能已经发出，但没能确认。先看看那个对话，再决定要不要重发。</string>
+    <string name="agent_send_recovery_pending">上一次有一条消息可能已经发出，但没能确认。先查看原对话，再输入“核对未确认发送”记录核对结果。</string>
     <string name="agent_send_recovery_confirmed">画面回来后我看过了：那条消息确实已经发出。</string>
     <string name="agent_send_recovery_not_sent">画面回来后我看过了：那条消息没有发出去。</string>
     <string name="agent_send_recovery_unknown">画面回来了，但我还是无法确认那条消息有没有发出去。请先看对话。</string>
     <string name="agent_attachment_problem">附件「%1$s」这次没能读取（%2$s）。</string>
+    <string name="agent_send_review_owner_only">核对发送结果需要你亲自操作；队列和定时任务不能解除未知状态。</string>
+    <string name="agent_send_review_unavailable">暂无可核对的发送记录，或旧记录的核对资料暂时无法读取。原有未知状态会继续保留。</string>
+    <string name="agent_send_review_prompt">请先查看 %1$s 的原对话。\n收件人：%2$s\n原消息：%3$s\n\n核实后在输入框回答“已发送”“未发送”或“不确定”。这里只记录结果，不会发送消息。</string>
+    <string name="agent_send_review_saved">已记录你的核对结果。没有发送消息；再次发送仍需新的任务和确认。</string>
+    <string name="agent_send_review_kept">仍保留为未确认，没有重新发送。可以查看原对话后再次核对。</string>
 </resources>

@@ -33,24 +33,26 @@ object PartialPlanReply {
      */
     fun visible(document: String): String? = findValue(document = document, key = null)
 
+    internal fun thought(document: String): String? = findValue(document, "thought", rootOnly = true)
+
     /**
      * The value of the **last** `reply` or `clarify` member, decoded as far as it has arrived.
      *
      * A document wrapped in a Markdown fence is unwrapped first, because the prompt allows the model to fence its JSON
      * and `PlannerJson.parse` strips the same wrapper before parsing.
      */
-    private fun findValue(document: String, key: String?): String? {
+    private fun findValue(document: String, key: String?, rootOnly: Boolean = false): String? {
         val body = unwrap(document)
         for (wanted in (key?.let { listOf(it) } ?: VISIBLE_KEYS)) {
             // The last occurrence wins: a repeated field must not show an earlier draft.
-            val start = lastValueStart(body, wanted) ?: continue
+            val start = lastValueStart(body, wanted, rootOnly) ?: continue
             return decodeValue(body, start)
         }
         return null
     }
 
     /** Where the value of the last `"<wanted>"` key starts, after its opening quote, or null. */
-    private fun lastValueStart(body: String, wanted: String): Int? {
+    private fun lastValueStart(body: String, wanted: String, rootOnly: Boolean): Int? {
         val needle = "\"$wanted\""
         var from = 0
         var hit: Int? = null
@@ -58,6 +60,7 @@ object PartialPlanReply {
             val at = body.indexOf(needle, from)
             if (at < 0) break
             from = at + needle.length
+            if (rootOnly && !isRootMember(body, at)) continue
             // The key must be a whole member name, not a suffix (`"replies"` is not `"reply"`) at the top level:
             // a nested object's `reply` is the same answer to a reader, but this walker is depth-blind, so the
             // check that it is a member name is what keeps `"replies"` out.
@@ -78,6 +81,27 @@ object PartialPlanReply {
             hit = i + 1
         }
         return hit
+    }
+
+    /** A progress field inside metadata, a quoted document or a second response is not this request's progress. */
+    private fun isRootMember(body: String, at: Int): Boolean {
+        if (!body.startsWith("{")) return false
+        var depth = 0
+        var quoted = false
+        var escaped = false
+        for (i in 0 until at) {
+            val c = body[i]
+            if (quoted) {
+                if (escaped) escaped = false
+                else if (c == '\\') escaped = true
+                else if (c == '"') quoted = false
+            } else when (c) {
+                '"' -> quoted = true
+                '{', '[' -> depth++
+                '}', ']' -> { depth--; if (depth <= 0) return false }
+            }
+        }
+        return depth == 1 && !quoted
     }
 
     /**
@@ -148,4 +172,9 @@ object PartialPlanReply {
         if (lineEnd < 0) return ""
         return body.substring(lineEnd + 1)
     }
+}
+
+/** Planning progress has its own source channel; neither a title nor raw reasoning is a progress field. */
+object PartialPlanThought {
+    fun visible(document: String): String? = PartialPlanReply.thought(document)
 }

@@ -32,13 +32,26 @@ class ThoughtBuffer(
         // After Stop nothing grows: the row was closed with the text it had (THINK-FIX1 item 2).
         if (closed || piece.isEmpty()) return null
         appendCapped(piece)
+        publishIfDue()
+    }
+
+    /** Replaces a structured progress snapshot, retaining the same cap, throttle and Stop boundary. */
+    fun replace(snapshot: String): String? = synchronized(gate) {
+        if (closed) return null
+        builder.setLength(0)
+        truncated = false
+        appendCapped(snapshot)
+        publishIfDue()
+    }
+
+    private fun publishIfDue(): String? {
         val now = nanoTime()
         val last = lastPublishedAt
         if (last != null && now - last < everyMs * 1_000_000L) {
             if (pendingSince == null) pendingSince = now
             return null
         }
-        publish(now)
+        return publish(now)
     }
 
     /**

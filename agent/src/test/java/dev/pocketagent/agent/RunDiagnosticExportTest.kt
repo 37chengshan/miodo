@@ -143,6 +143,10 @@ class RunDiagnosticExportTest {
             assertTrue("the run ended", await { !h.session.state.value.busy })
             val task = h.session.state.value.rows.lastOrNull { it is Row.Task } as Row.Task
             assertEquals(TaskState.Done, task.state)
+            assertTrue("the producer card eventually reaches its final state", await {
+                TaskRunHold.current()?.card(task.id)?.phase == dev.pocketagent.agent.runui.TaskRunPhase.Result
+            })
+            assertEquals(dev.pocketagent.agent.runui.RunResult.Done, TaskRunHold.current()?.card(task.id)?.result)
 
             assertTrue("the run end wrote a summary by itself", await { diagnosticsFiles().any { it.name.startsWith("summary-") } })
             val file = diagnosticsFiles().last { it.name.startsWith("summary-") }

@@ -209,6 +209,9 @@ interface AgentSession {
 
     /** The owner has read one; it disappears. Unknown ids are ignored. */
     fun dismissNotice(id: Long) {}
+
+    /** Opens a local review of an unconfirmed send, without asking a model or replaying an action. */
+    fun reviewUnconfirmedSends() {}
 }
 
 private val NO_QUEUE: StateFlow<List<QueuedFollowUp>> = MutableStateFlow(emptyList<QueuedFollowUp>()).asStateFlow()
