@@ -41,3 +41,12 @@ A1 A2 A4 A5 B1 B3 D1 D2 D3 E1（UI/配对/帧拷贝/诊断）；F4 canTakeScreen
 3. 核心任务：设置搜索、时钟建闹钟、联系人、浏览器读网页、短信草稿不发送、一个 tt 常用 app。
 4. 故障：中途停止、关无线调试、授权取消、错配对码。
 主控全程看 logcat（MiodoSelfCheck、engine-ended、model-failed、frame-refused），问题当场修、当场重装。
+
+## vivo 真机自检 11-28 23:09（tt 在场，debug 包 1b20bcb8）
+- 通过：设备、权限、helper（shell，25 ms）、读屏（frameb64 inline 1260x2800，21 个控件全部找到）、动作（点击、长按、英文/中文输入、滑动、返回）、模型（eco 200）、主屏不受影响。
+- 部分：虚拟屏（受信任状态未知）；app 启动（这一轮 Settings 没被确认，上一轮通过）。
+- 失败：stays alive，15 秒内画面不变 → 已合入 DisplayAwake（9229db9e），还没上真机验证。
+- 根因（已修）：helper 写出了 PNG，但通过配对 adbd 执行 `stat` 收不到回复（service_to_fd），所以改为 inline 优先（1b20bcb8）；另外修了 in_use_on_main 误判自己的包（468eeec0）。
+- 微信 8.0.80：没有任何无障碍树 → 只能走截图 + OCR + 坐标点击（SC 车道）。
+- tt 11-29：基础功能确认没问题。后端完整计划交给 GPT（BACKEND-PLAN-1129.md），前端由我和 Gemini 负责。
+- CI 待处理：RfixReviewFindingsTest 编译失败（defs()），CaptureInlineFallbackTest 2 个失败 → 已交给 Gemini G2（RFIX2）。
