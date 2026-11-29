@@ -85,4 +85,15 @@ class CloseoutFixesTest {
         assertEquals(listOf(80.dp, 100.dp), fitColumns(listOf(80.dp, 100.dp), 360.dp))
         assertEquals("never below the floor; it scrolls instead", listOf(96.dp, 96.dp, 96.dp, 96.dp, 96.dp), fitColumns(List(5) { 200.dp }, 300.dp))
     }
+
+    @Test fun tableColumnNeverSplitsAWord() {
+        // Device walk 11-28: "Temperament" in a 115dp column was capped to ~100dp and broke as "Temperamen / t".
+        val fitted = fitColumns(listOf(115.dp, 200.dp, 200.dp), 330.dp, wordFloors = listOf(115.dp, 90.dp, 100.dp))
+        assertEquals(115.dp, fitted[0])
+        assertTrue(fitted[1] >= 96.dp && fitted[2] >= 100.dp)
+        assertTrue(fitted.fold(0.dp) { a, w -> a + w } <= 330.dp + 1.dp)
+        assertEquals("a word wider than the floor holds even when the table must scroll", listOf(130.dp, 96.dp),
+            fitColumns(listOf(130.dp, 200.dp), 150.dp, wordFloors = listOf(130.dp, 60.dp)))
+        assertEquals(listOf("Temperament", "猫", "狗", "x2", "hello.world/", "a", "map", "、", "filter"), unbreakable("Temperament 猫狗 x2  hello.world/a map、filter"))
+    }
 }

@@ -80,6 +80,32 @@ class ChatsTest {
         assertEquals("给妈妈发消息", storage.stored.single().title)
     }
 
+    /** Emulator 11-28: the app now keeps on every settled turn and on leave; an unchanged chat must not jump to the top. */
+    @Test
+    fun keepingAnUnchangedChatLeavesItsTimeAndPlace() {
+        var clock = 1_000L
+        val storage = MemoryChatStorage()
+        val chats = Chats(storage) { clock }
+        val first = Session().also { it.send("first") }
+        chats.keep(first)
+        val firstAt = chats.list.single().at
+        chats.startNew(first)
+        val second = Session().also { it.send("second") }
+        chats.keep(second)
+        assertEquals(listOf("second", "first"), chats.list.map { it.title })
+        val secondAt = chats.list.first().at
+        Thread.sleep(5)
+        chats.keep(second)
+        assertEquals("unchanged: same time", secondAt, chats.list.first().at)
+        second.publish(Row.Assistant(10, "reply"))
+        chats.keep(second)
+        assertEquals("a new row is saved", 2, chats.list.first().rows.size)
+        assertTrue(chats.list.first().at >= secondAt)
+        assertEquals(firstAt, chats.list.last().at)
+        chats.flushWrites()
+        assertEquals(2, storage.stored.first().rows.size)
+    }
+
     /** Walkthrough 11-20: a conversation that is only our greeting was listed, titled with the greeting. */
     @Test
     fun aConversationWithOnlyOurGreetingIsNotListed() {

@@ -426,6 +426,10 @@ class MainActivity : ComponentActivity() {
                 // BackHandlers (composed later) win while they are open. A running task is never stopped by back: the app
                 // only goes to the background, as the system back would.
                 val ui by session.state.collectAsState()
+                // Kept when a turn settles and when the app leaves the screen, not only when the drawer opens: emulator
+                // 11-28, a reply followed by a process kill (install, force-stop, low memory) lost the whole conversation.
+                LaunchedEffect(ui.busy) { if (!ui.busy) chats.keep(session) }
+                androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { chats.keep(session) }
                 BackHandler(enabled = welcomed && ui.started && !drawer && !settings && !schedules && pending == null) {
                     if (ui.busy) moveTaskToBack(true) else { dev.pocketagent.appui.ui.ReadAloud.stop(); chats.startNew(session) }
                 }

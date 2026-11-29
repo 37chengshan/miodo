@@ -139,8 +139,10 @@ class Chats(
         if (rows.all { it is Row.Assistant }) return
         val title = rows.firstNotNullOfOrNull { (it as? Row.User)?.text?.takeIf(String::isNotBlank) }
             ?: rows.firstNotNullOfOrNull { (it as? Row.Assistant)?.text } ?: return
-        val saved = SavedChat(current, title.lines().first().take(60), System.currentTimeMillis(), rows)
         val i = list.indexOfFirst { it.id == current }
+        // Nothing new since it was last kept (a reopened chat, a second save on leave): its time and place stay.
+        if (i >= 0 && list[i].rows == rows) return
+        val saved = SavedChat(current, title.lines().first().take(60), System.currentTimeMillis(), rows)
         if (i >= 0) list.removeAt(i)
         list.add(0, saved)
         persist()

@@ -143,13 +143,22 @@ private fun MdTable(b: MdBlock.Table) {
             with(density) { px.toDp() + pad * 2 }.coerceIn(56.dp, 240.dp)
         }
     }
+    // A column never narrows below its longest unbreakable word (device walk 11-28: "Temperamen / t"); CJK breaks per character.
+    val wordFloors: List<Dp> = remember(b, style) {
+        (0 until b.columns).map { c ->
+            val cells = listOf(spansPlain(b.header[c]) to head) + b.rows.map { spansPlain(it[c]) to style }
+            val px = cells.maxOf { (s, st) -> unbreakable(s).maxOfOrNull { measurer.measure(it, st, softWrap = false).size.width } ?: 0 }
+            // Capped: a run longer than this (a URL, a long identifier) may still break rather than push the table off-screen.
+            with(density) { px.toDp() + pad * 2 }.coerceAtMost(140.dp)
+        }
+    }
     val shape = RoundedCornerShape(10.dp)
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
     // Fit the bubble first (device walk 11-28: a third column sat off-screen with nothing saying it was there): cap
     // the widest columns, which then wrap, so the whole table shows; only a table that cannot fit even at a readable
     // minimum column scrolls sideways.
     val avail = maxWidth
-    val widths = remember(widths, avail) { fitColumns(widths, avail) }
+    val widths = remember(widths, wordFloors, avail) { fitColumns(widths, avail, wordFloors = wordFloors) }
     val sc = rememberScrollState()
     Box(Modifier.fadeEnd(sc, t.card)) {
     Box(Modifier.horizontalScroll(sc)) {
@@ -197,15 +206,25 @@ internal fun CopyMark(text: String, label: String, glyph: Dp = 16.dp) {
     }
 }
 
-/** Caps the widest columns so the table fits [avail], never below [floor]; narrow columns keep their width. */
-internal fun fitColumns(natural: List<Dp>, avail: Dp, floor: Dp = 96.dp): List<Dp> {
-    fun total(cap: Dp) = natural.fold(0.dp) { a, w -> a + minOf(w, cap) }
+/**
+ * Caps the widest columns so the table fits [avail], never below [floor] nor below a column's [wordFloors] entry
+ * (its longest unbreakable word); narrow columns keep their width. What still does not fit scrolls sideways.
+ */
+internal fun fitColumns(natural: List<Dp>, avail: Dp, floor: Dp = 96.dp, wordFloors: List<Dp> = emptyList()): List<Dp> {
+    fun at(i: Int, cap: Dp) = maxOf(minOf(natural[i], cap), minOf(natural[i], wordFloors.getOrElse(i) { 0.dp }))
+    fun total(cap: Dp) = natural.indices.fold(0.dp) { a, i -> a + at(i, cap) }
     if (total(natural.maxOrNull() ?: 0.dp) <= avail) return natural
     var lo = floor; var hi = natural.maxOrNull() ?: floor
-    if (total(lo) >= avail) return natural.map { minOf(it, floor) }
+    if (total(lo) >= avail) return natural.indices.map { at(it, floor) }
     repeat(24) { val mid = (lo + hi) / 2; if (total(mid) > avail) hi = mid else lo = mid }
-    return natural.map { minOf(it, lo) }
+    return natural.indices.map { at(it, lo) }
 }
+
+private const val CJK = "\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}\\p{IsHangul}\\p{InCJK_Symbols_and_Punctuation}\\p{InHalfwidth_and_Fullwidth_Forms}"
+private val unbreakableRun = Regex("[$CJK]|[^\\s$CJK/-]*[/-]|[^\\s$CJK/-]+")
+
+/** The runs a line break should not split: a Latin word whole (a break may follow "/" or "-"), a CJK character or mark alone. */
+internal fun unbreakable(s: String): List<String> = unbreakableRun.findAll(s).map { it.value }.toList()
 
 @Composable
 private fun TableRow(cells: List<List<MdSpan>>, widths: List<Dp>, align: List<MdAlign>, style: TextStyle, modifier: Modifier = Modifier) {
