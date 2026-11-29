@@ -1,0 +1,20 @@
+{
+  "schema": "f7-manifest-1",
+  "case": "chr01",
+  "mode": "main",
+  "engine": "mika",
+  "kind": "candidate",
+  "commit": "b0dbb1257ceb1bb9d0ac2df46888a7c444c328f0",
+  "apk": {"package": "dev.pocketagent.appui.proto", "versionName": "0.0.1-t10"},
+  "device": {"serial": "emulator-5554", "model": "sdk_gphone64_arm64", "android": "14"},
+  "startedAt": "20261129-095348",
+  "timezone": "Asia/Shanghai",
+  "draft": "\u7528 Chrome \u6253\u5f00 example.com\uff0c\u8bfb\u51fa\u7f51\u9875\u6807\u9898",
+  "finalState": "Done",
+  "runId": null,
+  "startFailure": null,
+  "counts": {"observations": 6, "actions": 17},
+  "timings": {"firstTokenMs": 2199, "runWallMs": 80642, "runWallSource": "engine"},
+  "collected": ["/Users/cc/orca/workspaces/pocket-agent/cap-1/loop/evidence/F7/chr01/20261129-095348/model-trace.jsonl", "/Users/cc/orca/workspaces/pocket-agent/cap-1/loop/evidence/F7/chr01/20261129-095348/observe-trace.jsonl", "/Users/cc/orca/workspaces/pocket-agent/cap-1/loop/evidence/F7/chr01/20261129-095348/journal.jsonl", "/Users/cc/orca/workspaces/pocket-agent/cap-1/loop/evidence/F7/chr01/20261129-095348/probe.txt", "/Users/cc/orca/workspaces/pocket-agent/cap-1/loop/evidence/F7/chr01/20261129-095348/logcat.txt", "/Users/cc/orca/workspaces/pocket-agent/cap-1/loop/evidence/F7/chr01/20261129-095348/01-before.png", "/Users/cc/orca/workspaces/pocket-agent/cap-1/loop/evidence/F7/chr01/20261129-095348/03-result.png", "/Users/cc/orca/workspaces/pocket-agent/cap-1/loop/evidence/F7/chr01/20261129-095348/screen-tree.xml"],
+  "missing": [{"path": "/Users/cc/orca/workspaces/pocket-agent/cap-1/loop/evidence/F7/chr01/20261129-095348/model-trace.jsonl.1", "requirement": "optional"}, {"path": "/Users/cc/orca/workspaces/pocket-agent/cap-1/loop/evidence/F7/chr01/20261129-095348/observe-trace.jsonl.1", "requirement": "optional"}, {"path": "/Users/cc/orca/workspaces/pocket-agent/cap-1/loop/evidence/F7/chr01/20261129-095348/runs", "requirement": "optional"}]
+}

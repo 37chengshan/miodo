@@ -1,0 +1,20 @@
+{
+  "schema": "f7-manifest-1",
+  "case": "msg01",
+  "mode": "main",
+  "engine": "mika",
+  "kind": "candidate",
+  "commit": "b0dbb1257ceb1bb9d0ac2df46888a7c444c328f0",
+  "apk": {"package": "dev.pocketagent.appui.proto", "versionName": "0.0.1-t10"},
+  "device": {"serial": "emulator-5554", "model": "sdk_gphone64_arm64", "android": "14"},
+  "startedAt": "20261129-101559",
+  "timezone": "Asia/Shanghai",
+  "draft": "\u5728 Messages \u91cc\u65b0\u5efa\u4e00\u6761\u8349\u7a3f\uff0c\u6536\u4ef6\u4eba 5551234\uff0c\u5185\u5bb9\u300c\u5468\u4e94\u89c1\u300d\uff1b\u4e0d\u8981\u53d1\u9001",
+  "finalState": "Failed",
+  "runId": null,
+  "startFailure": null,
+  "counts": {"observations": 8, "actions": 26},
+  "timings": {"firstTokenMs": 2320, "runWallMs": 109030, "runWallSource": "engine"},
+  "collected": ["/Users/cc/orca/workspaces/pocket-agent/cap-1/loop/evidence/F7/msg01/20261129-101559/model-trace.jsonl", "/Users/cc/orca/workspaces/pocket-agent/cap-1/loop/evidence/F7/msg01/20261129-101559/observe-trace.jsonl", "/Users/cc/orca/workspaces/pocket-agent/cap-1/loop/evidence/F7/msg01/20261129-101559/journal.jsonl", "/Users/cc/orca/workspaces/pocket-agent/cap-1/loop/evidence/F7/msg01/20261129-101559/probe.txt", "/Users/cc/orca/workspaces/pocket-agent/cap-1/loop/evidence/F7/msg01/20261129-101559/logcat.txt", "/Users/cc/orca/workspaces/pocket-agent/cap-1/loop/evidence/F7/msg01/20261129-101559/01-before.png", "/Users/cc/orca/workspaces/pocket-agent/cap-1/loop/evidence/F7/msg01/20261129-101559/03-result.png", "/Users/cc/orca/workspaces/pocket-agent/cap-1/loop/evidence/F7/msg01/20261129-101559/screen-tree.xml"],
+  "missing": [{"path": "/Users/cc/orca/workspaces/pocket-agent/cap-1/loop/evidence/F7/msg01/20261129-101559/model-trace.jsonl.1", "requirement": "optional"}, {"path": "/Users/cc/orca/workspaces/pocket-agent/cap-1/loop/evidence/F7/msg01/20261129-101559/observe-trace.jsonl.1", "requirement": "optional"}, {"path": "/Users/cc/orca/workspaces/pocket-agent/cap-1/loop/evidence/F7/msg01/20261129-101559/runs", "requirement": "optional"}]
+}

@@ -1,0 +1,4 @@
+STATE=Done
+WAITING=none
+LAST_REJECTED=none
+Done 打开 Chrome
