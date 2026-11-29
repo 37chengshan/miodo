@@ -3,6 +3,7 @@ package dev.pocketagent.appui.inbox;
 import android.app.Activity;
 
 import dev.pocketagent.appui.R;
+import dev.pocketagent.selfcheck.SelfCheckTarget;
 import android.os.Bundle;
 import android.util.Log;
 import android.os.SystemClock;
@@ -65,7 +66,18 @@ public final class InboxActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setContentView(R.layout.activity_inbox);
+        // The self-check turns this same activity into a small test surface; every other launch keeps the inbox.
+        // The marker is scoped to the virtual display id and expires, so a crashed run cannot leak the test page
+        // into the owner's next task or into the inbox on their own screen.
+        android.view.Display display = getWindowManager().getDefaultDisplay();
+        int selfCheckDisplay = display != null ? display.getDisplayId() : android.view.Display.DEFAULT_DISPLAY;
+        boolean selfCheck = SelfCheckTarget.active(getFilesDir(), selfCheckDisplay);
+        View content = selfCheck
+                ? new SelfCheckPage(this)
+                : getLayoutInflater().inflate(R.layout.activity_inbox, null);
+        setContentView(content, new android.view.ViewGroup.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT));
 
         title = findViewById(R.id.title);
         input = findViewById(R.id.input);

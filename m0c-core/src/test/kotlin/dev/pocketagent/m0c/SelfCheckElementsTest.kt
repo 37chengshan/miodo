@@ -29,6 +29,8 @@ class SelfCheckElementsTest {
         visible: Boolean = true,
         displayId: Int = display,
         windowId: Int = 7,
+        bounds: Bounds = Bounds(0, 0, 10, 10),
+        sensitiveField: Boolean = false,
     ) = Element(
         ref = ref,
         role = role,
@@ -36,10 +38,11 @@ class SelfCheckElementsTest {
         value = value,
         pkg = "dev.pocketagent.appui.proto",
         windowId = windowId,
-        bounds = Bounds(0, 0, 10, 10),
+        bounds = bounds,
         visible = visible,
         actionable = actionable,
         displayId = displayId,
+        sensitiveField = sensitiveField,
     )
 
     // --- naming an element ------------------------------------------------------------------------------
@@ -139,5 +142,43 @@ class SelfCheckElementsTest {
         // The tautology this function exists to make impossible to write by accident: one list passed twice.
         val tree = listOf("发送", "输入消息")
         assertFalse(SelfCheckElements.scrolled(tree, tree.toList()))
+    }
+
+    // --- new target-page helpers ------------------------------------------------------------------------
+
+    @Test
+    fun theInputIsFoundByRoleAfterItsLabelBecomesTheTypedText() {
+        val typed = element(ref = "input", role = ElementRole.EDIT_TEXT, label = "Agent self check", value = "Agent self check")
+        assertEquals("input", SelfCheckElements.input(listOf(typed), display)?.ref)
+        assertNull(SelfCheckElements.input(listOf(typed), displayId = 0), "another display is never the field")
+        val credential = element(ref = "password", role = ElementRole.EDIT_TEXT, sensitiveField = true)
+        assertNull(SelfCheckElements.input(listOf(credential), display), "a credential field is not this check's field")
+    }
+
+    @Test
+    fun theLargestVisibleScrollableControlIsTheOneToScrollAndItMustBeOnThisDisplay() {
+        val small = element(ref = "small", role = ElementRole.OTHER, actionable = false, bounds = Bounds(0, 0, 10, 10))
+            .copy(scrollable = true)
+        val large = element(ref = "large", role = ElementRole.OTHER, actionable = false, bounds = Bounds(0, 0, 100, 100))
+            .copy(scrollable = true)
+        assertEquals("large", SelfCheckElements.scrollable(listOf(small, large), display)?.ref)
+        assertNull(SelfCheckElements.scrollable(listOf(large.copy(displayId = 0)), display))
+    }
+
+    @Test
+    fun focusIsThePlatformsOwnFlagOnAnEditableFieldOfThisDisplay() {
+        val focused = element(ref = "input", role = ElementRole.EDIT_TEXT, label = null, value = null).copy(focused = true)
+        assertTrue(SelfCheckElements.focusedField(listOf(focused), display))
+        assertFalse(SelfCheckElements.focusedField(listOf(focused.copy(focused = false)), display))
+        assertFalse(SelfCheckElements.focusedField(listOf(focused.copy(displayId = 0)), display))
+    }
+
+    @Test
+    fun aNumberedLabelYieldsItsLastNumber() {
+        val count = element(ref = "count", role = ElementRole.TEXT, label = "点击次数 12")
+        val tick = element(ref = "tick", role = ElementRole.TEXT, label = "自检刷新 987")
+        assertEquals(12, SelfCheckElements.numberAfter(listOf(count, tick), "点击次数", display))
+        assertEquals(987, SelfCheckElements.numberAfter(listOf(count, tick), "自检刷新", display))
+        assertNull(SelfCheckElements.numberAfter(listOf(count), "自检刷新", display))
     }
 }

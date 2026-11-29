@@ -64,6 +64,42 @@ object SelfCheckElements {
         readBack != null && TextLanded.landed(typed, readBack)
 
     /**
+     * The editable field on [displayId], whatever it is called now.
+     *
+     * An `EditText`'s label is its hint until typing replaces it; looking it up by a fixed label would make the
+     * second type check fail for a reason that has nothing to do with typing.
+     */
+    fun input(elements: List<Element>, displayId: Int): Element? =
+        elements.firstOrNull {
+            it.displayId == displayId && it.visible && it.role == ElementRole.EDIT_TEXT && !it.sensitiveField
+        }
+
+    /** The largest visible scrollable control on [displayId], or null. */
+    fun scrollable(elements: List<Element>, displayId: Int): Element? =
+        elements.filter { it.displayId == displayId && it.visible && it.scrollable && !it.sensitiveField }
+            .maxByOrNull { (it.bounds.right - it.bounds.left).toLong() * (it.bounds.bottom - it.bounds.top) }
+
+    /** Whether an editable field on [displayId] holds the platform's own focus flag. */
+    fun focusedField(elements: List<Element>, displayId: Int): Boolean =
+        elements.any { it.displayId == displayId && it.visible && it.role == ElementRole.EDIT_TEXT && it.focused }
+
+    /**
+     * The number at the end of the first label starting with [prefix], or null.
+     *
+     * The self-check page's count and tick are one label each ("点击次数 3", "自检刷新 18"). Reading that number back
+     * is what proves a tap or a tick actually changed the page, rather than the tree merely being non-empty.
+     */
+    fun numberAfter(elements: List<Element>, prefix: String, displayId: Int): Int? =
+        elements.asSequence()
+            .filter { it.displayId == displayId && it.visible }
+            .mapNotNull { element ->
+                val label = element.label.orEmpty()
+                if (!label.startsWith(prefix)) null
+                else Regex("\\d+").findAll(label).lastOrNull()?.value?.toIntOrNull()
+            }
+            .firstOrNull()
+
+    /**
      * Whether the tree before and after a scroll differ.
      *
      * A separate function because "compare two lists" is where a check quietly becomes a tautology: comparing a list
