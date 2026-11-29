@@ -28,13 +28,13 @@ import kotlin.math.sqrt
  * with reduced motion it holds still at a fixed mix of light and dim dots.
  */
 @Composable
-internal fun ThinkingDots(color: Color, modifier: Modifier = Modifier, size: Dp = 16.dp) {
+internal fun ThinkingDots(color: Color, modifier: Modifier = Modifier, size: Dp = 18.dp) {
     val reduced = rememberReducedMotion()
     val clock = if (reduced) null else rememberInfiniteTransition(label = "dots").animateFloat(0f, 1f,
         infiniteRepeatable(tween(DotCluster.LOOP_MS, easing = LinearEasing), RepeatMode.Restart), label = "t") // ambient: a clock, not a response
     Canvas(modifier.size(size)) {
         val half = this.size.minDimension / 2f
-        val dot = half * 0.17f
+        val dot = half * 0.125f // small, with air between them: separate dots, not a blob
         val reach = half - dot
         val t = clock?.value
         rotate(if (t == null) 0f else t * 360f) {
