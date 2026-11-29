@@ -5580,7 +5580,6 @@ class EngineSession(
             notice(
                 SessionNoticeKind.RESULT_UNKNOWN,
                 texts.text(TextKey.SendRecoveryPending),
-                once = true,
                 action = SessionNoticeAction.OPEN_APP,
                 dedupeKey = "recovery:$key",
             )
