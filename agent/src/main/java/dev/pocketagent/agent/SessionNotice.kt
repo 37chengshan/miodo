@@ -102,7 +102,7 @@ enum class SessionNoticeKind {
      */
     RESULT_UNKNOWN,
 
-    /** The app could not be muted (H2). Once for the whole app, never per task; the only [once] kind. */
+    /** The app could not be muted (H2). Once per app, never per task. */
     MUTE_NOT_WORKED,
 
     /** A tool that needs the owner's hand (the device lock, a captcha) while a run is waiting. */
@@ -138,9 +138,9 @@ enum class SessionNoticeAction {
  * [text] is already the owner's sentence (rendered from the existing `TextKey`s, so this change adds no copy).
  *
  * **[dedupeKey] is what makes a notice one-per-condition rather than one-per-event**, and it is the object, not the
- * kind: two queued scheduled tasks are two facts and each deserves its line, while the same mute failure is one.
- * The MUTE_NOT_WORKED condition is the only kind that is [once] (ever, per install); everything else may appear
- * again after the condition clears or the owner dismisses it.
+ * kind: two queued scheduled tasks are two facts and each deserves its line, while the same app's mute failure is one.
+ * The MUTE_NOT_WORKED condition is [once] keyed by app: its first failure per app is news, and another app's is its
+ * own fact. Everything else may appear again after the condition clears or the owner dismisses it.
  */
 data class SessionNotice(
     val id: Long,

@@ -1,5 +1,8 @@
 package dev.pocketagent.agent.queue
 
+import dev.pocketagent.agent.AgentUiState
+import dev.pocketagent.agent.Row
+import dev.pocketagent.agent.TaskState
 import dev.pocketagent.agent.WaitingForOwner
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -7,16 +10,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * F5: the session takes its intake decision from [QueueIntake], not from an inline copy.
+ * F5 / H9: the session takes its intake decision from [QueueIntake], not from an inline copy.
  *
  * `QueueIntakeTest` pins the rules themselves. This file pins the *wiring*: the session's send path asks the same
- * object, with the same inputs it has, so the two cannot drift. The observable that makes it a real check is H9 —
- * a sentence said while the run is frozen on a model question is that question's answer and must never appear as a
- * queued line, because the queue would then hold an answer that waits for the run that is asking it.
+ * object with the same inputs, so the two cannot drift. The observable that makes it a real check is H9 — a sentence
+ * said while the run is frozen on a model question is that question's answer and must never appear as a queued line.
  *
- * The mapping asserted here is the one `sendInternal` performs: `waitingForOwner` → `waiting`, `busy` → `busy`,
- * `queued.value.size` → `pendingAhead`. If the session ever stops calling the rule, or passes it a different
- * `waiting`, this file's expectation of what the session would decide stops matching what it does.
+ * The mapping asserted here is the one `EngineSession.sendInternal` performs:
+ * `waitingForOwner` → `waiting`, `QueueIntake.runWorking(state, plannerJob.isActive, loopJob.isActive)` → `working`.
  */
 class QueueIntakeWiringTest {
 
@@ -40,27 +41,32 @@ class QueueIntakeWiringTest {
         startedAtMs = 1_000,
     )
 
+    private fun endedTask() = AgentUiState(
+        thinking = true,
+        rows = listOf(
+            Row.Task(
+                1L, "任务", "App", "com.example", emptyList(), emptyList(),
+                TaskState.Done, startedAt = 0L, endedAt = 1L,
+            ),
+        ),
+    )
+
     @Test
-    fun theSessionIsToldToAnswerWhileAQuestionIsWaitingEvenThoughTheRunIsBusy() {
-        // This is the exact pair `sendInternal` passes: the run asking a question is busy by definition, and the
-        // answer must come before that. Passing `busy = true` with the question present is the H9 case.
+    fun theSessionIsToldToAnswerWhileAQuestionIsWaitingEvenThoughTheRunIsWorking() {
         val decided = QueueIntake.decide(
             text = "工作号",
             hasAttachments = false,
-            busy = true,
+            working = true,
             closed = false,
             waiting = modelQuestion(),
-            pendingAhead = 0,
         )
         assertEquals("H9: an answer must never be queued behind the run that asked", SendIntake.Answer, decided)
     }
 
     @Test
-    fun theSameSentenceWithoutTheWaitIsQueued() {
-        // The control: the only difference is `waiting`. This is what makes the assertion above about the wait
-        // rather than about the sentence.
+    fun theSameSentenceWithoutTheWaitIsQueuedOnlyWhileTheRunIsWorking() {
         val decided = QueueIntake.decide(
-            text = "工作号", hasAttachments = false, busy = true, closed = false, waiting = null, pendingAhead = 0,
+            text = "工作号", hasAttachments = false, working = true, closed = false, waiting = null,
         )
         assertTrue(decided is SendIntake.Queue)
         assertEquals(SendIntake.QueueReason.Busy, (decided as SendIntake.Queue).reason)
@@ -68,37 +74,37 @@ class QueueIntakeWiringTest {
 
     @Test
     fun aCaptchaDoesNotTakeTheTypedSentenceAsAnAnswer() {
-        // A captcha is a wait, and a sentence typed at it is a new task. Wiring this to `Answer` would mark a step
-        // done that never happened.
         val decided = QueueIntake.decide(
-            text = "工作号", hasAttachments = false, busy = true, closed = false, waiting = captcha(), pendingAhead = 0,
+            text = "工作号", hasAttachments = false, working = true, closed = false, waiting = captcha(),
         )
         assertTrue("a captcha is not answered by typing", decided is SendIntake.Queue)
     }
 
     @Test
-    fun anIdleSessionWithLinesWaitingDoesNotOvertakeThem() {
-        // `pendingAhead` is the session's `queued.value.size`: a line said just after a reset, before the drain has
-        // started, waits its turn rather than jumping the queue.
-        val decided = QueueIntake.decide(
-            text = "再查一个", hasAttachments = false, busy = false, closed = false, waiting = null, pendingAhead = 2,
+    fun aTaskWithAnEndedRowStartsEvenWhenThinkingWasLeftOn() {
+        // This is the vivo H9 state after the old engine's agent-flow: the row ended, but thinking stayed true.
+        // Passing that state to `runWorking` must say "not working", so the next sentence starts instead of queueing.
+        assertFalse(QueueIntake.runWorking(endedTask(), plannerActive = false, loopActive = false))
+        assertEquals(
+            SendIntake.Start,
+            QueueIntake.decide(
+                text = "新任务",
+                hasAttachments = false,
+                working = QueueIntake.runWorking(endedTask(), plannerActive = false, loopActive = false),
+            ),
         )
-        assertEquals(SendIntake.Queue(SendIntake.QueueReason.PendingAhead), decided)
     }
 
     @Test
     fun aClosedSessionQueuesNothingBecauseNothingWouldDrainIt() {
         val decided = QueueIntake.decide(
-            text = "再查一个", hasAttachments = false, busy = false, closed = true, waiting = null, pendingAhead = 0,
+            text = "再查一个", hasAttachments = false, working = false, closed = true, waiting = null,
         )
         assertEquals(SendIntake.Refuse(SendIntake.RefuseReason.Closed), decided)
     }
 
     @Test
     fun theRuleIsTheOnlyOneTheSessionCanReach() {
-        // Compile-time-ish guard: the session imports this object and switches on the sealed result, so a new case
-        // is a compile error at the call site rather than a silent fall-through. Asserted by naming every case here;
-        // if the sealed set grows, this `when` stops being exhaustive.
         val cases = listOf(
             SendIntake.Start,
             SendIntake.Answer,
