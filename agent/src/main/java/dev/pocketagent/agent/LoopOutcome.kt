@@ -115,6 +115,9 @@ object LoopOutcome {
         // H8/H18: the app's process is gone, and the card names it; the sentence is not "unreadable".
         LoopHandback.APP_CLOSED -> TextKey.ReasonAppClosed
         LoopHandback.EMPTY_TREE -> TextKey.ReasonEmptyTree
+        // A question the owner skipped or never answered is not a phone refusal; each has its own sentence.
+        LoopHandback.OWNER_SKIPPED -> TextKey.ReasonOwnerSkipped
+        LoopHandback.OWNER_TIMEOUT -> TextKey.ReasonOwnerTimeout
         // Readable, and not ours. Its own key: the 5560 card claimed it could not read a readable screen.
         LoopHandback.OTHER_APP_IN_FRONT -> TextKey.ReasonOtherApp
         // The retry bound ran out on mechanical refusals: the screen would not move, and nobody was asked.

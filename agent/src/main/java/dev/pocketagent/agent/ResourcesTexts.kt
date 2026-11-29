@@ -68,6 +68,11 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.ReasonDisplayLost -> R.string.agent_reason_display_lost
         TextKey.ReasonAppClosed -> R.string.agent_reason_app_closed
         TextKey.ReasonEmptyTree -> R.string.agent_reason_empty_tree
+        TextKey.ReasonOwnerSkipped -> R.string.agent_reason_owner_skipped
+        TextKey.ReasonOwnerTimeout -> R.string.agent_reason_owner_timeout
+        TextKey.ConfirmAsk -> R.string.agent_confirm_ask
+        TextKey.ConfirmAskYes -> R.string.agent_confirm_ask_yes
+        TextKey.ConfirmAskNo -> R.string.agent_confirm_ask_no
         TextKey.ReasonOtherApp -> R.string.agent_reason_other_app
         TextKey.ReasonStuckMechanical -> R.string.agent_reason_stuck_mechanical
         TextKey.OwnerBlockedForeground -> R.string.agent_owner_blocked_foreground

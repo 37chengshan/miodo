@@ -34,6 +34,12 @@ internal enum class MikaHostEnding {
      * Reuses the mechanical-stuck handback.
      */
     OwnerHandledUnchanged,
+
+    /** The owner skipped a question the run was frozen on; skipping is not an answer, so the run ends cleanly. */
+    OwnerSkipped,
+
+    /** Nobody answered the question within the owner wait; the run ends saying so instead of hanging. */
+    OwnerTimeout,
 }
 
 /**

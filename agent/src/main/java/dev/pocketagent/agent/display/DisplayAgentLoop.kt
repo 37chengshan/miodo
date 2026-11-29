@@ -147,6 +147,22 @@ enum class LoopHandback {
      */
     EMPTY_TREE,
 
+    /**
+     * A model question was skipped: the owner pressed "skip" on the answer card.
+     *
+     * Its own value rather than [DECLINED]: nothing was approved or refused, the owner chose not to answer, and the
+     * card says that instead of putting a refusal in their mouth.
+     */
+    OWNER_SKIPPED,
+
+    /**
+     * A model question got no answer within the owner wait.
+     *
+     * The run is frozen on that question, so leaving it alive would be a task waiting for a person who has gone
+     * away. The sentence says so and the owner can ask again.
+     */
+    OWNER_TIMEOUT,
+
     /** Dispatched but unverified: nothing may be retried, because a retry could repeat a real action. */
     UNCERTAIN,
 

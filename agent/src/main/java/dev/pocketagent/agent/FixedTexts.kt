@@ -44,6 +44,13 @@ object FixedTexts : Texts {
         TextKey.ReasonAppClosed -> "the system closed ${args.getOrNull(0) ?: "the app"}"
         TextKey.ReasonEmptyTree ->
             "${args.getOrNull(0) ?: "the app"} draws its own screen and has no readable controls, so the task cannot go on"
+        TextKey.ReasonOwnerSkipped -> "you skipped the question, so I stopped here"
+        TextKey.ReasonOwnerTimeout -> "you did not answer in time, so I stopped here"
+        TextKey.ConfirmAsk ->
+            "Allow spending ${args.getOrNull(2) ?: "the amount on screen"} on " +
+                "“${args.getOrNull(1)?.toString().orEmpty()}” (${args.getOrNull(0)?.toString().orEmpty()})?"
+        TextKey.ConfirmAskYes -> "Allow"
+        TextKey.ConfirmAskNo -> "No"
         TextKey.ReasonNoView -> "I could not read the screen of ${args.getOrNull(0)}"
         TextKey.OwnerBlockedForeground ->
             "something else is in front of the app I was acting in"

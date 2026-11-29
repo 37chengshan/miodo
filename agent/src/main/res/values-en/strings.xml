@@ -287,6 +287,11 @@
     <string name="agent_reason_display_lost">the virtual screen was disconnected</string>
     <string name="agent_reason_app_closed">the system closed %1$s</string>
     <string name="agent_reason_empty_tree">%1$s draws its own screen and has no readable controls, so the task cannot go on</string>
+    <string name="agent_reason_owner_skipped">you skipped the question, so I stopped here</string>
+    <string name="agent_reason_owner_timeout">you did not answer in time, so I stopped here</string>
+    <string name="agent_confirm_ask">Allow spending %3$s on “%2$s” (%1$s)?</string>
+    <string name="agent_confirm_ask_yes">Allow</string>
+    <string name="agent_confirm_ask_no">No</string>
     <string name="agent_schedule_unknown_reason">an unexpected problem</string>
     <string name="attachment_only_prompt">Please review the attachments I sent.</string>
     <string name="attachment_vision_unavailable">The current model cannot read image attachments.</string>

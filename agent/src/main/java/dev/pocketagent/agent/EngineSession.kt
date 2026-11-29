@@ -3189,7 +3189,24 @@ class EngineSession(
                                 texts.text(TextKey.ReasonEmptyTree, appLabel)
                             dev.pocketagent.agent.mika.MikaHostEnding.OwnerHandledUnchanged ->
                                 texts.text(TextKey.ReasonStuckMechanical)
+                            dev.pocketagent.agent.mika.MikaHostEnding.OwnerSkipped ->
+                                texts.text(TextKey.ReasonOwnerSkipped)
+                            dev.pocketagent.agent.mika.MikaHostEnding.OwnerTimeout ->
+                                texts.text(TextKey.ReasonOwnerTimeout)
                         }
+                    },
+                    // W2a: a confirmation is a question too. The declared purchase becomes the owner card's
+                    // question, and its two choices are what the watcher maps back to `ConfirmChoice`.
+                    confirmationQuestion = { request ->
+                        texts.text(
+                            TextKey.ConfirmAsk,
+                            request.target,
+                            request.content,
+                            request.amount?.takeIf { it.isNotBlank() } ?: "-",
+                        ) to listOf(
+                            texts.text(TextKey.ConfirmAskYes),
+                            texts.text(TextKey.ConfirmAskNo),
+                        )
                     },
                 ),
                 ledger = ledger,
