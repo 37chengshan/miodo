@@ -390,9 +390,7 @@ class MainActivity : ComponentActivity() {
                 dev.pocketagent.appui.ui.ThemeMode.Light -> false
                 dev.pocketagent.appui.ui.ThemeMode.Dark -> true
             }
-            val t = Tint(dark).let { base ->
-                base.copy(blue = androidx.compose.ui.graphics.Color(if (dark) look.accent.dark else look.accent.light))
-            }
+            val t = Tint(dark).withAccent(look.accent)
             // H1: the window under Compose is the page colour, and the system keeps the owner's choice for the next
             // cold start's starting window. uiMode is handled here (manifest), so changing the theme recreates nothing.
             LaunchedEffect(look.mode) {

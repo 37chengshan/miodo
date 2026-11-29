@@ -242,7 +242,8 @@ private fun PillMenu(menu: Boolean, onDismiss: () -> Unit, edit: () -> Unit, for
 /**
  * One row that goes by on its own, slowly and without an end, and that a finger drags (iOS `Marquee`, after
  * nainamaharjan/MarqueeSwiftUI, MIT: speed eases toward target with velocity += (target - velocity) * dt * 3;
- * content laid out several times over and the position wraps by one content width). Ends fade over 32 dp.
+ * content laid out several times over and the position wraps by one content width). Ends fade over 52 dp, the only
+ * fade on the rows (UIREVIEW3: a second one on [ShortcutRows] still left half a pill showing at the sides).
  */
 @Composable
 private fun Marquee(speed: Float, start: Dp, running: Boolean, content: @Composable () -> Unit) {
@@ -267,7 +268,7 @@ private fun Marquee(speed: Float, start: Dp, running: Boolean, content: @Composa
             last = now
         }
     }
-    val fade = with(density) { 44.dp.toPx() }
+    val fade = with(density) { 52.dp.toPx() }
     val pageBg = tint.page
     // Copies sit side by side and the position wraps by one copy width, so the row needs ceil(viewport / copy) + 1
     // of them to cover the viewport at every wrap offset — two on a phone, not a fixed three. A copy's width is only
@@ -342,23 +343,8 @@ fun ShortcutRows(
     val running = running && !menuOpen
     val act = act?.let { a -> { s: Shortcut, edit: Boolean -> menuOpen = false; a(s, edit) } }
     val split = remember(list, rows, perRow) { shortcutRows(list, rows, perRow) }
-    // F3 (11-29): the rows run edge to edge, so a pill cut mid-word at the screen's side read as overflow. Both
-    // sides fade out over 28dp, which says "this keeps going" instead.
-    Column(
-        Modifier
-            .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
-            .drawWithContent {
-                drawContent()
-                val edge = (28.dp.toPx() / size.width).coerceIn(0f, .3f)
-                drawRect(
-                    androidx.compose.ui.graphics.Brush.horizontalGradient(
-                        0f to Color.Transparent, edge to Color.Black, (1f - edge) to Color.Black, 1f to Color.Transparent,
-                    ),
-                    blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
-                )
-            },
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    // F3 (11-29): a pill cut mid-word at the screen's side read as overflow; each row's Marquee fades its own ends.
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         split.forEachIndexed { i, row ->
             Marquee(if (i == 0) HomeMotion.topSpeed else HomeMotion.bottomSpeed, if (i == 0) 64.dp else 0.dp, running) {
                 row.forEach { ShortcutPill(it, backdrop, pick, act) { menuOpen = it } }

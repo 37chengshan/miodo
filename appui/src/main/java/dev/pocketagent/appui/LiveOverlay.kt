@@ -39,6 +39,7 @@ import dev.pocketagent.appui.ui.LiveCapsule
 import dev.pocketagent.appui.ui.LiveMiniWindow
 import dev.pocketagent.appui.ui.LiveStatus
 import dev.pocketagent.appui.ui.Tint
+import dev.pocketagent.appui.ui.withAccent
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -145,9 +146,7 @@ class LiveOverlay(context: Context) {
                     ThemeMode.Light -> false
                     ThemeMode.Dark -> true
                 }
-                val t = Tint(dark).let { base ->
-                    base.copy(blue = Color(if (dark) look.accent.dark else look.accent.light))
-                }
+                val t = Tint(dark).withAccent(look.accent)
                 MiodoTheme(dark = dark, tintOverride = t) {
                     val f by frame.collectAsState()
                     val s by status.collectAsState()
