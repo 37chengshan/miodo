@@ -52,6 +52,9 @@ object SelfCheckReport {
      * Here rather than in the enum because the enum is shared with the runner's logic and this is presentation; a
      * caller that wants English uses [SelfCheck.key] instead.
      */
+    /** The item's name in [language]; English falls back to the item's key. */
+    fun label(check: SelfCheck, language: String = "zh"): String = if (language.startsWith("zh")) labelZh(check) else check.key.replaceFirstChar { it.uppercase() }
+
     private fun labelZh(check: SelfCheck): String = when (check) {
         SelfCheck.DEVICE -> "设备信息"
         SelfCheck.PERMISSIONS -> "权限与无障碍"

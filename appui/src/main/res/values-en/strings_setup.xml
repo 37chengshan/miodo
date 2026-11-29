@@ -75,4 +75,12 @@
     <string name="ready_checked">Actually checked: %1$d / 3</string>
     <string name="ready_not_checked">Not checked yet</string>
     <string name="ready_check_now">Check</string>
+    <string name="setup_full_title">Full self-check</string>
+    <string name="setup_full_why">About a minute: it really opens a virtual screen and Settings, taps, long-presses, types Chinese and English, scrolls and goes back, judging each by its effect, then tries the model once.</string>
+    <string name="setup_full_footer">Test pages flash on screen while it runs; leave the phone alone.</string>
+    <string name="setup_full_run">Run full self-check</string>
+    <string name="setup_full_stop">Stop self-check</string>
+    <string name="setup_full_all_ok">All %1$d actually worked</string>
+    <string name="setup_full_some_failed">%1$d did not work; the reason and the fix are under each row</string>
+    <string name="setup_full_skipped_by">Skipped: \"%1$s\" did not pass</string>
 </resources>

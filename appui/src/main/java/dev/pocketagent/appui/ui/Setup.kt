@@ -302,6 +302,7 @@ fun SetupPage(onBack: () -> Unit, openModel: () -> Unit, openPairing: (() -> Uni
             Section(header = stringResource(R.string.setup_optional_section)) { NeedRows(missing, fix, optional) }
         }
         SetupCheckCard(check, unavailable, running = session.busy) { session.start() }
+        FullCheckCard()
         ProblemRows(problems, fix, onRepair = { problems = currentProblems(ctx) })
         AutoRepairRows(ctx) { problems = currentProblems(ctx) }
     }
@@ -340,6 +341,73 @@ private fun SetupCheckCard(state: dev.pocketagent.m0c.selfcheck.SetupCheckState,
         stringResource(if (state.ended) R.string.setup_check_again else R.string.setup_check_run),
         enabled = !running,
     ) { run() }
+}
+
+/**
+ * The full device check (SC, Mika's self-check items): ten real probes, each judged by what it made happen. The rows
+ * only appear once it has run, so the page does not show ten grey circles before anything happened; the by-design
+ * absences (browser, sandbox, app copies) are never rows at all.
+ */
+@Composable
+private fun FullCheckCard() {
+    val ctx = LocalContext.current
+    val zh = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language.startsWith("zh")
+    val session = remember { dev.pocketagent.agent.selfcheck.SelfCheckWiring.session(ctx, language = { if (zh) "zh" else "en" }) }
+    DisposableEffect(Unit) { onDispose { session.cancel() } }
+    val state by session.state.collectAsState()
+    val unavailable by session.unavailable.collectAsState()
+    val rows = state.results.filterNot { it.check.byDesign }
+    val phase = state.phase
+    val ran = phase != dev.pocketagent.selfcheck.SelfCheckState.Phase.Idle
+    val failed = rows.count { it.status == dev.pocketagent.selfcheck.CheckStatus.Failed }
+    Spacer(Modifier.height(Space.l))
+    Section(stringResource(R.string.setup_full_title), footer = when {
+        unavailable != null -> stringResource(R.string.setup_check_unavailable, unavailable.orEmpty())
+        phase == dev.pocketagent.selfcheck.SelfCheckState.Phase.Done && failed == 0 -> stringResource(R.string.setup_full_all_ok, rows.size)
+        phase == dev.pocketagent.selfcheck.SelfCheckState.Phase.Done -> stringResource(R.string.setup_full_some_failed, failed)
+        else -> stringResource(R.string.setup_full_footer)
+    }) {
+        if (!ran) {
+            SettingRow(stringResource(R.string.setup_full_title), sub = stringResource(R.string.setup_full_why), last = true, chevron = false)
+        } else rows.forEachIndexed { i, r ->
+            val fix = r.fix?.let { dev.pocketagent.selfcheck.SelfCheckReport.fixText(it, if (zh) "zh" else "en") }
+            val sub = when (r.status) {
+                dev.pocketagent.selfcheck.CheckStatus.Pending -> null
+                dev.pocketagent.selfcheck.CheckStatus.Running -> stringResource(R.string.setup_check_running)
+                dev.pocketagent.selfcheck.CheckStatus.Skipped -> r.blockedBy?.let {
+                    stringResource(R.string.setup_full_skipped_by, dev.pocketagent.selfcheck.SelfCheckReport.label(it, if (zh) "zh" else "en"))
+                } ?: r.detail.ifBlank { null }
+                else -> listOfNotNull(r.detail.ifBlank { null }, fix).joinToString("\n").ifBlank { null }
+            }
+            SettingRow(
+                dev.pocketagent.selfcheck.SelfCheckReport.label(r.check, if (zh) "zh" else "en"),
+                sub = sub, last = i == rows.lastIndex, chevron = false,
+                leading = { FullCheckMark(r.status) },
+            )
+        }
+    }
+    Spacer(Modifier.height(Space.m))
+    val running = phase == dev.pocketagent.selfcheck.SelfCheckState.Phase.Running
+    MainButton(
+        stringResource(if (running) R.string.setup_full_stop else if (ran) R.string.setup_check_again else R.string.setup_full_run),
+    ) { if (running) session.cancel() else session.start() }
+}
+
+@Composable
+private fun FullCheckMark(s: dev.pocketagent.selfcheck.CheckStatus) {
+    val t = tint
+    when (s) {
+        dev.pocketagent.selfcheck.CheckStatus.Passed -> StatusMark(true)
+        dev.pocketagent.selfcheck.CheckStatus.Failed -> StatusMark(false)
+        // Usable with a limit: a green ring, not the full green — the row's own sentence names the limit.
+        dev.pocketagent.selfcheck.CheckStatus.Partial -> Box(
+            Modifier.size(22.dp).clip(CircleShape).background(t.green.copy(alpha = 0.18f)), contentAlignment = Alignment.Center,
+        ) { GlyphIcon(Glyph.Check, t.green, size = 14.dp, weight = 2.2.dp) }
+        dev.pocketagent.selfcheck.CheckStatus.Running -> Box(
+            Modifier.size(22.dp).clip(CircleShape).background(t.blueSoft), contentAlignment = Alignment.Center,
+        ) { Box(Modifier.size(8.dp).clip(CircleShape).background(t.blue)) }
+        else -> Box(Modifier.size(22.dp).clip(CircleShape).background(t.tertiaryFill))
+    }
 }
 
 @Composable
