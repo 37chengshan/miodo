@@ -300,5 +300,6 @@ private fun TaskStatusLine(task: Row.Task, projected: TaskRunCard?, lead: Row.Th
     val reasoning = (listOfNotNull(lead?.text) + view.log.filterIsInstance<ProcessLog.Thought>().map { it.text })
         .filter { it.isNotBlank() }.joinToString("\n\n")
     val end = if (live) null else (projected?.endedAtMs ?: task.endedAt ?: start)
-    ThoughtRow(if (live) thought?.text.orEmpty() else reasoning, start, end, liveLabel = label)
+    val mode = when { waits -> DotMode.Waiting; label != null -> DotMode.Working; else -> DotMode.Thinking }
+    ThoughtRow(if (live) thought?.text.orEmpty() else reasoning, start, end, liveLabel = label, liveMode = mode)
 }

@@ -126,7 +126,7 @@ private fun FoldersRowAction(label: String, onClick: () -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         BasicText(
             label,
-            Modifier.clip(RoundedCornerShape(16.dp)).background(t.tertiaryFill)
+            Modifier.clip(RoundedCornerShape(Radius.group)).background(t.tertiaryFill)
                 .clickable(role = Role.Button, onClick = onClick)
                 .padding(horizontal = 12.dp, vertical = 7.dp),
             style = TextStyle(color = t.red, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium),

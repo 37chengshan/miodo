@@ -88,9 +88,9 @@ private fun MdBlockView(b: MdBlock, depth: Int) {
             lineHeight = when (b.level) { 1 -> 28.sp; 2 -> 27.sp; else -> 26.sp },
             fontWeight = FontWeight.Bold,
         ))
-        is MdBlock.Code -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(t.fill)
+        is MdBlock.Code -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.image)).background(t.fill)
             // A hairline in the text's own colour: in dark the fill alone was the bubble's grey (device walk 11-28).
-            .border(0.5.dp, t.label.copy(alpha = .12f), RoundedCornerShape(10.dp))) {
+            .border(0.5.dp, t.label.copy(alpha = .12f), RoundedCornerShape(Radius.image))) {
             // The language and a copy for this block alone (Gemini UI P0-6: the reply's copy took the table and the
             // prose with it). The mark turns into a check for a moment instead of a toast.
             Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -153,7 +153,7 @@ private fun MdTable(b: MdBlock.Table) {
             with(density) { px.toDp() + pad * 2 }.coerceAtMost(140.dp)
         }
     }
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(Radius.image)
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
     // Fit the bubble first (device walk 11-28: a third column sat off-screen with nothing saying it was there): cap
     // the widest columns, which then wrap, so the whole table shows; only a table that cannot fit even at a readable

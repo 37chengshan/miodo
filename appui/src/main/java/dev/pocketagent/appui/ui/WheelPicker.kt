@@ -53,7 +53,7 @@ fun Wheels(content: @Composable RowScope.() -> Unit) {
     Box(Modifier.fillMaxWidth().height(rowH * SHOWN).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
         // F5 (11-29): the columns sit together in the middle, like the system clock; across the whole card the hour
         // hugged the left edge, the minute the right, and the band ran wide under empty space.
-        Box(Modifier.widthIn(max = 300.dp).fillMaxWidth().height(rowH).clip(RoundedCornerShape(10.dp)).background(tint.tertiaryFill))
+        Box(Modifier.widthIn(max = 300.dp).fillMaxWidth().height(rowH).clip(RoundedCornerShape(Radius.image)).background(tint.tertiaryFill))
         Row(Modifier.widthIn(max = 300.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = content)
     }
 }

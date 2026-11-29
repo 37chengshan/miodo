@@ -85,8 +85,8 @@ internal fun JumpToBottom(
     AnimatedVisibility(
         visible,
         modifier,
-        enter = fadeIn(Physics.quick()) + scaleIn(Physics.pop(), initialScale = .6f),
-        exit = fadeOut(Physics.quick()) + scaleOut(Physics.quick(), targetScale = .6f),
+        enter = fadeIn(Physics.quick()) + scaleIn(Physics.pop(), initialScale = .6f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, 1f)), // kubai popover origin: from the field below
+        exit = fadeOut(Physics.quick()) + scaleOut(Physics.quick(), targetScale = .6f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, 1f)),
     ) {
         Row(
             Modifier.shadow(Elevation.card, CircleShape, ambientColor = Color.Black.copy(alpha = Elevation.floatingAlpha), spotColor = Color.Black.copy(alpha = Elevation.floatingAlpha))

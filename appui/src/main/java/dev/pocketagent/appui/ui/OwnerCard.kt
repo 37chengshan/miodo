@@ -151,9 +151,10 @@ internal fun ModelAnswerChoices(choices: List<String>, enabled: Boolean = true, 
 private fun OwnerPill(label: String, primary: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
     val t = tint
     val source = remember { MutableInteractionSource() }
-    val fill: Color = if (primary) t.blue else t.blue.copy(alpha = .12f)
-    val ink: Color = if (primary) Color.White else t.blueText
-    BasicText(label, Modifier.heightIn(min = 48.dp).pressableScale(source, shape = RoundedCornerShape(20.dp)).clip(RoundedCornerShape(20.dp))
+    // D1 (11-29): the primary pill is ink like every other primary action; the other a quiet grey.
+    val fill: Color = if (primary) t.solid else t.tertiaryFill
+    val ink: Color = if (primary) t.onSolid else t.label
+    BasicText(label, Modifier.heightIn(min = 48.dp).pressableScale(source, shape = RoundedCornerShape(Radius.card)).clip(RoundedCornerShape(Radius.card))
         .background(if (enabled) fill else fill.copy(alpha = .35f))
         .clickable(source, null, enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(horizontal = 16.dp, vertical = 11.dp),
@@ -193,7 +194,7 @@ private fun MoreChoices(choices: List<Action>, onPick: (Action) -> Unit) {
         OwnerPill(stringResource(R.string.owner_more), false, onClick = { open = true })
         MenuPopup(visible = open, onDismissRequest = { open = false }, origin = TransformOrigin(.5f, 1f),
             positioner = positionedAt { anchor, window, _, popup -> IntOffset((anchor.right - popup.width).coerceIn(gap, (window.width - popup.width - gap).coerceAtLeast(gap)), (anchor.top - popup.height - gap).coerceAtLeast(0)) }) {
-            val shape = RoundedCornerShape(22.dp)
+            val shape = RoundedCornerShape(Radius.card)
             Column(Modifier.width(200.dp).shadow(18.dp, shape, ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f))
                 .clip(shape).background(if (t.dark) Color(0xFF2C2C2E) else Color.White).padding(vertical = 6.dp)) {
                 choices.forEach { a ->

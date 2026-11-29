@@ -253,7 +253,7 @@ private fun StepText(s: ProcessStep, detail: String?, live: Boolean = false) {
     val t = tint
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         // The step under way carries the same blue sweep as "Thinking": the agent is on it now.
-        BasicText(s.text, if (live && s.state == StepState.Current && !s.inserted) Modifier.shimmer(t.blue) else Modifier, style = TextStyle(
+        BasicText(s.text, if (live && s.state == StepState.Current && !s.inserted) Modifier.shimmer(t.label) else Modifier, style = TextStyle(
             color = if (s.state == null || s.state == StepState.Done || s.inserted) t.secondaryLabel else if (s.state == StepState.Failed) t.red else t.label,
             fontSize = if (s.inserted) IosType.footnote else IosType.subheadline,
             fontWeight = if (s.state == StepState.Current || s.state == StepState.Waiting) FontWeight.Medium else FontWeight.Normal,
@@ -291,7 +291,7 @@ private fun StepMark(state: StepState?, tone: Tone, over: Boolean, inserted: Boo
             StepState.Failed -> Box(Modifier.fillMaxSize().clip(CircleShape).background(t.red), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, Color.White, size = 10.dp) }
             StepState.Current, StepState.Waiting -> if (over) GlyphIcon(Glyph.Stop, t.secondaryLabel, size = 12.dp, weight = 2.dp)
             // The agent working this step: the thinking dot matrix, in the card's accent (tt 11-28).
-            else if (working) ThinkingDots(tint.label, size = size - 2.dp)
+            else if (working) ThinkingDots(tint.label, size = size - 2.dp, mode = DotMode.Working)
             else {
                 // Breathing ring with inner dot (Poki TaskStepRow geometry); static when reduced motion or covered.
                 val pulse = if (reduce) null else rememberInfiniteTransition(label = "now")

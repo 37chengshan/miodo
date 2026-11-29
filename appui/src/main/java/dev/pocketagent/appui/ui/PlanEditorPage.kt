@@ -87,7 +87,7 @@ internal fun PlanEditorPage(
             SettingRow(display ?: stringResource(R.string.plan_app_any), sub = if (display == null) stringResource(R.string.plan_app_any_sub) else null, last = true,
                 leading = {
                     if (pkg != null && resolved != null) AppIcon(pkg, resolved, brand, 32.dp)
-                    else Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(t.blueSoft),
+                    else Box(Modifier.size(32.dp).clip(RoundedCornerShape(Radius.icon)).background(t.blueSoft),
                         contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Plus, t.blueText, size = 16.dp) }
                 },
                 onClick = onPickApp)
@@ -155,10 +155,10 @@ private fun RepeatBar(value: PlanRepeat, onPick: (PlanRepeat) -> Unit) {
     val t = tint
     val order = listOf(PlanRepeat.Once to R.string.plan_once, PlanRepeat.Daily to R.string.plan_daily, PlanRepeat.Weekly to R.string.plan_weekly, PlanRepeat.Interval to R.string.plan_interval)
     val at by androidx.compose.animation.core.animateFloatAsState(order.indexOfFirst { it.first == value }.toFloat(), Physics.smooth(), label = "repeat")
-    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().padding(12.dp).clip(RoundedCornerShape(12.dp)).background(t.tertiaryFill).padding(3.dp)) {
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().padding(12.dp).clip(RoundedCornerShape(Radius.image)).background(t.tertiaryFill).padding(3.dp)) {
         val w = maxWidth / order.size
         Box(Modifier.matchParentSize()) {
-            Box(Modifier.width(w).height(42.dp).graphicsLayer { translationX = at * w.toPx() }.clip(RoundedCornerShape(10.dp)).background(if (t.dark) androidx.compose.ui.graphics.Color(0xFF48484A) else t.card))
+            Box(Modifier.width(w).height(42.dp).graphicsLayer { translationX = at * w.toPx() }.clip(RoundedCornerShape(Radius.image)).background(if (t.dark) androidx.compose.ui.graphics.Color(0xFF48484A) else t.card))
         }
         Row(Modifier.fillMaxWidth()) {
             order.forEach { (r, label) ->
@@ -301,7 +301,7 @@ internal fun AppPickerPage(apps: List<PlanApps.App>?, chosen: String?, onPick: (
                 GlyphIcon(Glyph.Back, t.blueText, size = 20.dp, weight = 2.2.dp)
             }
             Spacer(Modifier.width(4.dp))
-            Box(Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(14.dp)).background(t.card).padding(horizontal = 14.dp, vertical = 11.dp), contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.row)).background(t.card).padding(horizontal = 14.dp, vertical = 11.dp), contentAlignment = Alignment.CenterStart) {
                 SoftField(query, { query = it }, Modifier.fillMaxWidth(), hint = stringResource(R.string.plan_search), textStyle = TextStyle(color = t.label, fontSize = IosType.body),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search))
             }

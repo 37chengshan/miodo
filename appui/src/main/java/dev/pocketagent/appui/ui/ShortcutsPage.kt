@@ -227,7 +227,7 @@ private fun ShortcutSettingRow(
             }
             // Grouped reorder control (keeps accessible up/down actions while reducing row clutter; tapping the pill edits).
             Row(
-                Modifier.clip(RoundedCornerShape(10.dp)).background(t.tertiaryFill),
+                Modifier.clip(RoundedCornerShape(Radius.image)).background(t.tertiaryFill),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 MoveButton(Glyph.ArrowUp, R.string.cd_move_up, enabled = !first, onClick = onUp)

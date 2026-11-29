@@ -177,13 +177,13 @@ internal fun Bubble(
     var selecting by remember { mutableStateOf(false) }
     if (selecting) androidx.compose.ui.window.Dialog(onDismissRequest = { selecting = false }) {
         // UIREVIEW a3: plain words (no Markdown marks) and a visible way out, for TalkBack too.
-        Column(Modifier.clip(RoundedCornerShape(20.dp)).background(tint.card)) {
+        Column(Modifier.clip(RoundedCornerShape(Radius.card)).background(tint.card)) {
             androidx.compose.foundation.text.selection.SelectionContainer {
                 BasicText(dev.pocketagent.appui.markdown.MarkdownModel.toPlainText(text), Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp)
                     .heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
                     style = TextStyle(color = tint.label, fontSize = IosType.body, lineHeight = IosType.body * 1.35f))
             }
-            Box(Modifier.align(Alignment.End).padding(8.dp).heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp))
+            Box(Modifier.align(Alignment.End).padding(8.dp).heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.image))
                 .clickable(role = androidx.compose.ui.semantics.Role.Button) { selecting = false } // PressIndication ticks once
                 .padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
                 BasicText(androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.select_text_done),

@@ -327,7 +327,7 @@ private fun StatusCard(title: String, sub: String, ready: Boolean, tiles: List<P
         // Three tiles side by side hold at most ~9 characters each; with large text they cut words ("Fallback/s") and
         // drop the unit, so from 1.5x they become one line per number: label at the start, value at the end.
         if (androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.5f) {
-            Column(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(t.page).padding(horizontal = 12.dp, vertical = 4.dp)) {
+            Column(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(Radius.icon)).background(t.page).padding(horizontal = 12.dp, vertical = 4.dp)) {
                 tiles.forEach { (label, value) ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         BasicText(label, Modifier.weight(1f), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
@@ -337,7 +337,7 @@ private fun StatusCard(title: String, sub: String, ready: Boolean, tiles: List<P
             }
         } else Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             tiles.forEach { (label, value) ->
-                Column(Modifier.weight(1f).fillMaxHeight().clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(t.page).padding(horizontal = 12.dp, vertical = 10.dp)) {
+                Column(Modifier.weight(1f).fillMaxHeight().clip(androidx.compose.foundation.shape.RoundedCornerShape(Radius.icon)).background(t.page).padding(horizontal = 12.dp, vertical = 10.dp)) {
                     BasicText(label, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
                     BasicText(value, Modifier.padding(top = 3.dp), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
                 }

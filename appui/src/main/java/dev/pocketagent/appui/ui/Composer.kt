@@ -362,8 +362,8 @@ private fun RunModeMenu(open: Boolean, onDismiss: () -> Unit, pick: (dev.pocketa
         positioner = positionedAt { anchor, _, _, popup -> IntOffset((anchor.right - popup.width).coerceAtLeast(0), (anchor.top - popup.height - gap).coerceAtLeast(0)) },
     ) {
         Column(Modifier.width(240.dp)
-            .shadow(18.dp, RoundedCornerShape(22.dp), ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f))
-            .clip(RoundedCornerShape(22.dp)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f)).padding(vertical = 6.dp)) {
+            .shadow(18.dp, RoundedCornerShape(Radius.card), ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f))
+            .clip(RoundedCornerShape(Radius.card)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f)).padding(vertical = 6.dp)) {
             BasicText(stringResource(R.string.run_once), Modifier.padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 4.dp),
                 style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
             dev.pocketagent.agent.RunMode.entries.forEachIndexed { i, m ->
@@ -409,14 +409,14 @@ private fun PlusMenu(
                 (anchor.top - popup.height - gap).coerceAtLeast(0))
         },
     ) {
-        val shape = RoundedCornerShape(22.dp)
+        val shape = RoundedCornerShape(Radius.card)
         Column(Modifier.width(304.dp).shadow(18.dp, shape).clip(shape).background(t.card).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val pickerRow = rememberMenuRow(2)
             Row(Modifier.fillMaxWidth().graphicsLayer { alpha = pickerRow.value }, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(Triple(R.string.plus_photos, Glyph.Photo, photos), Triple(R.string.plus_camera, Glyph.Camera, camera),
                     Triple(R.string.plus_files, Glyph.Document, files)).forEach { (label, icon, go) ->
-                    Column(Modifier.weight(1f).heightIn(min = 52.dp).clip(RoundedCornerShape(12.dp))
+                    Column(Modifier.weight(1f).heightIn(min = 52.dp).clip(RoundedCornerShape(Radius.image))
                         .background(t.line.copy(alpha = .35f)).clickable(enabled = canAdd, role = Role.Button, onClick = go)
                         .padding(vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -451,7 +451,7 @@ private fun PlusMenu(
 @Composable
 private fun <T> PlusSegments(values: List<T>, selected: T, label: @Composable (T) -> String, onSelect: (T) -> Unit) {
     val t = tint
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(Radius.image)
     Row(Modifier.fillMaxWidth().clip(shape).background(t.line.copy(alpha = .35f))
         .then(Modifier.selectableGroup()).padding(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         values.forEach { item ->

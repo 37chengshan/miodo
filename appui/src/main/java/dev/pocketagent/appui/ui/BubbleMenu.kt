@@ -64,7 +64,7 @@ data class BubbleActions(
 @Composable
 fun BubbleMenu(actions: BubbleActions, onDismiss: () -> Unit) {
     val t = tint
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(Radius.row)
     // AUDIT-H-FIX1: every action its own glyph (Reply is not Share, Copy is not "edit").
     val items = bubbleMenuItems(actions)
     Column(

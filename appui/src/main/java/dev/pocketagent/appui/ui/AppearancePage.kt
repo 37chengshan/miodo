@@ -146,13 +146,10 @@ internal fun AppearancePage(onBack: () -> Unit) {
         }
 
         Section(header = stringResource(R.string.look_mode), footer = stringResource(R.string.look_mode_footer)) {
-            ThemeMode.entries.forEachIndexed { i, m ->
-                val label = stringResource(
-                    when (m) { ThemeMode.System -> R.string.look_follow_system; ThemeMode.Light -> R.string.look_light; ThemeMode.Dark -> R.string.look_dark },
-                )
-                SettingRow(label, last = i == ThemeMode.entries.lastIndex, chevron = false,
-                    trailing = { if (mode == m) GlyphIcon(Glyph.Check, tint.blue, size = 18.dp, weight = 2.2.dp) },
-                    onClick = { mode = m; prefs.mode = m })
+            // kubai 020 (11-29): three-way picks are a segmented switch, not three rows with a tick.
+            Box(Modifier.padding(Space.m)) {
+                Tabs(ThemeMode.entries.map { m -> stringResource(when (m) { ThemeMode.System -> R.string.look_follow_system; ThemeMode.Light -> R.string.look_light; ThemeMode.Dark -> R.string.look_dark }) },
+                    ThemeMode.entries.indexOf(mode)) { i -> val m = ThemeMode.entries[i]; mode = m; prefs.mode = m }
             }
         }
 
@@ -175,13 +172,9 @@ internal fun AppearancePage(onBack: () -> Unit) {
         }
 
         Section(header = stringResource(R.string.look_avatar), footer = stringResource(R.string.look_avatar_footer)) {
-            AvatarSize.entries.forEachIndexed { i, s ->
-                SettingRow(
-                    stringResource(when (s) { AvatarSize.Small -> R.string.look_avatar_small; AvatarSize.Regular -> R.string.look_avatar_regular; AvatarSize.Large -> R.string.look_avatar_large }),
-                    last = i == AvatarSize.entries.lastIndex, chevron = false,
-                    trailing = { if (avatar == s) GlyphIcon(Glyph.Check, tint.blue, size = 18.dp, weight = 2.2.dp) },
-                    onClick = { avatar = s; prefs.avatar = s },
-                )
+            Box(Modifier.padding(Space.m)) {
+                Tabs(AvatarSize.entries.map { s -> stringResource(when (s) { AvatarSize.Small -> R.string.look_avatar_small; AvatarSize.Regular -> R.string.look_avatar_regular; AvatarSize.Large -> R.string.look_avatar_large }) },
+                    AvatarSize.entries.indexOf(avatar)) { i -> val s = AvatarSize.entries[i]; avatar = s; prefs.avatar = s }
             }
         }
 
@@ -218,7 +211,7 @@ private fun AppearancePreview(dark: Boolean, accent: Accent, avatar: AvatarSize)
                 style = TextStyle(color = t.label, fontSize = IosType.subheadline))
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            ThinkingDots(t.label, Modifier.padding(end = 8.dp), size = 16.dp)
+            ThinkingDots(t.label, Modifier.padding(end = 8.dp), size = 18.dp, mode = DotMode.Thinking)
             BasicText(stringResource(R.string.think_done, 2), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
         }
         BasicText(stringResource(R.string.look_preview_in, stringResource(characterName(dev.pocketagent.appui.mascot.MascotLook.character))),
