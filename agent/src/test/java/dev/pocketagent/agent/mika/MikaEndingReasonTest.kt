@@ -101,6 +101,8 @@ class MikaEndingReasonTest {
             MikaHostEnding.AppClosed to LoopHandback.APP_CLOSED,
             MikaHostEnding.EmptyTree to LoopHandback.EMPTY_TREE,
             MikaHostEnding.OwnerHandledUnchanged to LoopHandback.STUCK_MECHANICAL,
+            MikaHostEnding.OwnerSkipped to LoopHandback.OWNER_SKIPPED,
+            MikaHostEnding.OwnerTimeout to LoopHandback.OWNER_TIMEOUT,
         )
         cases.forEach { (host, expected) ->
             val result = mikaEndingOf(

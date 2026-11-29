@@ -1,5 +1,6 @@
 package dev.pocketagent.agent.mika
 
+import com.wangzan101.mika.core.action.ConfirmChoice
 import com.wangzan101.mika.core.agent.AgentLoop
 import com.wangzan101.mika.core.agent.FailKind
 import com.wangzan101.mika.core.agent.RetryPolicy
@@ -7,6 +8,7 @@ import com.wangzan101.mika.core.agent.SpeedFlags
 import com.wangzan101.mika.core.agent.TaskState as MikaTaskState
 import com.wangzan101.mika.core.agent.Turn
 import com.wangzan101.mika.core.assembly.toolDispatcher
+import com.wangzan101.mika.core.gate.ConfirmationRequest
 import com.wangzan101.mika.core.run.RunId
 import com.wangzan101.mika.core.run.RunInbox
 import com.wangzan101.mika.core.run.RunInput
@@ -25,6 +27,7 @@ import dev.pocketagent.agent.runui.RunUiEvent
 import dev.pocketagent.agent.runui.StepUiState
 import dev.pocketagent.agent.runui.TaskRunLedger
 import dev.pocketagent.agent.display.DisplayPlanningView
+import dev.pocketagent.agent.confirm.ConfirmWords
 import dev.pocketagent.agent.display.MechanicalBudget
 import dev.pocketagent.agent.display.OwnerAnswer
 import dev.pocketagent.agent.display.WaitForOwner
@@ -177,6 +180,13 @@ internal class MikaRun(
          * than a code.
          */
         val hostEndingText: (MikaHostEnding) -> String? = { null },
+        /**
+         * Mika's `request_confirmation` is also a question to the owner, but its words are a declared purchase, not a
+         * text reply. The session renders them with its own copy and this returns `(question, choices)`; the choices
+         * are the two answers the watcher maps to Mika's `ConfirmChoice`. Null keeps the tool's internal fail-closed
+         * wait (a host with no owner card).
+         */
+        val confirmationQuestion: ((ConfirmationRequest) -> Pair<String, List<String>>)? = null,
     )
 
     /** What a finished run tells the session. [status] is the loop's own ending, not a sentence. */
@@ -392,6 +402,19 @@ internal class MikaRun(
             // app-name labels. The prompt block above is what the model reads; this is what the loop's own matching
             // uses, and both come from one sorted list so they cannot disagree.
             installedApps = { options.installedApps },
+            // W2a: the loop's internal input/confirm timeouts are only the backstop. When an owner card exists, the
+            // session's wait ends first (by [OWNER_TIMEOUT_GRACE_MS]) so a timeout becomes the specific ending below
+            // instead of Mika's tool-level no-answer that keeps the card up after the loop has moved on.
+            inputTimeoutMs = if (options.waitForOwner != null) {
+                options.handoverTimeoutMs + OWNER_TIMEOUT_GRACE_MS
+            } else {
+                AgentLoop.DEFAULT_INPUT_TIMEOUT_MS
+            },
+            confirmTimeoutMs = if (options.waitForOwner != null) {
+                options.handoverTimeoutMs + OWNER_TIMEOUT_GRACE_MS
+            } else {
+                null
+            },
         )
         currentLoop = loop
         // F5C item 5: the loop's own state is the trace's turn. Bound here, before the first model call, so even
@@ -459,38 +482,108 @@ internal class MikaRun(
     }
 
     /**
-     * F2/F3: while the loop waits on `hand_to_user`, ask the owner through the session's own wait.
+     * W2a: every Mika wait on a person goes through the session's own owner wait.
      *
-     * The wait is started from Mika's state, which carries the loop's concrete reason and message; the request path
-     * stays the session's `WaitForOwner`, so the card is the same card the old loop opens (not a second prompt). The
-     * answer becomes Mika's `HandBack`, with the loop's own `askId` so a late button cannot answer a later ask.
+     * Three states, one card vocabulary:
+     *  - `WaitingTakeover` (`hand_to_user`) — a hand-over card, its kind from the model's reason and its detail from
+     *    the model's message ([takeOver][WaitForOwner.takeOver]);
+     *  - `WaitingInput` (`ask_user`) — the model's own words and options ([ask][WaitForOwner.ask]); a tapped option
+     *    arrives through `answerOwner(waitKey, text)` and free text through the composer, both as [OwnerAnswer.Said];
+     *  - `WaitingConfirmation` (`request_confirmation`) — the session renders the declared purchase as a question
+     *    with two choices, and the answer becomes Mika's `ConfirmChoice` on the same run.
+     *
+     * The answers go back through the loop's own [RunInbox] and its `askId`, so a button for an older card cannot
+     * answer a newer ask. Stop cancels the collect and the loop together; skip and timeout end the run with their own
+     * reason rather than leaving a task frozen on a person who has gone.
      */
     private suspend fun watchOwner(loop: AgentLoop, inbox: RunInbox) {
         val wait = options.waitForOwner ?: return
         loop.state.collect { state ->
-            if (state is MikaTaskState.WaitingTakeover) {
-                // A later state change (or Stop) cancels this collect, and the answer is then dropped with it.
-                // A hand-over, not a question: the model's message is the card's detail, while the kind comes from
-                // the reason ("login" opens a take-over card; an unnamed reason opens the blocked card). Passing it
-                // as a question would offer Answer/Skip/Cancel and no way to take the screen.
-                val answer = try {
-                    wait.takeOver(
-                        reason = humanReasonOf(state.reason),
-                        detail = state.message,
-                        timeoutMs = options.handoverTimeoutMs,
-                    )
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    DisplayPlanningView.logger("mika-owner-wait failed=${e.javaClass.simpleName}")
-                    null
-                }
-                DisplayPlanningView.logger("mika-owner-wait reason=${state.reason} answered=${answer != null}")
-                val back = handBackFor(answer, state)
-                inbox.send(RunInput.HandBack(back, loop.activeAsk?.askId))
-                if (pendingHalt != null) return@collect
+            when (state) {
+                is MikaTaskState.WaitingTakeover -> handleTakeover(loop, inbox, state, wait)
+                is MikaTaskState.WaitingInput -> handleQuestion(loop, inbox, state, wait)
+                is MikaTaskState.WaitingConfirmation -> handleConfirmation(loop, inbox, state, wait)
+                else -> Unit
             }
         }
+    }
+
+    private suspend fun handleTakeover(
+        loop: AgentLoop,
+        inbox: RunInbox,
+        state: MikaTaskState.WaitingTakeover,
+        wait: WaitForOwner,
+    ) {
+        // A later state change (or Stop) cancels this collect, and the answer is then dropped with it.
+        // A hand-over, not a question: the model's message is the card's detail, while the kind comes from the
+        // reason ("login" opens a take-over card; an unnamed reason opens the blocked card). Passing it as a
+        // question would offer Answer/Skip/Cancel and no way to take the screen.
+        val answer = ownerAnswer {
+            DisplayPlanningView.logger("mika-owner-takeover reason=${state.reason}")
+            wait.takeOver(
+                reason = humanReasonOf(state.reason),
+                detail = state.message,
+                timeoutMs = options.handoverTimeoutMs,
+            )
+        }
+        val back = handBackFor(answer, state)
+        inbox.send(RunInput.HandBack(back, loop.activeAsk?.askId))
+    }
+
+    private suspend fun handleQuestion(
+        loop: AgentLoop,
+        inbox: RunInbox,
+        state: MikaTaskState.WaitingInput,
+        wait: WaitForOwner,
+    ) {
+        // The model's own words, its options, and the session's Question card: the same one the old loop opens.
+        val answer = ownerAnswer {
+            DisplayPlanningView.logger("mika-owner-question options=${state.options.orEmpty().size}")
+            wait.ask(state.prompt, options.handoverTimeoutMs, state.options.orEmpty())
+        }
+        when (answer) {
+            is OwnerAnswer.Said -> inbox.send(RunInput.Answer(answer.text, loop.activeAsk?.askId))
+            null -> haltAndStop(MikaHalt(MikaHostEnding.OwnerTimeout, "owner_timeout"))
+            // Handled/FinishedMyself are not available on a Question card; if a host sends one anyway it is not an
+            // answer, and continuing with a guessed answer is worse than ending.
+            else -> haltAndStop(MikaHalt(MikaHostEnding.OwnerSkipped, "owner_skipped"))
+        }
+    }
+
+    private suspend fun handleConfirmation(
+        loop: AgentLoop,
+        inbox: RunInbox,
+        state: MikaTaskState.WaitingConfirmation,
+        wait: WaitForOwner,
+    ) {
+        val rendered = options.confirmationQuestion?.invoke(state.request) ?: return
+        val (question, choices) = rendered
+        val answer = ownerAnswer {
+            DisplayPlanningView.logger("mika-owner-confirm action=${state.request.action} app=${state.request.app}")
+            wait.ask(question, options.handoverTimeoutMs, choices)
+        }
+        when (answer) {
+            is OwnerAnswer.Said -> {
+                // A tapped choice arrives verbatim; free text is accepted only when it is an unambiguous yes.
+                val yes = answer.text == choices.firstOrNull() || ConfirmWords.isYes(answer.text)
+                inbox.send(RunInput.Confirm(if (yes) ConfirmChoice.Once else ConfirmChoice.Deny, loop.activeAsk?.askId))
+            }
+            null -> haltAndStop(MikaHalt(MikaHostEnding.OwnerTimeout, "owner_timeout"))
+            else -> haltAndStop(MikaHalt(MikaHostEnding.OwnerSkipped, "owner_skipped"))
+        }
+    }
+
+    /**
+     * The wait itself, with its failure modes kept apart: a cancellation is Stop and must propagate, while a port
+     * that threw is "no answer" and is handled by the caller as one.
+     */
+    private suspend fun ownerAnswer(block: suspend () -> OwnerAnswer?): OwnerAnswer? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        DisplayPlanningView.logger("mika-owner-wait failed=${e.javaClass.simpleName}")
+        null
     }
 
     /**
@@ -800,6 +893,9 @@ internal class MikaRun(
         const val OWNER_HANDLED_UNCHANGED =
             "The owner says they handled it, but the screen has not changed: the same step will be refused again. " +
                 "Do something else, ask the owner, or finish with your answer."
+
+        /** How much longer Mika's own tool wait lasts than the owner card, so the card's timeout decides first. */
+        const val OWNER_TIMEOUT_GRACE_MS = 10_000L
     }
 }
 

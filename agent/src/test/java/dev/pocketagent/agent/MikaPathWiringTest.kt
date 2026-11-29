@@ -168,6 +168,7 @@ class MikaPathWiringTest {
             "listTasks = if (leaseId != null)",
             "moveTask = if (leaseId != null)",
             "waitForOwner = waitForOwner,",
+            "confirmationQuestion = {",
         )) {
             assertTrue("the Mika factory must wire `$needed`", needed in factory)
         }

@@ -188,6 +188,21 @@ enum class TextKey {
     /** H8/H18, V-17: a window with zero nodes, or taps on an unchanged empty screen. Names the app. */
     ReasonEmptyTree,
 
+    /** The owner skipped the model's question; nothing was answered, so the run ended cleanly. */
+    ReasonOwnerSkipped,
+
+    /** The owner never answered the model's question within the wait; the run ended instead of staying frozen. */
+    ReasonOwnerTimeout,
+
+    /** A confirmation's question, from the model's declared purchase: target, content, amount. */
+    ConfirmAsk,
+
+    /** The affirmative choice on [ConfirmAsk]. */
+    ConfirmAskYes,
+
+    /** The negative choice on [ConfirmAsk]. */
+    ConfirmAskNo,
+
     /**
      * TOOLS-1124 A1–A3: the screen is readable, but the app in front is not one this task may act on.
      *

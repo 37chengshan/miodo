@@ -288,6 +288,11 @@
     <string name="agent_reason_display_lost">虚拟屏断开了，没法继续</string>
     <string name="agent_reason_app_closed">%1$s 被系统关掉了</string>
     <string name="agent_reason_empty_tree">%1$s 自己画界面，屏幕上没有任何可读的控件，任务没法继续</string>
+    <string name="agent_reason_owner_skipped">你跳过了这个问题，我就停在这里</string>
+    <string name="agent_reason_owner_timeout">你没有回答，我就停在这里；要我继续，再发一次</string>
+    <string name="agent_confirm_ask">确认要花 %3$s，买「%2$s」（%1$s）吗？</string>
+    <string name="agent_confirm_ask_yes">同意</string>
+    <string name="agent_confirm_ask_no">不同意</string>
     <string name="agent_schedule_unknown_reason">遇到了意外的问题</string>
     <string name="attachment_only_prompt">请查看我发送的附件。</string>
     <string name="attachment_vision_unavailable">当前模型无法读取图片附件。</string>
