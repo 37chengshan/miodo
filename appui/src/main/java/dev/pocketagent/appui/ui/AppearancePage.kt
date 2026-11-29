@@ -167,7 +167,7 @@ internal fun AppearancePage(onBack: () -> Unit) {
                                 selected = on
                             },
                         contentAlignment = Alignment.Center,
-                    ) { if (on) GlyphIcon(Glyph.Check, Color.White, size = 16.dp, weight = 2.4.dp) }
+                    ) { if (on) GlyphIcon(Glyph.Check, Color.White, size = IconSize.medium, weight = IconStroke.bold) }
                 }
             }
         }

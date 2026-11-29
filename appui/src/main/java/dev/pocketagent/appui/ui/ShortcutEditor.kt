@@ -84,7 +84,7 @@ fun ShortcutEditor(shortcut: Shortcut, apps: List<Shortcut>, zh: Boolean, backdr
                     BasicText(stringResource(R.string.shortcut_app), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.body))
                     if (app != null) AppIcon(app.pkg, app.app, app.brand, 22.dp)
                     BasicText(app?.app ?: stringResource(R.string.shortcut_no_app), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.body))
-                    GlyphIcon(Glyph.ArrowUp, t.tertiaryLabel, Modifier.graphicsLayer { rotationZ = if (choosing) 0f else 180f }, size = 12.dp, weight = 1.6.dp)
+                    GlyphIcon(Glyph.ArrowUp, t.tertiaryLabel, Modifier.graphicsLayer { rotationZ = if (choosing) 0f else 180f }, size = IconSize.micro, weight = IconStroke.thin)
                 }
                 AnimatedVisibility(choosing, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
                     Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
@@ -94,7 +94,7 @@ fun ShortcutEditor(shortcut: Shortcut, apps: List<Shortcut>, zh: Boolean, backdr
                             }.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 if (a != null) AppIcon(a.pkg, a.app, a.brand, 22.dp) else Spacer(Modifier.size(22.dp))
                                 BasicText(a?.app ?: stringResource(R.string.shortcut_no_app), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.body))
-                                if (a?.pkg == pkg) GlyphIcon(Glyph.Check, t.blue, size = 16.dp)
+                                if (a?.pkg == pkg) GlyphIcon(Glyph.Check, t.blue, size = IconSize.medium)
                             }
                         }
                     }

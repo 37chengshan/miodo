@@ -254,5 +254,5 @@ private fun RoundAction(glyph: Glyph, label: String, ground: Color, ink: Color, 
     val source = remember { MutableInteractionSource() }
     Box(modifier.size(size).pressableScale(source, shape = CircleShape).clip(CircleShape).background(ground)
         .clickable(source, null, role = Role.Button, onClickLabel = label, onClick = onClick).semantics { contentDescription = label },
-        contentAlignment = Alignment.Center) { GlyphIcon(glyph, ink, size = size * 0.4f, weight = 2.4.dp) }
+        contentAlignment = Alignment.Center) { GlyphIcon(glyph, ink, size = size * 0.4f, weight = IconStroke.bold) }
 }

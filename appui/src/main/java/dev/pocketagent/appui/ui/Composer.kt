@@ -418,7 +418,7 @@ private fun PlusMenu(
                         .background(t.line.copy(alpha = .35f)).clickable(enabled = canAdd, role = Role.Button, onClick = go)
                         .padding(vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        GlyphIcon(icon, if (canAdd) t.label else t.tertiaryLabel, size = 18.dp)
+                        GlyphIcon(icon, if (canAdd) t.label else t.tertiaryLabel, size = IconSize.medium)
                         BasicText(stringResource(label), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
                     }
                 }

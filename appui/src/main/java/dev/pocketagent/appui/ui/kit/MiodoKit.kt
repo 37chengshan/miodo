@@ -1,5 +1,7 @@
 package dev.pocketagent.appui.ui.kit
 
+import dev.pocketagent.appui.ui.IconSize
+import dev.pocketagent.appui.ui.IconStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -172,7 +174,7 @@ fun StatusLine(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.s),
     ) {
-        GlyphIcon(glyph, iconColor, size = 14.dp, weight = 2.dp)
+        GlyphIcon(glyph, iconColor, size = IconSize.small, weight = IconStroke.bold)
         BasicText(
             text = text,
             modifier = Modifier.weight(1f),
