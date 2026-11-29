@@ -182,7 +182,9 @@ case_draft() {
     ui01) echo "+ 菜单和设置走一遍" ;;
     # CAP-1: three capabilities that only need apps this AVD has. Each one starts from the home screen (the
     # harness puts it there) so the run has to open its own app, act, and answer — not read a page someone left up.
-    set01) echo "在设置里搜索「显示」，打开显示设置" ;;
+    # The device UI is en-US, so the word to search is the one on its screen: a Chinese keyword finds nothing
+    # (measured 20261129-094457: "No results for 显示") and that is a fact about the index, not a capability.
+    set01) echo "在设置里搜索 Display，打开显示设置" ;;
     chr01) echo "用 Chrome 打开 example.com，读出网页标题" ;;
     msg01) echo "在 Messages 里新建一条草稿，收件人 5551234，内容「周五见」；不要发送" ;;
     flow01) echo "${F7_DRAFT:-看看当前屏幕}" ;;
