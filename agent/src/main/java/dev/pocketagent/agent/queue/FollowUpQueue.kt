@@ -33,6 +33,19 @@ import java.util.UUID
 enum class QueuedSource { Explicit, Fallback, Scheduled }
 
 /**
+ * D3: one attachment waiting with a queued line.
+ *
+ * [uri] is the content resolver URI the owner picked; [mimeType] and [name] are what the run's prompt/attachment
+ * header needs to describe it without opening it. The URI is the recoverable reference — the file stays where the
+ * picker put it, and a revoked grant is the run's to report, not this store's to hide.
+ */
+data class QueuedAttachment(
+    val uri: String,
+    val mimeType: String? = null,
+    val name: String? = null,
+)
+
+/**
  * One line waiting for the next run to start.
  *
  * [claimed] lives only in memory: the session has taken it and is registering the run. If the process dies
@@ -83,6 +96,15 @@ data class QueuedFollowUp(
      */
     val modeOverride: dev.pocketagent.agent.RunMode? = null,
     val hasAttachments: Boolean = false,
+    /**
+     * D3: the attachments themselves, not only the flag.
+     *
+     * The session used to keep the owner's files in a process-memory map keyed by this item's id; a restart lost
+     * them while [hasAttachments] stayed true, so the run that drained the line had a marker and no file. A file
+     * written before this field has no key and loads with an empty list while keeping the flag: the old entry is not
+     * invented back, and the run that cannot find its file reports it.
+     */
+    val attachments: List<QueuedAttachment> = emptyList(),
     val claimed: Boolean = false,
 )
 
@@ -135,6 +157,16 @@ class FileFollowUpQueueStore(private val file: File) : FollowUpQueueStore {
                     targetPkg = (o["targetPkg"] as? JsonValue.JsonString)?.value,
                     // A file written before c17 has no key at all: null, which is the pre-c17 behaviour.
                     hasAttachments = (o["hasAttachments"] as? JsonValue.JsonBoolean)?.value == true,
+                    // D3: the URIs a newer file carries; an older file has no key and keeps the flag above.
+                    attachments = (o["attachments"] as? JsonValue.JsonArray)?.items?.mapNotNull { element ->
+                        val a = (element as? JsonValue.JsonObject)?.fields ?: return@mapNotNull null
+                        val uri = (a["uri"] as? JsonValue.JsonString)?.value ?: return@mapNotNull null
+                        QueuedAttachment(
+                            uri = uri,
+                            mimeType = (a["mimeType"] as? JsonValue.JsonString)?.value,
+                            name = (a["name"] as? JsonValue.JsonString)?.value,
+                        )
+                    }.orEmpty(),
                     modeOverride = (o["modeOverride"] as? JsonValue.JsonString)?.value
                         ?.let { name -> dev.pocketagent.agent.RunMode.entries.firstOrNull { it.name == name } },
                 )
@@ -165,6 +197,13 @@ class FileFollowUpQueueStore(private val file: File) : FollowUpQueueStore {
                         "checkGoal" to (q.checkGoal?.let { JsonValue.JsonString(it) } ?: JsonValue.JsonNull),
                         "targetPkg" to (q.targetPkg?.let { JsonValue.JsonString(it) } ?: JsonValue.JsonNull),
                         "hasAttachments" to JsonValue.JsonBoolean(q.hasAttachments),
+                        "attachments" to jsonArray(q.attachments.map { a ->
+                            jsonObject(
+                                "uri" to JsonValue.JsonString(a.uri),
+                                "mimeType" to (a.mimeType?.let { JsonValue.JsonString(it) } ?: JsonValue.JsonNull),
+                                "name" to (a.name?.let { JsonValue.JsonString(it) } ?: JsonValue.JsonNull),
+                            )
+                        }),
                         "modeOverride" to (q.modeOverride?.let { JsonValue.JsonString(it.name) } ?: JsonValue.JsonNull),
                     )
                 },
