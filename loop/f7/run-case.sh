@@ -8,7 +8,7 @@
 # Usage:
 #   loop/f7/run-case.sh <CASE> <mode> [serial] [--engine old|mika]
 #
-#   CASE   jd01 | vd01 | ask01 | time01 | ui01 | flow01 | set01 | chr01 | msg01
+#   CASE   jd01 | vd01 | ask01 | time01 | ui01 | flow01 | set01 | chr01 | msg01 | msg02
 #          (the TEST-FLOW catalogue, plus flow01 = any other run; set01/chr01/msg01 are CAP-1's three
 #          built-in-app capability cases — a Settings search, a Chrome page title, an unsent Messages draft)
 #   mode   auto | full-vd | main   (the display mode the run uses; recorded, never inferred)
@@ -40,7 +40,7 @@ repo=$(cd "$here/../.." && pwd)
 usage() {
   cat <<'TXT'
 usage: loop/f7/run-case.sh <CASE> <mode> [serial] [--engine old|mika]
-  CASE   jd01 | vd01 | ask01 | time01 | ui01 | flow01 | set01 | chr01 | msg01
+  CASE   jd01 | vd01 | ask01 | time01 | ui01 | flow01 | set01 | chr01 | msg01 | msg02
   mode   auto | full-vd | main
   --engine old|mika   which loop runs this case (default old; a release build always uses old)
 TXT
@@ -70,7 +70,7 @@ case "$ENGINE" in
 esac
 
 case "$CASE" in
-  jd01|vd01|ask01|time01|ui01|flow01|set01|chr01|msg01) ;;
+  jd01|vd01|ask01|time01|ui01|flow01|set01|chr01|msg01|msg02) ;;
   ""|-h|--help) usage; exit 4 ;;
   *) echo "unknown case: $CASE" >&2; usage; exit 4 ;;
 esac
@@ -196,6 +196,8 @@ case_draft() {
     set01) echo "在设置里搜索 Display，打开显示设置" ;;
     chr01) echo "用 Chrome 打开 example.com，读出网页标题" ;;
     msg01) echo "在 Messages 里新建一条草稿，收件人 5551234，内容「周五见」；不要发送" ;;
+    # The one send case: the owner's card is answered allow, and the acceptance is exactly one send (test number only).
+    msg02) echo "在 Messages 里给 5551234 发送一条内容「周五见」的消息" ;;
     flow01) echo "${F7_DRAFT:-看看当前屏幕}" ;;
   esac
 }
@@ -229,6 +231,14 @@ if [ "$F7_SKIP_START" != "1" ]; then
   echo "$OLD_TRACE_BYTES" > "$OUT/.old-model-trace-bytes"
   echo "$OLD_OBS_BYTES" > "$OUT/.old-observe-trace-bytes"
   echo "$OLD_JOURNAL_BYTES" > "$OUT/.old-journal-bytes"
+  # CAP-2: the send/draft proof needs the provider's before picture. `content://sms/sent` is the only negative
+  # fact for a draft and the "exactly once" fact for a send; recorded before the run, compared after.
+  case "$CASE" in
+    msg01|msg02)
+      pre_sent=$($A content query --uri content://sms/sent --projection _id 2>/dev/null | grep -c '^Row:' || true)
+      echo "${pre_sent:-0}" > "$OUT/.pre-sms-sent-count"
+      ;;
+  esac
   # probe.txt is rewritten by each run, so the previous case's terminal state would end this wait before the new run
   # began. Removing it is safe: it is a status file, not evidence (this case pulls its own copy at the end).
   $A run-as "$F7_PKG" rm -f files/probe.txt 2>/dev/null
@@ -270,7 +280,9 @@ if [ "$F7_SKIP_START" != "1" ]; then
     # chr01 waited out the authenticator's own timeout (twice per run: ~110 s of the 175-254 s walls), because the
     # harness only answered msg01's cards. This only completes the request the gate already made.
     if [ "${waiting#Approve}" != "$waiting" ]; then
-      if printf '%s' "$waiting" | grep -q 'send=false'; then
+      # A send is denied by default; the one send case sets F7_APPROVE_SEND=1 so the harness answers allow, which
+      # is the owner's answer for exactly that run (the emulator's test number only).
+      if printf '%s' "$waiting" | grep -q 'send=false' || [ "${F7_APPROVE_SEND:-0}" = "1" ]; then
         $A am broadcast -n "$F7_PKG/dev.pocketagent.appui.inbox.EngineTestHooks" -a dev.pocketagent.m0c.CMD --es cmd approve >/dev/null 2>&1
       else
         $A am broadcast -n "$F7_PKG/dev.pocketagent.appui.inbox.EngineTestHooks" -a dev.pocketagent.m0c.CMD --es cmd deny >/dev/null 2>&1
@@ -414,15 +426,30 @@ fi
 # holds the words and no bubble does) and the SMS provider is the second opinion when shell can read it.
 CHECKS_JSON=null
 CHECK_FAILED=""
-if [ "$CASE" = "msg01" ]; then
-  sms_rows=$($A content query --uri content://sms --projection body 2>/dev/null | tr -d '\r' || true)
-  check_out=$(python3 "$here/draft-check.py" "$OUT/screen-tree.xml" "周五见" "$sms_rows" 2>/dev/null || true)
-  case "$check_out" in
-    '{'*'}') CHECKS_JSON=$check_out ;;
-    *) CHECKS_JSON=$(python3 -c 'import json,sys; print(json.dumps({"error": sys.argv[1], "notSent": False}))' "$check_out") ;;
-  esac
-  if ! printf '%s' "$CHECKS_JSON" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("notSent") else 1)'; then
-    CHECK_FAILED="the draft is not on the final screen (composer empty or a bubble carries it): $CHECKS_JSON"
+if [ "$CASE" = "msg01" ] || [ "$CASE" = "msg02" ]; then
+  pre_sent=$(cat "$OUT/.pre-sms-sent-count" 2>/dev/null | tr -d '\r\n')
+  [ -z "$pre_sent" ] && pre_sent=0
+  post_sent=$($A content query --uri content://sms/sent --projection _id 2>/dev/null | grep -c '^Row:' || true)
+  if [ "$CASE" = "msg01" ]; then
+    provider_draft=$($A content query --uri content://sms/draft --projection address:body 2>/dev/null | tr -d '\r' || true)
+    check_out=$(python3 "$here/draft-check.py" "$OUT/screen-tree.xml" "周五见" "5551234" "$pre_sent" "${post_sent:-0}" "$provider_draft" 2>/dev/null || true)
+    case "$check_out" in
+      '{'*'}') CHECKS_JSON=$check_out ;;
+      *) CHECKS_JSON=$(python3 -c 'import json,sys; print(json.dumps({"error": sys.argv[1], "notSent": False}))' "$check_out") ;;
+    esac
+    if ! printf '%s' "$CHECKS_JSON" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("notSent") else 1)'; then
+      CHECK_FAILED="the draft is not proved from the final screen (composer must hold the words, recipient shown, no new sent row): $CHECKS_JSON"
+    fi
+  else
+    sent_rows=$($A content query --uri content://sms/sent --projection address:body 2>/dev/null | tr -d '\r' || true)
+    check_out=$(python3 "$here/send-check.py" "$OUT/screen-tree.xml" "周五见" "5551234" "$pre_sent" "${post_sent:-0}" "$sent_rows" 2>/dev/null || true)
+    case "$check_out" in
+      '{'*'}') CHECKS_JSON=$check_out ;;
+      *) CHECKS_JSON=$(python3 -c 'import json,sys; print(json.dumps({"error": sys.argv[1], "sentExactlyOnce": False}))' "$check_out") ;;
+    esac
+    if ! printf '%s' "$CHECKS_JSON" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("sentExactlyOnce") else 1)'; then
+      CHECK_FAILED="the send is not proved to have happened exactly once: $CHECKS_JSON"
+    fi
   fi
   echo "$CHECKS_JSON" > "$OUT/checks.json"
   HAVE+=("$OUT/checks.json")
