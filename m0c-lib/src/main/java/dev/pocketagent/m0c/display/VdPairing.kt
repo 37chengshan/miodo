@@ -46,6 +46,9 @@ object VdPairing {
 
     fun attachService(service: M0cService) {
         this.service = service
+        // Boot/process re-assembly: the accessibility service can outlive the Activity (it is started by the
+        // system after a reboot), so the link must exist before armIfPaired can do anything. install() is idempotent.
+        install(service)
         // A pairing made in an earlier session is armed here, once the shell has somewhere to go.
         armIfPaired()
     }
@@ -145,6 +148,9 @@ object VdPairing {
                 LocalAdbEndpoints.forget()
                 service?.clearShellTransport("forget")
             },
+            // A Wi-Fi/debugging switch took the channel away: the shell and every launch through it are dead.
+            // The service clears its transport; old displays are reaped before the next TaskDisplay creates one.
+            onTransportLost = { service?.clearShellTransport("link_lost") },
             // Auto-rearm: the pairing page promises that switching wireless debugging on reconnects, so the
             // signals that make that true are watched for as long as the link exists.
             environment = { AndroidPairingEnvironment(app) },

@@ -52,6 +52,15 @@ class PairingWirelessDebugging(
      */
     private val clearProof: () -> Unit = { LocalAdbEndpoints.forget() },
     /**
+     * Drops the shell and whatever it owned when the channel itself goes away.
+     *
+     * Separate from [clearProof]: forgetting a pairing deletes the credential and must prevent a later re-arm;
+     * losing Wi-Fi or switching wireless debugging off keeps the credential and may re-arm, but the old shell is
+     * dead now and must not answer the next task as if it were usable. The service wires this to
+     * `clearShellTransport`; no code here reaches into the service.
+     */
+    private val onTransportLost: () -> Unit = {},
+    /**
      * Watches the two things that make a re-arm worth trying: wireless debugging being switched on, and a
      * Wi-Fi network appearing. Injected so the whole trigger path is a JVM test (the real one needs Android
      * system services and a network).
@@ -372,9 +381,20 @@ class PairingWirelessDebugging(
             onDebuggingEnabled = { onEnvironmentMayHaveReturned() },
             onWifiAvailable = { onEnvironmentMayHaveReturned() },
             onDebuggingDisabled = {
-                // The owner turned it off: say exactly that, not "the link failed".
+                // The owner turned it off: say exactly that, not "the link failed". The shell is dead before the
+                // state changes, so no task can use it in the window between this callback and the next arm; the
+                // service callback also drops the old lease's shell (its displays are reaped by the next task).
                 if (state.value !is DebugConnectionState.Unpaired) {
+                    runCatching { onTransportLost() }
                     mutableState.value = DebugConnectionState.Disconnected(DebugDisconnectReason.DEBUGGING_DISABLED)
+                }
+            },
+            onWifiLost = {
+                // A working link on a Wi-Fi/network that disappeared is not usable any more. Keep the pairing key:
+                // when the network or wireless debugging comes back, onWifiAvailable re-arms it.
+                if (state.value is DebugConnectionState.Ready) {
+                    runCatching { onTransportLost() }
+                    mutableState.value = DebugConnectionState.Disconnected(DebugDisconnectReason.LINK_FAILED)
                 }
             },
         )
@@ -569,6 +589,7 @@ interface PairingEnvironment {
         onDebuggingEnabled: () -> Unit,
         onWifiAvailable: () -> Unit,
         onDebuggingDisabled: () -> Unit,
+        onWifiLost: () -> Unit,
     ): AutoCloseable
 
     /**

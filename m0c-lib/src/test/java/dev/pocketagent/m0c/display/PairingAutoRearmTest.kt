@@ -27,6 +27,7 @@ class PairingAutoRearmTest {
         var onEnabled: (() -> Unit)? = null
         var onWifi: (() -> Unit)? = null
         var onDisabled: (() -> Unit)? = null
+        var onLost: (() -> Unit)? = null
         var closed = 0
         var watches = 0
 
@@ -34,11 +35,13 @@ class PairingAutoRearmTest {
             onDebuggingEnabled: () -> Unit,
             onWifiAvailable: () -> Unit,
             onDebuggingDisabled: () -> Unit,
+            onWifiLost: () -> Unit,
         ): AutoCloseable {
             watches++
             onEnabled = onDebuggingEnabled
             onWifi = onWifiAvailable
             onDisabled = onDebuggingDisabled
+            onLost = onWifiLost
             return AutoCloseable { closed++ }
         }
     }
@@ -47,6 +50,7 @@ class PairingAutoRearmTest {
         val subject: PairingWirelessDebugging,
         val env: FakeEnvironment,
         val armCalls: AtomicInteger,
+        val lostCalls: AtomicInteger = AtomicInteger(),
     )
 
     private fun harness(
@@ -57,6 +61,7 @@ class PairingAutoRearmTest {
         if (keyOnDisk) keyFile.writeText("PRIVATE KEY")
         val env = FakeEnvironment()
         val armCalls = AtomicInteger(0)
+        val lostCalls = AtomicInteger(0)
         val subject = PairingWirelessDebugging(
             pairingDir = { tmp.absolutePath },
             pairer = { _, _, _, _ -> Pairing.Result(true, "ok") },
@@ -71,9 +76,10 @@ class PairingAutoRearmTest {
             background = { block -> block() },
             pairingKeyFile = { keyFile },
             clearProof = {},
+            onTransportLost = { lostCalls.incrementAndGet() },
             environment = { env },
         )
-        return Harness(subject, env, armCalls)
+        return Harness(subject, env, armCalls, lostCalls)
     }
 
     @Test
@@ -247,5 +253,54 @@ class PairingAutoRearmTest {
         val before = h.subject.state.value
         h.subject.onShellInstalled()
         assertEquals(before, h.subject.state.value)
+    }
+
+    @Test
+    fun switchingWirelessDebuggingOffDropsTheDeadShellButKeepsTheKey() {
+        val h = harness(keyOnDisk = true)
+        h.subject.startAutoRearm()
+        h.subject.armAndPublish()
+        assertTrue(h.subject.state.value is DebugConnectionState.Ready)
+
+        h.env.onDisabled!!.invoke()
+
+        assertEquals("the old shell must be cleared exactly once", 1, h.lostCalls.get())
+        assertEquals(
+            "the owner's switch is the reason, not a generic link failure",
+            DebugDisconnectReason.DEBUGGING_DISABLED,
+            (h.subject.state.value as DebugConnectionState.Disconnected).reason,
+        )
+        assertTrue("the pairing credential survives a switch-off", keyFile.exists())
+    }
+
+    @Test
+    fun losingWifiClearsOnlyAReadyLinkAndKeepsThePairing() {
+        val h = harness(keyOnDisk = true)
+        h.subject.startAutoRearm()
+        h.subject.armAndPublish()
+        assertTrue(h.subject.state.value is DebugConnectionState.Ready)
+
+        h.env.onLost!!.invoke()
+
+        assertEquals("a lost network drops the ready shell once", 1, h.lostCalls.get())
+        assertEquals(
+            DebugDisconnectReason.LINK_FAILED,
+            (h.subject.state.value as DebugConnectionState.Disconnected).reason,
+        )
+        assertTrue("the key remains for the next network", keyFile.exists())
+
+        // A second loss while already down must not clear/aggregate into a second shell decision.
+        h.env.onLost!!.invoke()
+        assertEquals(1, h.lostCalls.get())
+    }
+
+    @Test
+    fun anUnpairedPhoneLosingWifiOrSwitchingOffHasNothingToClear() {
+        val h = harness(keyOnDisk = false)
+        h.subject.startAutoRearm()
+        h.env.onLost!!.invoke()
+        h.env.onDisabled!!.invoke()
+        assertEquals(0, h.lostCalls.get())
+        assertEquals(DebugConnectionState.Unpaired, h.subject.state.value)
     }
 }
