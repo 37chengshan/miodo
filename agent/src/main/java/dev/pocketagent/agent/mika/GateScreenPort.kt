@@ -86,6 +86,8 @@ internal class GateScreenPort(
     private val launchApp: (packageName: String, cold: Boolean) -> Boolean = { _, _ -> false },
     /** The installed-app list for `phone_list_apps`; empty when the host has no list. */
     private val installedApps: () -> List<Pair<String, String>> = { emptyList() },
+    /** Media and event-stream backing for screenshotPng, frameGrid, OCR, checkScreen, and event waiters. */
+    private val media: ScreenObservationMedia = ScreenObservationMedia(),
 ) : ScreenPort {
 
     /** One action as the gate saw it, for the run record and for a test to assert on. */
@@ -190,7 +192,34 @@ internal class GateScreenPort(
         return render(obs, read)
     }
 
-    override suspend fun screenshotPng(): ByteArray? = null
+    override suspend fun screenshotPng(): ByteArray? = media.screenshotPng(observe())
+
+    override suspend fun isProtected(): Boolean = media.isProtected(observe())
+
+    override suspend fun frameGrid(): com.wangzan101.mika.core.visual.FrameGrid? = media.frameGrid(observe())
+
+    override suspend fun readVisibleText(): List<com.wangzan101.mika.core.uistate.VisibleTextLine>? {
+        val obs = observe()
+        val read = current
+        return media.readVisibleText(obs, read?.frameWidth ?: 0, read?.frameHeight ?: 0)
+    }
+
+    override suspend fun checkScreen(): com.wangzan101.mika.core.uistate.ScreenCheck = media.checkScreen(observe())
+
+    override suspend fun awaitChange(timeoutMs: Long): Boolean = media.awaitChange(timeoutMs)
+
+    override suspend fun nextEvent(
+        kind: String,
+        packageName: String?,
+        timeoutMs: Long,
+    ): com.wangzan101.mika.core.uistate.ScreenEvent? = media.nextEvent(kind, packageName, timeoutMs)
+
+    override suspend fun watchEvents(
+        kind: String,
+        packageName: String?,
+        durationMs: Long,
+        maxEvents: Int,
+    ): List<com.wangzan101.mika.core.uistate.ScreenEvent> = media.watchEvents(kind, packageName, durationMs, maxEvents)
 
     override suspend fun tapRef(ref: String, snapshotId: String): ActionResult {
         val resolved = resolveElementForAction(ref, "tap", snapshotId)
@@ -521,8 +550,11 @@ internal class GateScreenPort(
             ActionStatus.COMPLETED -> ActionResult.Ok(changed = null)
             ActionStatus.DISPATCHED -> ActionResult.Ok(changed = null)
             // The host cannot say what happened: the model must reconcile, never be told it worked.
-            ActionStatus.UNKNOWN -> ActionResult.Failed("unknown_outcome")
-            ActionStatus.NOT_DISPATCHED -> ActionResult.Failed(code ?: "refused")
+            ActionStatus.UNKNOWN -> ActionResult.Failed("unknown_outcome", GateFailureMessages.hintFor("unknown_outcome"))
+            ActionStatus.NOT_DISPATCHED -> {
+                val reason = code ?: "refused"
+                ActionResult.Failed(reason, GateFailureMessages.hintFor(reason))
+            }
         }
         return result to actionResult
     }
@@ -582,6 +614,7 @@ internal class GateScreenPort(
             // A blocked app is not readable: the loop must not be handed its labels.
             protected = obs.blockedApp,
             hasWindow = obs.windows.isNotEmpty(),
+            windows = ObservationWindowTree.build(obs, { e -> aliasOf[identity(e)] }, read.frameWidth, read.frameHeight),
         )
     }
 
@@ -766,12 +799,12 @@ internal class GateScreenPort(
 
     private fun refused(code: String, snapshotId: String?): ActionResult {
         record(key(), null, "refused", ActionStatus.NOT_DISPATCHED, code, snapshotId)
-        return ActionResult.Failed(code)
+        return ActionResult.Failed(code, GateFailureMessages.hintFor(code))
     }
 
     private fun refuse(ref: String?, kind: String, code: String, snapshotId: String?): ActionResult {
         record(key(), ref, kind, ActionStatus.NOT_DISPATCHED, code, snapshotId)
-        return ActionResult.Failed(code)
+        return ActionResult.Failed(code, GateFailureMessages.hintFor(code))
     }
 
     private fun key(): String = callId()?.takeIf { it.isNotBlank() } ?: "a${++actionSeq}"

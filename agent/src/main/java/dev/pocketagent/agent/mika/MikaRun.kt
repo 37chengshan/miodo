@@ -111,6 +111,10 @@ internal class MikaRun(
         val contentVersion: () -> Long? = { null },
         /** Speed flags for Mika's loop; defaults to the gate-safe subset ([DEFAULT_SPEED_FLAGS]). */
         val flags: SpeedFlags = DEFAULT_SPEED_FLAGS,
+        /** Media/event bridge for screenshotPng, frameGrid, OCR, checkScreen, and event waiters. */
+        val media: ScreenObservationMedia = ScreenObservationMedia(),
+        /** Tool names withheld from the model because this host does not back them yet. */
+        val disabledTools: Set<String> = UNBACKED_PHONE_TOOLS,
     )
 
     /** What a finished run tells the session. [status] is the loop's own ending, not a sentence. */
@@ -194,6 +198,7 @@ internal class MikaRun(
             waiter = ScreenQuietWaiter(contentVersion = options.contentVersion),
             launchApp = options.launchApp,
             installedApps = options.listApps,
+            media = options.media,
         )
         val startedAt = options.clock()
         val job = scope.launch {
@@ -224,6 +229,7 @@ internal class MikaRun(
             waiter = ScreenQuietWaiter(contentVersion = options.contentVersion),
             launchApp = options.launchApp,
             installedApps = options.listApps,
+            media = options.media,
         )
         return try {
             runLoop(port, options.clock())
@@ -269,7 +275,11 @@ internal class MikaRun(
         options.plan.forEachIndexed { i, _ ->
             publish(RunUiEvent.Step(options.runId, nextSeq(), startedAt, i, dev.pocketagent.agent.runui.StepUiState.Pending))
         }
-        val tools = toolDispatcher(port, inlineScreen = options.flags.inlineScreen)
+        val tools = toolDispatcher(
+            port,
+            inlineScreen = options.flags.inlineScreen,
+            disabledTools = options.disabledTools,
+        )
         // F5C item 4: the model's call id, not the target ref, is what an action is recorded under. The dispatcher
         // knows it as it starts each call; the port reads it when it builds the request, which is inside that call.
         tools.onCallId = { id -> port.currentCallId = id }
@@ -477,6 +487,25 @@ internal class MikaRun(
             inlineScreen = true,
             batchSteps = false,
             tablesAtBirth = true,
+        )
+
+        /**
+         * Phone tools whose [ScreenPort] methods are not backed by the host gate/device layer today.
+         *
+         * Withholding them from the offered tool list prevents the model from spending turns on calls that
+         * can only return `unsupported` or `no_app_open`, while keeping all backed tools and CAP-2/CAP-3/G4
+         * tools intact.
+         */
+        val UNBACKED_PHONE_TOOLS: Set<String> = setOf(
+            "phone_gesture",
+            "phone_set_wheel",
+            "phone_system_command",
+            "phone_share_text",
+            "phone_set_alarm",
+            "phone_set_timer",
+            "phone_show_alarms",
+            "phone_add_calendar_event",
+            "phone_calendar_bulk_insert",
         )
     }
 }

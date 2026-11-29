@@ -21,7 +21,8 @@ internal interface CapabilityProvider {
 internal class RunAssembler(private val providers: List<CapabilityProvider>) {
     fun assemble(spec: RunSpec, config: ToolConfig, stableRefs: Boolean,
         formerPrefix: Map<String, String>, renamed: Map<String, String>,
-        retired: Map<String, String>, moved: Map<String, List<String>>): ToolDispatcher {
+        retired: Map<String, String>, moved: Map<String, List<String>>,
+        disabledTools: Set<String> = emptySet()): ToolDispatcher {
         check(providers.map { it.id }.distinct().size == providers.size) { "duplicate capability provider ids" }
         val child = spec.provenance.origin == RunOrigin.Child
         val readOnly = spec.readOnly || child
@@ -34,8 +35,10 @@ internal class RunAssembler(private val providers: List<CapabilityProvider>) {
             .filterNot { spec.provenance.origin == RunOrigin.Child && it.verb in setOf(Verb.SpawnAgent, Verb.MemorySave, Verb.MemoryEdit, Verb.ProfileEdit, Verb.ScheduleTask, Verb.SkillSave,
                 Verb.AskUser, Verb.RequestConfirmation, Verb.HandToUser) }
             .filter { !readOnly || it.risk == Risk.Read }
+            .filterNot { it.name in disabledTools }
         val capabilityTools = capabilities.flatMap { it.tools() }.filter { !readOnly || it.risk == Risk.Read ||
             it.capability == "web" && it.verb == Verb.Navigate }
+            .filterNot { it.name in disabledTools }
         return ToolDispatcher(capabilities, general + capabilityTools,
             listOf(CoreSections) + capabilities, config, { ctx -> Interfaces.attach(ctx, capabilities.mapNotNull { it.surface }, stableRefs) },
             formerPrefix, renamed, retired, moved)

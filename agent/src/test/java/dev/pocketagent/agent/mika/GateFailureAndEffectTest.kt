@@ -1,0 +1,244 @@
+package dev.pocketagent.agent.mika
+
+import com.wangzan101.mika.core.model.Capabilities
+import com.wangzan101.mika.core.model.ChatModel
+import com.wangzan101.mika.core.model.Message
+import com.wangzan101.mika.core.model.ModelReply
+import com.wangzan101.mika.core.model.Part
+import com.wangzan101.mika.core.model.StopReason
+import com.wangzan101.mika.core.model.ToolSpec
+import com.wangzan101.mika.core.uistate.ActionResult as MikaActionResult
+import dev.pocketagent.agent.runui.TaskRunLedger
+import dev.pocketagent.contracts.ActionRequest
+import dev.pocketagent.contracts.ActionResult
+import dev.pocketagent.contracts.ActionStatus
+import dev.pocketagent.contracts.Bounds
+import dev.pocketagent.contracts.Clock
+import dev.pocketagent.contracts.DisplayBinding
+import dev.pocketagent.contracts.DisplayBindings
+import dev.pocketagent.contracts.Element
+import dev.pocketagent.contracts.ElementRole
+import dev.pocketagent.contracts.InputBackend
+import dev.pocketagent.contracts.InputCommit
+import dev.pocketagent.contracts.InputPolicy
+import dev.pocketagent.contracts.InputPreparation
+import dev.pocketagent.contracts.InputPreparationResult
+import dev.pocketagent.contracts.Observation
+import dev.pocketagent.contracts.ObservationBackend
+import dev.pocketagent.contracts.Window
+import dev.pocketagent.contracts.WindowType
+import dev.pocketagent.engine.ApprovalEngine
+import dev.pocketagent.engine.EngineConfig
+import dev.pocketagent.journal.InMemoryJournalStore
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * LANE OBS / Gap #8:
+ * 1. Host refusal/failure codes carry Mika-style actionable hints telling the model what failed and what to try next.
+ * 2. `ActionStatus.COMPLETED` returns `changed = null` (not `changed = true`) so `ScreenSession.withEffect` honestly
+ *    reports `effect.kind = "no_effect"` when the screen did not change.
+ */
+class GateFailureAndEffectTest {
+
+    private val display = 7
+
+    private inner class World(private val mutateOnCommit: Boolean) {
+        var wall = 2_000L
+        val clock = object : Clock {
+            override fun now(): Long = wall
+            override fun elapsedRealtime(): Long = wall
+        }
+        @Volatile var current: Observation = screen(label = "Static Button", generation = 1L)
+
+        val engine = ApprovalEngine(
+            config = EngineConfig(
+                taskId = "t",
+                recipientRef = "ok",
+                ownPackage = "dev.pocketagent.appui.proto",
+                targetPackage = "com.android.settings",
+                epoch = 1L,
+                displayBindings = DisplayBindings { id -> DisplayBinding(id, "lease-a", "lease-a") },
+            ),
+            observationBackend = object : ObservationBackend {
+                override fun observe(taskId: String, epoch: Long): Observation = current
+            },
+            inputBackend = object : InputBackend {
+                override fun prepare(
+                    request: ActionRequest,
+                    sensitive: Boolean,
+                    policy: InputPolicy,
+                    cancelled: () -> Boolean,
+                ): InputPreparationResult = InputPreparationResult.Ready(
+                    object : InputPreparation {
+                        override val description: String = "test"
+                    },
+                )
+
+                override fun commit(
+                    preparation: InputPreparation,
+                    policy: InputPolicy,
+                    guard: () -> Boolean,
+                ): InputCommit = object : InputCommit {
+                    override fun awaitResult(): ActionResult {
+                        if (mutateOnCommit) {
+                            current = screen(label = "Opened Subpage", generation = current.generation + 1L)
+                        }
+                        return ActionResult(ActionStatus.COMPLETED, "test")
+                    }
+                }
+            },
+            authenticator = object : dev.pocketagent.contracts.Authenticator {
+                override fun requestAuth(approval: dev.pocketagent.contracts.Approval) =
+                    dev.pocketagent.contracts.AuthResult.SUCCESS
+            },
+            clock = clock,
+            store = InMemoryJournalStore(),
+        )
+    }
+
+    private fun screen(label: String, generation: Long): Observation = Observation(
+        taskId = "t",
+        epoch = 1L,
+        capturedAt = 1_500L,
+        generation = generation,
+        displayId = display,
+        windows = listOf(Window("com.android.settings", WindowType.APPLICATION, windowId = 9, displayId = display)),
+        elements = listOf(
+            Element(
+                ref = "btn1",
+                role = ElementRole.BUTTON,
+                label = label,
+                pkg = "com.android.settings",
+                windowId = 9,
+                bounds = Bounds(100, 100, 900, 220),
+                actionable = true,
+                displayId = display,
+            ),
+        ),
+    )
+
+    private fun port(world: World): GateScreenPort = GateScreenPort(
+        engine = world.engine,
+        displayId = display,
+        packageName = "com.android.settings",
+        runId = "run-gap8",
+        clock = { world.wall },
+        observe = { world.current },
+        latestStamp = { null },
+    )
+
+    private fun runTapAndCollectToolResults(world: World): List<String> {
+        val toolResults = mutableListOf<String>()
+        val model = object : ChatModel {
+            override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 8_000, reasoning = false)
+            private var turn = 0
+            override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
+                messages.flatMap { it.parts }.filterIsInstance<Part.ToolResult>().lastOrNull()?.let {
+                    toolResults += it.content
+                }
+                turn++
+                return when (turn) {
+                    1 -> ModelReply(listOf(Part.ToolCall("o1", "phone_observe", "{}")), StopReason.ToolUse, null)
+                    2 -> ModelReply(
+                        listOf(Part.ToolCall("t1", "phone_tap", """{"ref":"@e1","snapshotId":"p1"}""")),
+                        StopReason.ToolUse,
+                        null,
+                    )
+                    else -> ModelReply(listOf(Part.Text("完成")), StopReason.EndTurn, null)
+                }
+            }
+        }
+        val opts = MikaRun.Options(
+            runId = "run-gap8",
+            goal = "测试点击反馈",
+            app = "设置",
+            pkg = "com.android.settings",
+            mode = "Auto",
+            displayId = display,
+            approvals = "ask",
+            taskRowId = 9,
+            model = model,
+            capabilities = model.capabilities,
+            observe = { world.current },
+            bindsTo = { it.displayId == display },
+            clock = { world.wall },
+            engine = world.engine,
+        )
+        runBlocking { MikaRun(opts, TaskRunLedger(clock = { world.wall })).runInline() }
+        return toolResults
+    }
+
+    @Test
+    fun completedActionWhoseScreenDidNotChangeReportsNoEffectInsteadOfSmallChange() = runBlocking {
+        // Red-before: `GateScreenPort.submitTarget` returned `ActionResult.Ok(changed = true)` on `COMPLETED`, which
+        // caused `ActionEffect.classify` (`ActionEffect.kt:162`) to override `EffectKind.NoEffect` into `SmallChange`
+        // and hid taps that had zero effect on the screen.
+        val w = World(mutateOnCommit = false)
+        val p = port(w)
+        val snap = p.snapshot()
+
+        val direct = p.tapRef("@e1", snap.snapshotId) as MikaActionResult.Ok
+        assertNull("COMPLETED must leave changed=null so ScreenSession.withEffect computes the real diff", direct.changed)
+
+        val results = runTapAndCollectToolResults(World(mutateOnCommit = false))
+        val tapResult = results.lastOrNull().orEmpty()
+        assertTrue(
+            "unchanged screen must be classified honestly as no_effect: $tapResult",
+            "\"kind\":\"no_effect\"" in tapResult,
+        )
+    }
+
+    @Test
+    fun completedActionWhoseScreenChangedStillReportsDone() {
+        val results = runTapAndCollectToolResults(World(mutateOnCommit = true))
+        val tapResult = results.lastOrNull().orEmpty()
+        assertTrue(
+            "changed screen must be classified as done: $tapResult",
+            "\"kind\":\"done\"" in tapResult,
+        )
+    }
+
+    @Test
+    fun hostRefusalCodesAttachActionableHintsForTheModel() = runBlocking {
+        // Red-before: `GateScreenPort.refused`/`refuse`/`submitTarget` returned `ActionResult.Failed(code)` with
+        // `hint = null`, so `ScreenContext.action` emitted bare `"The action failed: <code>"` with no recovery advice.
+        val w = World(mutateOnCommit = false)
+        val p = port(w)
+        val snap = p.snapshot()
+
+        val stale = p.tapRef("@e99", snap.snapshotId) as MikaActionResult.Failed
+        assertEquals("ref_not_in_observation", stale.reason)
+        assertNotNull("ref_not_in_observation must carry an actionable hint", stale.hint)
+        assertTrue("hint tells model to use valid ref: ${stale.hint}", stale.hint!!.contains("ref", ignoreCase = true))
+
+        val launch = p.openApp("com.android.chrome") as MikaActionResult.Failed
+        assertEquals("launch_not_an_input", launch.reason)
+        assertTrue("hint tells model to call phone_observe: ${launch.hint}", launch.hint.orEmpty().contains("phone_observe"))
+
+        val keyRefusal = p.pressKey(66) as MikaActionResult.Failed
+        assertEquals("key_submit_needs_field", keyRefusal.reason)
+        assertTrue(
+            "key_submit_needs_field must explain what to do instead: ${keyRefusal.hint}",
+            keyRefusal.hint.orEmpty().contains("search", ignoreCase = true) ||
+                keyRefusal.hint.orEmpty().contains("button", ignoreCase = true),
+        )
+
+        for (code in listOf(
+            "text_not_landed",
+            "scroll_failed",
+            "sensitive_field",
+            "occluded_by_window",
+            "unknown_outcome",
+            "snapshot_stale",
+            "observation_stale_generation",
+            "auth_cancel",
+        )) {
+            assertNotNull("missing actionable hint for $code", GateFailureMessages.hintFor(code))
+        }
+    }
+}

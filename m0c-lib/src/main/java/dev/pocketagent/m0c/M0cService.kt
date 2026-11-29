@@ -144,6 +144,7 @@ class M0cService : AccessibilityService() {
     @Volatile
     private var agentPackage: String? = null
     private val contentVersions = ContentVersionTracker()
+    val eventHub = dev.pocketagent.engine.AccessibilityEventHub()
     @Volatile
     private var foregroundStateChangedNanos: Long = 0L
 
@@ -300,6 +301,42 @@ class M0cService : AccessibilityService() {
                 noteOwnWindowActivity(event.windowId, event.className?.toString())
             }
             Log.i(TAG, "fg-event pkg=${event.packageName} cls=${event.className}")
+        }
+        if (eventHub.subscriberCount() > 0) {
+            val kind = when (event.eventType) {
+                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+                AccessibilityEvent.TYPE_WINDOWS_CHANGED -> dev.pocketagent.engine.AccessibilityEventHub.KIND_WINDOW
+                AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED -> dev.pocketagent.engine.AccessibilityEventHub.KIND_NOTIFICATION
+                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+                AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
+                AccessibilityEvent.TYPE_VIEW_SCROLLED,
+                AccessibilityEvent.TYPE_VIEW_FOCUSED,
+                AccessibilityEvent.TYPE_VIEW_SELECTED,
+                AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> dev.pocketagent.engine.AccessibilityEventHub.KIND_CONTENT
+                else -> null
+            }
+            if (kind != null) {
+                val pkg = event.packageName?.toString()
+                val secret = event.isPassword || (pkg != null && dev.pocketagent.engine.AppBlocklist.blocked(pkg))
+                val text = if (secret) {
+                    null
+                } else {
+                    event.text
+                        ?.mapNotNull { it?.toString()?.trim()?.takeIf(String::isNotEmpty) }
+                        ?.joinToString(" ")
+                        ?.takeIf(String::isNotEmpty)
+                        ?: event.contentDescription?.toString()?.trim()?.takeIf(String::isNotEmpty)
+                }?.take(512)
+                eventHub.publish(
+                    dev.pocketagent.engine.AccessibilitySignal(
+                        kind = kind,
+                        type = AccessibilityEvent.eventTypeToString(event.eventType),
+                        packageName = pkg,
+                        text = text,
+                        atMs = System.currentTimeMillis(),
+                    ),
+                )
+            }
         }
     }
 
