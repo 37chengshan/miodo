@@ -193,7 +193,7 @@ class MikaPathWiringTest {
             "moveTask = if (leaseId != null)",
             "waitForOwner = waitForOwner,",
             "confirmationQuestion = {",
-            "openApp = { target, cold -> openAppDuringRunCancellable(target, cold) },",
+            "launchApp = { pkg, cold -> openAppDuringRunCancellable(pkg, cold) },",
             "rebuildEngineFor = { target ->",
         )) {
             assertTrue("the Mika factory must wire `$needed`", needed in factory)

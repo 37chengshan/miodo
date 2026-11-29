@@ -106,7 +106,7 @@ internal class MikaRun(
         /** The gate this run submits through; the session's own engine for this app and display. */
         val engine: dev.pocketagent.engine.ApprovalEngine,
         /** The session's launcher; it applies the blocklist, the approved set and the installed check. */
-        val launchApp: (packageName: String, cold: Boolean) -> Boolean = { _, _ -> false },
+        val launchApp: (suspend (packageName: String, cold: Boolean) -> Boolean) = { _, _ -> false },
         /** The installed-app list for `phone_list_apps`; the session supplies its own app-scope view. */
         val listApps: () -> List<Pair<String, String>> = { emptyList() },
         /** The backend's stamp right now, for the submit-time staleness check. */
