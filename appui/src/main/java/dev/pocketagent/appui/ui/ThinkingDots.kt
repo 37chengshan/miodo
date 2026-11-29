@@ -45,7 +45,7 @@ internal fun ThinkingDots(color: Color, modifier: Modifier = Modifier, size: Dp 
         infiniteRepeatable(tween(DotSphere.LOOP_MS, easing = LinearEasing), RepeatMode.Restart), label = "t") // ambient: a clock, not a response
     Canvas(modifier.size(size)) {
         val half = this.size.minDimension / 2f
-        val dot = half * 0.17f
+        val dot = half * 0.12f // small dots with air between them, as in the reference
         val reach = half - dot
         val t = clock?.value
         val m = if (t == null) DotMode.Done else mode
@@ -105,8 +105,8 @@ internal object DotSphere {
             val f = flare(mode, i, t) * near // a flare on the far side stays hidden behind the ball
             Dot(
                 x = x1, y = y2, depth = z2,
-                alpha = ((0.16f + 0.5f * near) * (1f - f) + f) * breathe,
-                scale = (0.5f + 0.42f * near) * (1f + 0.4f * f),
+                alpha = ((0.14f + 0.42f * near) * (1f - f) + f) * breathe,
+                scale = (0.45f + 0.55f * near) * (1f + 0.4f * f),
             )
         }.sortedBy { it.depth }
     }
