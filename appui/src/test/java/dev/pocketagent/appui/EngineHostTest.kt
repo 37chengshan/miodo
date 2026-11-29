@@ -26,7 +26,9 @@ class EngineHostTest {
     @Test
     fun `each stored mode is the mode a send runs in`() = RunMode.entries.forEach { mode ->
         RunModePref.set(app, mode)
-        val session = engineSession(app, never)
+        val session = engineSession(app, never,
+            foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
+        )
         session.send("open Clock")
         assertEquals(mode, session.activeRunMode)
         session.close()
@@ -35,7 +37,9 @@ class EngineHostTest {
     @Test
     fun `a one-off choice wins for that send, and a queued line does not change it`() {
         RunModePref.set(app, RunMode.Auto)
-        val session = engineSession(app, never)
+        val session = engineSession(app, never,
+            foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
+        )
         session.send("open Clock", RunOptions(RunMode.Foreground))
         assertEquals(RunMode.Foreground, session.activeRunMode)
         session.send("then Settings")
@@ -53,7 +57,9 @@ class EngineHostTest {
     @Test
     fun `a queued line drains in the mode chosen with it`() {
         RunModePref.set(app, RunMode.VirtualOnly)
-        val session = engineSession(app, never)
+        val session = engineSession(app, never,
+            foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
+        )
         // The first send is running (the planner blocks), so this one is queued.
         session.send("open Clock")
         session.send("then Settings", RunOptions(RunMode.Foreground))

@@ -34,6 +34,13 @@ object SmsObservationEvidence {
     fun isSms(observation: Observation): Boolean =
         ObservationFacts.foregroundPackage(observation) == PACKAGE
 
+    /** Messages' recipient result opens a conversation; it does not submit a composed message. */
+    fun isRecipientChoice(element: Element, observation: Observation): Boolean =
+        isSms(observation) && element.pkg == PACKAGE && element.visible && !element.sensitive &&
+            element.label.orEmpty().trim().startsWith("Send to ", ignoreCase = true) &&
+            observation.elements.none { it.visible && it.pkg == PACKAGE &&
+                (it.ref.contains("compose_message_text") || it.ref.contains("message_input")) }
+
     /**
      * Add the recipient route and bubble direction as `chatEvidence`, and put the composer first.
      *

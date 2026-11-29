@@ -118,6 +118,7 @@ class CrossAppRequestCountingTest {
                 started = runId to requestId
                 runnerCalls.countDown()
             },
+            foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
         )
         try {
             session.send("打开 A 再复制到 B", RunOptions())
@@ -175,6 +176,7 @@ class CrossAppRequestCountingTest {
             launcher = {},
             chatVisible = { true },
             crossAppRunner = CrossAppRunner { _, _, _, _, _, _ -> runnerStarts.incrementAndGet() },
+            foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
         )
         try {
             session.send("打开 A 再复制到 B", RunOptions())

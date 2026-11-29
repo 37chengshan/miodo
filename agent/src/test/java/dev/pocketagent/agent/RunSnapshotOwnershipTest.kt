@@ -105,6 +105,7 @@ class RunSnapshotOwnershipTest {
         }
         val session = EngineSession(
             context = context,
+            foregroundStart = { AgentRunService.ForegroundAwait.Ready },
             planner = planner,
             clock = { 1_000L },
             texts = FixedTexts,

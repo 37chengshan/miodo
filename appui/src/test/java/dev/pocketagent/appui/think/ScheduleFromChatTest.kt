@@ -93,6 +93,7 @@ class ScheduleFromChatTest {
             },
             clock = { 1_700_000_000_000L },
             apps = { pkg -> installed(pkg) },
+            foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
         )
         session.send("每天早上八点帮我看看天气")
         session.settle()
@@ -121,6 +122,7 @@ class ScheduleFromChatTest {
             Scripted { taskPlan(ScheduleRequest("buy milk", ScheduleTiming(), reminder = "买牛奶")) },
             clock = { 1_700_000_000_000L },
             apps = { pkg -> installed(pkg) },
+            foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
         )
         session.send("提醒我买牛奶")
         session.settle()
@@ -147,6 +149,7 @@ class ScheduleFromChatTest {
         // The default of the new field: a plan with no schedule must behave exactly as it did before W1f.
         val session = EngineSession(
             context, Scripted { taskPlan(null) }, clock = { 1_700_000_000_000L }, apps = { pkg -> installed(pkg) },
+            foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
         )
         session.send("open the weather app")
         session.settle()

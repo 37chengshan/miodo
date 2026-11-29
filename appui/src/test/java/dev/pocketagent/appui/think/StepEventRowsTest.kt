@@ -38,7 +38,9 @@ class StepEventRowsTest {
     }
 
     private fun session(): Pair<EngineSession, Long> {
-        val session = EngineSession(context, Idle(), clock = { 1_000L })
+        val session = EngineSession(context, Idle(), clock = { 1_000L },
+            foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
+        )
         return session to 0L
     }
 

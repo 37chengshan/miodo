@@ -2135,6 +2135,12 @@ class M0cService : AccessibilityService() {
      * virtual display — and a tap on an OCR point then landed somewhere else entirely. Both `choose` and the origin
      * come from this one function so they cannot describe different lists.
      */
+    /** Exact observed app bounds, excluding the IME, for pixel-derived input regions. */
+    fun observedWindowBounds(displayId: Int, windowId: Int): dev.pocketagent.contracts.Bounds? =
+        liveWindows(displayId).firstOrNull { it.windowId == windowId && it.isApplication }?.bounds?.let {
+            dev.pocketagent.contracts.Bounds(it.left, it.top, it.right, it.bottom)
+        }
+
     private fun liveWindows(displayId: Int): List<dev.pocketagent.m0c.display.CaptureWindow.Candidate> = onMain {
         val windows = if (displayId == MAIN_DISPLAY_ID) {
             runCatching { windows }.getOrNull().orEmpty()

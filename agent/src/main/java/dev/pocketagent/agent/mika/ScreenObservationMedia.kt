@@ -27,6 +27,8 @@ internal data class CapturedScreenFrame(
     val windowHeight: Int = 0,
 )
 
+internal data class OcrPage(val lines: List<OcrLine>, val composer: dev.pocketagent.contracts.Bounds?)
+
 /**
  * Media, diagnosis and event-stream backing for [GateScreenPort] (Gap #7).
  *
@@ -46,6 +48,7 @@ internal class ScreenObservationMedia(
     private val sampleGrid: (ByteArray) -> FrameGrid? = { null },
     private val ocrRead: suspend (ByteArray) -> List<OcrLine> = { emptyList() },
     private val displaySize: () -> Pair<Int, Int> = { 0 to 0 },
+    private val composerBox: (CapturedScreenFrame, Observation) -> dev.pocketagent.contracts.Bounds? = { _, _ -> null },
     private val eventHub: AccessibilityEventHub? = null,
     private val contentVersion: () -> Long? = { null },
     private val nowMs: () -> Long = System::currentTimeMillis,
@@ -116,11 +119,11 @@ internal class ScreenObservationMedia(
      * Unlike [readVisibleText], which normalizes to Mika's 0–999 grid, this keeps the frame's own pixels and adds
      * the crop origin: the gate's coordinate taps and the gesture injector both take display pixels.
      */
-    suspend fun readOcrPixels(obs: Observation): List<OcrLine>? {
+    suspend fun readOcrPage(obs: Observation): OcrPage? {
         if (obs.blockedApp || obs.elements.isNotEmpty()) return null
         val frame = runCatching { captureFrame(allowedPackages(obs)) }.getOrNull() ?: return null
         val lines = runCatching { ocrRead(frame.png) }.getOrNull() ?: return null
-        return lines.map { line ->
+        val translated = lines.map { line ->
             if (line.bounds.size < 4) return@map line
             line.copy(
                 bounds = listOf(
@@ -131,6 +134,7 @@ internal class ScreenObservationMedia(
                 ),
             )
         }
+        return OcrPage(translated, composerBox(frame, obs))
     }
 
     suspend fun readVisibleText(obs: Observation, frameWidth: Int, frameHeight: Int): List<VisibleTextLine>? {
@@ -378,6 +382,23 @@ internal class ScreenObservationMedia(
         ): ScreenObservationMedia {
             val ocr by lazy { dev.pocketagent.m0c.display.MlKitOcr() }
             return ScreenObservationMedia(
+                composerBox = { frame, obs ->
+                    val window = obs.windows.lastOrNull { it.type == WindowType.APPLICATION && it.pkg == "com.tencent.mm" }
+                    val app = window?.let { service.observedWindowBounds(displayId, it.windowId) }
+                    val bitmap = app?.let { android.graphics.BitmapFactory.decodeByteArray(frame.png, 0, frame.png.size) }
+                    if (bitmap == null || app == null) null else try {
+                        val sx = if (frame.windowWidth > 0) bitmap.width.toDouble() / frame.windowWidth else 1.0
+                        val sy = if (frame.windowHeight > 0) bitmap.height.toDouble() / frame.windowHeight else 1.0
+                        val region = dev.pocketagent.contracts.Bounds(((app.left - frame.originX) * sx).toInt(),
+                            ((app.top - frame.originY) * sy).toInt(), ((app.right - frame.originX) * sx).toInt(),
+                            ((app.bottom - frame.originY) * sy).toInt())
+                        WeChatComposerBox.detect(bitmap.width, bitmap.height, region, bitmap::getPixel)?.let { box ->
+                            dev.pocketagent.contracts.Bounds((box.left / sx).toInt() + frame.originX,
+                                (box.top / sy).toInt() + frame.originY, (box.right / sx).toInt() + frame.originX,
+                                (box.bottom / sy).toInt() + frame.originY)
+                        }
+                    } finally { bitmap.recycle() }
+                },
                 captureFrame = { allowed ->
                     val pkgs = allowed.ifEmpty {
                         service.currentAllowedForCapture().ifEmpty {

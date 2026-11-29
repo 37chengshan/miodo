@@ -58,6 +58,7 @@ class EngineThoughtTest {
         apps = { pkg -> dev.pocketagent.agent.InstalledApps.Result.Ready(
             dev.pocketagent.agent.LaunchTarget.Resolved(pkg, "$pkg.MainActivity", pkg),
         ) },
+        foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
     )
 
     private fun awaitRows(timeoutMs: Long = 5_000, condition: () -> Boolean) {

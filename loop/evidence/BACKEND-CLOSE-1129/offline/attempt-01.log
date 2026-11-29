@@ -1,0 +1,401 @@
+> Task :m0c-core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :m0c-core:processResources NO-SOURCE
+> Task :mika-loop-core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :agent:preBuild UP-TO-DATE
+> Task :agent:preDebugBuild UP-TO-DATE
+> Task :agent:generateDebugBuildConfig
+> Task :agent:generateDebugResources
+> Task :agent:packageDebugResources
+> Task :agent:processDebugNavigationResources
+> Task :m0c-lib:preBuild UP-TO-DATE
+> Task :m0c-lib:preDebugBuild UP-TO-DATE
+> Task :m0c-lib:generateDebugBuildConfig
+> Task :agent:parseDebugLocalResources
+
+> Task :m0c-lib:buildHelperDex
+helper dex: 19302 bytes
+
+> Task :m0c-lib:generateDebugResources
+> Task :agent:generateDebugRFile
+> Task :m0c-lib:packageDebugResources
+> Task :m0c-lib:processDebugNavigationResources
+> Task :m0c-lib:parseDebugLocalResources
+> Task :m0c-lib:generateDebugRFile
+> Task :m0c-lib:javaPreCompileDebug
+> Task :agent:javaPreCompileDebug
+> Task :agent:preDebugUnitTestBuild UP-TO-DATE
+> Task :agent:javaPreCompileDebugUnitTest
+> Task :mika-loop-core:processTestResources
+> Task :m0c-core:processTestResources NO-SOURCE
+> Task :m0c-lib:preDebugUnitTestBuild UP-TO-DATE
+> Task :appui:preBuild UP-TO-DATE
+> Task :appui:preDebugBuild UP-TO-DATE
+> Task :m0c-lib:javaPreCompileDebugUnitTest
+> Task :appui:generateDebugBuildConfig
+> Task :agent:generateDebugUnitTestStubRFile
+> Task :appui:generateDebugResources
+> Task :m0c-lib:generateDebugUnitTestStubRFile
+> Task :appui:packageDebugResources
+> Task :voice:preBuild UP-TO-DATE
+> Task :voice:preDebugBuild UP-TO-DATE
+> Task :voice:processDebugNavigationResources
+> Task :appui:processDebugNavigationResources
+> Task :voice:generateDebugResources
+> Task :voice:packageDebugResources
+> Task :appui:parseDebugLocalResources
+> Task :voice:parseDebugLocalResources
+> Task :voice:javaPreCompileDebug
+> Task :voice:generateDebugRFile
+> Task :appui:generateDebugRFile
+> Task :appui:javaPreCompileDebug
+> Task :agent:mapDebugSourceSetPaths
+> Task :agent:compileDebugLibraryResources
+> Task :voice:writeDebugAarMetadata
+> Task :m0c-lib:writeDebugAarMetadata
+> Task :agent:writeDebugAarMetadata
+> Task :appui:mapDebugSourceSetPaths
+> Task :appui:compileDebugNavigationResources
+> Task :appui:checkDebugAarMetadata
+> Task :appui:createDebugCompatibleScreenManifests
+> Task :agent:extractDeepLinksDebug
+> Task :appui:extractDeepLinksDebug
+> Task :m0c-lib:extractDeepLinksDebug
+> Task :voice:extractDeepLinksDebug
+> Task :m0c-lib:mapDebugSourceSetPaths
+> Task :m0c-lib:compileDebugLibraryResources
+> Task :voice:mapDebugSourceSetPaths
+> Task :appui:preDebugUnitTestBuild UP-TO-DATE
+> Task :voice:compileDebugLibraryResources
+> Task :agent:generateDebugAssets UP-TO-DATE
+> Task :appui:javaPreCompileDebugUnitTest
+> Task :m0c-lib:processDebugManifest
+> Task :voice:processDebugManifest
+> Task :agent:processDebugManifest
+> Task :agent:mergeDebugAssets
+> Task :appui:mergeDebugResources
+> Task :appui:processDebugMainManifest
+> Task :appui:processDebugManifest
+> Task :appui:generateDebugAssets UP-TO-DATE
+> Task :m0c-lib:generateDebugAssets UP-TO-DATE
+> Task :m0c-lib:mergeDebugAssets
+> Task :voice:generateDebugAssets UP-TO-DATE
+> Task :voice:mergeDebugAssets
+> Task :appui:mergeDebugAssets
+
+> Task :appui:processDebugUnitTestManifest
+/Users/cc/code/miodo/.wt/backend-close/appui/build/intermediates/tmp/manifest/test/debug/tempFile2ProcessTestManifest10994345271320518510.xml:109:9-117:48 Warning:
+	activity#dev.pocketagent.appui.inbox.InboxActivity@android:exported was tagged at tempFile2ProcessTestManifest10994345271320518510.xml:109 to replace other declarations but no other declaration present
+
+> Task :appui:processDebugManifestForPackage
+> Task :appui:processDebugResources
+> Task :appui:packageDebugUnitTestForUnitTest
+> Task :appui:generateDebugUnitTestConfig
+
+> Task :m0c-core:compileKotlin
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-core/src/main/kotlin/dev/pocketagent/engine/SmsObservationEvidence.kt:66:37 Unnecessary safe call on a non-null receiver of type 'Element'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-core/src/main/kotlin/dev/pocketagent/engine/SmsObservationEvidence.kt:67:35 Unnecessary safe call on a non-null receiver of type 'Element'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-core/src/main/kotlin/dev/pocketagent/engine/StopController.kt:67:26 This class is not recommended for use in Kotlin. Use 'kotlin.Any' instead.
+
+> Task :m0c-core:compileJava NO-SOURCE
+> Task :m0c-core:classes UP-TO-DATE
+> Task :m0c-core:jar
+> Task :mika-loop-core:compileKotlin
+
+> Task :m0c-core:compileTestKotlin FAILED
+e: file:///Users/cc/code/miodo/.wt/backend-close/m0c-core/src/test/kotlin/dev/pocketagent/m0c/SmsRecipientSensitivityTest.kt:24:17 Argument type mismatch: actual type is 'Long', but 'EffectDigest?' was expected.
+e: file:///Users/cc/code/miodo/.wt/backend-close/m0c-core/src/test/kotlin/dev/pocketagent/m0c/SmsRecipientSensitivityTest.kt:24:17 No value passed for parameter 'deadline'.
+
+> Task :m0c-lib:compileDebugKotlin
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/ApprovalActivity.kt:94:18 This declaration overrides a deprecated member but is not marked as deprecated itself. Add the '@Deprecated' annotation or suppress the diagnostic.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/ApprovalActivity.kt:98:19 'fun onBackPressed(): Unit' is deprecated. Deprecated in Java.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/M0cService.kt:241:45 'val canRetrieveWindowContent: Boolean' is deprecated. Deprecated in Java.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/M0cService.kt:343:25 Unnecessary safe call on a non-null receiver of type '(Mutable)List<CharSequence!>'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/M0cService.kt:426:43 Redundant call of conversion method.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/M0cService.kt:947:51 Unnecessary safe call on a non-null receiver of type 'SparseArray<(Mutable)List<AccessibilityWindowInfo!>!>'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/M0cService.kt:2142:47 Unnecessary safe call on a non-null receiver of type 'SparseArray<(Mutable)List<AccessibilityWindowInfo!>!>'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/display/AdbPortScanner.kt:49:25 This call may have inconsistent results because 'AtomicReference' uses identity equality and 'Int?' does not have a consistent identity. Consider using 'AtomicInteger' instead.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/display/MdnsAdbFinder.kt:69:35 'fun resolveService(p0: NsdServiceInfo!, p1: NsdManager.ResolveListener!): Unit' is deprecated. Deprecated in Java.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/display/MdnsAdbFinder.kt:80:36 Unnecessary safe call on a non-null receiver of type '<anonymous>'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/display/MdnsAdbFinder.kt:113:36 'var host: InetAddress!' is deprecated. Deprecated in Java.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/display/MdnsAdbFinder.kt:129:35 'fun resolveService(p0: NsdServiceInfo!, p1: NsdManager.ResolveListener!): Unit' is deprecated. Deprecated in Java.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/display/PairingPortFinder.kt:61:21 'fun resolveService(p0: NsdServiceInfo!, p1: NsdManager.ResolveListener!): Unit' is deprecated. Deprecated in Java.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/display/PairingPortFinder.kt:65:41 'var host: InetAddress!' is deprecated. Deprecated in Java.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/selfcheck/DeviceSelfCheckPort.kt:130:30 Unnecessary safe call on a non-null receiver of type 'ActivityManager.MemoryInfo'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/selfcheck/DeviceSelfCheckPort.kt:186:33 Elvis operator (?:) always returns the left operand of non-nullable type 'ShellTransport'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/selfcheck/DeviceSelfCheckPort.kt:256:20 Condition is always 'true'.
+
+> Task :m0c-lib:compileDebugJavaWithJavac
+> Task :m0c-lib:processDebugJavaRes
+> Task :m0c-lib:bundleLibRuntimeToJarDebug
+> Task :m0c-lib:bundleLibCompileToJarDebug
+
+> Task :m0c-lib:compileDebugUnitTestKotlin
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/test/java/dev/pocketagent/m0c/display/LaunchVerifyTest.kt:69:53 No cast needed.
+
+> Task :m0c-lib:compileDebugUnitTestJavaWithJavac
+> Task :m0c-lib:processDebugUnitTestJavaRes
+> Task :m0c-lib:testDebugUnitTest
+
+> Task :mika-loop-core:compileKotlin
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/main/kotlin/com/wangzan101/mika/core/agent/AgentLoop.kt:442:19 Unnecessary safe call on a non-null receiver of type 'MemoryStore'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/main/kotlin/com/wangzan101/mika/core/agent/BatchRunner.kt:169:59 Unnecessary safe call on a non-null receiver of type 'Until'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/main/kotlin/com/wangzan101/mika/core/agent/ReplyLanguage.kt:109:55 Unnecessary non-null assertion (!!) on a non-null receiver of type 'ReplyLanguage.Run'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/main/kotlin/com/wangzan101/mika/core/agent/RouteReplay.kt:116:110 Unnecessary safe call on a non-null receiver of type 'ToolExecution'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/main/kotlin/com/wangzan101/mika/core/agent/UserExchange.kt:146:58 Elvis operator (?:) always returns the left operand of non-nullable type 'HandBack'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/main/kotlin/com/wangzan101/mika/core/cap/mcp/HttpMcpClient.kt:445:14 Unnecessary safe call on a non-null receiver of type 'Timeout'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/main/kotlin/com/wangzan101/mika/core/eval/RecordedEvidence.kt:61:43 Unnecessary safe call on a non-null receiver of type 'Place'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/main/kotlin/com/wangzan101/mika/core/export/json/JsonExportBackend.kt:79:82 Redundant creation of Json format. Creating instances for each usage can be slow.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/main/kotlin/com/wangzan101/mika/core/general/LookupTools.kt:130:64 Unnecessary non-null assertion (!!) on a non-null receiver of type 'BundledScripts'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/main/kotlin/com/wangzan101/mika/core/general/ViewUserScreen.kt:86:68 Unnecessary non-null assertion (!!) on a non-null receiver of type 'ByteArray'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/main/kotlin/com/wangzan101/mika/core/knowledge/KnowledgeIndex.kt:52:101 This declaration needs opt-in. Its usage should be marked with '@kotlinx.serialization.ExperimentalSerializationApi' or '@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/main/kotlin/com/wangzan101/mika/core/model/LeakedToolMarkup.kt:208:43 No cast needed.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/main/kotlin/com/wangzan101/mika/core/model/ModelCatalog.kt:277:66 Unnecessary safe call on a non-null receiver of type 'JsonObject'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/main/kotlin/com/wangzan101/mika/core/oauth/XaiAuth.kt:187:17 Redundant creation of Json format. Creating instances for each usage can be slow.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/main/kotlin/com/wangzan101/mika/core/proactive/NoticeDedup.kt:63:65 Unnecessary non-null assertion (!!) on a non-null receiver of type 'NoticeDedup.Seen'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/main/kotlin/com/wangzan101/mika/core/replay/RouteMatcher.kt:82:40 Unnecessary safe call on a non-null receiver of type 'DecisionChoice'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/main/kotlin/com/wangzan101/mika/core/replay/RouteMatcher.kt:86:34 Condition is always 'true'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/main/kotlin/com/wangzan101/mika/core/uistate/tools/TextTools.kt:79:42 Unnecessary safe call on a non-null receiver of type 'String'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/main/kotlin/com/wangzan101/mika/core/verify/EvidenceLedger.kt:115:38 Unnecessary safe call on a non-null receiver of type 'InputHints'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/main/kotlin/com/wangzan101/mika/core/vision/Locator.kt:96:42 Unnecessary non-null assertion (!!) on a non-null receiver of type 'List<UiElement>'.
+
+> Task :mika-loop-core:compileJava NO-SOURCE
+
+> Task :mika-loop-core:knowledgeIndex
+knowledge index: {app=36, site=29, skill=6}
+
+> Task :mika-loop-core:processResources
+> Task :mika-loop-core:classes
+> Task :mika-loop-core:jar
+> Task :mika-loop-core:compileTestKotlin
+> Task :agent:compileDebugKotlin
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/DisplayRun.kt:483:26 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/EngineSession.kt:3716:45 No cast needed.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/EngineSession.kt:4042:49 Unnecessary safe call on a non-null receiver of type 'M0cService'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/EngineSession.kt:4056:52 Unnecessary safe call on a non-null receiver of type 'M0cService'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/EngineSession.kt:4980:35 Unnecessary safe call on a non-null receiver of type 'M0cService'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/crossapp/CrossAppSendStage.kt:72:24 Unnecessary safe call on a non-null receiver of type 'String'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/display/DisplayAgentLoop.kt:1007:21 Condition is always 'false'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/display/DisplayAgentLoop.kt:1066:32 Unnecessary non-null assertion (!!) on a non-null receiver of type 'SuspendFunction1<Observation, DisplayPlanningView?>'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/display/DisplayAgentLoop.kt:1089:77 Unnecessary safe call on a non-null receiver of type 'Function0<String?>'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/display/DisplayAgentLoop.kt:1108:36 Unnecessary safe call on a non-null receiver of type 'DisplayPlanningView'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/display/DisplayAgentLoop.kt:1115:73 Unnecessary safe call on a non-null receiver of type 'DisplayPlanningView'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/display/DisplayAgentLoop.kt:1135:67 Condition is always 'true'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/display/DisplayAgentLoop.kt:1412:30 Unnecessary safe call on a non-null receiver of type 'DisplayPlanningView'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/display/DisplayAgentLoop.kt:1415:32 Unnecessary safe call on a non-null receiver of type 'DisplayPlanningView'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/display/RunProgress.kt:136:9 Duplicate branch condition in 'when'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/display/TextScreenFallback.kt:175:13 Condition is always 'true'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/display/TextScreenFallback.kt:208:21 Unnecessary safe call on a non-null receiver of type 'CapturedFrame'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/display/TextScreenFallback.kt:212:86 Unnecessary safe call on a non-null receiver of type 'FrameFacts'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/display/TextScreenFallback.kt:232:39 Unnecessary safe call on a non-null receiver of type 'CapturedFrame'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/display/TextScreenFallback.kt:233:39 Unnecessary safe call on a non-null receiver of type 'CapturedFrame'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/display/TextScreenFallback.kt:234:43 Unnecessary safe call on a non-null receiver of type 'CapturedFrame'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/display/TextScreenFallback.kt:235:44 Unnecessary safe call on a non-null receiver of type 'CapturedFrame'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/mika/FailoverChatModel.kt:137:98 Unnecessary non-null assertion (!!) on a non-null receiver of type 'Throwable'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/mika/MikaRun.kt:468:84 Elvis operator (?:) always returns the left operand of non-nullable type 'String'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/llm/okhttp/OkHttpChatClient.kt:550:61 Condition is always 'true'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/model/ModelSettingsController.kt:469:78 Unnecessary non-null assertion (!!) on a non-null receiver of type 'Long'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/model/ModelSettingsController.kt:494:13 Condition is always 'true'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/model/ModelSettingsController.kt:513:86 Unnecessary safe call on a non-null receiver of type 'List<CachedModel>'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/model/ModelSettingsController.kt:733:13 Condition is always 'true'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/model/ModelSettingsController.kt:754:13 Condition is always 'true'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/model/ProviderAccount.kt:369:59 No cast needed.
+
+> Task :agent:compileDebugJavaWithJavac
+> Task :agent:processDebugJavaRes
+> Task :agent:bundleLibCompileToJarDebug
+> Task :agent:bundleLibRuntimeToJarDebug
+
+> Task :mika-loop-core:compileTestKotlin
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/AgentLoopTest.kt:427:58 No cast needed.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/BatchRunnerTest.kt:116:30 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/BatchWaitTest.kt:67:37 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/BatchWaitTest.kt:76:45 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/BatchWaitTest.kt:89:45 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/BatchWaitTest.kt:101:45 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/BatchWaitTest.kt:112:45 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/BatchWaitTest.kt:119:45 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/BatchWaitTest.kt:123:46 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/BatchWaitTest.kt:131:45 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/BatchWaitTest.kt:140:45 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/BatchWaitTest.kt:145:46 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/BatchWaitTest.kt:155:45 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/BatchWaitTest.kt:160:56 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/BatchWaitTest.kt:165:45 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/BatchWaitTest.kt:170:49 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/BatchWaitTest.kt:175:45 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/BatchWaitTest.kt:184:45 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/BatchWaitTest.kt:185:53 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/BatchWaitTest.kt:196:55 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/BatchWaitTest.kt:196:113 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/ContextCompressorTest.kt:313:28 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/ContextCompressorTest.kt:313:91 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/ContextCompressorTest.kt:313:118 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/ContextCompressorTest.kt:315:28 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/ContextCompressorTest.kt:318:21 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/LoopPoliciesTest.kt:83:79 No cast needed.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/LoopPoliciesTest.kt:86:99 No cast needed.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/Time01FaultMatrixTest.kt:146:9 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/Time01FaultMatrixTest.kt:347:9 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/agent/Time01FaultMatrixTest.kt:364:9 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:22:8 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:24:130 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:32:31 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:32:71 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:36:21 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:38:29 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:43:21 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:45:27 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:50:21 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:55:20 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:61:21 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:64:29 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:69:21 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:73:23 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:73:46 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:81:21 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:83:27 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:90:21 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:92:27 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:99:21 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:100:42 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:104:38 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:107:21 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:109:27 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:113:21 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:116:29 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:120:21 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:122:29 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:126:21 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:128:29 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:129:17 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/cap/web/SettlePolicyTest.kt:132:20 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/knowledge/BundledKnowledgeTest.kt:53:69 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/knowledge/KnowledgeStoreTest.kt:40:63 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/tool/ToolDispatcherEffectTest.kt:45:30 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/tool/ToolDispatcherEffectTest.kt:52:30 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/tool/ToolDispatcherEffectTest.kt:61:30 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/tool/ToolDispatcherEffectTest.kt:65:32 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/tool/ToolDispatcherEffectTest.kt:71:30 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/tool/ToolDispatcherEffectTest.kt:77:30 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/tool/ToolDispatcherEffectTest.kt:100:30 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/tool/ToolDispatcherEffectTest.kt:107:30 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/tool/ToolDispatcherEffectTest.kt:114:30 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/tool/ToolDispatcherEffectTest.kt:123:30 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/tool/ToolDispatcherEffectTest.kt:125:21 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/tool/ToolDispatcherEffectTest.kt:127:21 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/tool/ToolDispatcherTest.kt:290:39 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/tool/ToolDispatcherTest.kt:290:77 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/tool/ToolDispatcherWebTest.kt:93:38 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/mika-loop-core/src/test/kotlin/com/wangzan101/mika/core/vision/LocatorTest.kt:327:51 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+
+> Task :mika-loop-core:compileTestJava NO-SOURCE
+> Task :mika-loop-core:testClasses
+> Task :agent:compileDebugUnitTestKotlin
+
+> Task :voice:compileDebugKotlin
+w: file:///Users/cc/code/miodo/.wt/backend-close/voice/src/main/java/dev/pocketagent/voice/SystemTts.kt:126:38 Return in function with expression body and without explicit return type. Use block body '{...}' or add an explicit return type. This will become an error in language version 2.4. See https://youtrack.jetbrains.com/issue/KTLC-288.
+w: file:///Users/cc/code/miodo/.wt/backend-close/voice/src/main/java/dev/pocketagent/voice/SystemTts.kt:133:38 Return in function with expression body and without explicit return type. Use block body '{...}' or add an explicit return type. This will become an error in language version 2.4. See https://youtrack.jetbrains.com/issue/KTLC-288.
+w: file:///Users/cc/code/miodo/.wt/backend-close/voice/src/main/java/dev/pocketagent/voice/SystemTts.kt:190:24 This class is not recommended for use in Kotlin. Use 'kotlin.Any' instead.
+w: file:///Users/cc/code/miodo/.wt/backend-close/voice/src/main/java/dev/pocketagent/voice/TtsRouter.kt:149:38 Return in function with expression body and without explicit return type. Use block body '{...}' or add an explicit return type. This will become an error in language version 2.4. See https://youtrack.jetbrains.com/issue/KTLC-288.
+w: file:///Users/cc/code/miodo/.wt/backend-close/voice/src/main/java/dev/pocketagent/voice/TtsRouter.kt:157:38 Return in function with expression body and without explicit return type. Use block body '{...}' or add an explicit return type. This will become an error in language version 2.4. See https://youtrack.jetbrains.com/issue/KTLC-288.
+
+> Task :mika-loop-core:test
+
+> Task :agent:compileDebugUnitTestKotlin
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/MikaFrozenSnapshotTest.kt:178:74 Unnecessary non-null assertion (!!) on a non-null receiver of type 'ModelSettings'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/MikaFrozenSnapshotTest.kt:179:81 Unnecessary non-null assertion (!!) on a non-null receiver of type 'ModelSettings'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/RunSnapshotOwnershipTest.kt:159:75 Unnecessary non-null assertion (!!) on a non-null receiver of type 'ModelSettings'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/crossapp/fixture/DualAppFixture.kt:422:51 Unnecessary safe call on a non-null receiver of type 'SendProblem'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/crossapp/fixture/DualAppFixture.kt:446:40 Unnecessary safe call on a non-null receiver of type 'SendProblem'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/crossapp/fixture/DualAppFixture.kt:469:98 Unnecessary safe call on a non-null receiver of type 'SendProblem'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/crossapp/fixture/DualAppFixture.kt:570:51 Unnecessary safe call on a non-null receiver of type 'SendProblem'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/crossapp/fixture/DualAppFixture.kt:596:48 Unnecessary safe call on a non-null receiver of type 'SendProblem'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/ActionEffectInLoopTest.kt:216:29 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/BlindBudgetTest.kt:137:29 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/CrossPackageLoopTest.kt:127:29 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/CrossPackageLoopTest.kt:314:21 No cast needed.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/DisplayLostLoopTest.kt:113:21 No cast needed.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/EscapeReadTest.kt:54:29 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/LoadingPageTest.kt:129:29 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/LoopRobustTest.kt:57:29 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/MechanicalRetryLoopTest.kt:47:29 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/ModelFailureTest.kt:215:29 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/OcrFallbackTest.kt:345:25 No cast needed.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/OpenAppSwapTest.kt:200:17 Condition is always 'true'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/OwnerHandoverReasonTest.kt:69:29 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/PopupDismissInLoopTest.kt:196:29 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/ScrollReviewTest.kt:61:29 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/ScrollSearchLoopTest.kt:72:29 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/StallWatchTest.kt:187:29 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/mika/MikaRefContractTest.kt:140:31 Unnecessary non-null assertion (!!) on a non-null receiver of type 'Bounds'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/mika/SmsSendTargetTest.kt:155:53 No cast needed.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/mika/SmsSendTargetTest.kt:192:53 No cast needed.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/vision/VisionRoleAccessTest.kt:337:29 No cast needed.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/llm/anthropic/AnthropicChatClientTest.kt:93:36 Unnecessary non-null assertion (!!) on a non-null receiver of type 'Usage'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/llm/anthropic/AnthropicChatClientTest.kt:94:36 Unnecessary non-null assertion (!!) on a non-null receiver of type 'Usage'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/llm/gemini/GeminiChatClientTest.kt:96:36 Unnecessary non-null assertion (!!) on a non-null receiver of type 'Usage'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/llm/gemini/GeminiChatClientTest.kt:97:36 Unnecessary non-null assertion (!!) on a non-null receiver of type 'Usage'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/llm/gemini/GeminiChatClientTest.kt:98:36 Unnecessary non-null assertion (!!) on a non-null receiver of type 'Usage'.
+
+> Task :agent:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :agent:processDebugUnitTestJavaRes
+> Task :agent:testDebugUnitTest
+
+RunDiagnosticExportTest > thePublicExportIsTheSessionMethodTheUiCalls FAILED
+    java.lang.AssertionError at RunDiagnosticExportTest.kt:171
+
+2464 tests completed, 1 failed, 1 skipped
+
+> Task :agent:testDebugUnitTest FAILED
+> Task :voice:compileDebugJavaWithJavac NO-SOURCE
+> Task :voice:processDebugJavaRes
+> Task :voice:bundleLibRuntimeToJarDebug
+> Task :voice:bundleLibCompileToJarDebug
+> Task :appui:compileDebugKotlin
+e: file:///Users/cc/code/miodo/.wt/backend-close/appui/src/main/java/dev/pocketagent/appui/MiodoApplication.kt:15:25 Unresolved reference 'ensureRuntime'.
+e: file:///Users/cc/code/miodo/.wt/backend-close/appui/src/main/java/dev/pocketagent/appui/MiodoApplication.kt:15:43 An explicit type is required on a value parameter.
+
+> Task :appui:compileDebugKotlin FAILED
+
+FAILURE: Build completed with 3 failures.
+
+1: Task failed with an exception.
+-----------
+* What went wrong:
+Execution failed for task ':m0c-core:compileTestKotlin' (registered by plugin 'org.jetbrains.kotlin.jvm').
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction
+   > Compilation error. See log for more details
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+==============================================================================
+
+2: Task failed with an exception.
+-----------
+* What went wrong:
+Execution failed for task ':agent:testDebugUnitTest'.
+> There were failing tests. See the report at: file:///Users/cc/code/miodo/.wt/backend-close/agent/build/reports/tests/testDebugUnitTest/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+==============================================================================
+
+3: Task failed with an exception.
+-----------
+* What went wrong:
+Execution failed for task ':appui:compileDebugKotlin' (registered by plugin 'com.android.internal.application').
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction
+   > Compilation error. See log for more details
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+==============================================================================
+
+BUILD FAILED in 12m
+97 actionable tasks: 97 executed

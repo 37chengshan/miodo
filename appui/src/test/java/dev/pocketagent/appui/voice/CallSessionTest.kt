@@ -80,8 +80,14 @@ class CallSessionTest {
     )
 
     /** An [dev.pocketagent.agent.EngineSession]-shaped session, for the cases where "real" matters. */
-    private fun engineSession(): AgentSession =
-        dev.pocketagent.agent.EngineSession(context)
+    private fun engineSession(
+        foregroundStart: suspend () -> dev.pocketagent.agent.AgentRunService.ForegroundAwait = {
+            dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready
+        },
+    ): AgentSession =
+        dev.pocketagent.agent.EngineSession(context,
+            foregroundStart = foregroundStart,
+        )
 
     // ---- the order ---------------------------------------------------------------------------
 
@@ -280,7 +286,9 @@ class CallSessionTest {
         var fakesBuilt = 0
         val session = session(
             refusals = refusals,
-            agent = engineSession(),
+            agent = engineSession(
+                foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
+            ),
             build = { _, _, _ -> throw IllegalStateException("AudioRecord: start failed") },
             fake = { s ->
                 fakesBuilt++
@@ -312,7 +320,9 @@ class CallSessionTest {
     @Test
     fun endingCancelsTheStateMirror() {
         val real = ObservingController {}
-        val session = session(controller = real, agent = engineSession())
+        val session = session(controller = real, agent = engineSession(
+            foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
+        ))
         session.start()
         VoiceCallService.listener?.onReady()
         val mirror = session.mirrorForTest() ?: throw AssertionError("no mirror was installed")

@@ -93,7 +93,7 @@ class ColdDispatchTest {
 
     @Test fun theColdHostRecordsBeforeItStartsTheService() {
         var serviceStarts = 0
-        val host = ColdTriggerHost(context) { serviceStarts++ }
+        val host = ColdTriggerHost(context) { serviceStarts++; true }
         assertTrue(host.isIdle())
         assertTrue(host.startScheduled("goal", "win-cold", "check", "com.tencent.mm"))
         assertEquals(1, serviceStarts)
@@ -101,5 +101,19 @@ class ColdDispatchTest {
         assertEquals("win-cold", recorded.windowKey)
         assertEquals("com.tencent.mm", recorded.targetPkg)
         assertEquals("check", recorded.checkGoal)
+    }
+
+    @Test fun aRejectedServiceStartDoesNotBecomeALaterSurpriseRun() {
+        val host = ColdTriggerHost(context) { false }
+        assertEquals(false, host.startScheduled("goal", "rejected", null, null))
+        assertTrue(ColdDispatch.peek(context).isEmpty())
+    }
+
+    @Test fun duplicateWakeupsDoNotEnqueueTheSameWindowTwice() {
+        assertTrue(ColdDispatch.append(context, entry()))
+        assertTrue(ColdDispatch.append(context, entry()))
+        val host = FakeHost()
+        ColdDispatch.drain(context, host)
+        assertEquals(listOf("win-1"), host.started)
     }
 }

@@ -20,6 +20,17 @@ import org.junit.Test
  * the owner sent.
  */
 class MikaAttachmentsTest {
+    @Test
+    fun theEntryPlannerGetsExtractedTextAndFailuresBeforeItCallsTheModel() = runBlocking {
+        val result = MikaAttachments(vision = false, ocr = FakeOcr(),
+            pdfText = { PdfTextResult.Text("extracted document") }).parts(listOf(image(), pdf().copy(bytes = byteArrayOf(4, 5, 6))))
+        val planner = result.plannerAttachments()
+        assertTrue(planner.none { it.isImage || it.mime == "application/pdf" })
+        assertTrue(planner.any { it.bytes.toString(Charsets.UTF_8).contains("extracted document") })
+        assertTrue(planner.any { it.bytes.toString(Charsets.UTF_8).contains("12345") })
+        val refused = MikaAttachments(vision = false).parts(listOf(image())).plannerAttachments()
+        assertTrue(refused.single().bytes.toString(Charsets.UTF_8).contains("image_unreadable"))
+    }
 
     private class FakeOcr(
         private val lines: List<String> = listOf("发票号 12345"),

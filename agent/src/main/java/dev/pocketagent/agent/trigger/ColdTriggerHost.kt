@@ -14,7 +14,7 @@ import dev.pocketagent.agent.AgentRunService
  */
 class ColdTriggerHost(
     context: Context,
-    private val startRunner: (Context) -> Unit = { AgentRunService.start(it) },
+    private val startRunner: (Context) -> Boolean = { AgentRunService.start(it) !is AgentRunService.StartResult.Rejected },
 ) : TriggerHost {
     private val app = context.applicationContext
 
@@ -29,8 +29,9 @@ class ColdTriggerHost(
             enqueuedAtMs = System.currentTimeMillis(),
         )
         if (!ColdDispatch.append(app, entry)) return false
-        startRunner(app)
-        return true
+        val accepted = runCatching { startRunner(app) }.getOrDefault(false)
+        if (!accepted) ColdDispatch.remove(app, windowKey)
+        return accepted
     }
 
     override fun deliverReminder(text: String, windowKey: String) = Unit
