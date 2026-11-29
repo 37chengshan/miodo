@@ -193,7 +193,9 @@ fun positionedAt(where: (anchor: IntRect, window: IntSize, layout: LayoutDirecti
  */
 @Composable
 fun MenuScrim(visible: Boolean, hole: IntRect?, cornerDp: Float, dark: Boolean, onDismiss: () -> Unit) {
-    if (!visible) return
+    // UIAUDIT P1-2: the shade fades in and out instead of switching on and off.
+    val shown by androidx.compose.animation.core.animateFloatAsState(if (visible) 1f else 0f, Physics.quick(), label = "scrim")
+    if (!visible && shown <= 0.001f) return
     val host = androidx.compose.ui.platform.LocalView.current.rootView
     val hostW = host.width
     val hostH = host.height
@@ -209,7 +211,7 @@ fun MenuScrim(visible: Boolean, hole: IntRect?, cornerDp: Float, dark: Boolean, 
         Box(Modifier.requiredSize(full).onGloballyPositioned { scrimAt = it.localToScreen(androidx.compose.ui.geometry.Offset.Zero) }) {
             Canvas(Modifier.fillMaxSize()) {
                 // tt 11-28 (Figma A): a firmer shade, so the page recedes and the lifted bubble and its menu read.
-                val veil = if (dark) 0.45f else 0.22f
+                val veil = (if (dark) 0.45f else 0.22f) * shown
                 val shade = Color.Black.copy(alpha = veil)
                 if (hole == null) { drawRect(shade); return@Canvas }
                 // FIX3: `boundsInWindow` is the *bubble's* window; the scrim draws inside a popup whose own window

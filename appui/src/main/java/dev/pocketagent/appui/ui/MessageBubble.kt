@@ -174,10 +174,20 @@ internal fun Bubble(
     // UIAUDIT P0-4: "select text" opens the text in a selectable card; it used to reply instead.
     var selecting by remember { mutableStateOf(false) }
     if (selecting) androidx.compose.ui.window.Dialog(onDismissRequest = { selecting = false }) {
-        androidx.compose.foundation.text.selection.SelectionContainer {
-            BasicText(text, Modifier.clip(RoundedCornerShape(20.dp)).background(tint.card).padding(20.dp)
-                .heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
-                style = TextStyle(color = tint.label, fontSize = IosType.body, lineHeight = IosType.body * 1.35f))
+        // UIREVIEW a3: plain words (no Markdown marks) and a visible way out, for TalkBack too.
+        Column(Modifier.clip(RoundedCornerShape(20.dp)).background(tint.card)) {
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                BasicText(dev.pocketagent.appui.markdown.MarkdownModel.toPlainText(text), Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp)
+                    .heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+                    style = TextStyle(color = tint.label, fontSize = IosType.body, lineHeight = IosType.body * 1.35f))
+            }
+            val doneView = androidx.compose.ui.platform.LocalView.current
+            Box(Modifier.align(Alignment.End).padding(8.dp).heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp))
+                .clickable(role = androidx.compose.ui.semantics.Role.Button) { dev.pocketagent.appui.glass.tick(doneView); selecting = false }
+                .padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+                BasicText(androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.select_text_done),
+                    style = TextStyle(color = tint.blue, fontSize = IosType.body))
+            }
         }
     }
     val actions = remember(text, onReply, onAskAgain) {

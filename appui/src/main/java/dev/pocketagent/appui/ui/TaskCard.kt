@@ -140,6 +140,7 @@ fun TaskCard(
 
     Column(
         Modifier.fillMaxWidth()
+            .then(if (reduce) Modifier else Modifier.animateContentSize(Physics.fold())) // P1-4: history opens with a height spring
             .graphicsLayer {
                 translationY = if (reduce) 0f else lift.value.dp.toPx()
                 alpha = if (reduce) 1f else opacity.value

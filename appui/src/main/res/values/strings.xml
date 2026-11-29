@@ -307,6 +307,7 @@
     <string name="schedules_every_day">每天</string>
     <string name="schedules_once">仅一次</string>
     <string name="schedules_done">已完成</string>
+    <string name="select_text_done">完成</string>
     <string name="schedules_not_met">条件未满足</string>
     <string name="schedules_cooldown">冷却中，跳过</string>
     <string name="schedules_cancelled">已改，跳过</string>
