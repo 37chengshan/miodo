@@ -218,7 +218,7 @@ private fun AppearancePreview(dark: Boolean, accent: Accent, avatar: AvatarSize)
                 style = TextStyle(color = t.label, fontSize = IosType.subheadline))
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            ThinkingDots(brand, Modifier.padding(end = 6.dp))
+            ThinkingDots(t.label, Modifier.padding(end = 8.dp), size = 16.dp)
             BasicText(stringResource(R.string.think_done, 2), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
         }
         BasicText(stringResource(R.string.look_preview_in, stringResource(characterName(dev.pocketagent.appui.mascot.MascotLook.character))),

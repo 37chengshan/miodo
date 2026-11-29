@@ -514,7 +514,7 @@ private fun ModelRow(cached: CachedModel?, id: String, selected: Boolean, missin
                 if (cached?.vision == true) GlyphIcon(Glyph.Eye, t.tertiaryLabel, size = 13.dp, weight = 1.5.dp)
                 if (cached?.toolCalls == true) GlyphIcon(Glyph.Bolt, t.tertiaryLabel, size = 13.dp, weight = 1.5.dp)
                 if (!cached?.reasoningEfforts.isNullOrEmpty() || !cached?.thinkingTypes.isNullOrEmpty()) GlyphIcon(Glyph.Sparkle, t.tertiaryLabel, size = 13.dp, weight = 1.5.dp)
-                cached?.contextWindow?.let { BasicText(contextLabel(it), style = TextStyle(color = t.tertiaryLabel, fontSize = IosType.caption)) }
+                cached?.contextWindow?.let { BasicText(contextLabel(it), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption)) }
                 if (missing) BasicText(stringResource(R.string.ma_missing_from_list), style = TextStyle(color = t.amberInk, fontSize = IosType.caption))
             }
         }
@@ -577,7 +577,7 @@ private fun Legend() {
         listOf(Glyph.Eye to R.string.ma_cap_vision, Glyph.Bolt to R.string.ma_cap_tools, Glyph.Sparkle to R.string.ma_cap_think).forEach { (g, l) ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 GlyphIcon(g, t.tertiaryLabel, size = 12.dp, weight = 1.4.dp)
-                BasicText(stringResource(l), style = TextStyle(color = t.tertiaryLabel, fontSize = IosType.caption))
+                BasicText(stringResource(l), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
             }
         }
     }
