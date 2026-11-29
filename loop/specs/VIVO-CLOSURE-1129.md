@@ -110,3 +110,16 @@ A1 A2 A4 A5 B1 B3 D1 D2 D3 E1（UI/配对/帧拷贝/诊断）；F4 canTakeScreen
 - 模拟器分配：A3 用 emulator-5556，B 用 emulator-5560（D6b 落地后重跑 msg01/msg02 各 3 次）。
 - Lane C 已全部完成，待命。
 - Command Code 额度已用完，新 worker 一律用 eco 模型。
+
+
+## 03:15 (11-29) — release walk + Grok reply style; vivo build ready
+
+- Release walk (emulator-5558, unseeded release of vivo-int): home, composer one→two rows→one, drawer, a finished task conversation. Fixes on ui-1129:
+  - Shortcut pills fade while a draft is typed (layout fixed, taps ignored), and the ready card steps aside on home while the keyboard is up (b85b6087).
+  - "1 steps" is now a plural.
+- tt 11-29 asked for the Grok look: no bubble on replies, a tight gap under the thinking line, a dynamic status. Done:
+  - 77b89f94: replies are text on the page. The thinking row is one line: the dot matrix, a shimmering "Thinking · Ns", and its newest sentence; when done it reads "Thought for Ns ›" and opens the reasoning. No gap under it.
+  - ca78d2ed: reading type is 16/26sp in soft black. Headings and strong are Bold, and the reply spans the full width. Your own message sits on a white bubble.
+- Lane A A4 446f2391 merged. All six module suites green on vivo-int 888cc2ca (pushed).
+- Seeded release APK for the morning vivo pass: scratchpad/vivo-1129/miodo-release-888cc2ca.apk (chmod 600, not shared).
+- emulator-5558 is handed to Lane A for A4. Lane B's msg01/msg02 3x rerun is still pending.
