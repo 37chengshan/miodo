@@ -93,3 +93,18 @@ object IosType {
     val caption2 = 11.sp
     val greeting = 24.sp
 }
+
+/**
+ * The owner's accent on every brand role, not only the fill: link text, the soft wash, the portrait disc and the
+ * card shadow follow it too (UIREVIEW3 R-5). Blue keeps Poki's exact values; the other hues mix the same way Poki's
+ * blue does (a tenth over white in light, about a quarter over black in dark).
+ */
+fun Tint.withAccent(accent: Accent): Tint {
+    val hue = Color(if (dark) accent.dark else accent.light)
+    if (accent == Accent.Blue) return copy(blue = hue)
+    val soft = if (dark) androidx.compose.ui.graphics.lerp(Color.Black, hue, .25f) else androidx.compose.ui.graphics.lerp(Color.White, hue, .1f)
+    return copy(
+        blue = hue, blueText = hue, blueSoft = soft, portrait = soft,
+        blueShadow = if (dark) Color.Transparent else hue.copy(alpha = 0.22f),
+    )
+}
