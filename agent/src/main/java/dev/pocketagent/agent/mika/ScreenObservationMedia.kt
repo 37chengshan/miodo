@@ -50,7 +50,31 @@ internal class ScreenObservationMedia(
     private val contentVersion: () -> Long? = { null },
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val sleep: suspend (Long) -> Unit = { ms -> delay(ms) },
+    private val displayId: Int = dev.pocketagent.contracts.MAIN_DISPLAY_ID,
+    private val targetPackage: String? = null,
+    private val displayExists: () -> Boolean = { true },
+    private val mainScreenTopPackage: () -> String? = { null },
+    private val captureRefusal: () -> String = { "none" },
 ) {
+    fun lastCaptureRefusal(): String = runCatching { captureRefusal() }.getOrDefault("none")
+
+    /**
+     * Specific, machine-readable reason why [obs] has no operable foreground window on [displayId],
+     * paired with [GateFailureMessages.hintFor] so the model never receives a vague "cannot read screen".
+     */
+    fun unreadableCode(obs: Observation): String {
+        if (obs.blockedApp) return "blocked_app"
+        if (captureWasProtected()) return "screenshot_secure"
+        val onVirtual = displayId != dev.pocketagent.contracts.MAIN_DISPLAY_ID
+        if (onVirtual && !runCatching { displayExists() }.getOrDefault(true)) return "display_lost"
+        if (obs.windows.isEmpty()) {
+            val target = targetPackage?.takeIf { it.isNotBlank() }
+            val mainTop = if (onVirtual) runCatching { mainScreenTopPackage() }.getOrNull()?.takeIf { it.isNotBlank() } else null
+            if (target != null && mainTop == target) return "escaped_to_main"
+            if (onVirtual && target != null) return "app_process_gone"
+        }
+        return "no_foreground_window"
+    }
     suspend fun screenshotPng(obs: Observation): ByteArray? {
         if (obs.blockedApp) return null
         return runCatching { captureFrame(allowedPackages(obs))?.png }.getOrNull()
@@ -99,10 +123,46 @@ internal class ScreenObservationMedia(
                 currentApp = currentApp,
                 needsHuman = true,
                 takeoverReason = "protected",
-                cause = if (obs.blockedApp) "blocked app" else "FLAG_SECURE window",
+                cause = if (obs.blockedApp) {
+                    "App (${currentApp ?: targetPackage ?: "unknown"}) is on the protected blocklist (banking/wallet/password manager) and cannot be read."
+                } else {
+                    "Current screen (${currentApp ?: targetPackage ?: "unknown"}) is protected by FLAG_SECURE and hides itself from screenshots."
+                },
+            )
+        }
+        val onVirtual = displayId != dev.pocketagent.contracts.MAIN_DISPLAY_ID
+        if (onVirtual && !runCatching { displayExists() }.getOrDefault(true)) {
+            return ScreenCheck(
+                state = ScreenState.CAPTURE_UNAVAILABLE,
+                currentApp = currentApp ?: targetPackage,
+                needsHuman = true,
+                takeoverReason = "display_lost",
+                cause = "The virtual display (id=$displayId) is no longer present (wireless debugging or helper process disconnected).",
             )
         }
         val hasWindow = obs.windows.isNotEmpty()
+        if (!hasWindow && onVirtual) {
+            val target = targetPackage?.takeIf { it.isNotBlank() }
+            val mainTop = runCatching { mainScreenTopPackage() }.getOrNull()?.takeIf { it.isNotBlank() }
+            if (target != null && mainTop == target) {
+                return ScreenCheck(
+                    state = ScreenState.BLANK,
+                    currentApp = target,
+                    needsHuman = true,
+                    takeoverReason = "escaped_to_main",
+                    cause = "Target app ($target) jumped to the main screen instead of the virtual display. Ask the user or continue on the main screen.",
+                )
+            }
+            if (target != null) {
+                return ScreenCheck(
+                    state = ScreenState.BLANK,
+                    currentApp = null,
+                    needsHuman = false,
+                    takeoverReason = null,
+                    cause = "Target app ($target) has no window on the virtual display (its window closed or the system killed the process). Relaunch the app or report that it closed.",
+                )
+            }
+        }
         val readableElements = obs.elements.count { e ->
             !e.sensitiveField && (
                 !e.label.isNullOrBlank() || !e.value.isNullOrBlank() || e.actionable || e.scrollable
@@ -123,7 +183,7 @@ internal class ScreenObservationMedia(
             false
         }
 
-        // Only probe for persistent black frames when a window exists with no readable elements,
+        // Only probe for persistent black frames / capture failure when a window exists with no readable elements,
         // avoiding unnecessary screenshot latency on healthy screens.
         val blackFrames = mutableListOf<Boolean>()
         if (hasWindow && readableElements == 0) {
@@ -134,10 +194,21 @@ internal class ScreenObservationMedia(
                     currentApp = currentApp,
                     needsHuman = true,
                     takeoverReason = "protected",
-                    cause = "FLAG_SECURE window",
+                    cause = "Current screen (${currentApp ?: targetPackage ?: "unknown"}) is protected by FLAG_SECURE and hides itself from screenshots.",
                 )
             }
-            if (g1 != null) {
+            if (g1 == null) {
+                val refusal = lastCaptureRefusal().takeIf { it.isNotBlank() && it != "none" }
+                if (refusal != null) {
+                    return ScreenCheck(
+                        state = ScreenState.CAPTURE_UNAVAILABLE,
+                        currentApp = currentApp,
+                        needsHuman = true,
+                        takeoverReason = ScreenDiagnosis.DISPLAY_CAPTURE,
+                        cause = "Window (${currentApp ?: "unknown"}) exposes 0 accessibility nodes and screen capture failed ($refusal). Do not spin blindly; call hand_to_user.",
+                    )
+                }
+            } else {
                 blackFrames += isBlackFrame(g1)
                 if (blackFrames.last()) {
                     sleep(SECOND_FRAME_DELAY_MS)
@@ -285,6 +356,11 @@ internal class ScreenObservationMedia(
                 displaySize = { service.displayWidth() to service.displayHeight() },
                 eventHub = service.eventHub,
                 contentVersion = { service.currentContentVersion() },
+                displayId = displayId,
+                targetPackage = fallbackPackage.takeIf { it.isNotBlank() },
+                displayExists = { displayId == dev.pocketagent.contracts.MAIN_DISPLAY_ID || service.displayExists(displayId) },
+                mainScreenTopPackage = { service.ownerScreenTop()?.substringBefore('/') },
+                captureRefusal = { service.taskFrameRefusal() },
             )
         }
     }

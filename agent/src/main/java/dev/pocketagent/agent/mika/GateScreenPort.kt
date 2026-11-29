@@ -497,7 +497,7 @@ internal class GateScreenPort(
         params: ActionParams,
         obs: Observation,
     ): Pair<FlowResult?, ActionResult> {
-        val window = foreground(obs) ?: return null to refused("no_foreground_window", current?.id)
+        val window = foreground(obs) ?: return null to refused(media.unreadableCode(obs), current?.id)
         val read = current ?: issue(obs).also { current = it }
         return submitTargetWithFlow(
             ActionTarget(
@@ -605,16 +605,23 @@ internal class GateScreenPort(
         // to whatever now sits at the same index.
         val aliasOf = read.byAlias.entries.associate { (a, e) -> identity(e) to a }
         val window = foreground(obs)
+        val isProtectedScreen = media.isProtected(obs)
+        val captureErr = if (!isProtectedScreen && obs.windows.isNotEmpty() && elements.isEmpty()) {
+            media.lastCaptureRefusal().takeIf { it.isNotBlank() && it != "none" }
+        } else {
+            null
+        }
         return ScreenSnapshot(
             snapshotId = read.id,
             packageName = window?.pkg ?: packageName,
             elements = elements.map { e -> toElement(e, aliasOf[identity(e)] ?: e.ref, read.frameWidth, read.frameHeight) },
             width = read.frameWidth,
             height = read.frameHeight,
-            // A blocked app is not readable: the loop must not be handed its labels.
-            protected = obs.blockedApp,
+            // A blocked app or FLAG_SECURE window is not readable: the loop must not be handed its labels.
+            protected = isProtectedScreen,
             hasWindow = obs.windows.isNotEmpty(),
             windows = ObservationWindowTree.build(obs, { e -> aliasOf[identity(e)] }, read.frameWidth, read.frameHeight),
+            captureError = captureErr,
         )
     }
 

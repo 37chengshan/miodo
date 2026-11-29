@@ -20,7 +20,18 @@ internal object GateFailureMessages {
         "gesture_not_addressable" to "Raw coordinate swipes are not supported on this path. Use phone_scroll, phone_tap, or phone_back instead.",
         "no_target_ref" to "No target element ref was given. Observe and pass the ref and snapshotId of the input field.",
         "no_scrollable_target" to "No scrollable container was found on this screen. Observe to check whether the page is already fully visible or try another control.",
-        "no_foreground_window" to "No readable foreground app window is on this display right now. Wait a moment and observe again.",
+        "no_foreground_window" to "No readable foreground app window is on this display right now. Call phone_diagnose to check whether the app closed or jumped to the main screen.",
+        "escaped_to_main" to "The target app opened on the owner's main screen instead of the virtual display. Do not keep retrying on the empty virtual display: call hand_to_user or report that the app jumped to the main screen.",
+        "display_lost" to "The virtual display is no longer present (wireless debugging or helper process disconnected). Stop acting on this display and inform the user.",
+        "app_process_gone" to "The target app no longer has a window on this display (it closed or the system killed its process). Relaunch the app with phone_launch_app or inform the user.",
+        "capture_unavailable" to "The screen has no readable accessibility nodes and screen capture failed. Do not spin blindly: call hand_to_user so the user can handle this step.",
+        "screenshot_secure" to "The current page is protected by FLAG_SECURE and hides its content from screenshots. Call hand_to_user so the user can complete this step.",
+        "helper_noframe" to "The virtual display has not rendered any frame yet. Wait briefly or check whether the app finished launching.",
+        "file_never_appeared" to "Static screenshot capture did not appear on the virtual display. Use phone_diagnose or hand_to_user if the page has no accessibility nodes.",
+        "no_task_device" to "No virtual display capture device is attached to this display. Call phone_diagnose or hand_to_user.",
+        "no_lease_for_display" to "The virtual display lease is no longer registered. Stop acting on this display and inform the user.",
+        "no_target_window" to "No capturable target app window was found on this display. Call phone_diagnose to check if the app closed or moved.",
+        "inline_timeout" to "Inline screen capture timed out on the virtual display helper. Retry once or call hand_to_user if the screen stays unreadable.",
         "launch_not_an_input" to "App launch is handled outside the input gate; the target app is already open on this run's display. Call phone_observe instead of relaunching.",
         "gate_error" to "The host approval gate threw an unexpected error and nothing was dispatched. Observe the screen before retrying.",
         "unknown_outcome" to "The device accepted the input but its outcome could not be confirmed. Do not repeat blindly: observe the screen first to check whether it took effect.",
@@ -89,6 +100,8 @@ internal object GateFailureMessages {
                 "The target changed or moved before the input committed ($code). Observe the screen and retry with the new ref."
             code == "accessibility_click_rejected" ->
                 "The target rejected an accessibility click. Observe the screen and try tapping a parent row or another control."
+            code.startsWith("helper_error:") ->
+                "The virtual display helper failed to capture the screen ($code). Call phone_diagnose or hand_to_user instead of retrying blindly."
             else -> null
         }
     }
