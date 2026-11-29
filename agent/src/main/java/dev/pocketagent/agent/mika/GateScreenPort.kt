@@ -77,6 +77,8 @@ internal class GateScreenPort(
     private val toolCallId: () -> String? = { null },
     /** Event-driven quiet-window waiter for [waitStable] and [waitFor]; default no-op when unwired. */
     private val waiter: ScreenQuietWaiter = ScreenQuietWaiter(contentVersion = { null }),
+    /** Media and event-stream backing for screenshotPng, frameGrid, OCR, checkScreen, and event waiters. */
+    private val media: ScreenObservationMedia = ScreenObservationMedia(),
 ) : ScreenPort {
 
     /** One action as the gate saw it, for the run record and for a test to assert on. */
@@ -181,7 +183,34 @@ internal class GateScreenPort(
         return render(obs, read)
     }
 
-    override suspend fun screenshotPng(): ByteArray? = null
+    override suspend fun screenshotPng(): ByteArray? = media.screenshotPng(observe())
+
+    override suspend fun isProtected(): Boolean = media.isProtected(observe())
+
+    override suspend fun frameGrid(): com.wangzan101.mika.core.visual.FrameGrid? = media.frameGrid(observe())
+
+    override suspend fun readVisibleText(): List<com.wangzan101.mika.core.uistate.VisibleTextLine>? {
+        val obs = observe()
+        val read = current
+        return media.readVisibleText(obs, read?.frameWidth ?: 0, read?.frameHeight ?: 0)
+    }
+
+    override suspend fun checkScreen(): com.wangzan101.mika.core.uistate.ScreenCheck = media.checkScreen(observe())
+
+    override suspend fun awaitChange(timeoutMs: Long): Boolean = media.awaitChange(timeoutMs)
+
+    override suspend fun nextEvent(
+        kind: String,
+        packageName: String?,
+        timeoutMs: Long,
+    ): com.wangzan101.mika.core.uistate.ScreenEvent? = media.nextEvent(kind, packageName, timeoutMs)
+
+    override suspend fun watchEvents(
+        kind: String,
+        packageName: String?,
+        durationMs: Long,
+        maxEvents: Int,
+    ): List<com.wangzan101.mika.core.uistate.ScreenEvent> = media.watchEvents(kind, packageName, durationMs, maxEvents)
 
     override suspend fun tapRef(ref: String, snapshotId: String): ActionResult {
         val read = lookup(snapshotId) ?: return refused(unknownSnapshot(snapshotId), snapshotId)
