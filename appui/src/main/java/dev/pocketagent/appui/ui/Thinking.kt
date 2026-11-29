@@ -113,7 +113,7 @@ fun ThoughtRow(
                 .heightIn(min = if (canOpen) 48.dp else 36.dp).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, fontFeatureSettings = "tnum")
+            val style = TextStyle(color = t.secondaryLabel, fontSize = IosType.subheadline, fontFeatureSettings = "tnum")
             AnimatedContent(live, transitionSpec = {
                 if (reduced) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
                 else (fadeIn(Physics.quick()) togetherWith fadeOut(Physics.quick())).using(null)
@@ -126,13 +126,13 @@ fun ThoughtRow(
                     // What it is thinking right now, one line on the same row (Grok's "搜索中 …" status).
                     ThinkText.latest(text)?.let { BasicText(it, Modifier.padding(start = 8.dp), style = style.copy(color = t.tertiaryLabel), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
                 } else Row(verticalAlignment = Alignment.CenterVertically) {
-                    GlyphIcon(Glyph.Sparkle, t.tertiaryLabel, Modifier.padding(end = 6.dp), size = 13.dp)
+                    GlyphIcon(Glyph.Sparkle, t.secondaryLabel, Modifier.padding(end = 6.dp), size = 15.dp)
                     BasicText(if (timed) stringResource(R.string.think_done, secs) else stringResource(R.string.think_untimed), style = style)
                 }
             }
             if (canOpen) {
                 val turn by animateFloatAsState(if (panel) 90f else 0f, if (reduced) androidx.compose.animation.core.snap() else spring(0.8f, 500f), label = "chev")
-                GlyphIcon(Glyph.Chevron, t.tertiaryLabel, Modifier.padding(start = 2.dp).graphicsLayer { rotationZ = turn }, size = 13.dp, weight = 1.8.dp)
+                GlyphIcon(Glyph.Chevron, t.secondaryLabel, Modifier.padding(start = 4.dp).graphicsLayer { rotationZ = turn }, size = 14.dp, weight = 1.8.dp)
             }
         }
         val body = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 18.sp)
