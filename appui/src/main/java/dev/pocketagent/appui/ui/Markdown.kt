@@ -141,7 +141,8 @@ private fun MdTable(b: MdBlock.Table) {
         (0 until b.columns).map { c ->
             val cells = listOf(spansPlain(b.header[c]) to head) + b.rows.map { spansPlain(it[c]) to style }
             val px = cells.maxOf { (s, st) -> measurer.measure(s, st, softWrap = false).size.width }
-            with(density) { px.toDp() + pad * 2 }.coerceIn(56.dp, 240.dp)
+            // +2dp: the column hairline (0.5dp) and px→dp rounding no longer push the last glyph ("°") onto a new line (UIREVIEW3).
+            with(density) { px.toDp() + pad * 2 + 2.dp }.coerceIn(56.dp, 240.dp)
         }
     }
     // A column never narrows below its longest unbreakable word (device walk 11-28: "Temperamen / t"); CJK breaks per character.
@@ -246,7 +247,8 @@ private fun spansPlain(s: List<MdSpan>): String = s.joinToString("") { it.text }
 private fun spans(s: List<MdSpan>): AnnotatedString {
     val t = tint
     val link = TextLinkStyles(SpanStyle(color = t.blueText, textDecoration = TextDecoration.Underline))
-    val codeBg = t.fill
+    // tertiaryFill reads on the page in light mode; t.fill was nearly the page colour (UIREVIEW3).
+    val codeBg = t.tertiaryFill
     return remember(s, t) {
         buildAnnotatedString {
             s.forEach { r ->

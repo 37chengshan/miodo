@@ -121,14 +121,14 @@ fun OwnerCard(
             FlowRow(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val (shown, more) = ownerChoices(w, handedOver)
-                if (w.problem == WaitingForOwner.Problem.MoveToMainFailed) OwnerPill(stringResource(R.string.owner_open_live), true, onClick = onOpenLive)
+                if (w.problem == WaitingForOwner.Problem.MoveToMainFailed) OwnerPill(stringResource(R.string.owner_open_live), true, enabled = waiting != null, onClick = onOpenLive)
                 val act: (Action) -> Unit = { a ->
                     when (a) {
                         Action.TakeOver -> onTakeOver(); Action.Handled -> onHandled(); Action.FinishedMyself -> onFinished()
                         Action.Skip -> onSkip(); Action.Cancel -> onCancel(); Action.Answer -> Unit
                     }
                 }
-                shown.forEachIndexed { i, a -> OwnerPill(stringResource(actionOf(a)), i == 0 && w.problem != WaitingForOwner.Problem.MoveToMainFailed, onClick = { act(a) }) }
+                shown.forEachIndexed { i, a -> OwnerPill(stringResource(actionOf(a)), i == 0 && w.problem != WaitingForOwner.Problem.MoveToMainFailed, enabled = waiting != null, onClick = { act(a) }) }
                 if (more.isNotEmpty()) MoreChoices(more, act)
             }
         }
@@ -262,7 +262,7 @@ internal fun ApprovalAskCard(
             ApprovalButton(stringResource(R.string.run_ui_approval_deny), t.tertiaryFill, t.label,
                 Modifier.weight(1f), live && !expired) { onDecide(false) }
             HoldToAllowButton(stringResource(R.string.run_ui_approval_allow_hold), stringResource(R.string.run_ui_approval_allow),
-                t.amberInk, Color.White, Modifier.weight(1.35f), live && !expired, approval.requestId) { onDecide(true) }
+                t.solid, t.onSolid, Modifier.weight(1.35f), live && !expired, approval.requestId) { onDecide(true) }
         }
         BasicText(
             stringResource(R.string.run_ui_approval_cancel),

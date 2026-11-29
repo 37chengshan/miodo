@@ -127,9 +127,10 @@ internal fun Footer(text: String, color: Color? = null) {
 @Composable
 internal fun SmallTinted(label: String, onClick: () -> Unit) {
     val t = tint
-    Box(Modifier.clip(CircleShape).background(t.blueSoft).clickable(role = Role.Button, onClick = onClick)
+    // D1: a secondary action is quiet grey, not brand blue (UIREVIEW3).
+    Box(Modifier.clip(CircleShape).background(t.tertiaryFill).clickable(role = Role.Button, onClick = onClick)
         .padding(horizontal = 12.dp, vertical = 6.dp)) {
-        BasicText(label, style = TextStyle(color = t.blueText, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+        BasicText(label, style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
     }
 }
 

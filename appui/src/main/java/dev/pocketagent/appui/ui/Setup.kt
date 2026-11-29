@@ -257,11 +257,12 @@ private fun needWhy(n: Need) = stringResource(when (n) {
 
 /** The checklist rows; open rows carry only their action pill, completed rows show a subtle check + label (layout over labels). */
 @Composable
-fun NeedRows(missing: List<Need>, fix: (Need) -> Unit, items: List<Need> = checklist) {
+fun NeedRows(missing: List<Need>, fix: (Need) -> Unit, items: List<Need> = checklist, highlightNext: Boolean = true) {
     val t = tint
     val link = vdLink()
     // F4 (11-29): six identical "去开启" read as noise. The next one to do gets the one filled button; the rest are plain rows.
-    val next = items.indexOfFirst { !needOk(it, missing, link) }
+    // UIREVIEW3 P0: one filled button per page — the optional group gets one only once the required ones are done.
+    val next = if (highlightNext) items.indexOfFirst { !needOk(it, missing, link) } else -1
     items.forEachIndexed { i, n ->
         val ok = needOk(n, missing, link)
         val actionable = n in missing || !ok
@@ -303,7 +304,7 @@ fun SetupPage(onBack: () -> Unit, openModel: () -> Unit, openPairing: (() -> Uni
             footer = stringResource(if (requiredLeft == 0) R.string.setup_all_ok else R.string.setup_footer),
         ) { NeedRows(missing, fix, required) }
         if (optional.isNotEmpty()) {
-            Section(header = stringResource(R.string.setup_optional_section)) { NeedRows(missing, fix, optional) }
+            Section(header = stringResource(R.string.setup_optional_section)) { NeedRows(missing, fix, optional, highlightNext = requiredLeft == 0) }
         }
         SetupCheckCard(check, unavailable, running = session.busy) { session.start() }
         FullCheckCard()
@@ -463,9 +464,9 @@ private fun ProblemRows(problems: List<dev.pocketagent.m0c.selfcheck.SetupProble
                 trailing = {
                     BasicText(
                         stringResource(if (repair != null) R.string.setup_fix_restart_access else problemFixLabel(p)),
-                        Modifier.padding(start = 8.dp).clip(CircleShape).background(t.blueSoft)
+                        Modifier.padding(start = 8.dp).clip(CircleShape).background(t.tertiaryFill)
                             .padding(horizontal = 12.dp, vertical = 6.dp),
-                        style = TextStyle(color = t.blueText, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold),
+                        style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold),
                     )
                 },
                 onClick = {

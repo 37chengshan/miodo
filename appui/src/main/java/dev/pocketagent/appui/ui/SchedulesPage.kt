@@ -126,8 +126,8 @@ private fun ScheduleList(tasks: ScheduledTasks?, apps: List<dev.pocketagent.trig
     val ctx = LocalContext.current
     val newLabel = stringResource(R.string.plan_new)
     GroupedPage(stringResource(R.string.schedules_title), onBack, action = if (tasks == null) null else ({
-        Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onNew).semantics { contentDescription = newLabel }, contentAlignment = Alignment.Center) {
-            GlyphIcon(Glyph.Plus, tint.blueText, size = 20.dp, weight = 2.2.dp)
+        Box(Modifier.size(Space.x4).clip(CircleShape).clickable(role = Role.Button, onClick = onNew).semantics { contentDescription = newLabel }, contentAlignment = Alignment.Center) {
+            GlyphIcon(Glyph.Plus, tint.label, size = IconSize.regular, weight = IconStroke.bold)
         }
     })) {
         if (tasks == null) { EmptySchedules(null); return@GroupedPage }
