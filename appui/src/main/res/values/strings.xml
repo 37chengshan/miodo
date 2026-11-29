@@ -162,6 +162,10 @@
     <string name="about_port">Poki（iOS）的 Android 移植版，以 AGPL-3.0 开源。</string>
     <string name="about_license">许可证</string>
     <string name="about_oss">用到的开源项目</string>
+    <string name="about_problem_log">导出问题日志</string>
+    <string name="about_problem_log_footer">遇到问题时，导出最近一次任务的记录发给开发者排查。记录里没有消息正文。</string>
+    <string name="about_problem_log_none">还没有记录</string>
+    <string name="about_problem_log_share">分享问题日志</string>
     <string name="drawer_today">今天</string>
     <string name="drawer_yesterday">昨天</string>
     <string name="drawer_earlier">更早</string>

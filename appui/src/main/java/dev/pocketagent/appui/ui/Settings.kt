@@ -413,12 +413,32 @@ private fun AboutPage(onBack: () -> Unit) {
     val t = tint
     val ctx = LocalContext.current
     val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull().orEmpty() }
+    val scope = rememberCoroutineScope()
+    var exporting by remember { mutableStateOf(false) }
+    var logNote by remember { mutableStateOf<String?>(null) }
+    val noLog = stringResource(R.string.about_problem_log_none)
+    val shareTitle = stringResource(R.string.about_problem_log_share)
     GroupedPage(stringResource(R.string.settings_about), onBack) {
         Column(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             PocketPicture(MascotState.Wave, 96.dp)
             Spacer(Modifier.height(10.dp))
             BasicText(stringResource(R.string.app_name), style = TextStyle(color = t.label, fontSize = 20.sp, fontWeight = FontWeight.SemiBold))
             BasicText(version, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+        }
+        // The newest run's redacted record, through the diagnostics-only FileProvider (BACKEND-CLOSE-1129).
+        Section(footer = stringResource(R.string.about_problem_log_footer)) {
+            SettingRow(stringResource(R.string.about_problem_log), value = logNote, last = true, onClick = {
+                if (exporting) return@SettingRow
+                val s = dev.pocketagent.appui.SessionHolder.session as? dev.pocketagent.agent.EngineSession
+                if (s == null) { logNote = noLog; return@SettingRow }
+                exporting = true
+                scope.launch {
+                    val share = runCatching { dev.pocketagent.appui.ProblemLogs.shareIntent(ctx, s) }.getOrNull()
+                    exporting = false
+                    logNote = if (share == null) noLog else null
+                    if (share != null) ctx.startActivity(android.content.Intent.createChooser(share, shareTitle))
+                }
+            })
         }
         Section(footer = stringResource(R.string.about_port)) {
             SettingRow(stringResource(R.string.about_license), value = "AGPL-3.0", chevron = false, last = true)
