@@ -181,7 +181,7 @@ internal fun Conversation(
                 val gap = when {
                     i == 0 -> 0.dp
                     joinAbove -> GROUP_GAP
-                    row is Row.Assistant && shown[i - 1] is Row.Thought -> Space.s
+                    shown[i - 1] is Row.Thought -> 0.dp // Grok reference: the status line (48dp touch row) sits right on what it produced
                     else -> BETWEEN_GROUPS
                 }
                 Box(
