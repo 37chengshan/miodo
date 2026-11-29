@@ -104,7 +104,7 @@ fun NamesCard(first: Boolean, backdrop: Backdrop, onClose: () -> Unit) {
     var leaving by remember { mutableStateOf<(() -> Unit)?>(null) }
     LaunchedEffect(leaving) { leaving?.let { then -> shown = false; androidx.compose.runtime.snapshotFlow { kState.value }.first { it <= 0.001f }; then() } }
     val dismiss = { if (leaving == null) leaving = { if (first) names.skip(); onClose() } }
-    androidx.activity.compose.BackHandler(enabled = leaving == null) { dismiss() }
+    androidx.activity.compose.BackHandler { dismiss() } // stays on while folding, so a second back is swallowed
     Box(Modifier.fillMaxSize().imePadding()) {
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = k }.background(Color.Black.copy(alpha = if (t.dark) .45f else .25f))
             .clickable(remember { MutableInteractionSource() }, null, onClick = dismiss))
