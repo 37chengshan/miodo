@@ -36,6 +36,9 @@ sealed interface SystemIntent {
     /** Start a countdown. */
     data class SetTimer(val seconds: Int, val label: String? = null, val skipUi: Boolean = true) : SystemIntent
 
+    /** Open the clock app's alarm list. No data and no approval: it is a read of the clock's own screen. */
+    data object ShowAlarms : SystemIntent
+
     /**
      * Put an event in the calendar **through the system's own editor**.
      *
@@ -272,7 +275,9 @@ object SystemIntents {
      * This is the whole policy, in one function, so the gate and the planner cannot disagree about it.
      */
     fun need(intent: SystemIntent): ApprovalNeed = when (intent) {
-        is SystemIntent.SetAlarm, is SystemIntent.SetTimer, is SystemIntent.OpenSettings -> ApprovalNeed.NONE
+        is SystemIntent.SetAlarm, is SystemIntent.SetTimer, is SystemIntent.OpenSettings,
+        SystemIntent.ShowAlarms,
+        -> ApprovalNeed.NONE
         // Anything that leaves this app's own screen, or changes what the whole phone will paste: the owner's word
         // first, every time. There is deliberately no configuration under which these become hands-off.
         is SystemIntent.AddEvent,
@@ -338,6 +343,7 @@ object SystemIntents {
         }
         // A page is a closed enum, so there is nothing for the model to get wrong once it is one.
         is SystemIntent.OpenSettings -> null
+        SystemIntent.ShowAlarms -> null
         is SystemIntent.OpenLink -> if (linkScheme(intent.url) == null) Refusal.InvalidExtras else null
         is SystemIntent.ShareText -> when {
             intent.text.isBlank() -> Refusal.InvalidExtras
@@ -371,6 +377,30 @@ object SystemIntents {
      * here would let the intent name a screen inside an app the owner never agreed to.
      */
     private val PACKAGE_ID = Regex("""[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+""")
+
+    /**
+     * V-28: who should receive an intent when several apps can.
+     *
+     * OriginOS can show a chooser, or pick a vivo duplicate of the clock/contacts/settings app, when an intent names
+     * no package. The owner's intent here is "the system's own app", so this rule prefers a [IntentHandler.system]
+     * handler in the current profile; the phone's own default is the tie-break, then the first remaining handler.
+     * A non-system default loses to a system handler on purpose — that is the whole reason this exists.
+     *
+     * The chosen package is then pinned by the caller (`Intent.setPackage` for `startActivity`, `-n`/`-p` for the
+     * shell form), so a chooser cannot appear at all.
+     */
+    fun chooseHandler(handlers: List<IntentHandler>, defaultPackage: String? = null): IntentHandler? {
+        val visible = handlers.filter { it.currentProfile }
+        val system = visible.filter { it.system }
+        return system.firstOrNull { it.packageName == defaultPackage }
+            ?: system.firstOrNull()
+            ?: visible.firstOrNull { it.packageName == defaultPackage }
+            ?: visible.firstOrNull()
+            // Every handler is in another profile: still choose one so `handlerRefusal` can name `work_profile`
+            // instead of "nobody", which would be a lie about why nothing opened.
+            ?: handlers.firstOrNull { it.system }
+            ?: handlers.firstOrNull()
+    }
 
     /** Refused(NoHandler | ThirdPartyHandler | WorkProfile) or null; [IntentHandlerAnswer.Unknown] cannot refuse. */
     fun handlerRefusal(answer: IntentHandlerAnswer): Refusal? = when (answer) {
@@ -483,6 +513,7 @@ object SystemIntents {
         is SystemIntent.AddEvent -> true
         is SystemIntent.OpenLink, is SystemIntent.ShareText, is SystemIntent.WriteClipboard,
         is SystemIntent.SetAlarm, is SystemIntent.SetTimer, is SystemIntent.OpenSettings,
+        SystemIntent.ShowAlarms,
         -> false
     }
 
@@ -511,7 +542,7 @@ object SystemIntents {
         is SystemIntent.OpenLink, is SystemIntent.ShareText, is SystemIntent.WriteClipboard ->
             dev.pocketagent.contracts.MAIN_DISPLAY_ID
         // An alarm and a timer have no editor to finish (and ask for no UI at all when the clock app honours it).
-        is SystemIntent.SetAlarm, is SystemIntent.SetTimer -> taskDisplayId
+        is SystemIntent.SetAlarm, is SystemIntent.SetTimer, SystemIntent.ShowAlarms -> taskDisplayId
         // A settings page is the model's workspace, not a message to the owner.
         is SystemIntent.OpenSettings -> taskDisplayId
     }

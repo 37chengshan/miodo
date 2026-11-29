@@ -1192,10 +1192,11 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         if (displayId != dev.pocketagent.contracts.MAIN_DISPLAY_ID) return commitIntentOnDisplay(prep, built, displayId)
         // Who would receive it, before anything is started: an intent this app built must not be handed to a
         // third-party clock, calendar or settings app, and a handler in another profile's screens is not one this
-        // task can see. The engine refused what it could see before asking the owner; this is the same judgement
-        // again at the layer that launches, which is what makes it a guarantee rather than a convention.
+        // task can see. V-28: `handlerOf` also prefers a system handler among duplicates and pins `built` to it,
+        // so OriginOS's chooser or a vivo duplicate cannot take the intent.
+        val handlerAnswer = SystemIntentsAndroid.handlerOf(service, built)
         dev.pocketagent.sysintent.SystemIntents
-            .handlerRefusal(SystemIntentsAndroid.handlerOf(service, built))
+            .handlerRefusal(handlerAnswer)
             ?.let { refusal ->
                 recordIntent(
                     prep,
@@ -1241,9 +1242,12 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         displayId: Int,
     ): InputCommit {
         // The same handler check as the owner's-screen path, made before the command exists: `am start` resolves on
-        // whoever owns that display, and asking here is what keeps a third-party clock app out of it.
+        // whoever owns that display, and asking here is what keeps a third-party clock app out of it. V-28: the
+        // chosen handler is also passed into the command as `-n pkg/class`, so no chooser is possible on the shell
+        // path either.
+        val handlerAnswer = SystemIntentsAndroid.handlerOf(service, built)
         dev.pocketagent.sysintent.SystemIntents
-            .handlerRefusal(SystemIntentsAndroid.handlerOf(service, built))
+            .handlerRefusal(handlerAnswer)
             ?.let { refusal ->
                 recordIntent(
                     prep,
@@ -1253,11 +1257,13 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                 )
                 return ImmediateCommit(notDispatched(refusal))
             }
+        val handler = (handlerAnswer as? dev.pocketagent.sysintent.IntentHandlerAnswer.Found)?.handler
         val command = runCatching {
             dev.pocketagent.sysintent.IntentCommand.forDisplay(
                 prep.intent,
                 displayId,
                 ownPackage = service.packageName,
+                handler = handler,
             )
         }.getOrNull()
         if (command == null) {

@@ -50,6 +50,9 @@ internal object SystemIntentsAndroid {
                 putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, intent.skipUi)
                 intent.label?.let { putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, it) }
             }
+            is SystemIntent.ShowAlarms -> base.apply {
+                action = android.provider.AlarmClock.ACTION_SHOW_ALARMS
+            }
             is SystemIntent.AddEvent -> base.apply {
                 // The insert form opens the calendar's own composer, which is the confirmation this action relies on.
                 action = Intent.ACTION_INSERT
@@ -107,13 +110,41 @@ internal object SystemIntentsAndroid {
         }
     }
 
-    /** Who would receive [built] on this phone, as the platform resolves it. */
+    /**
+     * Who would receive [built] on this phone, after preferring the system handler among duplicates (V-28).
+     *
+     * [SystemIntents.chooseHandler] is the rule; this supplies the platform facts and **pins** [built] to the chosen
+     * package, so neither a chooser nor a vivo duplicate can take the owner's intent. The pre-flight and the commit
+     * both call this, so the package the engine approved is the package that opens.
+     */
     fun handlerOf(context: Context, built: Intent): IntentHandlerAnswer {
-        val info: ResolveInfo = runCatching {
-            context.packageManager.resolveActivity(built, PackageManager.MATCH_DEFAULT_ONLY)
-        }.getOrNull() ?: return IntentHandlerAnswer.Nobody
-        val app: ApplicationInfo = runCatching { info.activityInfo?.applicationInfo }.getOrNull()
+        val pm = context.packageManager
+        val default: ResolveInfo? = runCatching {
+            pm.resolveActivity(built, PackageManager.MATCH_DEFAULT_ONLY)
+        }.getOrNull()
+        val infos = runCatching {
+            pm.queryIntentActivities(built, PackageManager.MATCH_ALL)
+        }.getOrNull().orEmpty()
+        val candidates = (infos + listOfNotNull(default))
+            .mapNotNull(::handlerFor)
+            .distinctBy { it.packageName to it.className }
+        if (candidates.isEmpty()) return IntentHandlerAnswer.Nobody
+        val defaultPackage = default?.activityInfo?.packageName
+        val chosen = dev.pocketagent.sysintent.SystemIntents.chooseHandler(candidates, defaultPackage)
             ?: return IntentHandlerAnswer.Nobody
+        // Pin: the one package the owner's intent goes to. `setPackage` also removes the chooser.
+        runCatching { built.setPackage(chosen.packageName) }
+        android.util.Log.i(
+            "MiodoIntent",
+            "resolve action=${built.action} pkg=${chosen.packageName} class=${chosen.className} " +
+                "system=${chosen.system} default=${defaultPackage ?: "none"} candidates=${candidates.size}",
+        )
+        return IntentHandlerAnswer.Found(chosen)
+    }
+
+    /** One resolve result as the policy's facts: package, component, preinstalled-ness and profile. */
+    private fun handlerFor(info: ResolveInfo): IntentHandler? {
+        val app: ApplicationInfo = runCatching { info.activityInfo?.applicationInfo }.getOrNull() ?: return null
         // Preinstalled or an update of a preinstalled app: the clock, calendar or settings the system image ships.
         // A `FLAG_SYSTEM` app installed by the OEM counts; an app the owner installed from the store does not.
         val system = (app.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
@@ -123,13 +154,11 @@ internal object SystemIntentsAndroid {
         val handlerUser = app.uid / PER_USER_UID_RANGE
         val currentProfile = runCatching { handlerUser == android.os.Process.myUid() / PER_USER_UID_RANGE }
             .getOrDefault(true)
-        return IntentHandlerAnswer.Found(
-            IntentHandler(
-                packageName = app.packageName,
-                className = info.activityInfo?.name,
-                system = system,
-                currentProfile = currentProfile,
-            ),
+        return IntentHandler(
+            packageName = app.packageName,
+            className = info.activityInfo?.name,
+            system = system,
+            currentProfile = currentProfile,
         )
     }
 
