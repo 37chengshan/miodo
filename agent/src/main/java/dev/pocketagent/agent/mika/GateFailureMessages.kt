@@ -34,6 +34,7 @@ internal object GateFailureMessages {
         "no_target_window" to "No capturable target app window was found on this display. Call phone_diagnose to check if the app closed or moved.",
         "inline_timeout" to "Inline screen capture timed out on the virtual display helper. Retry once or call hand_to_user if the screen stays unreadable.",
         "launch_refused" to "That app could not be opened here (not installed, blocked, or not allowed for this task). Call phone_list_apps to pick an installed app, or tell the user which app is missing.",
+        "launch_blocked_by_system" to "The system refused to open that app on this screen (both launch ways failed). Call phone_list_apps to check the package, or tell the user the phone blocked it; do not retry the same launch.",
         "invalid_package" to "No package name was given. Call phone_list_apps and pass one of the listed package names.",
         "gate_error" to "The host approval gate threw an unexpected error and nothing was dispatched. Observe the screen before retrying.",
         "unknown_outcome" to "The device accepted the input but its outcome could not be confirmed. Do not repeat blindly: observe the screen first to check whether it took effect.",

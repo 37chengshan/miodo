@@ -222,7 +222,7 @@ class GateFailureAndEffectTest {
 
         val launch = p.openApp("com.android.chrome") as MikaActionResult.Failed
         // CAP-3 made launch a real host seam (no longer "launch_not_an_input"); an unwired seam refuses, with a hint.
-        assertEquals("launch_refused", launch.reason)
+        assertEquals("launch_blocked_by_system", launch.reason)
         assertTrue("hint tells model to call phone_list_apps: ${launch.hint}", launch.hint.orEmpty().contains("phone_list_apps"))
 
         val keyRefusal = p.pressKey(66) as MikaActionResult.Failed

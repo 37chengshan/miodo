@@ -155,6 +155,30 @@ class MikaPathWiringTest {
     }
 
     @Test
+    fun theMikaLaunchSeamTriesAppThenShellThenEndsBlocked() {
+        // V-04/H17: order and ending are wiring, not prose. A run that silently keeps reading after both ways
+        // refused is the device bug this guards.
+        assertTrue("the Mika lease branch uses the ordered seam", "launchOnLeaseDisplayMika(" in source)
+        assertTrue("the two ways come from one policy", "LaunchWays.run(" in source)
+        assertTrue("each attempt is grep-able", "\"MiodoLaunch\"" in source)
+        assertTrue("a blocked launch is its own cause", "LAUNCH_BLOCKED_BY_SYSTEM" in source)
+        assertTrue("the run ends on it instead of reading main", "launch_blocked_by_system" in source)
+        val port = java.io.File("src/main/java/dev/pocketagent/agent/mika/GateScreenPort.kt").readText()
+        assertTrue("the model's phone_launch_app uses the host seam", "private val launchApp: suspend (packageName: String, cold: Boolean) -> Boolean" in port)
+        assertTrue("a refused launch says which one it was", "launch_blocked_by_system" in port)
+    }
+
+    @Test
+    fun theMikaSwitchUsesTheReboundEngineAndHonoursCold() {
+        val mika = java.io.File("src/main/java/dev/pocketagent/agent/mika/MikaRun.kt").readText()
+        assertTrue("after a switch reads use the rebound engine", "observationForRun()" in mika)
+        assertTrue("and the stamp too", "latestStampForRun()" in mika)
+        assertTrue("the port is rebound on a successful switch", "?.rebind(next, pkg)" in mika)
+        assertTrue("the factory can rebuild the engine", "rebuildEngineFor = { target ->" in source)
+        assertTrue("cold reaches the launch intent", "FLAG_ACTIVITY_CLEAR_TASK" in source)
+    }
+
+    @Test
     fun theMikaFactoryCarriesHistoryAppsAndTheHostSeams() {
         // C1/C7: prior turns are the conversation's own allowed rows, paired for Mika; B4/C6: the app list is the
         // old planner's sorted list. b16/H8: the display and the escape watcher are the session's live facts, and
@@ -169,6 +193,8 @@ class MikaPathWiringTest {
             "moveTask = if (leaseId != null)",
             "waitForOwner = waitForOwner,",
             "confirmationQuestion = {",
+            "openApp = { target, cold -> openAppDuringRunCancellable(target, cold) },",
+            "rebuildEngineFor = { target ->",
         )) {
             assertTrue("the Mika factory must wire `$needed`", needed in factory)
         }

@@ -189,6 +189,23 @@ internal class MikaRun(
         val confirmationQuestion: ((ConfirmationRequest) -> Pair<String, List<String>>)? = null,
         /** Lightweight single-snapshot read (no stability loop) used by `phone_wait` appear/disappear polls. */
         val observeLight: (() -> dev.pocketagent.contracts.Observation)? = null,
+        /**
+         * Review #3 (c): builds the gate for the app `open_app` moved this run to.
+         *
+         * A switch launches a different package, but the engine still carries the old `targetPackage` and the old
+         * conversation's `recipientRef` — a send in the new app would be judged against the app it left. The
+         * session's `rebuildEngineFor` settles the old approval and builds the new engine; this run then submits
+         * through it and reads the new display's backend. Null means a host that cannot rebind (tests, replays).
+         */
+        val rebuildEngineFor: (suspend (String) -> dev.pocketagent.engine.ApprovalEngine?)? = null,
+        /**
+         * V-04: the host's launch seam for `phone_launch_app` (the session's `openAppDuringRun`).
+         *
+         * Null keeps the old typed refusal for a host with no device layer. On the device it is the one launch path
+         * that knows this task's display and the ordered app-options/shell attempts, so the model's launch tool and
+         * the planned target's launch cannot take two different routes.
+         */
+        val openApp: (suspend (String, Boolean) -> Boolean)? = null,
     )
 
     /** What a finished run tells the session. [status] is the loop's own ending, not a sentence. */
@@ -257,6 +274,15 @@ internal class MikaRun(
     /** F5C item 6: writes this run's observation rows, one per read whose tool result reaches the bridge. */
     private val observeTrace = MikaObserveTrace(options.observeTrace)
 
+    /**
+     * Review #3 (c): the engine a successful `open_app` switch moved this run to, or null before any switch.
+     *
+     * Every later read and submit uses this engine's backend and gate, not the one that was built for the app the
+     * run left. Null is the ordinary first segment and every test without a rebind seam.
+     */
+    @Volatile
+    private var boundEngine: dev.pocketagent.engine.ApprovalEngine? = null
+
     /** F12: the last tool the model called, including tools that never reach the port (end_not_done, hand_to_user). */
     @Volatile
     private var lastTool: String? = null
@@ -323,7 +349,7 @@ internal class MikaRun(
             handedOver = options.handedOver,
             listTasks = options.listTasks,
             moveTask = options.moveTask,
-            observe = { boundObservation(options) },
+            observe = { observationForRun() },
             clock = options.clock,
             actions = { holder[0]?.actions?.toList().orEmpty() },
             log = { line -> DisplayPlanningView.logger(line) },
@@ -335,10 +361,31 @@ internal class MikaRun(
             runId = options.runId,
             clock = options.clock,
             observe = { guard.read().also { lastRead = it; observeTrace.read(it) } },
-            latestStamp = { options.latestStamp() },
+            latestStamp = { latestStampForRun() },
             onAction = { action -> publishAction(action) },
             waiter = ScreenQuietWaiter(contentVersion = options.contentVersion),
-            launchApp = options.launchApp,
+            // One launch seam: MSP's cancellable, cold-aware launcher when the host gives one (else CAP-3's), then the
+            // review #3 (c) rebind so a send in the new app is judged by that app's engine, never the one it left.
+            launchApp = { pkg: String, cold: Boolean ->
+                val opened = options.openApp?.invoke(pkg, cold) ?: options.launchApp(pkg, cold)
+                val rebuild = options.rebuildEngineFor
+                when {
+                    !opened -> false
+                    rebuild == null -> true
+                    else -> {
+                        val next = runCatching { rebuild(pkg) }.getOrNull()
+                        if (next == null) {
+                            DisplayPlanningView.logger("mika-launch rebind failed pkg=$pkg")
+                            false
+                        } else {
+                            boundEngine = next
+                            holder[0]?.rebind(next, pkg)
+                            DisplayPlanningView.logger("mika-launch rebind pkg=$pkg engine=ok")
+                            true
+                        }
+                    }
+                }
+            },
             // CAP-3's live list when the host gives one, else MSP's list captured at task start: one source for the model.
             installedApps = { options.listApps().ifEmpty { options.installedApps } },
             media = options.media,
@@ -398,7 +445,9 @@ internal class MikaRun(
             // has to kill, and Mika's own default is meant for a supervised agent.
             maxSteps = options.maxSteps,
             sink = EventBridge(),
-            retry = RetryPolicy(),
+            // A single transient failure (a network timeout, one 5xx) gets one retry; a provider that keeps failing
+            // must not spend the task's whole wall budget on backoff. Non-transient answers are not retried (RetryPolicy.transient).
+            retry = RetryPolicy(maxRetries = 1),
             flags = options.flags,
             clock = options.clock,
             // C4/C6: the same installed list the old planner puts in its prompt, for Mika's knowledge matching and
@@ -813,8 +862,25 @@ internal class MikaRun(
      * screen this run is looking at", and handing it to the loop would let a model act on a picture of somewhere
      * else. A blank frame is the honest answer — Mika's loop already treats an unreadable screen as a reason to wait.
      */
-    private fun boundObservation(options: Options): dev.pocketagent.contracts.Observation {
-        val obs = options.observe()
+    /** The observation for this read: the rebound engine's backend after a switch, the session's before it. */
+    private fun observationForRun(): dev.pocketagent.contracts.Observation {
+        val engine = boundEngine
+        return if (engine == null) boundObservation(options) else boundObservationOf(options, engine.observeForLoop())
+    }
+
+    /** The stamp the submit-time check reads, from the engine this run currently submits through. */
+    private fun latestStampForRun(): dev.pocketagent.contracts.ObservationStamp? {
+        val engine = boundEngine
+        return if (engine == null) options.latestStamp() else engine.latestStampForRun()
+    }
+
+    private fun boundObservation(options: Options): dev.pocketagent.contracts.Observation =
+        boundObservationOf(options, options.observe())
+
+    private fun boundObservationOf(
+        options: Options,
+        obs: dev.pocketagent.contracts.Observation,
+    ): dev.pocketagent.contracts.Observation {
         // A frame from another display, another app or an older generation is not "the screen this run is looking
         // at". The honest answer is a blank frame: Mika's loop treats an unreadable screen as a reason to wait, and
         // the host guard's empty-tree rules decide when waiting is over. Returning the foreign frame itself is how a

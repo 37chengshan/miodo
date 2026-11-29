@@ -62,10 +62,10 @@ import dev.pocketagent.engine.ObservationFacts
  * (`stableRefs` stays off on this path: a second numbering layer over the same duplicate refs could only disagree.)
  */
 internal class GateScreenPort(
-    private val engine: ApprovalEngine,
+    @Volatile private var engine: ApprovalEngine,
     /** The display this run is on; a frame from another display is not this run's screen. */
     private val displayId: Int,
-    private val packageName: String,
+    @Volatile private var packageName: String,
     private val runId: String,
     private val clock: () -> Long,
     /** The observation the loop should read, already captured through F2's path. */
@@ -85,7 +85,7 @@ internal class GateScreenPort(
     /** Event-driven quiet-window waiter for [waitStable] and [waitFor]; default no-op when unwired. */
     private val waiter: ScreenQuietWaiter = ScreenQuietWaiter(contentVersion = { null }),
     /** The session's own launch seam; false is a refusal, never a second launcher. */
-    private val launchApp: (packageName: String, cold: Boolean) -> Boolean = { _, _ -> false },
+    private val launchApp: suspend (packageName: String, cold: Boolean) -> Boolean = { _, _ -> false },
     /** The installed-app list for `phone_list_apps`; empty when the host has no list. */
     private val installedApps: () -> List<Pair<String, String>> = { emptyList() },
     /** Media and event-stream backing for screenshotPng, frameGrid, OCR, checkScreen, and event waiters. */
@@ -429,6 +429,9 @@ internal class GateScreenPort(
         return swipe(points.first().first, points.first().second, points.last().first, points.last().second, durationMs)
     }
 
+    /** The engine this port currently submits through. */
+    fun currentEngine(): ApprovalEngine = engine
+
     /**
      * F5C item 3 + Gap #10: back, through `ActionParams.Back`, falling back to an on-screen back/up affordance
      * ([BackAffordance.find]) when global back is swallowed (screen unchanged) or unavailable. The fallback tap
@@ -454,6 +457,20 @@ internal class GateScreenPort(
             frameHeight = baseRead.frameHeight,
         )
         return submit(backTarget, null, "back_fallback", ActionParams.Tap, fallbackRead, keySuffix = ":fallback")
+    }
+
+    /**
+     * Review #3 (c): after a launch moved the run to [pkg], submit through the engine built for that app.
+     *
+     * The old engine's targetPackage and recipientRef describe the app the run left; keeping it is how a send in
+     * the new app is judged against the old one. The issued alias/read table is cleared because every alias and
+     * generation belonged to the old engine's observation backend.
+     */
+    fun rebind(next: ApprovalEngine, pkg: String) {
+        engine = next
+        packageName = pkg
+        current = null
+        issued.clear()
     }
 
     /**
@@ -498,7 +515,8 @@ internal class GateScreenPort(
         return if (launchApp(packageName, cold)) {
             ActionResult.Ok(changed = null)
         } else {
-            ActionResult.Failed("launch_refused", GateFailureMessages.hintFor("launch_refused"))
+            // MSP V-04: the host already tried app options then the shell; a refusal here is the system's.
+            ActionResult.Failed("launch_blocked_by_system", GateFailureMessages.hintFor("launch_blocked_by_system"))
         }
     }
 
@@ -523,10 +541,78 @@ internal class GateScreenPort(
 
     // Gap #4 hygiene: these methods are still default `unsupported` in this port. Do not advertise tools that can
     // only fail; launch/list/open-link are either implemented above or gated by the host's own flags.
-    override val supportsSystemActions: Boolean get() = false
+    override val supportsSystemActions: Boolean get() = true // V-28: systemAction below
     override val supportsSetWheel: Boolean get() = false
     override val supportsSystemCommand: Boolean get() = false
     override val supportsShareText: Boolean get() = false
+
+    /**
+     * V-28: alarm/timer/calendar intents go through the same gate every action does.
+     *
+     * The engine's system-intent path resolves the system handler, pins the package (so OriginOS cannot show its
+     * chooser or open a vivo duplicate) and launches on the display the intent belongs to. This port supplies only
+     * the mapping from Mika's [com.wangzan101.mika.core.uistate.SystemAction]; a kind with no host intent yet is
+     * refused honestly rather than pretended.
+     */
+    override suspend fun systemAction(
+        action: com.wangzan101.mika.core.uistate.SystemAction,
+    ): com.wangzan101.mika.core.uistate.SystemActionResult {
+        val intent = when (action) {
+            is com.wangzan101.mika.core.uistate.SystemAction.SetAlarm ->
+                dev.pocketagent.sysintent.SystemIntent.SetAlarm(
+                    hour = action.hour,
+                    minute = action.minute,
+                    label = action.label,
+                    days = action.days,
+                    vibrate = action.vibrate ?: false,
+                )
+            is com.wangzan101.mika.core.uistate.SystemAction.SetTimer ->
+                dev.pocketagent.sysintent.SystemIntent.SetTimer(action.seconds, action.label)
+            is com.wangzan101.mika.core.uistate.SystemAction.AddCalendarEvent ->
+                dev.pocketagent.sysintent.SystemIntent.AddEvent(
+                    title = action.title,
+                    beginMs = action.beginMs,
+                    endMs = action.endMs,
+                    allDay = action.allDay,
+                    location = action.location,
+                    description = action.description,
+                )
+            com.wangzan101.mika.core.uistate.SystemAction.ShowAlarms ->
+                dev.pocketagent.sysintent.SystemIntent.ShowAlarms
+        }
+        val obs = observe()
+        val window = foreground(obs)
+            ?: return com.wangzan101.mika.core.uistate.SystemActionResult(
+                ActionResult.Failed("no_foreground_window"),
+            )
+        val read = current ?: issue(obs).also { current = it }
+        val request = ActionRequest(
+            actionId = "$runId-sys-${clock()}",
+            toolCallId = key(),
+            observationGeneration = read.generation,
+            target = ActionTarget(
+                ref = "",
+                pkg = window.pkg,
+                windowId = window.windowId,
+                windowType = window.type,
+                displayId = displayId,
+            ),
+            params = ActionParams.System(intent),
+            deadline = clock() + ACTION_DEADLINE_MS,
+        )
+        val result = runCatching { engine.submit(request) }.getOrElse {
+            return com.wangzan101.mika.core.uistate.SystemActionResult(ActionResult.Failed("gate_error"))
+        }
+        val status = result.action.status
+        return com.wangzan101.mika.core.uistate.SystemActionResult(
+            result = when (status) {
+                ActionStatus.COMPLETED, ActionStatus.DISPATCHED -> ActionResult.Ok(changed = true)
+                ActionStatus.UNKNOWN -> ActionResult.Failed("unknown_outcome")
+                ActionStatus.NOT_DISPATCHED -> ActionResult.Failed(result.action.reason ?: "refused")
+            },
+            handledBy = window.pkg.takeIf { status == ActionStatus.COMPLETED },
+        )
+    }
 
     // ---- the one place an input is asked for -------------------------------------------------
 

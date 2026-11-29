@@ -534,7 +534,20 @@ internal fun mikaEndingOf(ending: dev.pocketagent.agent.mika.MikaRun.Finished): 
         is com.wangzan101.mika.core.agent.TaskState.Succeeded -> LoopResult.Done(ending.answer.orEmpty())
         is com.wangzan101.mika.core.agent.TaskState.Failed -> LoopResult.HandedBack(
             when (status.kind) {
-                com.wangzan101.mika.core.agent.FailKind.Model -> dev.pocketagent.agent.display.LoopHandback.MODEL_FAILED
+                com.wangzan101.mika.core.agent.FailKind.Model -> when (status.code) {
+                    // F5C item 7 + V-28: four provider causes, four sentences. The card's next step differs for a
+                    // rejected key, a rate limit, a provider 5xx and an unreachable service; one generic "model
+                    // failed" sent the owner to the wrong page for all four.
+                    com.wangzan101.mika.core.agent.FailureCode.ModelAuth ->
+                        dev.pocketagent.agent.display.LoopHandback.MODEL_KEY
+                    com.wangzan101.mika.core.agent.FailureCode.ModelRateLimited ->
+                        dev.pocketagent.agent.display.LoopHandback.MODEL_RATE
+                    com.wangzan101.mika.core.agent.FailureCode.ModelServer ->
+                        dev.pocketagent.agent.display.LoopHandback.MODEL_SERVER
+                    com.wangzan101.mika.core.agent.FailureCode.ModelUnreachable ->
+                        dev.pocketagent.agent.display.LoopHandback.MODEL_UNREACHABLE
+                    else -> dev.pocketagent.agent.display.LoopHandback.MODEL_FAILED
+                }
                 com.wangzan101.mika.core.agent.FailKind.StepLimit,
                 com.wangzan101.mika.core.agent.FailKind.TokenLimit,
                 com.wangzan101.mika.core.agent.FailKind.TimeLimit,

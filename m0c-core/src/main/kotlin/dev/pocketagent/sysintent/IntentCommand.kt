@@ -35,12 +35,22 @@ object IntentCommand {
     /**
      * The command for [intent] on [displayId], or null when this intent has no shell-sendable form.
      *
+     * [handler] is the phone's resolved receiver, when the caller could resolve one. V-28: the package is pinned
+     * with `-n pkg/class` (or `-p pkg` when the class is not known), so OriginOS's chooser or a vivo duplicate
+     * clock/settings app cannot answer an intent whose package was left open. The component is platform-resolved
+     * and sanitized here anyway, because a shell command is not the place to trust a caller.
+     *
      * Null is not "something went wrong": the calendar's editor is meant to open on the owner's display through the
      * app's own `startActivity`, and asking for a shell command for it would be a misunderstanding of the design.
      */
-    fun forDisplay(intent: SystemIntent, displayId: Int, ownPackage: String = ""): Command? {
+    fun forDisplay(
+        intent: SystemIntent,
+        displayId: Int,
+        ownPackage: String = "",
+        handler: IntentHandler? = null,
+    ): Command? {
         if (displayId <= 0) return null
-        val prefix = "am start --display $displayId"
+        val prefix = "am start --display $displayId" + pinArg(handler)
         return when (intent) {
             is SystemIntent.SetAlarm -> Command(
                 buildString {
@@ -70,6 +80,10 @@ object IntentCommand {
             )
             // Settings pages: the action is a constant from a closed enum, so it cannot be steered by the model at
             // all. Only APP_DETAILS needs data, and that is our own package name — not the model's.
+            SystemIntent.ShowAlarms -> Command(buildString {
+                append(prefix)
+                append(" -a android.intent.action.SHOW_ALARMS")
+            })
             is SystemIntent.OpenSettings -> Command(
                 buildString {
                     append(prefix)
@@ -102,6 +116,22 @@ object IntentCommand {
      * than sent.
      */
     private fun safePackage(pkg: String): String = pkg.filter { it.isLetterOrDigit() || it == '.' || it == '_' }
+
+    /**
+     * `-n pkg/class` when both parts are known, else `-p pkg`, else nothing.
+     *
+     * The class is platform-resolved; a name that would need quoting is dropped rather than quoted, leaving the
+     * package pin (which still prevents a chooser) in force.
+     */
+    private fun pinArg(handler: IntentHandler?): String {
+        val pkg = handler?.packageName?.let(::safePackage)?.takeIf { it.isNotBlank() } ?: return ""
+        val rawClass = handler.className?.takeIf { it.isNotBlank() }
+        if (rawClass == null) return " -p $pkg"
+        val full = if (rawClass.startsWith(".")) pkg + rawClass else rawClass
+        val safeClass = full.filter { it.isLetterOrDigit() || it == '.' || it == '$' || it == '_' }
+        if (safeClass.length != full.length || safeClass.isBlank()) return " -p $pkg"
+        return " -n $pkg/$safeClass"
+    }
 
     fun isUnresolved(output: String): Boolean {
         val t = output.lowercase()

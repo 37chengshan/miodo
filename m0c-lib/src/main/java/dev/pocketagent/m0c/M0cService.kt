@@ -2834,6 +2834,95 @@ class M0cService : AccessibilityService() {
     fun launchOnTaskDisplay(pkg: String, activity: String): Boolean = launchOnTaskDisplay(pkg, activity, taskDisplayId())
 
     /**
+     * V-04 / H17: the app's own `ActivityOptions.setLaunchDisplayId` attempt.
+     *
+     * The measured OriginOS failure was a background start that was refused here, or accepted and then landed the
+     * task on display 0. This method only asks the platform; the caller proves the landing
+     * ([waitForTaskOnDisplay]) and falls back to the lease shell before it reports a blocked launch. A throw is
+     * a refusal, not a crash: on most Android versions an app uid may not set another display at all.
+     */
+    fun startActivityOnTaskDisplayFromApp(
+        pkg: String,
+        activity: String,
+        display: Int,
+        cold: Boolean = false,
+    ): Boolean {
+        lastLaunchRefusal = null
+        if (display == MAIN_DISPLAY_ID) {
+            lastLaunchRefusal = "main_display"
+            return false
+        }
+        val lease = displayLeases[display]
+        if (lease == null || lease.binding.displayId != display) {
+            lastLaunchRefusal = "no_lease"
+            Log.w(TAG, "launch-app-options refused display=$display reason=no_lease")
+            return false
+        }
+        val intent = android.content.Intent(android.content.Intent.ACTION_MAIN)
+            .setClassName(pkg, activity)
+            .addFlags(
+                android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                    android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                    (if (cold) android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK else 0),
+            )
+        val options = android.app.ActivityOptions.makeBasic().apply {
+            setLaunchDisplayId(display)
+        }
+        return runCatching {
+            startActivity(intent, options.toBundle())
+            Log.i(TAG, "launch-app-options display=$display pkg=$pkg accepted")
+            true
+        }.getOrElse { e ->
+            lastLaunchRefusal = "app_options_refused"
+            Log.w(TAG, "launch-app-options display=$display pkg=$pkg refused ${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    /**
+     * Waits until the launched package has a root task on [display], or proves it is on the owner's screen.
+     *
+     * This is the landing proof for the app-options way. A task that went to display 0 is not a success — that is
+     * exactly the silent main-screen run this fix forbids — and returns false immediately once the listing shows it
+     * there. Without a shell the observation backend is asked instead.
+     */
+    fun waitForTaskOnDisplay(
+        display: Int,
+        pkg: String,
+        timeoutMs: Long = LANDING_DEADLINE_MS,
+    ): Boolean {
+        if (display == MAIN_DISPLAY_ID) return false
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val roots = listRootTasks()
+            if (roots != null) {
+                if (roots.any { it.displayId == display && it.pkg == pkg }) return true
+                if (roots.any { it.displayId == MAIN_DISPLAY_ID && it.pkg == pkg }) {
+                    lastLaunchRefusal = "landed_on_main"
+                    Log.w(TAG, "launch landing display=$display pkg=$pkg result=main")
+                    return false
+                }
+            } else if (frontPackageOnDisplay(display) == pkg) {
+                return true
+            }
+            Thread.sleep(LANDING_POLL_MS)
+        }
+        val front = frontPackageOnDisplay(display)
+        if (front == pkg) return true
+        lastLaunchRefusal = if (front == null) "landing_unknown" else "landed_elsewhere"
+        Log.w(TAG, "launch landing display=$display pkg=$pkg result=missing front=$front")
+        return false
+    }
+
+    /** The lease shell's `am start --display <id> -n <component>`, without the atms helper ahead of it. */
+    fun launchOnTaskDisplayShell(
+        pkg: String,
+        activity: String,
+        display: Int,
+        expectedLeaseId: String? = null,
+    ): Boolean = launchOnTaskDisplay(pkg, activity, display, expectedLeaseId, viaAtms = false)
+
+    /**
      * b17 item 5: the same launch on the display the caller was given, not "the smallest registered one".
      *
      * A staged run is bound to the display `startTaskDisplay` handed it. Re-resolving `taskDisplayId()` at launch time
@@ -2846,6 +2935,8 @@ class M0cService : AccessibilityService() {
         activity: String,
         display: Int,
         expectedLeaseId: String? = null,
+        /** True keeps the old atms-helper-then-shell order; false runs the lease shell's `am start` directly. */
+        viaAtms: Boolean = true,
     ): Boolean {
         lastLaunchRefusal = null
         if (display == MAIN_DISPLAY_ID) return false
@@ -2890,48 +2981,52 @@ class M0cService : AccessibilityService() {
         }
         // atms first: `am start --display` exits 0 on some builds while printing "Error:", and on vivo a cold
         // launch through it landed on the owner's screen. The helper prints exactly one LAUNCH line.
-        val helperPath = runCatching { ensureLaunchHelper(transport) }.getOrNull()
-        val viaAtms = if (helperPath == null) null else runCatching {
-            transport.exec(
-                dev.pocketagent.m0c.display.LeaseLaunch.atmsCommand(display, pkg, activity, helperPath),
-                20_000,
-            )
-        }.getOrNull()
-        if (viaAtms != null && viaAtms.contains("LAUNCH result=")) {
-            val code = viaAtms.substringAfter("LAUNCH result=").takeWhile { it.isDigit() || it == '-' }.toIntOrNull()
-            Log.i(TAG, "launch display=$display via=atms code=$code pkg=$pkg")
-            recorder.record("launch", mapOf("display" to display, "via" to "atms", "code" to code))
-            // §2 review: a non-negative atms code is the platform *accepting* the intent, not proof the task landed
-            // here. Only the screen's own front window is proof — the same check the launch verifier already makes
-            // for `am start`. A task that went to display 0 instead is the escape case (§3), not a success.
-            if (code != null && code >= 0) {
-                // §3 review: one 600 ms sample is too short for a cold start (Taobao's welcome page), and the old
-                // fall-through then ran `am start` again — a second launch of the same app. Poll to a deadline
-                // instead. When the platform's own report says the task landed on display 0, that is the escape case
-                // (§3), not a reason to launch again: report it and stop.
-                val landing = pollLanding(transport, display, pkg)
-                recorder.record(
-                    "launch",
-                    mapOf("display" to display, "via" to "atms", "landing" to landing.toString()),
+        if (viaAtms) {
+            val helperPath = runCatching { ensureLaunchHelper(transport) }.getOrNull()
+            val atmsOutput = if (helperPath == null) null else runCatching {
+                transport.exec(
+                    dev.pocketagent.m0c.display.LeaseLaunch.atmsCommand(display, pkg, activity, helperPath),
+                    20_000,
                 )
-                when (landing) {
-                    Landing.Visible -> return true
-                    Landing.OnMain -> {
-                        Log.w(TAG, "launch display=$display atms landed on the owner's screen; not relaunching")
-                        recorder.record("launch-refused", mapOf("display" to display, "reason" to "landed_on_main"))
-                        return false
-                    }
-                    // The deadline passed with nothing to read: never relaunch (the app is probably opening), and
-                    // let the caller's read decide — the escape watcher (§3) is what names a task that went away.
-                    Landing.Unknown -> {
-                        Log.w(TAG, "launch display=$display atms unconfirmed before deadline; not relaunching")
-                        recorder.record("launch", mapOf("display" to display, "via" to "atms", "landing" to "unconfirmed"))
-                        return true
+            }.getOrNull()
+            if (atmsOutput != null && atmsOutput.contains("LAUNCH result=")) {
+                val code = atmsOutput.substringAfter("LAUNCH result=").takeWhile { it.isDigit() || it == '-' }.toIntOrNull()
+                Log.i(TAG, "launch display=$display via=atms code=$code pkg=$pkg")
+                recorder.record("launch", mapOf("display" to display, "via" to "atms", "code" to code))
+                // §2 review: a non-negative atms code is the platform *accepting* the intent, not proof the task landed
+                // here. Only the screen's own front window is proof — the same check the launch verifier already makes
+                // for `am start`. A task that went to display 0 instead is the escape case (§3), not a success.
+                if (code != null && code >= 0) {
+                    // §3 review: one 600 ms sample is too short for a cold start (Taobao's welcome page), and the old
+                    // fall-through then ran `am start` again — a second launch of the same app. Poll to a deadline
+                    // instead. When the platform's own report says the task landed on display 0, that is the escape case
+                    // (§3), not a reason to launch again: report it and stop.
+                    val landing = pollLanding(transport, display, pkg)
+                    recorder.record(
+                        "launch",
+                        mapOf("display" to display, "via" to "atms", "landing" to landing.toString()),
+                    )
+                    when (landing) {
+                        Landing.Visible -> return true
+                        Landing.OnMain -> {
+                            Log.w(TAG, "launch display=$display atms landed on the owner's screen; not relaunching")
+                            recorder.record("launch-refused", mapOf("display" to display, "reason" to "landed_on_main"))
+                            return false
+                        }
+                        // The deadline passed with nothing to read: never relaunch (the app is probably opening), and
+                        // let the caller's read decide — the escape watcher (§3) is what names a task that went away.
+                        Landing.Unknown -> {
+                            Log.w(TAG, "launch display=$display atms unconfirmed before deadline; not relaunching")
+                            recorder.record("launch", mapOf("display" to display, "via" to "atms", "landing" to "unconfirmed"))
+                            return true
+                        }
                     }
                 }
+            } else {
+                Log.i(TAG, "launch display=$display via=atms unavailable ${atmsOutput?.take(120)?.replace('\n', ' ')}")
             }
         } else {
-            Log.i(TAG, "launch display=$display via=atms unavailable ${viaAtms?.take(120)?.replace('\n', ' ')}")
+            Log.i(TAG, "launch display=$display via=atms skipped (shell_only)")
         }
         val output = runCatching {
             dev.pocketagent.m0c.display.ShellRetry.run({ displayExists(display) }) { transport.exec(command, timeoutMs = 20_000) }
