@@ -5,10 +5,10 @@
     <string name="think_done">Thought for %1$ds</string>
     <string name="think_untimed">Thinking</string>
     <string name="process_think">Thought %1$ds</string>
-    <string name="process_steps">%1$d steps</string>
+    <plurals name="process_steps"><item quantity="one">%1$d step</item><item quantity="other">%1$d steps</item></plurals>
     <string name="process_view">View process</string>
     <string name="process_hide">Hide process</string>
-    <string name="process_earlier">%1$d earlier steps</string>
+    <plurals name="process_earlier"><item quantity="one">%1$d earlier step</item><item quantity="other">%1$d earlier steps</item></plurals>
     <string name="reply_read_aloud">Read aloud</string>
     <string name="reply_read_stop">Stop reading</string>
     <string name="reply_ask_again">Ask again from here</string>

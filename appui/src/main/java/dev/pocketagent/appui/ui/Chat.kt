@@ -457,6 +457,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     val pills = animateFloatAsState(if (pillsWanted) 1f else 0f, if (reduce) snap() else HomeMotion.pills(), label = "pills")
     val capsuleWanted by remember(home) { derivedStateOf { HomeMotion.capsuleWanted(home, flight.value) } }
     val pillsShown by remember { derivedStateOf { pills.value > 0.01f } }
+    val typedFade = animateFloatAsState(if (draft.isEmpty()) 1f else 0f, if (reduce) snap() else Physics.quick(), label = "pillsTyped")
+    val pillsSeen = remember { derivedStateOf { pills.value * typedFade.value } }
     // The burst lives for 1.3 s and only while someone pokes the cat: a two-valued size keeps it out of the flight.
     val burstSide by remember { derivedStateOf { if (flight.value > .5f) HomeMotion.avatar else HomeMotion.homeAvatar } }
     val mood = ui.mood
@@ -507,7 +509,9 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             reopened = reopened[0],
             reduce = reduce,
             flight = flight,
-            pills = pills,
+            // Release walk 11-29: suggestions fade once the owner types (as ChatGPT), so a two-line draft never shows
+            // them squeezed under the ready card. Only their look changes: the layout (and the greeting) stays put.
+            pills = pillsSeen,
             pillsShown = pillsShown,
             bottomStackInsets = bottomStackInsets,
             lang = lang,
@@ -517,7 +521,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             backdrop = backdrop,
             editing = editing != null,
             onHomeAnchor = { homeRaw = it },
-            onPickShortcut = { draft = mergeDraft(draft, it) },
+            onPickShortcut = { if (typedFade.value > 0.5f) draft = mergeDraft(draft, it) },
             onShortcutAction = { s, edit -> if (edit) editing = s else { store.forget(s.key); shortcutsVersion++ } },
         )
 
@@ -534,7 +538,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         // F9: not drawn until the bar has been measured — on the first frame barBottom is 0 and the card sat under the
         // status bar for one frame before jumping down. It is still laid out, so its height is known by then.
         val seated = Modifier.graphicsLayer { alpha = if (barBottom > 0f) 1f else 0f }
-        if (readyShown) ReadyCard(missing, fix, seated.padding(top = with(density) { barBottom.toDp() } + 4.dp).onGloballyPositioned { noticeH = it.size.height; issueH = it.size.height })
+        if (readyShown && !(home && imeUp)) ReadyCard(missing, fix, seated.padding(top = with(density) { barBottom.toDp() } + 4.dp).onGloballyPositioned { noticeH = it.size.height; issueH = it.size.height })
         // Gemini UI P0-1: in a conversation the notice hung under the bar as an opaque strip and cut the reply
         // scrolling behind it (a table sliced in half). It now sits in the bottom stack, over the field, with the
         // other strips; the list's bottom padding already follows that stack's height.
