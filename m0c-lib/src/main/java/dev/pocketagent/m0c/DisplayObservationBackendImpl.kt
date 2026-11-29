@@ -79,6 +79,21 @@ class DisplayObservationBackend(
         // backend already uses for its own waits.
         val deadline = System.currentTimeMillis() + timeoutMillis
         var captured = service.tryCaptureAppWindowsOn(displayId)
+        // A window whose `root` is null is not an empty display and waiting cannot hand it a tree. The platform
+        // withheld the window's content, which is the fact the loop needs; spending the eight-second cold-start
+        // ceiling on it made the vivo run look like a dead screen. This early answer carries the cause.
+        if (captured.isEmpty() && service.lastCaptureRootless &&
+            dev.pocketagent.m0c.display.DisplayReads.onEmptyCapture(
+                displayPresent, elapsedMs = 0, ceilingMs = timeoutMillis, rootMissing = true,
+            ) == dev.pocketagent.m0c.display.DisplayReads.ReadAction.ReturnEmpty
+        ) {
+            stamp = null
+            android.util.Log.i(
+                "M0C",
+                "vd-observe display=$displayId tree_problem=window_without_root; not waiting capture=${service.lastCaptureNote}",
+            )
+            return empty(taskId, epoch, treeProblem = "window_without_root")
+        }
         // The topmost window is the one that counts: mid-transition (a tap that opened a sub-page) the new window
         // is on top but not laid out yet, while the page under it still has content.
         //
@@ -194,7 +209,7 @@ class DisplayObservationBackend(
     }
 
     /** The "not observable" answer: the display is kept (so the engine knows which one), nothing is readable. */
-    private fun empty(taskId: String, epoch: Long) = Observation(
+    private fun empty(taskId: String, epoch: Long, treeProblem: String? = null) = Observation(
         taskId = taskId,
         epoch = epoch,
         capturedAt = System.currentTimeMillis(),
@@ -204,6 +219,7 @@ class DisplayObservationBackend(
         displayId = displayId,
         windows = emptyList(),
         elements = emptyList(),
+        treeProblem = treeProblem,
         capabilities = emptyList(),
     )
 }

@@ -327,6 +327,9 @@ internal class MikaRun(
             clock = options.clock,
             actions = { holder[0]?.actions?.toList().orEmpty() },
             log = { line -> DisplayPlanningView.logger(line) },
+            // An empty tree is the OCR fallback's input, not an ending: the port names the reason if the picture
+            // has no text either.
+            ocrFallback = true,
         )
         val port = GateScreenPort(
             engine = options.engine,
@@ -343,6 +346,9 @@ internal class MikaRun(
             installedApps = { options.listApps().ifEmpty { options.installedApps } },
             media = options.media,
             observeLight = options.observeLight ?: { guard.read() },
+            // The frame's OCR becomes the read only when the tree has no elements; a real tree always wins.
+            enrich = { obs -> OcrObservation.enrich(obs, options.media) },
+            ocrFallback = true,
         )
         holder[0] = port
         return port

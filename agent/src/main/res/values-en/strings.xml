@@ -123,6 +123,7 @@
     <string name="agent_send_refused_already_pending">I did not send: these words to this conversation may already have gone, and I will not repeat them unconfirmed. Check the conversation first.</string>
     <string name="agent_send_refused_ledger_unavailable">I did not send: I could not save the send record, and an unrecorded send could go twice. Please confirm again.</string>
     <string name="agent_send_refused_unrecognised_control">I did not tap it: I could not tell that this button is Send, so nothing was sent. You can tap Send yourself.</string>
+    <string name="agent_send_refused_we_chat_unreadable">I did not send: I cannot read the WeChat screen, so I cannot confirm the chat title or the input box. Wait for it to settle, open the right chat, and confirm again.</string>
     <string name="agent_trigger_reminder_title">Reminder</string>
     <string name="agent_trigger_not_started">This scheduled task did not start: %1$s</string>
     <string name="agent_trigger_finished">Scheduled task finished.</string>
@@ -287,6 +288,7 @@
     <string name="agent_reason_display_lost">the virtual screen was disconnected</string>
     <string name="agent_reason_app_closed">the system closed %1$s</string>
     <string name="agent_reason_empty_tree">%1$s draws its own screen and has no readable controls, so the task cannot go on</string>
+    <string name="agent_reason_we_chat_tree">I cannot read the %1$s screen: this page has no readable controls and its picture had no recognized text. Wait for it to settle, or open it in the floating window first.</string>
     <string name="agent_reason_owner_skipped">you skipped the question, so I stopped here</string>
     <string name="agent_reason_owner_timeout">you did not answer in time, so I stopped here</string>
     <string name="agent_confirm_ask">Allow spending %3$s on “%2$s” (%1$s)?</string>

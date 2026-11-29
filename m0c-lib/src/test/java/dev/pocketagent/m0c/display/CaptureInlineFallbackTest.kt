@@ -32,6 +32,8 @@ class CaptureInlineFallbackTest {
         var fileCommands = 0
         var inlineCommands = 0
         private var greeted = false
+        /** A line larger than the caller's read buffer: the rest must come back on the next read. */
+        private var pending = ""
 
         override fun write(data: ByteArray, length: Int) {
             val line = String(data, 0, length).trim()
@@ -76,10 +78,10 @@ class CaptureInlineFallbackTest {
                 bytes.copyInto(buffer, offset, 0, n)
                 return n
             }
-            val next = inbox.pollFirst() ?: return 0
-            val bytes = next.toByteArray()
-            val n = minOf(bytes.size, length)
-            bytes.copyInto(buffer, offset, 0, n)
+            if (pending.isEmpty()) pending = inbox.pollFirst() ?: return 0
+            val n = minOf(pending.length, length)
+            pending.toByteArray().copyInto(buffer, offset, 0, n)
+            pending = pending.substring(n)
             return n
         }
 
@@ -148,19 +150,18 @@ class CaptureInlineFallbackTest {
         )
         val lease = (device.create(DebugConnectionId("c-inline-2"), DisplaySpec(1080, 2400, 420)) as DisplayCreation.Created).lease
 
-        assertFalse(device.preferInlineCapture)
+        assertTrue("vivo 11-28: inline capture is first by default", device.preferInlineCapture)
         val first = device.captureBestStillPng(lease, timeoutMs = 5_000L)
         assertNotNull(first)
         assertArrayEquals(expected, first)
-        assertTrue("inline capture should be promoted after file failure", device.preferInlineCapture)
-        assertEquals(1, live.fileCommands)
+        assertEquals("inline is tried before the broken file path", 0, live.fileCommands)
         assertEquals(1, live.inlineCommands)
 
-        // Second call goes straight to inline capture without touching the broken file path again.
+        // Second call is still inline-first and does not touch the broken file path.
         val second = device.captureBestStillPng(lease, timeoutMs = 5_000L)
         assertNotNull(second)
         assertArrayEquals(expected, second)
-        assertEquals("must not retry broken file path once promoted", 1, live.fileCommands)
+        assertEquals("must not retry broken file path", 0, live.fileCommands)
         assertEquals(2, live.inlineCommands)
     }
 

@@ -1,0 +1,136 @@
+package dev.pocketagent.agent.mika
+
+import dev.pocketagent.contracts.Bounds
+import dev.pocketagent.contracts.Element
+import dev.pocketagent.contracts.ElementRole
+import dev.pocketagent.contracts.Observation
+import dev.pocketagent.contracts.Window
+import dev.pocketagent.contracts.WindowType
+import dev.pocketagent.m0c.display.OcrLine
+
+/**
+ * The observation a self-drawn app gets from its picture.
+ *
+ * On the vivo V2405A (WeChat 8.0.80, 11-28) WeChat exposes no accessibility tree at all on either display:
+ * `uiautomator` returns one empty node and our own capture says `windows=com.tencent.mm elements=0`. Mika's answer,
+ * and the one this builds, is the current frame: each OCR line becomes a pixel-space [Element] the model can name,
+ * and the gate can turn a point tap on it into a coordinate tap.
+ *
+ * The element's ref is prefixed `ocr:` so the input layer and the send proof can tell "pixels" from "platform
+ * nodes" without a second observation type. Bounds are display pixels, not Mika's 0–999 grid: the gate's `TapAt`
+ * and gesture injection both take pixels, and mixing the two spaces is how a tap lands on a line above the target.
+ */
+internal object OcrObservation {
+
+    const val CHANNEL = "ocr"
+    const val REF_PREFIX = "ocr:"
+
+    /** Chrome at the bottom of a chat page that must not be mistaken for the message box. */
+    private val NOT_INPUT = setOf(
+        "\u53D1\u9001", "Send", "send", "\u8868\u60C5", "\u8BED\u97F3",
+        "\u6309\u4F4F \u8BF4\u8BDD", "\u6309\u4F4F\u8BF4\u8BDD", "+", "\u66F4\u591A",
+    )
+
+    /**
+     * Replace a tree-empty read with the frame's lines, or return null when the frame itself has nothing.
+     *
+     * The caller keeps the original observation when null: a real tree (even a partial one) is always better than
+     * pretending OCR saw more than it did.
+     */
+    suspend fun enrich(
+        observation: Observation,
+        media: ScreenObservationMedia,
+    ): Observation? {
+        if (observation.blockedApp || observation.elements.isNotEmpty()) return null
+        val window = observation.windows.lastOrNull { it.type == WindowType.APPLICATION } ?: return null
+        val lines = media.readOcrPixels(observation) ?: return null
+        val usable = lines.filter { line ->
+            line.text.isNotBlank() && line.bounds.size >= 4 &&
+                line.bounds[2] > line.bounds[0] && line.bounds[3] > line.bounds[1]
+        }
+        if (usable.isEmpty()) return null
+        return from(observation, window, usable)
+    }
+
+    /** Build the OCR observation from already-pixel-space lines. Pure, so the shape is a JVM test. */
+    fun from(observation: Observation, window: Window, lines: List<OcrLine>): Observation {
+        // The first text at the top is the chat title. A fixed ref lets `EngineConfig.recipientRef` name it before
+        // the read exists, which is what turns a send tap into a card with a recipient and a body.
+        val titleIndex = lines.indices.minByOrNull { lines[it].bounds[1] }
+        val inputIndex = inputIndex(lines)
+        val elements = lines.mapIndexed { index, line ->
+            element(
+                ref = if (index == titleIndex) "${REF_PREFIX}title" else "$REF_PREFIX$index",
+                role = ElementRole.TEXT,
+                label = line.text.trim(),
+                bounds = bounds(line),
+                pkg = window.pkg,
+                windowId = window.windowId,
+                displayId = observation.displayId,
+                value = null,
+            )
+        }
+        // Every OCR line is a TEXT row, as the picture saw it. The editor is a *second* address for the bottom
+        // line — the thing `SetTextAt` and `ObservationFacts.body` need — rather than a second row the model sees.
+        val input = inputIndex?.let { elements[it] }
+        return observation.copy(
+            elements = elements,
+            channel = CHANNEL,
+            ocrInput = input?.copy(
+                ref = "${REF_PREFIX}input:${observation.generation}",
+                role = ElementRole.EDIT_TEXT,
+                value = input.label,
+                actionable = true,
+            ),
+            treeProblem = null,
+        )
+    }
+
+    /**
+     * The single bottom-area line that is the message box.
+     *
+     * WeChat's draft is drawn, so OCR sees its words; it does not see an editor. The bottom band is the input,
+     * and labels that are clearly controls (a send word, the voice button) are not it. If two candidates remain, the
+     * lower one wins: the input sits below the message list.
+     */
+    private fun inputIndex(lines: List<OcrLine>): Int? {
+        if (lines.isEmpty()) return null
+        val top = lines.minOf { it.bounds[1] }
+        val bottom = lines.maxOf { it.bounds[3] }
+        val band = top + (bottom - top) * 0.62
+        return lines.indices
+            .filter { index ->
+                val text = lines[index].text.trim()
+                text.isNotBlank() &&
+                    text !in NOT_INPUT &&
+                    lines[index].bounds[1] >= band
+            }
+            .maxByOrNull { lines[it].bounds[1] }
+    }
+
+    private fun bounds(line: OcrLine): Bounds =
+        Bounds.orNull(line.bounds[0], line.bounds[1], line.bounds[2], line.bounds[3])
+            ?: error("the line was filtered for usable bounds")
+
+    private fun element(
+        ref: String,
+        role: ElementRole,
+        label: String?,
+        bounds: Bounds,
+        pkg: String,
+        windowId: Int,
+        displayId: Int,
+        value: String?,
+    ) = Element(
+        ref = ref,
+        role = role,
+        label = label,
+        value = value,
+        pkg = pkg,
+        windowId = windowId,
+        bounds = bounds,
+        visible = true,
+        actionable = true,
+        displayId = displayId,
+    )
+}

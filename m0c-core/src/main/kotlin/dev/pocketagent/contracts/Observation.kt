@@ -199,6 +199,14 @@ data class Observation(
     val incarnation: String = "default",
     val windows: List<Window>,
     val elements: List<Element>,
+    /**
+     * Why this observation has no usable tree, when the backend can name it.
+     *
+     * A window whose `root` the accessibility service was never handed is not "no screen": the window is there,
+     * WeChat's page is drawn, and the read has a cause the owner can act on. The platform-provided reason travels
+     * here so the loop can end with that cause instead of spending its blind allowance and reporting NO_VIEW.
+     */
+    val treeProblem: String? = null,
     val capabilities: List<Capability> = emptyList(),
     /** Current IME action key, when the backend can observe it. */
     val imeKey: Element? = null,
@@ -221,6 +229,21 @@ data class Observation(
      * (a blinking caret), and the step's movement check must not fail because of that.
      */
     val frame: FrameSample? = null,
+    /**
+     * Which read produced this observation: `tree`, `ocr`, or null for a caller that does not say.
+     *
+     * The channel is a fact the gate and the send proof need: an OCR element has no platform node behind it, so
+     * a tap must be a coordinate tap and a title/draft proof has to read pixels rather than accessibility attributes.
+     */
+    val channel: String? = null,
+    /**
+     * The message box found in an OCR read, when the tree has no editable node.
+     *
+     * OCR sees the draft's words and its bounds, not whether the pixels belong to an editor. The adapter that read
+     * the picture names the single bottom-area line that is the input, so [ObservationFacts.inputElement] can
+     * return it without teaching every caller to guess from geometry.
+     */
+    val ocrInput: Element? = null,
 ) {
     fun stamp(): ObservationStamp =
         ObservationStamp(taskId, epoch, displayId, incarnation, generation, contentVersion)
@@ -321,9 +344,15 @@ fun Observation.displayProblem(displayId: Int): String? = when {
  * element that happens to share the name on another screen — the shape of the double-display counter-example. This
  * is the one rule used by the observation-side lookups *and* by the SetText read-back, so they cannot drift.
  */
-fun Observation.observedElement(target: ActionTarget): Element? = elements.firstOrNull {
-    it.displayId == target.displayId &&
-        it.pkg == target.pkg &&
-        it.ref == target.ref &&
-        (target.windowId <= 0 || it.windowId == target.windowId)
-}
+fun Observation.observedElement(target: ActionTarget): Element? =
+    elements.firstOrNull {
+        it.displayId == target.displayId &&
+            it.pkg == target.pkg &&
+            it.ref == target.ref &&
+            (target.windowId <= 0 || it.windowId == target.windowId)
+    } ?: ocrInput?.takeIf {
+        it.displayId == target.displayId &&
+            it.pkg == target.pkg &&
+            it.ref == target.ref &&
+            (target.windowId <= 0 || it.windowId == target.windowId)
+    }

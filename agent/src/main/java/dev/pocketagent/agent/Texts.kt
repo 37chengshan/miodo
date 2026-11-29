@@ -188,6 +188,14 @@ enum class TextKey {
     /** H8/H18, V-17: a window with zero nodes, or taps on an unchanged empty screen. Names the app. */
     ReasonEmptyTree,
 
+    /**
+     * WeChat's tree is empty because its own accessibility mode is off; names the app and the setting.
+     *
+     * Its own key rather than a variant of [ReasonEmptyTree]: the next step is inside WeChat's settings, and the
+     * sentence says where, instead of telling the owner the app cannot be read at all.
+     */
+    ReasonWeChatTree,
+
     /** The owner skipped the model's question; nothing was answered, so the run ended cleanly. */
     ReasonOwnerSkipped,
 
@@ -420,6 +428,9 @@ enum class TextKey {
     /** M08c: the send record could not be made durable, so the send was refused rather than left unrecorded. */
     SendRefusedLedgerUnavailable,
     SendRefusedUnrecognisedControl,
+
+    /** WeChat's page has no readable tree; the sentence names WeChat's own accessibility switch. */
+    SendRefusedWeChatUnreadable,
 
     /**
      * M07a: "Temporarily switching to %1$s" — the card line for an app the model added mid-run that the owner's

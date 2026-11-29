@@ -148,6 +148,15 @@ enum class LoopHandback {
     EMPTY_TREE,
 
     /**
+     * WeChat's tree is empty and its own accessibility mode is off.
+     *
+     * The cause is the app's setting, not our service: Mika's WeChat guide records that the list and chat pages
+     * are self-drawn; the app itself has no readable tree on the measured phone. Its own value so the card
+     * names that setting and never sends the owner to an accessibility toggle that is already on.
+     */
+    WECHAT_TREE,
+
+    /**
      * A model question was skipped: the owner pressed "skip" on the answer card.
      *
      * Its own value rather than [DECLINED]: nothing was approved or refused, the owner chose not to answer, and the
@@ -731,7 +740,9 @@ internal class DisplayAgentLoop(
         is dev.pocketagent.contracts.ActionParams.TapAt -> "tap_text"
         dev.pocketagent.contracts.ActionParams.LongPress -> "long_press"
         dev.pocketagent.contracts.ActionParams.DoubleTap -> "double_tap"
-        is dev.pocketagent.contracts.ActionParams.SetText -> "type"
+        is dev.pocketagent.contracts.ActionParams.SetText,
+        is dev.pocketagent.contracts.ActionParams.SetTextAt,
+        -> "type"
         is dev.pocketagent.contracts.ActionParams.EditorAction -> "press_key"
         is dev.pocketagent.contracts.ActionParams.Scroll -> "scroll"
         is dev.pocketagent.contracts.ActionParams.Swipe -> "swipe"
@@ -1014,6 +1025,16 @@ internal class DisplayAgentLoop(
             // A screen mid-transition (the page a tap left sliding out, the new one not laid out yet) has nothing
             // visible to act on. That is a moment, not a verdict: let it settle, and hand back only when it stays
             // unreadable. It does not count toward "the screen stopped changing" either.
+            // A window the service was never handed is neither a moment nor an empty page. The backend names it so
+            // this branch does not wait on a tree the platform has already refused to expose (Mika keeps the
+            // window; we keep the cause).
+            observation.treeProblem?.let { problem ->
+                DisplayPlanningView.logger("tree-problem run=$runId display=$displayId problem=$problem")
+                return LoopResult.HandedBack(
+                    if (packageName == WECHAT_PACKAGE) LoopHandback.WECHAT_TREE else LoopHandback.EMPTY_TREE,
+                    detail = problem,
+                )
+            }
             var view = DisplayPlanningView.from(observation, displayId, allowedPackages.current(), lastTypedElement)
             // F2: which channel described the screen the model is about to read. It travels into the observation trace,
             // because a table read from a picture has no refs at all and a reader comparing it with the raw tree
@@ -1181,12 +1202,28 @@ internal class DisplayAgentLoop(
                     // A window with *no nodes at all* is given the cold-start allowance and no more: unlike a list
                     // that is filling in, nothing is going to arrive. Twelve seconds is the same time the cold-start
                     // case gets, which covers an app whose tree is attached a moment after its first frame.
+                    // WeChat's empty page is a setting, not a cold start. Waiting the full 12 s only delays the one
+                    // sentence that helps; two seconds is enough to let a page that is genuinely mid-build draw.
+                    if (windowIsEmpty && packageName == WECHAT_PACKAGE &&
+                        nowNotEmpty - sinceEmpty >= WECHAT_TREE_PATIENCE_MS
+                    ) {
+                        DisplayPlanningView.logger(
+                            "wechat-tree-empty run=$runId display=$displayId reads=$emptyPageReads",
+                        )
+                        return LoopResult.HandedBack(LoopHandback.WECHAT_TREE, detail = "wechat_tree_unreadable")
+                    }
                     val allowance = if (windowIsEmpty) BLIND_BEFORE_FIRST_VIEW_MS else EMPTY_PAGE_MS
                     if (nowNotEmpty - sinceEmpty >= allowance || emptyPageReads > MAX_BLIND_READS_CEILING) {
                         return LoopResult.HandedBack(
-                            LoopHandback.NO_VIEW,
-                            // F2: a table that had rows and no ref is a different sentence from an empty window, and
-                            // the typed reason is what the evidence needs ("the tree was there, nothing was tappable").
+                            // A window with zero nodes is "the tree is empty", not "I could not read the screen".
+                            // F2: a table that had rows and no ref is still a different sentence, and the typed
+                            // reason is what the evidence needs ("the tree was there, nothing was tappable").
+                            if (windowIsEmpty) {
+                                if (packageName == WECHAT_PACKAGE) LoopHandback.WECHAT_TREE
+                                else LoopHandback.EMPTY_TREE
+                            } else {
+                                LoopHandback.NO_VIEW
+                            },
                             detail = noTarget ?: if (windowIsEmpty) "empty_window" else null,
                         )
                     }
@@ -2138,6 +2175,9 @@ internal class PausableClock(private val delegate: Clock) {
     }
 }
 
+/** WeChat's package: its self-drawn pages have their own accessibility switch, so an empty tree names it. */
+internal const val WECHAT_PACKAGE = "com.tencent.mm"
+
 /**
  * How long a run may go without a single readable screen *before it has ever seen one*.
  *
@@ -2160,6 +2200,15 @@ internal const val BLIND_BEFORE_FIRST_VIEW_MS = 12_000L
  * within a couple of seconds, and waiting longer on a dead screen only makes the failure slower to report.
  */
 internal const val BLIND_AFTER_FIRST_VIEW_MS = 3_000L
+
+/**
+ * How long WeChat's empty page is given before the loop names its accessibility setting.
+ *
+ * A self-drawn page can be empty for a moment while it lays out; it cannot become readable by waiting when the
+ * app's own accessibility mode is off. Two seconds is a page build, not a cold start, and it keeps the sentence
+ * from arriving after the run's budget.
+ */
+internal const val WECHAT_TREE_PATIENCE_MS = 2_000L
 
 /**
  * How long a page that is visibly there may keep having nothing to act on.

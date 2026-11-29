@@ -385,7 +385,20 @@ class EngineSession(
      * cached answer is how a screen-sourced draft would slip through a mode that was still "every" when the run
      * started.
      */
-    private val sendConversations = ConversationReader.byEvidence { it.chatEvidence }
+    private val inboxConversations = ConversationReader.byEvidence { it.chatEvidence }
+    /**
+     * The production conversation reader: WeChat has no inbox route marker, so its title and input box are the
+     * evidence; every other app keeps the existing `chatEvidence` route.
+     */
+    private val sendConversations = ConversationReader { observation ->
+        if (dev.pocketagent.engine.ObservationFacts.foregroundPackage(observation) ==
+            dev.pocketagent.agent.crossapp.WeChatConversation.PACKAGE
+        ) {
+            dev.pocketagent.agent.crossapp.WeChatConversation.read(observation)
+        } else {
+            inboxConversations.of(observation)
+        }
+    }
     private val sendBubbles = BubbleReader.byEvidence { it.chatEvidence }
     private val sendGuard: dev.pocketagent.engine.SendGuard by lazy {
         SendWiring.guard(sendDrafts, SendWiring.SendGuardOptions(
@@ -3205,6 +3218,8 @@ class EngineSession(
                                 texts.text(TextKey.ReasonAppClosed, appLabel)
                             dev.pocketagent.agent.mika.MikaHostEnding.EmptyTree ->
                                 texts.text(TextKey.ReasonEmptyTree, appLabel)
+                            dev.pocketagent.agent.mika.MikaHostEnding.WeChatTree ->
+                                texts.text(TextKey.ReasonWeChatTree, appLabel)
                             dev.pocketagent.agent.mika.MikaHostEnding.OwnerHandledUnchanged ->
                                 texts.text(TextKey.ReasonStuckMechanical)
                             dev.pocketagent.agent.mika.MikaHostEnding.OwnerSkipped ->
@@ -5506,7 +5521,9 @@ class EngineSession(
             dev.pocketagent.agent.display.LoopHandback.ENGINE, "cross_app_stage_unverified",
         )
         val screen = runCatching { service.observeStageDisplay(displayId, runId, 1L) }.getOrNull()
-        val pkg = when (val d = dev.pocketagent.agent.crossapp.CrossAppSendStage.decide(plan, sendDrafts.composition(), screen)) {
+        val pkg = when (val d = dev.pocketagent.agent.crossapp.CrossAppSendStage.decide(
+            plan, sendDrafts.composition(), screen, conversations = sendConversations,
+        )) {
             is dev.pocketagent.agent.crossapp.CrossAppSendStage.Decision.Go -> {
                 // VD-1124 a15: what the pre-check confirmed is fixed now, before the card exists. Between this and
                 // the card the app can move to another chat with the same words typed; the card would then bind

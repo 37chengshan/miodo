@@ -352,6 +352,16 @@ private data class TextPreparation(
     override val description: String = "text:${request.actionId}"
 }
 
+/** A write into an OCR-only editor: tap the point, then paste the clipboard. No accessibility node exists. */
+private data class OcrTextPreparation(
+    val request: ActionRequest,
+    val x: Int,
+    val y: Int,
+    val text: String,
+) : AndroidPreparation() {
+    override val description: String = "text_at:${request.actionId}"
+}
+
 private data class ScrollPreparation(
     val request: ActionRequest,
     val node: AccessibilityNodeInfo,
@@ -400,6 +410,11 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                     val node = service.resolveNode(request.target)
                         ?: return failed("node_missing")
                     InputPreparationResult.Ready(TextPreparation(request, node, params.text))
+                }
+                // OCR-only editors have no node: the point is the handle, and the clipboard paste is the injection.
+                is ActionParams.SetTextAt -> {
+                    if (!service.isPointOnScreen(params.x, params.y)) return failed("point_offscreen")
+                    InputPreparationResult.Ready(OcrTextPreparation(request, params.x, params.y, params.text))
                 }
 
                 // A long press is the same coordinate path as a tap (same hit test, same occlusion refusal, same
@@ -470,6 +485,10 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
     ): InputPreparationResult {
         return when (val prep = preparation as AndroidPreparation) {
             is TextPreparation -> {
+                val target = findObserved(prep.request, finalObservation)
+                if (target == null) failed("target_missing_at_rebind") else InputPreparationResult.Ready(prep)
+            }
+            is OcrTextPreparation -> {
                 val target = findObserved(prep.request, finalObservation)
                 if (target == null) failed("target_missing_at_rebind") else InputPreparationResult.Ready(prep)
             }
@@ -891,6 +910,7 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
             is SemanticPreparation -> androidPreparation.request.actionId
             is GesturePreparation -> androidPreparation.request.actionId
             is TextPreparation -> androidPreparation.request.actionId
+            is OcrTextPreparation -> androidPreparation.request.actionId
             is ScrollPreparation -> androidPreparation.request.actionId
             is BackPreparation -> androidPreparation.request.actionId
             is IntentPreparation -> androidPreparation.request.actionId
@@ -956,6 +976,15 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                             ),
                         ),
                     )
+                }
+            }
+            is OcrTextPreparation -> {
+                val sent = service.pasteTextAt(prep.x.toFloat(), prep.y.toFloat(), prep.text, prep.request.target.displayId)
+                if (sent) {
+                    service.recordPhysicalEvent(prep.request, "ocr_paste", sensitive = false)
+                    ImmediateCommit(ActionResult(ActionStatus.COMPLETED, "ocr_paste"))
+                } else {
+                    ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "ocr_paste_failed"))
                 }
             }
 

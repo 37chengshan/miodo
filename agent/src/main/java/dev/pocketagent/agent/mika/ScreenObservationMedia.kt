@@ -110,6 +110,29 @@ internal class ScreenObservationMedia(
         return runCatching { sampleGrid(png) }.getOrNull()
     }
 
+    /**
+     * The frame's OCR lines with **pixel** bounds, for [OcrObservation].
+     *
+     * Unlike [readVisibleText], which normalizes to Mika's 0–999 grid, this keeps the frame's own pixels and adds
+     * the crop origin: the gate's coordinate taps and the gesture injector both take display pixels.
+     */
+    suspend fun readOcrPixels(obs: Observation): List<OcrLine>? {
+        if (obs.blockedApp || obs.elements.isNotEmpty()) return null
+        val frame = runCatching { captureFrame(allowedPackages(obs)) }.getOrNull() ?: return null
+        val lines = runCatching { ocrRead(frame.png) }.getOrNull() ?: return null
+        return lines.map { line ->
+            if (line.bounds.size < 4) return@map line
+            line.copy(
+                bounds = listOf(
+                    line.bounds[0] + frame.originX,
+                    line.bounds[1] + frame.originY,
+                    line.bounds[2] + frame.originX,
+                    line.bounds[3] + frame.originY,
+                ),
+            )
+        }
+    }
+
     suspend fun readVisibleText(obs: Observation, frameWidth: Int, frameHeight: Int): List<VisibleTextLine>? {
         if (obs.blockedApp) return null
         val frame = runCatching { captureFrame(allowedPackages(obs)) }.getOrNull() ?: return null

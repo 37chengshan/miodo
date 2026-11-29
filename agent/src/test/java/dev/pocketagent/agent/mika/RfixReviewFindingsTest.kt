@@ -470,12 +470,12 @@ class RfixReviewFindingsTest {
             observe = { w.current },
             latestStamp = { null },
         )
-        val offered = toolDispatcher(port, disabledTools = MikaRun.UNBACKED_PHONE_TOOLS).defs().map { it.name }.toSet()
+        val offered = toolDispatcher(port, disabledTools = MikaRun.UNBACKED_PHONE_TOOLS).definitions().map { it.name }.toSet()
         assertTrue("phone_gesture must be offered to the model", "phone_gesture" in offered)
 
         port.snapshot()
         // Single-finger gesture routes through ApprovalEngine as ActionParams.Swipe.
-        val single = port.gesture(listOf(listOf(200 to 800, 200 to 300)), durationMs = 350L)
+        val single = port.gesture(listOf(listOf(200 to 500, 200 to 300)), durationMs = 350L)
         assertTrue("single-finger gesture must succeed, was $single", single is MikaActionResult.Ok)
         assertEquals(ActionKind.SWIPE, w.prepared.single().params.kind)
 
@@ -612,7 +612,7 @@ class RfixReviewFindingsTest {
             latestStamp = { null },
         )
         val offered = toolDispatcher(port, disabledTools = MikaRun.UNBACKED_PHONE_TOOLS)
-            .defs()
+            .definitions()
             .map { it.name }
             .toSet()
 

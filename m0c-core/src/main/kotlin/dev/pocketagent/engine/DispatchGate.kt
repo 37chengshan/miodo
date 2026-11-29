@@ -513,7 +513,9 @@ internal class DispatchGate(
 
     /** A SetText aimed at a password or one-time-code field: refused, never dispatched. */
     private fun credentialRefusal(request: ActionRequest, observation: Observation): GateRefusal? {
-        if (request.params !is dev.pocketagent.contracts.ActionParams.SetText) return null
+        if (request.params !is dev.pocketagent.contracts.ActionParams.SetText &&
+            request.params !is dev.pocketagent.contracts.ActionParams.SetTextAt
+        ) return null
         if (!SensitivityRules.isCredentialTarget(request, observation)) return null
         return GateRefusal(refuse("sensitive_field"), Stage.REJECTED)
     }
