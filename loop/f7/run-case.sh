@@ -264,10 +264,12 @@ if [ "$F7_SKIP_START" != "1" ]; then
     probe=$($A run-as "$F7_PKG" cat files/probe.txt 2>/dev/null)
     state=$(printf '%s\n' "$probe" | sed -n 's/^STATE=//p' | head -1)
     waiting=$(printf '%s\n' "$probe" | sed -n 's/^WAITING=//p' | head -1)
-    # CAP-2: the harness stands in for the owner on the card the model cannot answer itself. A non-send IME submit
-    # (a recipient confirmation, `send=false`) is approved; a send is denied, so a draft run can finish and a message
-    # can never leave without a person's answer. This only completes the request the gate already made.
-    if [ "${CASE:-}" = "msg01" ] && [ "${waiting#Approve}" != "$waiting" ]; then
+    # CAP-2: the harness stands in for the owner on the card the model cannot answer itself — for every case, not
+    # just msg01. A non-send IME submit (`send=false`, e.g. a recipient confirmation or Enter in a URL bar) is
+    # approved; a send is denied, so a message can never leave without a person's answer. Without this an Enter in
+    # chr01 waited out the authenticator's own timeout (twice per run: ~110 s of the 175-254 s walls), because the
+    # harness only answered msg01's cards. This only completes the request the gate already made.
+    if [ "${waiting#Approve}" != "$waiting" ]; then
       if printf '%s' "$waiting" | grep -q 'send=false'; then
         $A am broadcast -n "$F7_PKG/dev.pocketagent.appui.inbox.EngineTestHooks" -a dev.pocketagent.m0c.CMD --es cmd approve >/dev/null 2>&1
       else
