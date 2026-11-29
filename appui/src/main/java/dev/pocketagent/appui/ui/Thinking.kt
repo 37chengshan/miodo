@@ -119,15 +119,19 @@ fun ThoughtRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, fontFeatureSettings = "tnum")
-            GlyphIcon(Glyph.Sparkle, if (live) t.blue else t.tertiaryLabel, Modifier.padding(end = 6.dp), size = 13.dp)
             AnimatedContent(live, transitionSpec = {
                 if (reduced) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
                 else (fadeIn(Physics.quick()) togetherWith fadeOut(Physics.quick())).using(null)
             }, label = "think-head") { l ->
+                // Live: the brand-blue dot matrix (tt 11-28); done: the quiet sparkle. Inside the crossfade, so icon and words change together.
                 if (l) Row(verticalAlignment = Alignment.CenterVertically) {
-                    BasicText(stringResource(R.string.think_live), Modifier.shimmer(Color.White), style = style.copy(color = t.blue, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold))
+                    ThinkingDots(t.blue, Modifier.padding(end = 6.dp))
+                    BasicText(stringResource(R.string.think_live), Modifier.shimmer(t.blue), style = style.copy(color = t.tertiaryLabel, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold))
                     if (timed) BasicText(" · " + stringResource(R.string.think_secs, secs), style = style.copy(color = t.tertiaryLabel))
-                } else BasicText(if (timed) stringResource(R.string.think_done, secs) else stringResource(R.string.think_untimed), style = style)
+                } else Row(verticalAlignment = Alignment.CenterVertically) {
+                    GlyphIcon(Glyph.Sparkle, t.tertiaryLabel, Modifier.padding(end = 6.dp), size = 13.dp)
+                    BasicText(if (timed) stringResource(R.string.think_done, secs) else stringResource(R.string.think_untimed), style = style)
+                }
             }
             if (canOpen) {
                 val turn by animateFloatAsState(if (open) 90f else 0f, if (reduced) androidx.compose.animation.core.snap() else spring(0.8f, 500f), label = "chev")
@@ -170,12 +174,14 @@ private fun Modifier.fadeTop(): Modifier = this.graphicsLayer { compositingStrat
 }
 
 /**
- * A light that passes over the text, left to right, every 1.6 s. Drawn on top of the glyphs only (SrcAtop on an
+ * A brand-coloured band that passes over grey text, left to right, every 1.6 s (the reference video's word sweep). Drawn on top of the glyphs only (SrcAtop on an
  * offscreen layer) and read in the draw phase, so it never recomposes; still when covered or motion is reduced.
  */
 @Composable
 private fun Modifier.shimmer(glint: Color): Modifier {
-    if (rememberReducedMotion()) return this
+    // Reduced motion: the word simply takes the band's colour.
+    if (rememberReducedMotion()) return this.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithCache { onDrawWithContent { drawContent(); drawRect(glint, blendMode = BlendMode.SrcAtop) } }
     val sweep = rememberInfiniteTransition(label = "shimmer").animateFloat(-0.4f, 1.4f,
         infiniteRepeatable(tween(1600, easing = LinearEasing), RepeatMode.Restart), label = "x") // ambient: a clock, not a response
     return this.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithCache {
