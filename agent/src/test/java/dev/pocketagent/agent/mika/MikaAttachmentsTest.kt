@@ -3,6 +3,7 @@ package dev.pocketagent.agent.mika
 import com.wangzan101.mika.core.model.Part
 import dev.pocketagent.agent.OutgoingAttachment
 import dev.pocketagent.agent.mika.capabilities.MikaAttachments
+import dev.pocketagent.agent.mika.capabilities.PdfTextResult
 import dev.pocketagent.m0c.display.OcrLine
 import dev.pocketagent.m0c.display.ScreenOcr
 import kotlinx.coroutines.runBlocking
@@ -46,7 +47,7 @@ class MikaAttachmentsTest {
 
     @Test
     fun aPdfUsesTheHostExtractorOrSaysItCannot() = runBlocking {
-        val extracted = MikaAttachments(vision = false, pdfText = { "PDF 第一页正文" }).parts(listOf(pdf()))
+        val extracted = MikaAttachments(vision = false, pdfText = { PdfTextResult.Text("PDF 第一页正文") }).parts(listOf(pdf()))
         assertEquals(1, extracted.parts.size)
         assertTrue((extracted.parts.single() as Part.Text).text.endsWith("PDF 第一页正文"))
         assertTrue("nothing failed when the host can extract", extracted.failures.isEmpty())
