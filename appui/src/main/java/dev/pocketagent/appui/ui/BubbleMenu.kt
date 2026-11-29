@@ -64,7 +64,7 @@ data class BubbleActions(
 @Composable
 fun BubbleMenu(actions: BubbleActions, onDismiss: () -> Unit) {
     val t = tint
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(Radius.row)
     // AUDIT-H-FIX1: every action its own glyph (Reply is not Share, Copy is not "edit").
     val items = bubbleMenuItems(actions)
     Column(
@@ -89,7 +89,7 @@ fun BubbleMenu(actions: BubbleActions, onDismiss: () -> Unit) {
             ) {
                 BasicText(stringResource(label), Modifier.weight(1f), maxLines = 1,
                     style = TextStyle(color = t.label, fontSize = IosType.body))
-                GlyphIcon(glyph, t.secondaryLabel, size = 16.dp, weight = 1.8.dp)
+                GlyphIcon(glyph, t.secondaryLabel, size = IconSize.medium, weight = IconStroke.regular)
             }
         }
     }

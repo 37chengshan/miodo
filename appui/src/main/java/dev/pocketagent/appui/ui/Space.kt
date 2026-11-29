@@ -32,11 +32,11 @@ object Radius {
     /** Grouped settings cards, notes, status cards and approval record cards. */
     val group = 16.dp
     /** Choice cards and finished compact cards. */
-    val choice = 18.dp
+    val choice = 22.dp // D3 (11-29): cards share one corner; 18/22/26 side by side read as three systems
     /** Content cards: the home ready card, bubbles, onboarding cards, buttons. */
     val card = 22.dp
     /** Task and handoff cards, the + menu. */
-    val task = 26.dp
+    val task = 22.dp
     /** Floating sheets and the glass approval card. */
     val sheet = 30.dp
 }
@@ -49,4 +49,26 @@ object Elevation {
     /** Floating sheets, popups, glass menus and jump-to-bottom controls. */
     val floating = 18.dp
     const val floatingAlpha = 0.12f
+}
+
+/** D5 (11-29): four-step icon size ladder replacing scattered 12–22dp literals. */
+object IconSize {
+    /** Inline badges, step marks, summary chevron, dismiss chips. */
+    val micro = 12.dp
+    /** List chevrons, status checks, dismiss crosses, inline marks. */
+    val small = 14.dp
+    /** Setting icon tiles, selected checkmarks, menu glyphs, composer actions. */
+    val medium = 18.dp
+    /** Navigation bar, back arrow, reply action row, drawer primary icons. */
+    val regular = 20.dp
+}
+
+/** D5 (11-29): three-step stroke weight ladder replacing scattered 1.5–2.3dp literals. */
+object IconStroke {
+    /** Light reading-context icons (reply action row, subtle inline marks). */
+    val thin = 1.6.dp
+    /** Standard UI glyphs (chevrons, menus, setting tiles, navigation). */
+    val regular = 1.8.dp
+    /** Emphasized marks (selected checkmarks, back arrow, solid-button glyphs, small marks). */
+    val bold = 2.0.dp
 }

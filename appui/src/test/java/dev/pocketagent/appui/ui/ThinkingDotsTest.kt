@@ -1,26 +1,41 @@
 package dev.pocketagent.appui.ui
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** The Grok-style sphere (tt 11-29): a ball of dots, different motion per state. */
 class ThinkingDotsTest {
-    private fun litCount(t: Float, over: Float = 0.5f) = (0 until DotField.N).sumOf { x -> (0 until DotField.N).count { y -> DotField.light(x, y, t) > over } }
+    private fun dark(mode: DotMode, t: Float) = DotSphere.frame(mode, t).count { it.alpha > 0.85f }
 
-    @Test fun theRippleStartsInTheCentreAndReachesTheCorners() {
-        val c = DotField.N / 2
-        assertTrue(DotField.light(c, c, 0.01f) > 0.6f)
-        assertTrue(DotField.light(0, 0, 0.01f) < 0.1f)
-        assertTrue((0..40).any { DotField.light(0, 0, it / 100f) > 0.6f })
+    @Test fun itIsABall() {
+        listOf(0f, 0.13f, 0.5f, 0.91f).forEach { t ->
+            DotSphere.frame(DotMode.Thinking, t).forEach { d -> assertTrue(d.x * d.x + d.y * d.y <= 1.0001f) }
+        }
+        // Drawn back to front, and the near side is bigger than the far side.
+        val f = DotSphere.frame(DotMode.Done, 0f)
+        assertEquals(f.sortedBy { it.depth }.map { it.depth }, f.map { it.depth })
+        assertTrue(f.last().scale > f.first().scale)
     }
 
-    @Test fun sparksLightOnlyAFewDotsAtATime() {
-        val counts = (50..90).map { litCount(it / 100f) }
-        assertTrue("some sparks: $counts", counts.any { it > 0 })
-        assertTrue("never a flood: $counts", counts.all { it <= DotField.N * DotField.N / 3 })
+    @Test fun thinkingFlaresMoreThanWorkingAndNeverFloods() {
+        val ts = (0..300).map { it / 300f }
+        val thinking = ts.map { dark(DotMode.Thinking, it) }
+        val working = ts.map { dark(DotMode.Working, it) }
+        assertTrue("thinking " + thinking.average() + " vs working " + working.average(), thinking.average() > working.average())
+        assertTrue("never a flood: " + thinking, thinking.all { it <= DotSphere.N / 2 })
     }
 
-    @Test fun theLoopSeamIsDark() {
-        // End and start of the loop meet without a jump: almost nothing lit at t = 1, only the centre at t = 0.
-        assertTrue(litCount(0.999f, 0.3f) <= 1)
+    @Test fun doneIsStillAndWaitingDoesNotTurn() {
+        assertEquals(DotSphere.frame(DotMode.Done, 0.1f).map { it.x }, DotSphere.frame(DotMode.Done, 0.7f).map { it.x })
+        assertEquals(DotSphere.frame(DotMode.Waiting, 0.1f).map { it.x }.sorted(), DotSphere.frame(DotMode.Waiting, 0.6f).map { it.x }.sorted())
+    }
+
+    @Test fun theLoopHasNoSeam() {
+        DotMode.values().forEach { m ->
+            DotSphere.frame(m, 0f).zip(DotSphere.frame(m, 1f)).forEach { (p, q) ->
+                assertTrue(m.name, kotlin.math.abs(p.x - q.x) < 1e-3f && kotlin.math.abs(p.alpha - q.alpha) < 1e-3f)
+            }
+        }
     }
 }

@@ -257,20 +257,23 @@ private fun needWhy(n: Need) = stringResource(when (n) {
 
 /** The checklist rows; open rows carry only their action pill, completed rows show a subtle check + label (layout over labels). */
 @Composable
-fun NeedRows(missing: List<Need>, fix: (Need) -> Unit, items: List<Need> = checklist) {
+fun NeedRows(missing: List<Need>, fix: (Need) -> Unit, items: List<Need> = checklist, highlightNext: Boolean = true) {
     val t = tint
     val link = vdLink()
+    // F4 (11-29): six identical "去开启" read as noise. The next one to do gets the one filled button; the rest are plain rows.
+    // UIREVIEW3 P0: one filled button per page — the optional group gets one only once the required ones are done.
+    val next = if (highlightNext) items.indexOfFirst { !needOk(it, missing, link) } else -1
     items.forEachIndexed { i, n ->
         val ok = needOk(n, missing, link)
         val actionable = n in missing || !ok
-        SettingRow(needTitle(n, link), sub = needWhy(n), last = i == items.lastIndex, chevron = false,
+        SettingRow(needTitle(n, link), sub = needWhy(n), last = i == items.lastIndex, chevron = !ok && i != next,
             trailing = {
                 if (ok) Row(Modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    GlyphIcon(Glyph.Check, t.green, size = 14.dp, weight = 2.2.dp)
+                    GlyphIcon(Glyph.Check, t.green, size = IconSize.small, weight = IconStroke.bold)
                     BasicText(stringResource(R.string.setup_item_enabled), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
-                } else {
-                    BasicText(stringResource(needFix(n, link)), Modifier.padding(start = 8.dp).clip(CircleShape).background(t.blueSoft)
-                        .padding(horizontal = 12.dp, vertical = 6.dp), style = TextStyle(color = t.blueText, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+                } else if (i == next) {
+                    BasicText(stringResource(needFix(n, link)), Modifier.padding(start = 8.dp).clip(CircleShape).background(t.solid)
+                        .padding(horizontal = 14.dp, vertical = 7.dp), style = TextStyle(color = t.onSolid, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
                 }
             },
             onClick = if (actionable) ({ fix(n) }) else null)
@@ -301,7 +304,7 @@ fun SetupPage(onBack: () -> Unit, openModel: () -> Unit, openPairing: (() -> Uni
             footer = stringResource(if (requiredLeft == 0) R.string.setup_all_ok else R.string.setup_footer),
         ) { NeedRows(missing, fix, required) }
         if (optional.isNotEmpty()) {
-            Section(header = stringResource(R.string.setup_optional_section)) { NeedRows(missing, fix, optional) }
+            Section(header = stringResource(R.string.setup_optional_section)) { NeedRows(missing, fix, optional, highlightNext = requiredLeft == 0) }
         }
         SetupCheckCard(check, unavailable, running = session.busy) { session.start() }
         FullCheckCard()
@@ -404,7 +407,7 @@ private fun FullCheckMark(s: dev.pocketagent.selfcheck.CheckStatus) {
         // Usable with a limit: a green ring, not the full green — the row's own sentence names the limit.
         dev.pocketagent.selfcheck.CheckStatus.Partial -> Box(
             Modifier.size(22.dp).clip(CircleShape).background(t.green.copy(alpha = 0.18f)), contentAlignment = Alignment.Center,
-        ) { GlyphIcon(Glyph.Check, t.green, size = 14.dp, weight = 2.2.dp) }
+        ) { GlyphIcon(Glyph.Check, t.green, size = IconSize.small, weight = IconStroke.bold) }
         dev.pocketagent.selfcheck.CheckStatus.Running -> Box(
             Modifier.size(22.dp).clip(CircleShape).background(t.blueSoft), contentAlignment = Alignment.Center,
         ) { Box(Modifier.size(8.dp).clip(CircleShape).background(t.blue)) }
@@ -461,9 +464,9 @@ private fun ProblemRows(problems: List<dev.pocketagent.m0c.selfcheck.SetupProble
                 trailing = {
                     BasicText(
                         stringResource(if (repair != null) R.string.setup_fix_restart_access else problemFixLabel(p)),
-                        Modifier.padding(start = 8.dp).clip(CircleShape).background(t.blueSoft)
+                        Modifier.padding(start = 8.dp).clip(CircleShape).background(t.tertiaryFill)
                             .padding(horizontal = 12.dp, vertical = 6.dp),
-                        style = TextStyle(color = t.blueText, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold),
+                        style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold),
                     )
                 },
                 onClick = {
@@ -641,7 +644,7 @@ fun IssueNotice(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = M
         ) {
             // 11-22: the mark sits on the first line's centre; centred on the block it floated beside line two of three.
             val firstLine = Modifier.align(Alignment.Top).padding(top = with(androidx.compose.ui.platform.LocalDensity.current) { ((18.sp.toPx() - (if (fixed) 14 else 8).dp.toPx()) / 2).coerceAtLeast(0f).toDp() })
-            if (fixed) GlyphIcon(Glyph.Check, t.green, firstLine, size = 14.dp, weight = 2.2.dp) else Box(firstLine.size(Space.s).clip(CircleShape).background(t.amber))
+            if (fixed) GlyphIcon(Glyph.Check, t.green, firstLine, size = IconSize.small, weight = IconStroke.bold) else Box(firstLine.size(Space.s).clip(CircleShape).background(t.amber))
             Spacer(Modifier.width(Space.m))
             BasicText(stringResource(if (fixed) R.string.issue_fixed else when (need) {
                 Need.Network -> R.string.issue_network; Need.Accessibility -> R.string.issue_access; Need.Model -> R.string.issue_model; else -> R.string.issue_unlock }),

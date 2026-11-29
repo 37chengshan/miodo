@@ -46,6 +46,17 @@ import dev.pocketagent.appui.R
 import dev.pocketagent.appui.glass.rememberReducedMotion
 import kotlinx.coroutines.delay
 
+/** A live label said Grok's way: a short verb ("打开") in grey, then its target ("设置") in ink. */
+internal object StatusWords {
+    fun split(label: String?): Pair<String, String?>? {
+        val s = label?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        // Chinese step lines open with a two-character verb (打开 / 进入 / 搜索 / 读取 / 确认).
+        if (s.length > 3 && s.take(2).all { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }) return s.take(2) to s.drop(2)
+        val sp = s.indexOf(' ')
+        return if (sp in 1 until s.length - 1) s.take(sp) to s.drop(sp + 1) else s to null
+    }
+}
+
 /** What the reasoning ticker shows: the newest finished sentence, or the tail of the first one still being written. */
 internal object ThinkText {
     private val enders = charArrayOf('。', '！', '？', '.', '!', '?', '\n', '；', ';')
@@ -84,6 +95,10 @@ fun ThoughtRow(
     expandedByDefault: Boolean? = null,
     /** False when the producer cannot say how long it thought: the line then says nothing about time. */
     timed: Boolean = true,
+    /** Live only: what the run is doing now (a step under way, a wait), said in place of "thinking" and its sentence. */
+    liveLabel: String? = null,
+    /** What the live sphere does (thinking / a step under way / waiting on the owner). */
+    liveMode: DotMode = DotMode.Thinking,
 ) {
     val t = tint
     val live = endedAt == null
@@ -103,7 +118,7 @@ fun ThoughtRow(
     val hiddenLabel = stringResource(R.string.think_close_label)
     val openState = stringResource(R.string.think_state_open)
     val closedState = stringResource(R.string.think_state_closed)
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(Radius.row)
     Column(modifier.fillMaxWidth()) {
         Row(
             Modifier
@@ -120,19 +135,22 @@ fun ThoughtRow(
             }, label = "think-head") { l ->
                 // Live: the brand-blue dot matrix (tt 11-28); done: the quiet sparkle. Inside the crossfade, so icon and words change together.
                 if (l) Row(verticalAlignment = Alignment.CenterVertically) {
-                    ThinkingDots(t.blue, Modifier.padding(end = 6.dp))
-                    BasicText(stringResource(R.string.think_live), Modifier.shimmer(t.blue), style = style.copy(color = t.tertiaryLabel, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold))
-                    if (timed) BasicText(" · " + stringResource(R.string.think_secs, secs), style = style.copy(color = t.tertiaryLabel))
-                    // What it is thinking right now, one line on the same row (Grok's "搜索中 …" status).
-                    ThinkText.latest(text)?.let { BasicText(it, Modifier.padding(start = 8.dp), style = style.copy(color = t.tertiaryLabel), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
+                    // tt 11-29 (Grok): no blue in the status line. The verb in grey under a neutral glint, the detail
+                    // (step target / newest sentence) in reading ink, regular 15sp; a 16dp ink mark 8dp before it.
+                    ThinkingDots(t.label, Modifier.padding(end = 8.dp), size = 18.dp, mode = liveMode)
+                    val (verb, detail) = StatusWords.split(liveLabel) ?: (stringResource(R.string.think_live) to (if (liveLabel == null) ThinkText.latest(text) else null))
+                    BasicText(verb, Modifier.shimmer(t.label), maxLines = 1, style = style.copy(color = t.secondaryLabel))
+                    detail?.let { BasicText(it, Modifier.padding(start = 6.dp).weight(1f, fill = false), style = style.copy(color = t.label), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
+                    if (timed) BasicText(" · " + stringResource(R.string.think_secs, secs), style = style.copy(color = t.secondaryLabel))
                 } else Row(verticalAlignment = Alignment.CenterVertically) {
-                    GlyphIcon(Glyph.Sparkle, t.secondaryLabel, Modifier.padding(end = 6.dp), size = 15.dp)
+                    // The same ball, gone still (tt 11-29): one mark for the whole life of the line.
+                    ThinkingDots(t.secondaryLabel, Modifier.padding(end = 8.dp), size = 18.dp, mode = DotMode.Done)
                     BasicText(if (timed) stringResource(R.string.think_done, secs) else stringResource(R.string.think_untimed), style = style)
                 }
             }
             if (canOpen) {
                 val turn by animateFloatAsState(if (panel) 90f else 0f, if (reduced) androidx.compose.animation.core.snap() else spring(0.8f, 500f), label = "chev")
-                GlyphIcon(Glyph.Chevron, t.secondaryLabel, Modifier.padding(start = 4.dp).graphicsLayer { rotationZ = turn }, size = 14.dp, weight = 1.8.dp)
+                GlyphIcon(Glyph.Chevron, t.secondaryLabel, Modifier.padding(start = 4.dp).graphicsLayer { rotationZ = turn }, size = IconSize.small, weight = IconStroke.regular)
             }
         }
         val body = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 18.sp)

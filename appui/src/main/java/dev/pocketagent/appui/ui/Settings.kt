@@ -190,7 +190,8 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
                 stringResource(R.string.ma_phone_connected).takeIf { paired },
             ).joinToString(" · "),
             ready = requiredMissing.isEmpty(),
-            tiles = listOf(
+            // F6 (11-29): on a fresh install three zeros say nothing (tt: no meaningless numbers); the tiles come with the first use.
+            tiles = if (today.first == 0 && today.second == 0 && models.roles.mainFallbacks.isEmpty()) emptyList() else listOf(
                 stringResource(R.string.ma_tile_today) to pluralStringResource(R.plurals.ma_tile_runs, today.first, today.first),
                 stringResource(R.string.ma_tile_usage) to "${compactCount(today.second)} tokens",
                 stringResource(R.string.ma_tile_fallbacks) to pluralStringResource(R.plurals.ma_tile_models, models.roles.mainFallbacks.size, models.roles.mainFallbacks.size),
@@ -206,13 +207,14 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
                 value = models.roles.main?.modelId?.takeIf { modelReady } ?: stringResource(R.string.settings_no_key),
                 valueColor = if (modelReady) null else t.amberInk,
                 valueYields = modelReady,
-                sub = listOf(
+                sub = listOfNotNull(
                     stringResource(R.string.ma_role_vision_is, when (val v = models.roles.vision) {
                         dev.pocketagent.model.RoleChoice.Off -> stringResource(R.string.ma_vision_off)
                         dev.pocketagent.model.RoleChoice.SameAsMain -> stringResource(R.string.ma_vision_same)
                         is dev.pocketagent.model.RoleChoice.Model -> v.ref.modelId
                     }),
-                    pluralStringResource(R.plurals.ma_fallback_count, models.roles.mainFallbacks.size, models.roles.mainFallbacks.size),
+                    // F6: no "0 fallbacks" (UIREVIEW3).
+                    models.roles.mainFallbacks.size.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.ma_fallback_count, it, it) },
                 ).joinToString(" · "),
                 leading = { ProviderTile(mainAccount?.providerId, mainAccount?.name, dim = !modelReady) },
                 last = true,
@@ -321,11 +323,12 @@ private fun StatusCard(title: String, sub: String, ready: Boolean, tiles: List<P
             if (ready) StatusMark(ok = true)
             else dev.pocketagent.appui.ui.kit.MiodoPill(text = stringResource(R.string.settings_status_fix), ink = t.amberInk, ground = t.amberSoft)
         }
+        if (tiles.isEmpty()) return@Column
         Spacer(Modifier.height(14.dp))
         // Three tiles side by side hold at most ~9 characters each; with large text they cut words ("Fallback/s") and
         // drop the unit, so from 1.5x they become one line per number: label at the start, value at the end.
         if (androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.5f) {
-            Column(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(t.page).padding(horizontal = 12.dp, vertical = 4.dp)) {
+            Column(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(Radius.icon)).background(t.page).padding(horizontal = 12.dp, vertical = 4.dp)) {
                 tiles.forEach { (label, value) ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         BasicText(label, Modifier.weight(1f), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
@@ -335,7 +338,7 @@ private fun StatusCard(title: String, sub: String, ready: Boolean, tiles: List<P
             }
         } else Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             tiles.forEach { (label, value) ->
-                Column(Modifier.weight(1f).fillMaxHeight().clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(t.page).padding(horizontal = 12.dp, vertical = 10.dp)) {
+                Column(Modifier.weight(1f).fillMaxHeight().clip(androidx.compose.foundation.shape.RoundedCornerShape(Radius.icon)).background(t.page).padding(horizontal = 12.dp, vertical = 10.dp)) {
                     BasicText(label, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
                     BasicText(value, Modifier.padding(top = 3.dp), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
                 }
@@ -399,9 +402,9 @@ private fun ApprovalPage(onBack: () -> Unit) {
     GroupedPage(stringResource(R.string.settings_approval), onBack) {
         Section(footer = stringResource(if (handsOff) R.string.approval_footer_hands_off else R.string.approval_footer)) {
             SettingRow(stringResource(R.string.approval_every), sub = stringResource(R.string.approval_every_sub), chevron = false,
-                trailing = { if (!handsOff) GlyphIcon(Glyph.Check, tint.blue, size = 18.dp, weight = 2.2.dp) }, onClick = { pick(false) })
+                trailing = { if (!handsOff) GlyphIcon(Glyph.Check, tint.blue, size = IconSize.medium, weight = IconStroke.bold) }, onClick = { pick(false) })
             SettingRow(stringResource(R.string.approval_hands_off), sub = stringResource(R.string.approval_hands_off_sub), chevron = false, last = true,
-                trailing = { if (handsOff) GlyphIcon(Glyph.Check, tint.blue, size = 18.dp, weight = 2.2.dp) }, onClick = { pick(true) })
+                trailing = { if (handsOff) GlyphIcon(Glyph.Check, tint.blue, size = IconSize.medium, weight = IconStroke.bold) }, onClick = { pick(true) })
         }
     }
 }
@@ -411,12 +414,32 @@ private fun AboutPage(onBack: () -> Unit) {
     val t = tint
     val ctx = LocalContext.current
     val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull().orEmpty() }
+    val scope = rememberCoroutineScope()
+    var exporting by remember { mutableStateOf(false) }
+    var logNote by remember { mutableStateOf<String?>(null) }
+    val noLog = stringResource(R.string.about_problem_log_none)
+    val shareTitle = stringResource(R.string.about_problem_log_share)
     GroupedPage(stringResource(R.string.settings_about), onBack) {
         Column(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             PocketPicture(MascotState.Wave, 96.dp)
             Spacer(Modifier.height(10.dp))
             BasicText(stringResource(R.string.app_name), style = TextStyle(color = t.label, fontSize = 20.sp, fontWeight = FontWeight.SemiBold))
             BasicText(version, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+        }
+        // The newest run's redacted record, through the diagnostics-only FileProvider (BACKEND-CLOSE-1129).
+        Section(footer = stringResource(R.string.about_problem_log_footer)) {
+            SettingRow(stringResource(R.string.about_problem_log), value = logNote, last = true, onClick = {
+                if (exporting) return@SettingRow
+                val s = dev.pocketagent.appui.SessionHolder.session as? dev.pocketagent.agent.EngineSession
+                if (s == null) { logNote = noLog; return@SettingRow }
+                exporting = true
+                scope.launch {
+                    val share = runCatching { dev.pocketagent.appui.ProblemLogs.shareIntent(ctx, s) }.getOrNull()
+                    exporting = false
+                    logNote = if (share == null) noLog else null
+                    if (share != null) ctx.startActivity(android.content.Intent.createChooser(share, shareTitle))
+                }
+            })
         }
         Section(footer = stringResource(R.string.about_port)) {
             SettingRow(stringResource(R.string.about_license), value = "AGPL-3.0", chevron = false, last = true)

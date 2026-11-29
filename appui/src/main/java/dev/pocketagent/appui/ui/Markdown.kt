@@ -88,9 +88,9 @@ private fun MdBlockView(b: MdBlock, depth: Int) {
             lineHeight = when (b.level) { 1 -> 28.sp; 2 -> 27.sp; else -> 26.sp },
             fontWeight = FontWeight.Bold,
         ))
-        is MdBlock.Code -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(t.fill)
+        is MdBlock.Code -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.image)).background(t.fill)
             // A hairline in the text's own colour: in dark the fill alone was the bubble's grey (device walk 11-28).
-            .border(0.5.dp, t.label.copy(alpha = .12f), RoundedCornerShape(10.dp))) {
+            .border(0.5.dp, t.label.copy(alpha = .12f), RoundedCornerShape(Radius.image))) {
             // The language and a copy for this block alone (Gemini UI P0-6: the reply's copy took the table and the
             // prose with it). The mark turns into a check for a moment instead of a toast.
             Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -141,7 +141,8 @@ private fun MdTable(b: MdBlock.Table) {
         (0 until b.columns).map { c ->
             val cells = listOf(spansPlain(b.header[c]) to head) + b.rows.map { spansPlain(it[c]) to style }
             val px = cells.maxOf { (s, st) -> measurer.measure(s, st, softWrap = false).size.width }
-            with(density) { px.toDp() + pad * 2 }.coerceIn(56.dp, 240.dp)
+            // +2dp: the column hairline (0.5dp) and px→dp rounding no longer push the last glyph ("°") onto a new line (UIREVIEW3).
+            with(density) { px.toDp() + pad * 2 + 2.dp }.coerceIn(56.dp, 240.dp)
         }
     }
     // A column never narrows below its longest unbreakable word (device walk 11-28: "Temperamen / t"); CJK breaks per character.
@@ -153,7 +154,7 @@ private fun MdTable(b: MdBlock.Table) {
             with(density) { px.toDp() + pad * 2 }.coerceAtMost(140.dp)
         }
     }
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(Radius.image)
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
     // Fit the bubble first (device walk 11-28: a third column sat off-screen with nothing saying it was there): cap
     // the widest columns, which then wrap, so the whole table shows; only a table that cannot fit even at a readable
@@ -202,7 +203,7 @@ internal fun CopyMark(text: String, label: String, glyph: Dp = 16.dp) {
             clip.setText(AnnotatedString(text)); haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm); copied = true
         }.semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
         androidx.compose.animation.Crossfade(copied, label = "copied") { done ->
-            if (done) GlyphIcon(Glyph.Check, t.blueText, size = glyph, weight = 2.dp) else GlyphIcon(Glyph.Copy2, t.secondaryLabel, size = glyph, weight = 1.7.dp)
+            if (done) GlyphIcon(Glyph.Check, t.blueText, size = glyph, weight = 2.dp) else GlyphIcon(Glyph.Copy2, t.label.copy(alpha = .62f), size = glyph, weight = if (glyph >= 20.dp) 1.6.dp else 1.7.dp)
         }
     }
 }
@@ -246,7 +247,8 @@ private fun spansPlain(s: List<MdSpan>): String = s.joinToString("") { it.text }
 private fun spans(s: List<MdSpan>): AnnotatedString {
     val t = tint
     val link = TextLinkStyles(SpanStyle(color = t.blueText, textDecoration = TextDecoration.Underline))
-    val codeBg = t.fill
+    // tertiaryFill reads on the page in light mode; t.fill was nearly the page colour (UIREVIEW3).
+    val codeBg = t.tertiaryFill
     return remember(s, t) {
         buildAnnotatedString {
             s.forEach { r ->

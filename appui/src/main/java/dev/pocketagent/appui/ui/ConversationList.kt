@@ -95,7 +95,9 @@ internal fun Conversation(
 ) {
     val list = rememberLazyListState()
     val rows = ui.rows
-    val shown = remember(rows) { shownRows(rows) }
+    // A finished plan thought right before its task folds into the task's status line: one line per turn (Grok).
+    val shown = remember(rows) { shownRows(rows).let { s -> s.filterIndexed { i, r -> !(r is Row.Thought && r.endedAt != null && s.getOrNull(i + 1) is Row.Task) } } }
+    val leads = remember(rows) { shownRows(rows).zipWithNext().filter { (a, b) -> a is Row.Thought && a.endedAt != null && b is Row.Task }.associate { (a, b) -> b.id to (a as Row.Thought) } }
     val lastTaskId = rows.lastOrNull { it is Row.Task }?.id
     val played = remember { HashSet<Long>().apply { rows.forEach { add(it.id) } } }
     val fresh = remember { HashSet<Long>() }
@@ -158,12 +160,14 @@ internal fun Conversation(
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
-                    val bar = (topPad.toPx() - Space.s.toPx()).coerceAtLeast(statusTop + 1f)
+                    val bar = (topPad + Space.l).toPx().coerceAtLeast(statusTop + 1f)
                     drawRect(
                         Brush.verticalGradient(
                             0f to Color.Transparent,
                             (statusTop / bar) to Color.Transparent,
-                            ((statusTop + bar) / 2f / bar) to Color.Black.copy(alpha = .3f),
+                            // D4 (11-29): the centred mascot and its name sit over the list; text clears out under them
+                            // instead of passing behind (the old ramp reached 30% halfway and showed through the face).
+                            (topPad.toPx() * .8f / bar).coerceAtLeast(statusTop / bar + .01f) to Color.Transparent,
                             1f to Color.Black,
                             startY = 0f,
                             endY = bar,
@@ -247,12 +251,15 @@ internal fun Conversation(
                                 }
                             }
                         }
-                        is Row.Task -> TaskCard(
-                            row,
-                            lastFrame = if (row.id == lastTaskId) LocalLiveFrame.current else null,
-                            fresh = row.id in fresh,
-                            projected = taskRuns[row.id],
-                        )
+                        is Row.Task -> Column {
+                            TaskStatusLine(row, taskRuns[row.id], leads[row.id])
+                            TaskCard(
+                                row,
+                                lastFrame = if (row.id == lastTaskId) LocalLiveFrame.current else null,
+                                fresh = row.id in fresh,
+                                projected = taskRuns[row.id],
+                            )
+                        }
                         is Row.Thought -> ThoughtRow(row.text, row.startedAt, row.endedAt)
                     }
                 }
@@ -270,4 +277,31 @@ internal fun Conversation(
             jump.value = if (away) Jump(unseen) { scope.launch { list.animateScrollToItem(shown.size) } } else null
         }
     }
+}
+
+/**
+ * The turn's one status line above its task card (tt 11-29, Grok): live from send to the reply — the dot matrix and
+ * the light on "正在思考 · 3s + newest sentence" while the model thinks, the step under way ("打开设置") while it acts,
+ * a wait said as a wait — then "思考了 Ns ›" over everything it reasoned, plan thought included.
+ */
+@Composable
+private fun TaskStatusLine(task: Row.Task, projected: TaskRunCard?, lead: Row.Thought?) {
+    val state = projectedState(task, projected)
+    val view = if (projected != null) processOf(projected) else processOf(task)
+    val start = lead?.startedAt ?: projected?.startedAtMs ?: task.startedAt
+    val waits = state == dev.pocketagent.agent.TaskState.NeedsYou || state == dev.pocketagent.agent.TaskState.YourTurn
+    val live = state == dev.pocketagent.agent.TaskState.Running || waits
+    val thought = view.liveThought
+    val label = when {
+        waits -> androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.needs_you)
+        thought != null -> null
+        // UIREVIEW3 P0: the card right below shows the step under way; the line says "working", not the step again.
+        view.steps.any { it.state == dev.pocketagent.agent.StepState.Current } -> androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.status_working)
+        else -> null
+    }
+    val reasoning = (listOfNotNull(lead?.text) + view.log.filterIsInstance<ProcessLog.Thought>().map { it.text })
+        .filter { it.isNotBlank() }.joinToString("\n\n")
+    val end = if (live) null else (projected?.endedAtMs ?: task.endedAt ?: start)
+    val mode = when { waits -> DotMode.Waiting; label != null -> DotMode.Working; else -> DotMode.Thinking }
+    ThoughtRow(if (live) thought?.text.orEmpty() else reasoning, start, end, liveLabel = label, liveMode = mode)
 }

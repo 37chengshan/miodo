@@ -1,5 +1,6 @@
 package dev.pocketagent.appui.ui
 
+import androidx.compose.ui.text.withStyle
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -146,13 +147,10 @@ internal fun AppearancePage(onBack: () -> Unit) {
         }
 
         Section(header = stringResource(R.string.look_mode), footer = stringResource(R.string.look_mode_footer)) {
-            ThemeMode.entries.forEachIndexed { i, m ->
-                val label = stringResource(
-                    when (m) { ThemeMode.System -> R.string.look_follow_system; ThemeMode.Light -> R.string.look_light; ThemeMode.Dark -> R.string.look_dark },
-                )
-                SettingRow(label, last = i == ThemeMode.entries.lastIndex, chevron = false,
-                    trailing = { if (mode == m) GlyphIcon(Glyph.Check, tint.blue, size = 18.dp, weight = 2.2.dp) },
-                    onClick = { mode = m; prefs.mode = m })
+            // kubai 020 (11-29): three-way picks are a segmented switch, not three rows with a tick.
+            Box(Modifier.padding(Space.m)) {
+                Tabs(ThemeMode.entries.map { m -> stringResource(when (m) { ThemeMode.System -> R.string.look_follow_system; ThemeMode.Light -> R.string.look_light; ThemeMode.Dark -> R.string.look_dark }) },
+                    ThemeMode.entries.indexOf(mode)) { i -> val m = ThemeMode.entries[i]; mode = m; prefs.mode = m }
             }
         }
 
@@ -169,19 +167,15 @@ internal fun AppearancePage(onBack: () -> Unit) {
                                 selected = on
                             },
                         contentAlignment = Alignment.Center,
-                    ) { if (on) GlyphIcon(Glyph.Check, Color.White, size = 16.dp, weight = 2.4.dp) }
+                    ) { if (on) GlyphIcon(Glyph.Check, Color.White, size = IconSize.medium, weight = IconStroke.bold) }
                 }
             }
         }
 
         Section(header = stringResource(R.string.look_avatar), footer = stringResource(R.string.look_avatar_footer)) {
-            AvatarSize.entries.forEachIndexed { i, s ->
-                SettingRow(
-                    stringResource(when (s) { AvatarSize.Small -> R.string.look_avatar_small; AvatarSize.Regular -> R.string.look_avatar_regular; AvatarSize.Large -> R.string.look_avatar_large }),
-                    last = i == AvatarSize.entries.lastIndex, chevron = false,
-                    trailing = { if (avatar == s) GlyphIcon(Glyph.Check, tint.blue, size = 18.dp, weight = 2.2.dp) },
-                    onClick = { avatar = s; prefs.avatar = s },
-                )
+            Box(Modifier.padding(Space.m)) {
+                Tabs(AvatarSize.entries.map { s -> stringResource(when (s) { AvatarSize.Small -> R.string.look_avatar_small; AvatarSize.Regular -> R.string.look_avatar_regular; AvatarSize.Large -> R.string.look_avatar_large }) },
+                    AvatarSize.entries.indexOf(avatar)) { i -> val s = AvatarSize.entries[i]; avatar = s; prefs.avatar = s }
             }
         }
 
@@ -210,17 +204,24 @@ private fun AppearancePreview(dark: Boolean, accent: Accent, avatar: AvatarSize)
             PocketPicture(MascotState.Idle, (avatar.dp * 0.4f).dp)
             BasicText(stringResource(R.string.look_preview_name), style = TextStyle(color = t.label, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
         }
-        // An outgoing bubble in the chosen accent, and an incoming one in the card colour.
+        // F2 (11-29): the chat as it really looks — the owner's line in a quiet white bubble, the finished status line,
+        // the reply as plain text with no bubble; the accent shows where the app uses it (a link), not as a fill (UIREVIEW3).
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            BasicText(stringResource(R.string.look_preview_out), Modifier.clip(RoundedCornerShape(Radius.row, Radius.row, 5.dp, Radius.row))
-                .background(brand).padding(horizontal = Space.m, vertical = Space.s),
-                style = TextStyle(color = Color.White, fontSize = IosType.footnote))
-        }
-        Row(Modifier.fillMaxWidth()) {
-            BasicText(stringResource(R.string.look_preview_in, stringResource(characterName(dev.pocketagent.appui.mascot.MascotLook.character))), Modifier.clip(RoundedCornerShape(Radius.row, Radius.row, Radius.row, 5.dp))
+            BasicText(stringResource(R.string.look_preview_out), Modifier.clip(RoundedCornerShape(Radius.card))
                 .background(t.card).padding(horizontal = Space.m, vertical = Space.s),
-                style = TextStyle(color = t.label, fontSize = IosType.footnote))
+                style = TextStyle(color = t.label, fontSize = IosType.subheadline))
         }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ThinkingDots(t.secondaryLabel, Modifier.padding(end = 8.dp), size = 18.dp, mode = DotMode.Done)
+            BasicText(stringResource(R.string.think_done, 2), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+            GlyphIcon(Glyph.Chevron, t.secondaryLabel, Modifier.padding(start = 4.dp), size = IconSize.small, weight = IconStroke.regular)
+        }
+        val reply = stringResource(R.string.look_preview_in, stringResource(characterName(dev.pocketagent.appui.mascot.MascotLook.character)))
+        val link = stringResource(R.string.look_preview_link)
+        BasicText(androidx.compose.ui.text.buildAnnotatedString {
+            append(reply); append(" ")
+            withStyle(androidx.compose.ui.text.SpanStyle(color = brand, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)) { append(link) }
+        }, style = TextStyle(color = t.label, fontSize = IosType.subheadline))
     }
 }
 

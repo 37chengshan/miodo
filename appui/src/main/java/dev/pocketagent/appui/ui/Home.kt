@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.painter.BitmapPainter
@@ -229,7 +230,7 @@ private fun PillMenu(menu: Boolean, onDismiss: () -> Unit, edit: () -> Unit, for
             IntOffset(anchor.left.coerceIn(0, (window.width - popup.width).coerceAtLeast(0)), (anchor.top - popup.height - gap).coerceAtLeast(0))
         },
     ) {
-        Column(Modifier.width(200.dp).clip(RoundedCornerShape(18.dp)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f)).padding(vertical = 4.dp)) {
+        Column(Modifier.width(200.dp).clip(RoundedCornerShape(Radius.card)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f)).padding(vertical = 4.dp)) {
             BasicText(androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.shortcut_edit), Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = edit).padding(horizontal = 18.dp, vertical = 12.dp),
                 style = TextStyle(color = t.label, fontSize = IosType.body))
             BasicText(androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.shortcut_forget), Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = forget).padding(horizontal = 18.dp, vertical = 12.dp),
@@ -341,7 +342,23 @@ fun ShortcutRows(
     val running = running && !menuOpen
     val act = act?.let { a -> { s: Shortcut, edit: Boolean -> menuOpen = false; a(s, edit) } }
     val split = remember(list, rows, perRow) { shortcutRows(list, rows, perRow) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // F3 (11-29): the rows run edge to edge, so a pill cut mid-word at the screen's side read as overflow. Both
+    // sides fade out over 28dp, which says "this keeps going" instead.
+    Column(
+        Modifier
+            .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                val edge = (28.dp.toPx() / size.width).coerceIn(0f, .3f)
+                drawRect(
+                    androidx.compose.ui.graphics.Brush.horizontalGradient(
+                        0f to Color.Transparent, edge to Color.Black, (1f - edge) to Color.Black, 1f to Color.Transparent,
+                    ),
+                    blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                )
+            },
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         split.forEachIndexed { i, row ->
             Marquee(if (i == 0) HomeMotion.topSpeed else HomeMotion.bottomSpeed, if (i == 0) 64.dp else 0.dp, running) {
                 row.forEach { ShortcutPill(it, backdrop, pick, act) { menuOpen = it } }

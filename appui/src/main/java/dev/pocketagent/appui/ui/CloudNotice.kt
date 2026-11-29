@@ -77,7 +77,7 @@ fun CloudNoticeCard(onContinue: () -> Unit, onUseOnDevice: () -> Unit, onCancel:
     // Back or a tap outside is "not now", never consent to the cloud (UIAUDIT P0-6).
     androidx.compose.ui.window.Dialog(onDismissRequest = onCancel) {
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(theme.card).padding(20.dp),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.card)).background(theme.card).padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             BasicText(

@@ -174,8 +174,8 @@ private fun StepButton(colour: androidx.compose.ui.graphics.Color, label: Int, o
     Box(Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick)
         .semantics { contentDescription = text }, contentAlignment = Alignment.Center) {
         // A glyph, not a character: the same weight as the rest of the kit.
-        if (label == R.string.cd_minus) GlyphIcon(Glyph.Minus, colour, size = 14.dp, weight = 2.2.dp)
-        else GlyphIcon(Glyph.Plus, colour, size = 14.dp, weight = 2.2.dp)
+        if (label == R.string.cd_minus) GlyphIcon(Glyph.Minus, colour, size = IconSize.small, weight = IconStroke.bold)
+        else GlyphIcon(Glyph.Plus, colour, size = IconSize.small, weight = IconStroke.bold)
     }
 }
 
@@ -227,7 +227,7 @@ private fun ShortcutSettingRow(
             }
             // Grouped reorder control (keeps accessible up/down actions while reducing row clutter; tapping the pill edits).
             Row(
-                Modifier.clip(RoundedCornerShape(10.dp)).background(t.tertiaryFill),
+                Modifier.clip(RoundedCornerShape(Radius.image)).background(t.tertiaryFill),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 MoveButton(Glyph.ArrowUp, R.string.cd_move_up, enabled = !first, onClick = onUp)
@@ -247,6 +247,6 @@ private fun MoveButton(glyph: Glyph, label: Int, enabled: Boolean, onClick: () -
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .semantics { contentDescription = text },
         contentAlignment = Alignment.Center) {
-        GlyphIcon(glyph, if (enabled) t.blueText else t.tertiaryLabel, size = 13.dp, weight = 2.2.dp)
+        GlyphIcon(glyph, if (enabled) t.blueText else t.tertiaryLabel, size = IconSize.small, weight = IconStroke.regular)
     }
 }

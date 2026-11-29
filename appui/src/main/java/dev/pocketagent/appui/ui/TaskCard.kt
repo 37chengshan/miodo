@@ -146,7 +146,6 @@ fun TaskCard(
                 alpha = if (reduce) 1f else opacity.value
             }
             .solidCard(shape)
-            .then(if (waits) Modifier.border(1.dp, t.amberLine, shape) else Modifier)
             .then(if (over) Modifier.clickable(role = Role.Button) { open = !isOpen } else Modifier)
             .then(if (waits) Modifier.semantics { stateDescription = needsYouCd } else Modifier)
             .padding(horizontal = if (over) 12.dp else 14.dp, vertical = if (over) 10.dp else 13.dp),
@@ -157,12 +156,11 @@ fun TaskCard(
             // Avatar rule: active & waiting-for-you tasks (Running / NeedsYou / YourTurn) show the companion
             // because it is actively working or waiting on you; finished tasks (Done / Failed / Stopped) show
             // the target app's brand icon so historical cards scan cleanly by app.
-            when {
-                blue || waits -> Box(Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).background(if (blue) t.blueSoft else t.amberSoft), contentAlignment = Alignment.TopCenter) {
-                    // Only a running card moves (one decoder each); a list of finished cards stays still.
-                    MascotBust(if (blue) MascotState.PhoneUse else MascotState.Idle, 30.dp, still = !blue)
-                }
-                else -> AppIcon(task.pkg, task.app, knownApps.firstOrNull { it.pkg == task.pkg || it.app == task.app }?.brand ?: 0xFF0177FDL, 28.dp)
+            // D3 (11-29, UI-SYSTEM-1129 §3): every task card leads with the app it works in; the state is one mark at the
+            // end (done ✓ / failed ✕ / stopped, an amber dot while it waits on you). The mascot already speaks in the
+            // status line and the top bar, and an amber frame was a third way to say "waiting".
+            run {
+                AppIcon(task.pkg, task.app, knownApps.firstOrNull { it.pkg == task.pkg || it.app == task.app }?.brand ?: 0xFF0177FDL, 28.dp)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (over) 2.dp else 1.dp)) {
                 BasicText(task.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = ink, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
@@ -188,7 +186,8 @@ fun TaskCard(
                 )
                 val phase = task.state to waitReason
                 val caption = Triple(phase, line, waitLine)
-                val style = TextStyle(color = soft, fontSize = if (over) IosType.footnote else IosType.caption)
+                // D2 (UIREVIEW3): the running line is read too — 13sp, like the finished one.
+                val style = TextStyle(color = soft, fontSize = IosType.footnote)
                 Box(Modifier.heightIn(min = IosType.footnote.value.dp)) {
                     AnimatedContent(caption, contentKey = { it.first }, transitionSpec = {
                         if (reduce) EnterTransition.None togetherWith ExitTransition.None
@@ -213,6 +212,7 @@ fun TaskCard(
                 }
             }
             if (over) EndMark(task.state, animate = wasActive && !reduce)
+            else if (waits) Box(Modifier.size(10.dp).clip(CircleShape).background(t.amber).semantics { contentDescription = needsYouCd })
         }
         // A failure the owner can fix: one tap to the page that fixes it, using the navigation the setup
         // card already has. Only for reasons that have such a page (a key, an empty account).
@@ -294,7 +294,7 @@ private fun EndMark(state: TaskState, animate: Boolean) {
     Box(Modifier.size(20.dp).graphicsLayer {
         scaleX = if (animate) scale.value else 1f
         scaleY = scaleX
-    }.clip(CircleShape).background(c), contentAlignment = Alignment.Center) { GlyphIcon(g, Color.White, size = 13.dp, weight = 2.2.dp) }
+    }.clip(CircleShape).background(c), contentAlignment = Alignment.Center) { GlyphIcon(g, Color.White, size = IconSize.small, weight = IconStroke.bold) }
 }
 
 /**
@@ -307,11 +307,12 @@ fun ApprovalCard(a: Waiting.Approve, deny: () -> Unit, allow: () -> Unit, enable
     val t = tint
     Column(
         Modifier.padding(horizontal = Space.l).fillMaxWidth()
-            .miodoSheetSurface(highlightAmber = true).padding(Space.l),
+            .miodoSheetSurface().padding(Space.l),
         verticalArrangement = Arrangement.spacedBy(Space.m),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-            Box(Modifier.size(30.dp).clip(RoundedCornerShape(Radius.icon)).background(t.amberSoft), contentAlignment = Alignment.TopCenter) { MascotBust(MascotState.Idle, 30.dp, still = true) }
+        // D3 (UIREVIEW3): one card language — no mascot, no amber edge; "waiting on you" is the amber dot.
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(t.amber))
             Column(Modifier.weight(1f)) {
                 BasicText(stringResource(if (a.send) R.string.approve_title else R.string.approve_title_action), style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
             }
@@ -349,14 +350,15 @@ fun HandoffCard(done: () -> Unit) {
     val shape = RoundedCornerShape(Radius.task)
     Column(
         Modifier.padding(horizontal = Space.l).fillMaxWidth()
-            .glassCard(shape).border(1.dp, t.amberLine, shape).padding(Space.l),
+            .glassCard(shape).padding(Space.l),
         verticalArrangement = Arrangement.spacedBy(Space.m),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-            Box(Modifier.size(30.dp).clip(RoundedCornerShape(Radius.icon)).background(t.amberSoft), contentAlignment = Alignment.TopCenter) { MascotBust(MascotState.Idle, 30.dp, still = true) }
+        // D3 (UIREVIEW3): same card language as the task card; the amber dot says it waits on you.
+        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            Box(Modifier.padding(top = 7.dp).size(8.dp).clip(CircleShape).background(t.amber))
             Column(Modifier.weight(1f)) {
                 BasicText(stringResource(R.string.handoff_title), style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
-                BasicText(stringResource(R.string.handoff_reason), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
+                BasicText(stringResource(R.string.handoff_reason), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
             }
         }
         CardButton(stringResource(R.string.handoff_done), t.solid, t.onSolid, Modifier.fillMaxWidth(), done)

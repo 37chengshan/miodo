@@ -123,3 +123,25 @@ A1 A2 A4 A5 B1 B3 D1 D2 D3 E1（UI/配对/帧拷贝/诊断）；F4 canTakeScreen
 - Lane A A4 446f2391 merged. All six module suites green on vivo-int 888cc2ca (pushed).
 - Seeded release APK for the morning vivo pass: scratchpad/vivo-1129/miodo-release-888cc2ca.apk (chmod 600, not shared).
 - emulator-5558 is handed to Lane A for A4. Lane B's msg01/msg02 3x rerun is still pending.
+
+
+## 07:58 (11-29) — UI P0 收尾 + 后端收尾合入 vivo-int f5ae90da
+
+- 04:06 主控和 UI worker 一起撞到 Claude 额度上限，UI worker（task_0727a91f7589）断线；额度恢复后由主控接手做完：
+  - batch 5 4437c5ea：IconSize/IconStroke 两套阶梯，所有可点按钮 48dp，RunProcess 箭头弹簧，LiveOverlay 跟随 App 主题（深色）
+  - batch 6 a4a1f758：录音条发送键改墨色、波形中性墨色、按钮 48dp，输入框↔录音条高度不跳
+  - batch 7 68ac2e5e：「关于」页「导出问题日志」→ ProblemLogs.shareIntent（diagnostics/ 专用 FileProvider）；没有记录时行内说「还没有记录」（ProblemLogEntryTest）
+- 合入 backend-close c13b40de（短信 msg01/msg02 各 3/3、发送收据、FGS await、冷启动、首轮附件、日志分享）。
+- 验证：b550f105 六模块 4736 tests / 0 fail / 1 skip（既有 ADB 设备测试）+ assembleDebug；f5ae90da appui 758/0 + assembleDebug。已 push。
+- 进行中：
+  - Codex（GPT，term_af1445ec）按 tt 直接指令做「功能完整性迭代」：跨 App 同一冻结引擎、重启后未知发送核对、微信会话身份、host 范围 ledger。在 backend-close 上，未交付。
+  - Gemini UIREVIEW3：上真机前最后一轮整套 UI 只读审查 → .refs/gemini/UIREVIEW3-1129.md。
+- 仍需真机：微信读发、DisplayAwake 保活、跨 App 发送、F4「检查一次」位置、release 包流畅度。
+
+
+## 08:25 (11-29) — Gemini UIREVIEW3 → UI batch 8/9，vivo-int 86d5d2b9
+- Gemini UIREVIEW3（.refs/gemini/UIREVIEW3-1129.md）：4 P0 + 11 P1。已修：
+  - 6db467c3：每轮只一个转动点阵（状态行「正在做」，卡片当前步墨色呼吸圈）、审批按住允许墨色、连接与权限只一个实心按钮、外观预览完成态+主题色链接、表格°不换行、行内代码底色；去品牌蓝按钮、审批/交接卡去猫头和琥珀描边、工具名中文、抽屉头像 48dp、OwnerPill 退场禁点、无「备用 0 个」
+  - fd158bbc：25 处图标尺寸走 IconSize/IconStroke、两个文字按钮 48dp、模型页/小窗可读字号
+- 未做（改了会变外观，等真机手感）：首页快捷句 38dp、主题色圆点、LevelChip/Tabs/RepeatBar 等有底色胶囊的 48dp。
+- appui 758/0 + assembleDebug，已 push。

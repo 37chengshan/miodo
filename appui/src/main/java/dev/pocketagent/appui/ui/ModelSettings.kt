@@ -365,11 +365,12 @@ private fun DepthPage(s: ModelSettingsUiState, role: dev.pocketagent.model.Reaso
 @Composable
 private fun LevelChip(label: String, on: Boolean, onClick: () -> Unit) {
     val t = tint
-    Box(Modifier.clip(RoundedCornerShape(16.dp)).background(if (on) t.blue else t.tertiaryFill)
+    // D1 (UIREVIEW3): the chosen level is ink, like every other single choice — not a brand-blue pill.
+    Box(Modifier.clip(RoundedCornerShape(Radius.group)).background(if (on) t.solid else t.tertiaryFill)
         .clickable(role = Role.RadioButton, onClick = onClick).semantics { selected = on }
         // At least 40dp tall (Gemini UI P1-5: 34dp was under a thumb's reach).
         .heightIn(min = 40.dp).padding(horizontal = 16.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
-        BasicText(label, style = TextStyle(color = if (on) Color.White else t.label, fontSize = IosType.subheadline,
+        BasicText(label, style = TextStyle(color = if (on) t.onSolid else t.label, fontSize = IosType.subheadline,
             fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal))
     }
 }
@@ -377,12 +378,12 @@ private fun LevelChip(label: String, on: Boolean, onClick: () -> Unit) {
 @Composable
 private fun RemovableChip(label: String, removeLabel: String, onRemove: () -> Unit) {
     val t = tint
-    Row(Modifier.clip(RoundedCornerShape(16.dp)).background(t.tertiaryFill)
+    Row(Modifier.clip(RoundedCornerShape(Radius.group)).background(t.tertiaryFill)
         .clickable(role = Role.Button, onClick = onRemove).semantics { contentDescription = removeLabel }
         .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         BasicText(label, style = TextStyle(color = t.label, fontSize = IosType.subheadline))
-        GlyphIcon(Glyph.Cross, t.secondaryLabel, size = 12.dp, weight = 1.8.dp)
+        GlyphIcon(Glyph.Cross, t.secondaryLabel, size = IconSize.micro, weight = IconStroke.regular)
     }
 }
 
@@ -511,11 +512,11 @@ private fun ModelRow(cached: CachedModel?, id: String, selected: Boolean, missin
         Column(Modifier.weight(1f)) {
             BasicText(id, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = FontWeight.Medium))
             Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (cached?.vision == true) GlyphIcon(Glyph.Eye, t.tertiaryLabel, size = 13.dp, weight = 1.5.dp)
-                if (cached?.toolCalls == true) GlyphIcon(Glyph.Bolt, t.tertiaryLabel, size = 13.dp, weight = 1.5.dp)
-                if (!cached?.reasoningEfforts.isNullOrEmpty() || !cached?.thinkingTypes.isNullOrEmpty()) GlyphIcon(Glyph.Sparkle, t.tertiaryLabel, size = 13.dp, weight = 1.5.dp)
-                cached?.contextWindow?.let { BasicText(contextLabel(it), style = TextStyle(color = t.tertiaryLabel, fontSize = IosType.caption)) }
-                if (missing) BasicText(stringResource(R.string.ma_missing_from_list), style = TextStyle(color = t.amberInk, fontSize = IosType.caption))
+                if (cached?.vision == true) GlyphIcon(Glyph.Eye, t.tertiaryLabel, size = IconSize.micro, weight = IconStroke.thin)
+                if (cached?.toolCalls == true) GlyphIcon(Glyph.Bolt, t.tertiaryLabel, size = IconSize.micro, weight = IconStroke.thin)
+                if (!cached?.reasoningEfforts.isNullOrEmpty() || !cached?.thinkingTypes.isNullOrEmpty()) GlyphIcon(Glyph.Sparkle, t.tertiaryLabel, size = IconSize.small, weight = IconStroke.thin)
+                cached?.contextWindow?.let { BasicText(contextLabel(it), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption)) }
+                if (missing) BasicText(stringResource(R.string.ma_missing_from_list), style = TextStyle(color = t.amberInk, fontSize = IosType.footnote))
             }
         }
         Radio(selected)
@@ -536,7 +537,7 @@ private fun Radio(on: Boolean) {
         Modifier.size(22.dp).clip(CircleShape).background(if (on) t.blue else Color.Transparent)
             .then(if (on) Modifier else Modifier.background(Color.Transparent).border1(t.tertiaryLabel)),
         contentAlignment = Alignment.Center,
-    ) { if (on) GlyphIcon(Glyph.Check, Color.White, size = 13.dp, weight = 2.2.dp) }
+    ) { if (on) GlyphIcon(Glyph.Check, Color.White, size = IconSize.small, weight = IconStroke.bold) }
 }
 
 private fun Modifier.border1(c: Color) = this.border(1.5.dp, c, CircleShape)
@@ -576,8 +577,8 @@ private fun Legend() {
     Row(Modifier.padding(start = 16.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         listOf(Glyph.Eye to R.string.ma_cap_vision, Glyph.Bolt to R.string.ma_cap_tools, Glyph.Sparkle to R.string.ma_cap_think).forEach { (g, l) ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                GlyphIcon(g, t.tertiaryLabel, size = 12.dp, weight = 1.4.dp)
-                BasicText(stringResource(l), style = TextStyle(color = t.tertiaryLabel, fontSize = IosType.caption))
+                GlyphIcon(g, t.tertiaryLabel, size = IconSize.micro, weight = IconStroke.thin)
+                BasicText(stringResource(l), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
             }
         }
     }
@@ -616,7 +617,7 @@ internal fun ProviderTile(providerId: String?, name: String?, dim: Boolean = fal
     val entry = ProviderCatalog.byId(providerId)
     val brand = entry?.brandColor?.let { runCatching { Color(android.graphics.Color.parseColor(it)) }.getOrNull() } ?: t.secondaryLabel
     val letter = (name ?: entry?.nameEn ?: "?").trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
-    Box(Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(if (dim) t.tertiaryFill else brand).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+    Box(Modifier.size(28.dp).clip(RoundedCornerShape(Radius.icon)).background(if (dim) t.tertiaryFill else brand).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
         BasicText(letter, style = TextStyle(color = if (dim) t.tertiaryLabel else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold))
     }
 }
@@ -635,12 +636,12 @@ private fun AddPage(c: ModelSettingsController, onBack: () -> Unit, go: (MaPage)
         Tabs(listOf(stringResource(R.string.ma_tab_pick), stringResource(R.string.ma_tab_custom)), if (custom) 1 else 0) { custom = it == 1 }
         if (custom) { CustomForm(c, onDone = { replaceTop(MaPage.Detail(it)) }); return@GroupedPage }
         SearchBox(query, { query = it }, stringResource(R.string.ma_search_providers))
-        Row(Modifier.padding(start = 4.dp, top = 6.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) {
+        Row(Modifier.padding(start = 4.dp, top = 6.dp).clip(RoundedCornerShape(Radius.icon)).clickable(role = Role.Button) {
             val key = clip.getText()?.text?.trim().orEmpty()
             val h = c.suggestProvider(key)
             if (h != null) go(MaPage.AddForm(h.providerId, key)) else hint = if (key.isEmpty()) "empty" else "unknown"
         }.padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            GlyphIcon(Glyph.Key, t.blueText, size = 14.dp, weight = 1.8.dp)
+            GlyphIcon(Glyph.Key, t.blueText, size = IconSize.small, weight = IconStroke.regular)
             BasicText(stringResource(R.string.ma_paste_key), style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
         }
         hint?.let { ProblemLine(stringResource(if (it == "empty") R.string.ma_paste_empty else R.string.ma_paste_unknown)) }
@@ -846,7 +847,7 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
                 })
                 if (moving) {
                     BasicText(stringResource(R.string.ma_address_needs_key), Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp),
-                        style = TextStyle(color = t.amberInk, fontSize = IosType.caption))
+                        style = TextStyle(color = t.amberInk, fontSize = IosType.footnote))
                     KeyField(movingKey, { movingDraft = KeyDraft(it, nextTarget) }, optional = !a.needsKey)
                     if (movingDraft.dropped(nextTarget)) ProblemLine(stringResource(R.string.ma_key_for_other_target))
                 }
@@ -905,7 +906,7 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
                         BasicText(line, style = TextStyle(color = t.label, fontSize = IosType.subheadline, lineHeight = IosType.subheadline * 1.3f))
                     }
                     BasicText(stringResource(R.string.ma_test_note, testModel), Modifier.padding(top = 3.dp),
-                        style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
+                        style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
                     if (big) Box(Modifier.padding(top = 6.dp)) { testAction() }
                 }
                 if (!big) testAction()
@@ -957,7 +958,7 @@ private fun FetchLine(f: ModelFetch, a: ProviderAccount) {
         ModelFetch.Idle -> a.fetchedAtMs?.let { stringResource(R.string.ma_fetched_at, ago(it)) }
     } ?: return
     BasicText(text, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
-        style = TextStyle(color = if (f is ModelFetch.Failed) t.amberInk else t.tertiaryLabel, fontSize = IosType.caption))
+        style = TextStyle(color = if (f is ModelFetch.Failed) t.amberInk else t.secondaryLabel, fontSize = IosType.footnote))
 }
 
 @Composable
@@ -977,9 +978,9 @@ private fun ago(at: Long): String {
 private fun TextAction(label: String, glyph: Glyph?, enabled: Boolean = true, onClick: () -> Unit) {
     val t = tint
     val ink = if (enabled) t.blueText else t.tertiaryLabel
-    Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+    Row(Modifier.clip(RoundedCornerShape(Radius.icon)).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (glyph != null) GlyphIcon(glyph, ink, size = 14.dp, weight = 1.8.dp)
+        if (glyph != null) GlyphIcon(glyph, ink, size = IconSize.small, weight = IconStroke.regular)
         BasicText(label, style = TextStyle(color = ink, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium))
     }
 }
@@ -987,9 +988,9 @@ private fun TextAction(label: String, glyph: Glyph?, enabled: Boolean = true, on
 @Composable
 private fun SearchBox(value: String, onChange: (String) -> Unit, hint: String) {
     val t = tint
-    Row(Modifier.padding(top = Space.m).fillMaxWidth().height(40.dp).clip(RoundedCornerShape(12.dp)).background(t.tertiaryFill).padding(horizontal = 12.dp),
+    Row(Modifier.padding(top = Space.m).fillMaxWidth().height(40.dp).clip(RoundedCornerShape(Radius.image)).background(t.tertiaryFill).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        GlyphIcon(Glyph.Search, t.tertiaryLabel, size = 16.dp, weight = 1.8.dp)
+        GlyphIcon(Glyph.Search, t.tertiaryLabel, size = IconSize.medium, weight = IconStroke.regular)
         Spacer(Modifier.width(8.dp))
         SoftField(value, onChange, Modifier.weight(1f).semantics { contentDescription = hint }, hint = hint,
             textStyle = TextStyle(color = t.label, fontSize = IosType.body),
@@ -1001,10 +1002,10 @@ private fun SearchBox(value: String, onChange: (String) -> Unit, hint: String) {
 @Composable
 internal fun Tabs(labels: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit) {
     val t = tint
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(t.tertiaryFill).padding(2.dp)) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.image)).background(t.tertiaryFill).padding(2.dp)) {
         labels.forEachIndexed { i, l ->
             val on = i == selectedIndex
-            Box(Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(8.dp)).background(if (on) t.card else Color.Transparent)
+            Box(Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(Radius.icon)).background(if (on) t.card else Color.Transparent)
                 .clickable(role = Role.Tab) { onSelect(i) }.semantics { selected = on }, contentAlignment = Alignment.Center) {
                 BasicText(l, maxLines = 1, style = TextStyle(color = if (on) t.label else t.secondaryLabel, fontSize = IosType.subheadline,
                     fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal))

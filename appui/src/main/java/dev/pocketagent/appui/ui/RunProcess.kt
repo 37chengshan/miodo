@@ -144,14 +144,14 @@ internal fun RunProcess(view: ProcessView, running: Boolean, over: Boolean, open
         }
         val detail = view.latestTool?.takeIf { running && it.running }?.let { stringResource(it.res, *it.args.toTypedArray()) }
         StepRail(view.steps, tone, over = over, fold = running, detail = detail)
-        if (!over) view.liveThought?.let { th -> key(th.startedAt) { ThoughtRow(th.text, th.startedAt, null) } }
+        // The live thought is the conversation's status line above the card now (TaskStatusLine), not a second line in it.
         if (over) Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             val t = tint
             view.log.forEachIndexed { i, item ->
                 key(i) {
                     when (item) {
                         is ProcessLog.Thought -> if (item.text.isNotBlank()) ThoughtRow(item.text, item.startedAt, item.endedAt ?: item.startedAt, expandedByDefault = false, timed = item.timed)
-                        is ProcessLog.Tool -> BasicText(stringResource(item.res, *item.args.toTypedArray()), Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        is ProcessLog.Tool -> BasicText(stringResource(item.res, toolName(item.args.firstOrNull().orEmpty())), Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                             maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
                     }
                 }
@@ -163,17 +163,24 @@ internal fun RunProcess(view: ProcessView, running: Boolean, over: Boolean, open
 @Composable
 private fun ProcessSummary(view: ProcessView, open: Boolean) {
     val t = tint
+    val reduced = rememberReducedMotion()
+    val turn by animateFloatAsState(
+        if (open) -90f else 0f,
+        if (reduced) snap() else spring(0.8f, 500f),
+        label = "processChev",
+    )
     val parts = listOfNotNull(
         view.thinkMs?.let { stringResource(R.string.process_think, ThinkText.seconds(0, it)) },
         view.stepCount.takeIf { it > 0 }?.let { androidx.compose.ui.res.pluralStringResource(R.plurals.process_steps, it, it) },
     )
     Row(Modifier.fillMaxWidth().heightIn(min = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (view.thoughts) GlyphIcon(Glyph.Sparkle, t.tertiaryLabel, Modifier.padding(end = 6.dp), size = 12.dp)
+        // The same ball as the status line, at rest (UIREVIEW3: the sparkle was a second sign for "thought").
+        if (view.thoughts) ThinkingDots(t.secondaryLabel, Modifier.padding(end = 6.dp), size = IconSize.small, mode = DotMode.Done)
         BasicText(parts.joinToString(" · "), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, fontFeatureSettings = "tnum"))
         BasicText(stringResource(if (open) R.string.process_hide else R.string.process_view),
             style = TextStyle(color = t.blue, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
-        GlyphIcon(Glyph.Chevron, t.blue, Modifier.padding(start = 2.dp).graphicsLayer { rotationZ = if (open) -90f else 0f }, size = 12.dp, weight = 1.8.dp)
+        GlyphIcon(Glyph.Chevron, t.blue, Modifier.padding(start = 2.dp).graphicsLayer { rotationZ = turn }, size = IconSize.micro, weight = IconStroke.regular)
     }
 }
 
@@ -193,7 +200,7 @@ private fun StepRail(steps: List<ProcessStep>, tone: Tone, over: Boolean, fold: 
     val rows = (if (hidden > 0) 1 else 0) + shown.size
     Column {
         if (hidden > 0) RailRow(first = true, last = rows == 1, reached = true, done = true) {
-            BasicText(androidx.compose.ui.res.pluralStringResource(R.plurals.process_earlier, hidden, hidden), style = TextStyle(color = tint.tertiaryLabel, fontSize = IosType.footnote))
+            BasicText(androidx.compose.ui.res.pluralStringResource(R.plurals.process_earlier, hidden, hidden), style = TextStyle(color = tint.secondaryLabel, fontSize = IosType.footnote))
         }
         shown.forEachIndexed { i, s ->
             val index = i + (if (hidden > 0) 1 else 0)
@@ -253,12 +260,12 @@ private fun StepText(s: ProcessStep, detail: String?, live: Boolean = false) {
     val t = tint
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         // The step under way carries the same blue sweep as "Thinking": the agent is on it now.
-        BasicText(s.text, if (live && s.state == StepState.Current && !s.inserted) Modifier.shimmer(t.blue) else Modifier, style = TextStyle(
+        BasicText(s.text, if (live && s.state == StepState.Current && !s.inserted) Modifier.shimmer(t.label) else Modifier, style = TextStyle(
             color = if (s.state == null || s.state == StepState.Done || s.inserted) t.secondaryLabel else if (s.state == StepState.Failed) t.red else t.label,
             fontSize = if (s.inserted) IosType.footnote else IosType.subheadline,
             fontWeight = if (s.state == StepState.Current || s.state == StepState.Waiting) FontWeight.Medium else FontWeight.Normal,
         ))
-        if (detail != null) BasicText(detail, maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = t.tertiaryLabel, fontSize = IosType.footnote))
+        if (detail != null) BasicText(detail, maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
     }
 }
 
@@ -279,7 +286,7 @@ private fun StepMark(state: StepState?, tone: Tone, over: Boolean, inserted: Boo
     SideEffect { prev[0] = state }
     LaunchedEffect(state) { if (k.value < 1f) k.animateTo(1f, spring(0.55f, 420f)) }
     val working = (state == StepState.Current) && !over && tone == Tone.Blue
-    Box(Modifier.size(size).clip(if (working) RoundedCornerShape(3.dp) else CircleShape).background(t.card), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(size).clip(CircleShape).background(t.card), contentAlignment = Alignment.Center) {
         when (state) {
             StepState.Done -> Box(Modifier.fillMaxSize().graphicsLayer { val s = 0.4f + 0.6f * k.value; scaleX = s; scaleY = s }
                 .clip(CircleShape).background(t.green).drawWithContent {
@@ -287,16 +294,16 @@ private fun StepMark(state: StepState?, tone: Tone, over: Boolean, inserted: Boo
                     val r = ((k.value - 0.35f) / 0.65f).coerceIn(0f, 1f)
                     clipRect(right = this.size.width * (0.2f + 0.8f * r)) { this@drawWithContent.drawContent() }
                 }, contentAlignment = Alignment.Center) {
-                GlyphIcon(Glyph.Check, Color.White, size = if (inserted) 10.dp else 12.dp, weight = 2.dp) }
-            StepState.Failed -> Box(Modifier.fillMaxSize().clip(CircleShape).background(t.red), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, Color.White, size = 10.dp) }
-            StepState.Current, StepState.Waiting -> if (over) GlyphIcon(Glyph.Stop, t.secondaryLabel, size = 12.dp, weight = 2.dp)
-            // The agent working this step: the thinking dot matrix, in the card's accent (tt 11-28).
-            else if (working) ThinkingDots(accent, size = size - 2.dp)
+                GlyphIcon(Glyph.Check, Color.White, size = if (inserted) 10.dp else IconSize.micro, weight = IconStroke.bold) }
+            StepState.Failed -> Box(Modifier.fillMaxSize().clip(CircleShape).background(t.red), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, Color.White, size = 10.dp, weight = IconStroke.bold) }
+            StepState.Current, StepState.Waiting -> if (over) GlyphIcon(Glyph.Stop, t.secondaryLabel, size = IconSize.micro, weight = IconStroke.bold)
+            // One turning ball per turn (UIREVIEW3 P0): the status line above the card spins; the step under way
+            // here breathes in ink, so the two no longer turn side by side.
             else {
                 // Breathing ring with inner dot (Poki TaskStepRow geometry); static when reduced motion or covered.
                 val pulse = if (reduce) null else rememberInfiniteTransition(label = "now")
                     .animateFloat(0.45f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "k") // ambient: "now" breathing
-                val c = if (state == StepState.Waiting) t.amber else accent
+                val c = if (state == StepState.Waiting) t.amber else if (working) t.label else accent
                 Canvas(Modifier.fillMaxSize()) {
                     val k = pulse?.value ?: 1f
                     val ringStroke = 1.8.dp.toPx()
@@ -309,3 +316,29 @@ private fun StepMark(state: StepState?, tone: Tone, over: Boolean, inserted: Boo
         }
     }
 }
+
+/** The model's tool names said in the owner's words (UIREVIEW3: "open_app · 已完成" read like a debug log). */
+@Composable
+private fun toolName(raw: String): String = stringResource(when {
+    raw in setOf("phone_launch_app", "open_app", "launch_app") -> R.string.tool_open_app
+    raw in setOf("tap", "click", "double_tap", "long_press", "phone_gesture") -> R.string.tool_tap
+    raw in setOf("type_text", "input_text", "clear_text") -> R.string.tool_type
+    raw in setOf("swipe", "scroll") -> R.string.tool_swipe
+    raw == "back" -> R.string.tool_back
+    raw == "home" -> R.string.tool_home
+    raw == "send" -> R.string.tool_send
+    raw in setOf("wait", "phone_wait") -> R.string.tool_wait
+    raw in setOf("screenshot", "view_past_screens", "view_image", "phone_query", "phone_find", "phone_extract", "phone_collect", "phone_dialog", "phone_event") -> R.string.tool_read
+    raw in setOf("ask_user", "request_confirmation", "hand_to_user", "handle_obstacle") -> R.string.tool_ask
+    raw == "phone_open_link" || raw.startsWith("web_") -> R.string.tool_web
+    raw in setOf("phone_set_alarm", "phone_set_timer", "phone_show_alarms") -> R.string.tool_alarm
+    "calendar" in raw -> R.string.tool_calendar
+    raw == "phone_list_apps" -> R.string.tool_list_apps
+    raw.startsWith("phone_share") || raw == "share_file" -> R.string.tool_share
+    raw == "phone_system_command" -> R.string.tool_system
+    raw.startsWith("memory_") || raw.startsWith("task_memory") || raw == "profile_edit" -> R.string.tool_memory
+    raw.startsWith("knowledge_") || raw.startsWith("skill_") -> R.string.tool_lookup
+    "file" in raw || "director" in raw -> R.string.tool_files
+    raw in setOf("press_key", "enter") -> R.string.tool_key
+    else -> R.string.tool_other
+})

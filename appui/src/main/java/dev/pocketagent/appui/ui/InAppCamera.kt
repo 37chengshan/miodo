@@ -146,7 +146,7 @@ private fun CameraCard(onClose: () -> Unit, onShot: (File, ImageBitmap?) -> Unit
         Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) { close() })
         Box(
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(8.dp).fillMaxWidth().fillMaxHeight(0.52f)
-                .graphicsLayer { translationY = (1f - slide.value) * (size.height + 64.dp.toPx()); shape = RoundedCornerShape(28.dp); clip = true }
+                .graphicsLayer { translationY = (1f - slide.value) * (size.height + 64.dp.toPx()); shape = RoundedCornerShape(Radius.card); clip = true }
                 .background(Color(0xFF0E0E10))
                 .clickable(remember { MutableInteractionSource() }, null) {},
         ) {
@@ -170,7 +170,7 @@ private fun CameraCard(onClose: () -> Unit, onShot: (File, ImageBitmap?) -> Unit
             shot?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = flash.value }.background(Color.White))
             Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 24.dp, vertical = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                RoundKey(context.getString(R.string.camera_close), { close() }) { GlyphIcon(Glyph.Cross, Color.White, size = 16.dp) }
+                RoundKey(context.getString(R.string.camera_close), { close() }) { GlyphIcon(Glyph.Cross, Color.White, size = IconSize.medium) }
                 Spacer(Modifier.weight(1f))
                 val source = remember { MutableInteractionSource() }
                 Box(Modifier.size(76.dp).pressableScale(source, shape = CircleShape, haptic = false) /* P2: takePhoto() gives the one Confirm */.clip(CircleShape).border(4.dp, Color.White, CircleShape).padding(7.dp)
@@ -186,7 +186,7 @@ private fun CameraCard(onClose: () -> Unit, onShot: (File, ImageBitmap?) -> Unit
 @Composable
 private fun RoundKey(label: String, onClick: () -> Unit, icon: @Composable () -> Unit) {
     val source = remember { MutableInteractionSource() }
-    Box(Modifier.size(44.dp).pressableScale(source, shape = CircleShape).clip(CircleShape).background(Color.White.copy(alpha = 0.16f))
+    Box(Modifier.size(Space.x4).pressableScale(source, shape = CircleShape).clip(CircleShape).background(Color.White.copy(alpha = 0.16f))
         .clickable(source, null, role = Role.Button, onClick = onClick).semantics { contentDescription = label }, contentAlignment = Alignment.Center) { icon() }
 }
 

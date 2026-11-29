@@ -48,7 +48,7 @@ internal fun CrossAppScopeDialog(
     val deny = { onDecline(prompt.requestId) }
     Dialog(onDismissRequest = deny, properties = DialogProperties(dismissOnClickOutside = false)) {
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(t.card)
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.card)).background(t.card)
                 .verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -59,7 +59,7 @@ internal fun CrossAppScopeDialog(
             BasicText(stringResource(R.string.cross_app_scope_detail),
                 style = TextStyle(color = t.secondaryLabel, fontSize = IosType.subheadline))
             Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(t.fill).padding(12.dp),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.row)).background(t.fill).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 prompt.apps.forEach { app ->

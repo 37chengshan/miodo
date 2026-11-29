@@ -47,10 +47,10 @@ fun GroupedPage(title: String, onBack: (() -> Unit)?, action: (@Composable () ->
     Column(Modifier.fillMaxSize().background(t.page).statusBarsPadding()) {
         Box(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp)) {
             if (onBack != null) Box(
-                Modifier.align(Alignment.CenterStart).size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onBack)
+                Modifier.align(Alignment.CenterStart).size(Space.x4).clip(CircleShape).clickable(role = Role.Button, onClick = onBack)
                     .semantics { contentDescription = backLabel },
                 contentAlignment = Alignment.Center,
-            ) { GlyphIcon(Glyph.Back, t.blueText, size = 20.dp, weight = 2.2.dp) }
+            ) { GlyphIcon(Glyph.Back, t.blueText, size = IconSize.regular, weight = IconStroke.bold) }
             BasicText(title, Modifier.align(Alignment.Center).padding(horizontal = 56.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = TextStyle(color = t.label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold))
             if (action != null) Box(Modifier.align(Alignment.CenterEnd)) { action() }
@@ -181,7 +181,7 @@ fun SettingRow(
                 if (subUnder) BasicText(sub!!, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 16.sp))
             }
             trailing?.invoke()
-            if (chevron && onClick != null) GlyphIcon(Glyph.Chevron, t.tertiaryLabel, Modifier.padding(start = 4.dp), size = 16.dp, weight = 2.dp)
+            if (chevron && onClick != null) GlyphIcon(Glyph.Chevron, t.tertiaryLabel, Modifier.padding(start = 4.dp), size = IconSize.small, weight = IconStroke.regular)
         }
         // The hairline starts under the title, past the picture (44) or the icon tile (28) and its gap.
         if (!last) Box(Modifier.padding(start = when { leading != null -> 60.dp; icon != null -> Space.l + SettingIconSize + Space.m; else -> Space.l }).fillMaxWidth().height(0.5.dp).background(t.line))
@@ -203,7 +203,7 @@ fun SettingIcon(glyph: Glyph, tone: IconTone = IconTone.Blue) {
         IconTone.Gray -> t.tertiaryFill to t.secondaryLabel
     }
     Box(Modifier.size(SettingIconSize).clip(RoundedCornerShape(Radius.icon)).background(bg), contentAlignment = Alignment.Center) {
-        GlyphIcon(glyph, ink, size = 18.dp, weight = 1.8.dp)
+        GlyphIcon(glyph, ink, size = IconSize.medium, weight = IconStroke.regular)
     }
 }
 
@@ -323,7 +323,7 @@ fun ConfirmCard(
 fun StatusMark(ok: Boolean) {
     val t = tint
     Box(Modifier.size(22.dp).clip(CircleShape).background(if (ok) t.green else t.amberSoft), contentAlignment = Alignment.Center) {
-        if (ok) GlyphIcon(Glyph.Check, Color.White, size = 14.dp, weight = 2.2.dp)
+        if (ok) GlyphIcon(Glyph.Check, Color.White, size = IconSize.small, weight = IconStroke.bold)
         else Box(Modifier.size(8.dp).clip(CircleShape).background(t.amber))
     }
 }
@@ -340,7 +340,7 @@ fun SwitchDot(on: Boolean, onClickLabel: String? = null, onClick: (() -> Unit)? 
     val k by androidx.compose.animation.core.animateFloatAsState(if (on) 1f else 0f, Physics.press(), label = "switch")
     val track by androidx.compose.animation.animateColorAsState(if (on) t.green else t.tertiaryFill, Physics.quick(), label = "track")
     Box(
-        Modifier.size(width = 44.dp, height = 26.dp).clip(RoundedCornerShape(13.dp))
+        Modifier.size(width = 44.dp, height = 26.dp).clip(RoundedCornerShape(Radius.image))
             .background(track)
             .then(if (onClick != null) Modifier.clickable(role = Role.Button) { onClick() }
                 .semantics { if (onClickLabel != null) { contentDescription = onClickLabel; stateDescription = if (on) "on" else "off" } } else Modifier)

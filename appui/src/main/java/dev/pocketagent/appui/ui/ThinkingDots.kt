@@ -16,64 +16,98 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.pocketagent.appui.glass.rememberReducedMotion
 import kotlin.math.PI
-import kotlin.math.exp
-import kotlin.math.hypot
-import kotlin.math.max
+import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
+
+/** What the sphere is doing; each state moves differently (Grok reference, tt 11-29: "grok 是一个球体，然后有几种状态"). */
+enum class DotMode {
+    /** The model is thinking: the sphere turns briskly and many dots flare dark. */
+    Thinking,
+    /** A step is under way (opening an app, searching): the sphere turns, a few dots flare. */
+    Working,
+    /** Waiting for the owner: the sphere stops turning and breathes slowly. */
+    Waiting,
+    /** Finished: the sphere at rest, no motion. */
+    Done,
+}
 
 /**
- * "Thinking" as a small dot matrix in the brand colour (tt 11-28, reference video wskq4pMB5fbKQ-E2): a faint 7x7 grid
- * where light ripples out from the centre, then breaks into scattered sparks, in a 4 s loop. Pure draw phase (the
- * clock is read inside the Canvas), so it never recomposes; with reduced motion only the centre is lit.
+ * "Working" as Grok shows it: a small sphere of dots turning in 3D. Dots facing you are bigger and darker, the ones on
+ * the rim small and faint, and a few at a time flare black and swell. One ink colour; depth and brightness do the
+ * work. Pure draw phase (the clock is read inside the Canvas), so it never recomposes; reduced motion, [DotMode.Done]
+ * and [DotMode.Waiting] at rest draw the still sphere.
  */
 @Composable
-internal fun ThinkingDots(color: Color, modifier: Modifier = Modifier, size: Dp = 18.dp) {
+internal fun ThinkingDots(color: Color, modifier: Modifier = Modifier, size: Dp = 18.dp, mode: DotMode = DotMode.Thinking) {
     val reduced = rememberReducedMotion()
-    val clock = if (reduced) null else rememberInfiniteTransition(label = "dots").animateFloat(0f, 1f,
-        infiniteRepeatable(tween(DotField.LOOP_MS, easing = LinearEasing), RepeatMode.Restart), label = "t") // ambient: a clock, not a response
+    val clock = if (reduced || mode == DotMode.Done) null else rememberInfiniteTransition(label = "sphere").animateFloat(0f, 1f,
+        infiniteRepeatable(tween(DotSphere.LOOP_MS, easing = LinearEasing), RepeatMode.Restart), label = "t") // ambient: a clock, not a response
     Canvas(modifier.size(size)) {
-        val n = DotField.N
-        val pitch = this.size.minDimension / n
-        val r = pitch * 0.36f
-        val t = clock?.value ?: -1f
-        for (y in 0 until n) for (x in 0 until n) {
-            val lit = if (t < 0f) (if (x == n / 2 && y == n / 2) 1f else 0f) else DotField.light(x, y, t)
-            val c = Offset((x + 0.5f) * pitch, (y + 0.5f) * pitch)
-            // A lit dot gets a soft halo, as the reference's glowing pixels.
-            if (lit > 0.35f) drawCircle(color.copy(alpha = 0.22f * lit), radius = r * 1.9f, center = c)
-            drawCircle(color.copy(alpha = 0.16f + 0.84f * lit), radius = r * (0.85f + 0.35f * lit), center = c)
+        val half = this.size.minDimension / 2f
+        val dot = half * 0.12f // small dots with air between them, as in the reference
+        val reach = half - dot
+        val t = clock?.value
+        val m = if (t == null) DotMode.Done else mode
+        DotSphere.frame(m, t ?: 0f).forEach { d ->
+            drawCircle(
+                color.copy(alpha = d.alpha * color.alpha),
+                radius = dot * d.scale,
+                center = Offset(center.x + d.x * reach, center.y + d.y * reach),
+            )
         }
     }
 }
 
-/** The brightness field, kept out of Compose so a test can check it: [light] is 0..1 for dot (x, y) at loop time t in 0..1. */
-internal object DotField {
-    const val N = 7
-    const val LOOP_MS = 4000
-    private const val C = (N - 1) / 2f
-    private const val RIPPLE_END = 0.42f
+/** The sphere, kept out of Compose so a test can check it. */
+internal object DotSphere {
+    const val N = 22
+    /** Every turn and every flare repeats a whole number of times per loop, so the loop has no seam. */
+    const val LOOP_MS = 12_000
+    private const val GOLDEN = 2.3999632f
+    private const val TILT = 0.38f // the axis leans toward you, so the top of the ball shows
 
-    fun light(x: Int, y: Int, t: Float): Float {
-        val d = hypot(x - C, y - C)
-        // Ripple: a ring from the centre to the corners, twice, the second fainter.
-        val ripple = if (t < RIPPLE_END) {
-            val p = t / RIPPLE_END
-            val ring = { front: Float -> exp(-((d - front) * (d - front)) / 0.45f) }
-            max(ring(p * 2f * 4.6f - 0.3f), 0.6f * ring((p * 2f - 1f) * 4.6f - 0.3f))
-        } else 0f
-        // Sparks: each dot has its own phase and rate; only the top of a sharp sine lights it, so a few at a time.
-        val h = hash(x, y)
-        val s = sin(2 * PI * (t * (2f + 2f * h) + h)).toFloat()
-        val spark = max(0f, s).let { it * it * it * it * it * it }
-        val sparkWeight = smooth((t - RIPPLE_END + 0.06f) / 0.12f) * smooth((1f - t) / 0.08f)
-        return max(ripple, spark * sparkWeight).coerceIn(0f, 1f)
+    class Dot(val x: Float, val y: Float, val depth: Float, val alpha: Float, val scale: Float)
+
+    /** A Fibonacci sphere: N points spread evenly over the surface. */
+    private val points: List<Triple<Float, Float, Float>> = (0 until N).map { i ->
+        val y = 1f - 2f * (i + 0.5f) / N
+        val r = sqrt(1f - y * y)
+        val a = i * GOLDEN
+        Triple(r * cos(a), y, r * sin(a))
     }
 
-    private fun smooth(v: Float): Float { val c = v.coerceIn(0f, 1f); return c * c * (3 - 2 * c) }
+    private fun turns(mode: DotMode) = when (mode) { DotMode.Thinking -> 3; DotMode.Working -> 2; else -> 0 }
 
-    private fun hash(x: Int, y: Int): Float {
-        var h = x * 374761393 + y * 668265263
-        h = (h xor (h ushr 13)) * 1274126177
-        return ((h xor (h ushr 16)) and 0xFFFF) / 65535f
+    /** 0..1: how hard dot [i] flares at loop time [t]. */
+    fun flare(mode: DotMode, i: Int, t: Float): Float {
+        if (mode == DotMode.Done || mode == DotMode.Waiting) return 0f
+        val phase = (i * 0.618034f) % 1f
+        val beats = (if (mode == DotMode.Thinking) 9 else 6) + (i * 3) % 4
+        val s = 0.5f + 0.5f * sin(2 * PI * (t * beats + phase)).toFloat()
+        // Thinking: a softer power, so more dots flare at once; working: a sharp one, a few sparks.
+        return if (mode == DotMode.Thinking) s * s * s * s else s * s * s * s * s * s * s * s
+    }
+
+    /** The dots at loop time [t] in 0..1, back to front, positions in -1..1. */
+    fun frame(mode: DotMode, t: Float): List<Dot> {
+        val spin = 2 * PI.toFloat() * turns(mode) * t
+        val cs = cos(spin); val sn = sin(spin)
+        val ct = cos(TILT); val st = sin(TILT)
+        val breathe = if (mode == DotMode.Waiting) 0.72f + 0.28f * sin(2 * PI * 6 * t).toFloat() else 1f
+        return points.mapIndexed { i, (x0, y0, z0) ->
+            // Turn about the vertical axis, then lean the axis toward the viewer.
+            val x1 = x0 * cs + z0 * sn
+            val z1 = -x0 * sn + z0 * cs
+            val y2 = y0 * ct - z1 * st
+            val z2 = y0 * st + z1 * ct
+            val near = (z2 + 1f) / 2f // 0 at the back, 1 facing you
+            val f = flare(mode, i, t) * near // a flare on the far side stays hidden behind the ball
+            Dot(
+                x = x1, y = y2, depth = z2,
+                alpha = ((0.14f + 0.42f * near) * (1f - f) + f) * breathe,
+                scale = (0.45f + 0.55f * near) * (1f + 0.4f * f),
+            )
+        }.sortedBy { it.depth }
     }
 }

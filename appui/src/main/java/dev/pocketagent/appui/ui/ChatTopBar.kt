@@ -80,7 +80,7 @@ internal fun RoundGlassButton(
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        GlyphIcon(glyph, t.label.copy(alpha = if (dim) .55f else 1f), size = 20.dp)
+        GlyphIcon(glyph, t.label.copy(alpha = if (dim) .55f else 1f), size = IconSize.regular)
     }
 }
 

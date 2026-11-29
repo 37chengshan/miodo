@@ -114,13 +114,15 @@ fun ReadyCard(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = Mod
                 BasicText(stringResource(R.string.ready_title), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
                 BasicText(stringResource(R.string.ready_left, left), style = TextStyle(color = t.amberInk, fontSize = IosType.caption, fontWeight = FontWeight.Medium))
             }
-            open.forEach { n ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            open.forEachIndexed { i, n ->
+                Row(Modifier.clip(RoundedCornerShape(Radius.icon)).clickable(role = Role.Button) { fix(n) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     StatusMark(false)
                     BasicText(needTitle(n, link), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.subheadline))
-                    BasicText(stringResource(needFix(n, link)), Modifier.heightIn(min = 32.dp).clip(CircleShape).background(t.blueSoft)
-                        .clickable(role = Role.Button) { fix(n) }.padding(horizontal = 12.dp, vertical = 6.dp),
-                        style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
+                    // F4 (11-29): one filled button for the next thing to do; the rest are rows that open the same fix.
+                    if (i == 0) BasicText(stringResource(needFix(n, link)), Modifier.heightIn(min = 32.dp).clip(CircleShape).background(t.solid)
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                        style = TextStyle(color = t.onSolid, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
+                    else GlyphIcon(Glyph.Chevron, t.tertiaryLabel, size = IconSize.small, weight = IconStroke.regular)
                 }
             }
             // The actual check (F6a): on home it speaks only when it ran and failed; "not checked yet" and the
@@ -139,10 +141,10 @@ fun ReadyCard(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = Mod
                     style = TextStyle(color = if (check.ended && check.allPassed) t.secondaryLabel else t.amberInk, fontSize = IosType.footnote, lineHeight = 16.sp),
                 )
                 BasicText(stringResource(if (check.ended) R.string.setup_check_again else R.string.ready_check_now),
-                    Modifier.heightIn(min = 32.dp).clip(CircleShape).background(t.blueSoft)
+                    Modifier.heightIn(min = 32.dp).clip(CircleShape).background(t.tertiaryFill)
                         .clickable(role = Role.Button, enabled = !session.busy) { session.start() }
                         .padding(horizontal = 12.dp, vertical = 6.dp),
-                    style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
+                    style = TextStyle(color = t.label, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
             }
         }
     }
@@ -158,7 +160,7 @@ fun RunModePage(onBack: () -> Unit) {
             RunMode.entries.forEachIndexed { i, m ->
                 SettingRow(stringResource(runModeName(m)), sub = stringResource(when (m) { RunMode.Auto -> R.string.run_auto_sub; RunMode.VirtualOnly -> R.string.run_virtual_sub; RunMode.Foreground -> R.string.run_foreground_sub }),
                     last = i == RunMode.entries.lastIndex, chevron = false,
-                    trailing = { if (mode == m) GlyphIcon(Glyph.Check, tint.blue, size = 18.dp, weight = 2.2.dp) },
+                    trailing = { if (mode == m) GlyphIcon(Glyph.Check, tint.blue, size = IconSize.medium, weight = IconStroke.bold) },
                     onClick = { mode = m; RunModePref.set(ctx, m) })
             }
         }
@@ -447,7 +449,7 @@ fun LiveViewPage(onBack: () -> Unit) {
         Section(stringResource(R.string.live_fps), footer = stringResource(R.string.live_fps_footer)) {
             LiveFpsPref.choices.forEachIndexed { i, f ->
                 SettingRow(stringResource(R.string.live_fps_value, f), last = i == LiveFpsPref.choices.lastIndex, chevron = false,
-                    trailing = { if (fps == f) GlyphIcon(Glyph.Check, tint.blue, size = 18.dp, weight = 2.2.dp) },
+                    trailing = { if (fps == f) GlyphIcon(Glyph.Check, tint.blue, size = IconSize.medium, weight = IconStroke.bold) },
                     onClick = { LiveFpsPref.set(ctx, f) })
             }
         }

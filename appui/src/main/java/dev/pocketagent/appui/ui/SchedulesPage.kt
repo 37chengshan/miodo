@@ -126,8 +126,8 @@ private fun ScheduleList(tasks: ScheduledTasks?, apps: List<dev.pocketagent.trig
     val ctx = LocalContext.current
     val newLabel = stringResource(R.string.plan_new)
     GroupedPage(stringResource(R.string.schedules_title), onBack, action = if (tasks == null) null else ({
-        Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onNew).semantics { contentDescription = newLabel }, contentAlignment = Alignment.Center) {
-            GlyphIcon(Glyph.Plus, tint.blueText, size = 20.dp, weight = 2.2.dp)
+        Box(Modifier.size(Space.x4).clip(CircleShape).clickable(role = Role.Button, onClick = onNew).semantics { contentDescription = newLabel }, contentAlignment = Alignment.Center) {
+            GlyphIcon(Glyph.Plus, tint.label, size = IconSize.regular, weight = IconStroke.bold)
         }
     })) {
         if (tasks == null) { EmptySchedules(null); return@GroupedPage }
@@ -182,8 +182,8 @@ private fun EmptySchedules(onNew: (() -> Unit)?) {
         message = stringResource(R.string.schedules_empty_hint),
         modifier = Modifier.padding(top = 72.dp),
         leading = {
-            Box(Modifier.size(56.dp).clip(CircleShape).background(t.blue.copy(alpha = .12f)), contentAlignment = Alignment.Center) {
-                ClockMark(t.blueText)
+            Box(Modifier.size(56.dp).clip(CircleShape).background(t.tertiaryFill), contentAlignment = Alignment.Center) {
+                ClockMark(t.secondaryLabel) // kubai 022 / D1: a neutral mark; the one action below carries the weight
             }
         },
         actionLabel = if (onNew != null) stringResource(R.string.plan_new) else null,
@@ -243,7 +243,7 @@ private fun PlanRow(
                     AppIcon(pkg, appLabel, known?.brand ?: 0xFF0177FDL, 32.dp)
                 } else {
                     Box(
-                        Modifier.size(32.dp).clip(RoundedCornerShape(8.dp))
+                        Modifier.size(32.dp).clip(RoundedCornerShape(Radius.icon))
                             .background(if (plan.enabled) t.blueSoft else t.tertiaryFill),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -285,7 +285,7 @@ private fun Detail(label: String, body: String) {
 /** A tinted capsule: the row's own actions are secondary to the page, so neither is a filled button. */
 @Composable
 private fun Pill(label: String, fill: androidx.compose.ui.graphics.Color, ink: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
-    BasicText(label, Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(20.dp)).background(fill)
+    BasicText(label, Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(Radius.card)).background(fill)
         .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 11.dp),
         style = TextStyle(color = ink, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium))
 }

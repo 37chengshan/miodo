@@ -85,19 +85,20 @@ internal fun JumpToBottom(
     AnimatedVisibility(
         visible,
         modifier,
-        enter = fadeIn(Physics.quick()) + scaleIn(Physics.pop(), initialScale = .6f),
-        exit = fadeOut(Physics.quick()) + scaleOut(Physics.quick(), targetScale = .6f),
+        enter = fadeIn(Physics.quick()) + scaleIn(Physics.pop(), initialScale = .6f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, 1f)), // kubai popover origin: from the field below
+        exit = fadeOut(Physics.quick()) + scaleOut(Physics.quick(), targetScale = .6f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, 1f)),
     ) {
         Row(
             Modifier.shadow(Elevation.card, CircleShape, ambientColor = Color.Black.copy(alpha = Elevation.floatingAlpha), spotColor = Color.Black.copy(alpha = Elevation.floatingAlpha))
                 .clip(CircleShape)
                 .background(t.card)
                 .border(0.5.dp, t.line, CircleShape)
+                .heightIn(min = Space.x4)
                 .clickable(role = Role.Button, onClickLabel = stringResource(R.string.jump_bottom), onClick = onClick)
-                .padding(horizontal = if (label) 14.dp else 10.dp, vertical = 10.dp),
+                .padding(horizontal = if (label) 16.dp else 15.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            GlyphIcon(Glyph.ArrowUp, t.label, Modifier.graphicsLayer { rotationZ = 180f }, size = 18.dp)
+            GlyphIcon(Glyph.ArrowUp, t.label, Modifier.graphicsLayer { rotationZ = 180f }, size = IconSize.medium, weight = IconStroke.regular)
             if (label) {
                 Spacer(Modifier.width(6.dp))
                 BasicText(
@@ -154,7 +155,7 @@ internal fun ReplyPreviewStrip(
                 .semantics { contentDescription = cancelCd },
             contentAlignment = Alignment.Center,
         ) {
-            GlyphIcon(Glyph.Cross, t.secondaryLabel, size = 14.dp, weight = 2.2.dp)
+            GlyphIcon(Glyph.Cross, t.secondaryLabel, size = IconSize.small, weight = IconStroke.regular)
         }
     }
 }

@@ -121,14 +121,14 @@ fun OwnerCard(
             FlowRow(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val (shown, more) = ownerChoices(w, handedOver)
-                if (w.problem == WaitingForOwner.Problem.MoveToMainFailed) OwnerPill(stringResource(R.string.owner_open_live), true, onClick = onOpenLive)
+                if (w.problem == WaitingForOwner.Problem.MoveToMainFailed) OwnerPill(stringResource(R.string.owner_open_live), true, enabled = waiting != null, onClick = onOpenLive)
                 val act: (Action) -> Unit = { a ->
                     when (a) {
                         Action.TakeOver -> onTakeOver(); Action.Handled -> onHandled(); Action.FinishedMyself -> onFinished()
                         Action.Skip -> onSkip(); Action.Cancel -> onCancel(); Action.Answer -> Unit
                     }
                 }
-                shown.forEachIndexed { i, a -> OwnerPill(stringResource(actionOf(a)), i == 0 && w.problem != WaitingForOwner.Problem.MoveToMainFailed, onClick = { act(a) }) }
+                shown.forEachIndexed { i, a -> OwnerPill(stringResource(actionOf(a)), i == 0 && w.problem != WaitingForOwner.Problem.MoveToMainFailed, enabled = waiting != null, onClick = { act(a) }) }
                 if (more.isNotEmpty()) MoreChoices(more, act)
             }
         }
@@ -151,9 +151,10 @@ internal fun ModelAnswerChoices(choices: List<String>, enabled: Boolean = true, 
 private fun OwnerPill(label: String, primary: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
     val t = tint
     val source = remember { MutableInteractionSource() }
-    val fill: Color = if (primary) t.blue else t.blue.copy(alpha = .12f)
-    val ink: Color = if (primary) Color.White else t.blueText
-    BasicText(label, Modifier.heightIn(min = 48.dp).pressableScale(source, shape = RoundedCornerShape(20.dp)).clip(RoundedCornerShape(20.dp))
+    // D1 (11-29): the primary pill is ink like every other primary action; the other a quiet grey.
+    val fill: Color = if (primary) t.solid else t.tertiaryFill
+    val ink: Color = if (primary) t.onSolid else t.label
+    BasicText(label, Modifier.heightIn(min = 48.dp).pressableScale(source, shape = RoundedCornerShape(Radius.card)).clip(RoundedCornerShape(Radius.card))
         .background(if (enabled) fill else fill.copy(alpha = .35f))
         .clickable(source, null, enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(horizontal = 16.dp, vertical = 11.dp),
@@ -193,7 +194,7 @@ private fun MoreChoices(choices: List<Action>, onPick: (Action) -> Unit) {
         OwnerPill(stringResource(R.string.owner_more), false, onClick = { open = true })
         MenuPopup(visible = open, onDismissRequest = { open = false }, origin = TransformOrigin(.5f, 1f),
             positioner = positionedAt { anchor, window, _, popup -> IntOffset((anchor.right - popup.width).coerceIn(gap, (window.width - popup.width - gap).coerceAtLeast(gap)), (anchor.top - popup.height - gap).coerceAtLeast(0)) }) {
-            val shape = RoundedCornerShape(22.dp)
+            val shape = RoundedCornerShape(Radius.card)
             Column(Modifier.width(200.dp).shadow(18.dp, shape, ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f))
                 .clip(shape).background(if (t.dark) Color(0xFF2C2C2E) else Color.White).padding(vertical = 6.dp)) {
                 choices.forEach { a ->
@@ -261,11 +262,11 @@ internal fun ApprovalAskCard(
             ApprovalButton(stringResource(R.string.run_ui_approval_deny), t.tertiaryFill, t.label,
                 Modifier.weight(1f), live && !expired) { onDecide(false) }
             HoldToAllowButton(stringResource(R.string.run_ui_approval_allow_hold), stringResource(R.string.run_ui_approval_allow),
-                t.amberInk, Color.White, Modifier.weight(1.35f), live && !expired, approval.requestId) { onDecide(true) }
+                t.solid, t.onSolid, Modifier.weight(1.35f), live && !expired, approval.requestId) { onDecide(true) }
         }
         BasicText(
             stringResource(R.string.run_ui_approval_cancel),
-            Modifier.heightIn(min = 40.dp).clip(CircleShape).clickable(role = Role.Button) { onCancel() }
+            Modifier.heightIn(min = Space.x4).clip(CircleShape).clickable(role = Role.Button) { onCancel() }
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             style = TextStyle(color = t.red, fontSize = IosType.footnote, fontWeight = FontWeight.Medium),
         )

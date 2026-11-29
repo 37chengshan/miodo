@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -50,8 +51,10 @@ private const val SHOWN = 5
 fun Wheels(content: @Composable RowScope.() -> Unit) {
     val rowH = with(LocalDensity.current) { 34.sp.toDp() }
     Box(Modifier.fillMaxWidth().height(rowH * SHOWN).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.fillMaxWidth().height(rowH).clip(RoundedCornerShape(10.dp)).background(tint.tertiaryFill))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = content)
+        // F5 (11-29): the columns sit together in the middle, like the system clock; across the whole card the hour
+        // hugged the left edge, the minute the right, and the band ran wide under empty space.
+        Box(Modifier.widthIn(max = 300.dp).fillMaxWidth().height(rowH).clip(RoundedCornerShape(Radius.image)).background(tint.tertiaryFill))
+        Row(Modifier.widthIn(max = 300.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = content)
     }
 }
 

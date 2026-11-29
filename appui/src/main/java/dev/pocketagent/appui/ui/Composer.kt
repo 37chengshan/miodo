@@ -209,7 +209,7 @@ fun Composer(
                     if (reducedMotion) androidx.compose.animation.core.snap() else spring(.6f, 500f),
                     label = "plusTurn",
                 )
-                Box(Modifier.size(40.dp).pressableScale(plusSource, shape = CircleShape).clip(CircleShape)
+                Box(Modifier.size(Space.x4).pressableScale(plusSource, shape = CircleShape).clip(CircleShape)
                     .clickable(plusSource, null, role = Role.Button) {
                         if (!menu) {
                             runMode = RunModePref.get(ctx)
@@ -221,8 +221,8 @@ fun Composer(
                         contentDescription = ctx.getString(if (menu) R.string.plus_close else R.string.cd_add)
                         if (linkWarning != null) stateDescription = ctx.getString(linkWarning)
                     }, contentAlignment = Alignment.Center) {
-                    GlyphIcon(Glyph.Plus, t.label, Modifier.graphicsLayer { rotationZ = turn }, size = 21.dp)
-                    if (linkWarning != null) Box(Modifier.align(Alignment.TopEnd).padding(5.dp)
+                    GlyphIcon(Glyph.Plus, t.label, Modifier.graphicsLayer { rotationZ = turn }, size = IconSize.regular, weight = IconStroke.regular)
+                    if (linkWarning != null) Box(Modifier.align(Alignment.TopEnd).padding(9.dp)
                         .size(6.dp).clip(CircleShape).background(t.amber))
                 }
                 PlusMenu(menu = menu, onDismiss = { menu = false },
@@ -239,16 +239,12 @@ fun Composer(
         val mic: @Composable () -> Unit = {
             // UIAUDIT P1: the microphone folds away when a task starts instead of vanishing and jumping the buttons.
             AnimatedVisibility(!busy, enter = fadeIn(Physics.quick()) + expandHorizontally(Physics.fold()), exit = fadeOut(Physics.quick()) + shrinkHorizontally(Physics.fold())) {
-            // The gap after it folds with it (UIREVIEW a1-4), so the send button does not jump 8dp at the end.
-            Row {
-            Box(Modifier.size(40.dp).clip(CircleShape)
-                .clickable(role = Role.Button, onClickLabel = ctx.getString(R.string.cd_talk), onClick = talk)
-                .semantics { contentDescription = ctx.getString(R.string.cd_talk) },
-                contentAlignment = Alignment.Center) {
-                GlyphIcon(Glyph.Mic, t.label, size = 19.dp, weight = 2.dp)
-            }
-            Spacer(Modifier.width(8.dp))
-            }
+                Box(Modifier.size(Space.x4).clip(CircleShape)
+                    .clickable(role = Role.Button, onClickLabel = ctx.getString(R.string.cd_talk), onClick = talk)
+                    .semantics { contentDescription = ctx.getString(R.string.cd_talk) },
+                    contentAlignment = Alignment.Center) {
+                    GlyphIcon(Glyph.Mic, t.label, size = IconSize.medium, weight = IconStroke.regular)
+                }
             }
         }
         val main: @Composable () -> Unit = {
@@ -257,10 +253,10 @@ fun Composer(
             // cannot start a call and says why.
             val callBlocked = mode == 0 && voiceCallBusy != null
             val source = remember { MutableInteractionSource() }
-            val ground by animateColorAsState(if (mode == 2) t.solid else t.blue.copy(alpha = if (callBlocked) .4f else 1f), Physics.quick(), label = "btn")
+            val ground by animateColorAsState(t.solid.copy(alpha = if (callBlocked) .4f else 1f), Physics.quick(), label = "btn")
             var modeMenu by remember { mutableStateOf(false) }
             if (sendWith != null) RunModeMenu(modeMenu, onDismiss = { modeMenu = false }) { m -> modeMenu = false; haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); sendWith(m) }
-            Box(Modifier.size(40.dp).pressableScale(source, shape = CircleShape).clip(CircleShape).background(ground)
+            Box(Modifier.size(Space.x4).clip(CircleShape)
                 .combinedClickable(source, null, enabled = !callBlocked, role = Role.Button,
                     onLongClickLabel = if (mode == 1 && sendWith != null) ctx.getString(R.string.run_once) else null,
                     onLongClick = if (mode == 1 && sendWith != null) ({ haptics.performHapticFeedback(HapticFeedbackType.LongPress); modeMenu = true }) else null,
@@ -270,8 +266,10 @@ fun Composer(
                     if (callBlocked) stateDescription = voiceCallBusy.orEmpty()
                 },
                 contentAlignment = Alignment.Center) {
-                AnimatedContent(mode, transitionSpec = { (fadeIn(Physics.quick()) + scaleIn(Physics.pop(), 0.6f)) togetherWith fadeOut(Physics.quick()) }, label = "glyph") { m ->
-                    when (m) { 2 -> GlyphIcon(Glyph.Stop, t.onSolid, size = 17.dp); 1 -> GlyphIcon(Glyph.ArrowUp, Color.White, size = 16.dp, weight = 2.3.dp); else -> GlyphIcon(Glyph.Wave, Color.White, size = 18.dp) }
+                Box(Modifier.size(40.dp).pressableScale(source, shape = CircleShape).clip(CircleShape).background(ground), contentAlignment = Alignment.Center) {
+                    AnimatedContent(mode, transitionSpec = { (fadeIn(Physics.quick()) + scaleIn(Physics.pop(), 0.6f)) togetherWith fadeOut(Physics.quick()) }, label = "glyph") { m ->
+                        when (m) { 2 -> GlyphIcon(Glyph.Stop, t.onSolid, size = IconSize.medium); 1 -> GlyphIcon(Glyph.ArrowUp, t.onSolid, size = IconSize.medium, weight = IconStroke.bold); else -> GlyphIcon(Glyph.Wave, t.onSolid, size = IconSize.medium, weight = IconStroke.regular) }
+                    }
                 }
             }
         }
@@ -285,7 +283,7 @@ fun Composer(
                 // so only the rest of the glass gets here; a gesture, not a clickable, so no extra a11y node.
                 // Not while the recording bar holds the field: a tap there must not pull the keyboard over the take (UIAUDIT P0-7).
                 .pointerInput(barPhase == null) { if (barPhase == null) detectTapGestures { runCatching { field.requestFocus() }; keyboard?.show() } }
-                .padding(4.dp),
+                .padding(horizontal = 2.dp),
         ) {
             // UIREVIEW2 §3: one branch only (no AnimatedContent); the new content fades in while the glass springs its height.
             val barOpen = barPhase != null
@@ -302,9 +300,9 @@ fun Composer(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                 )
             } else {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     if (!expanded) plus()
-            Box(Modifier.weight(1f).heightIn(min = 40.dp).padding(start = if (expanded) 12.dp else 0.dp, end = if (expanded) 8.dp else 0.dp, top = if (expanded) 8.dp else 9.dp, bottom = 9.dp), contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.weight(1f).heightIn(min = Space.x4).padding(start = if (expanded) 14.dp else 4.dp, end = if (expanded) 10.dp else 0.dp, top = if (expanded) 10.dp else 13.dp, bottom = if (expanded) 6.dp else 13.dp), contentAlignment = Alignment.CenterStart) {
                 // Text put in from outside (a pill, "rename") leaves the caret at its end (SoftField).
                 SoftField(draft, onDraft, Modifier.fillMaxWidth().heightIn(max = 116.dp).onFocusChanged { typing = it.isFocused }.focusRequester(field),
                     hint = hintOverride ?: if (attachments.isEmpty()) stringResource(R.string.composer_hint, agentName()) else stringResource(R.string.composer_hint_add),
@@ -313,7 +311,7 @@ fun Composer(
             }
                     if (!expanded) Row(verticalAlignment = Alignment.Bottom) { mic(); main() }
                 }
-                if (expanded) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (expanded) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     plus()
                     Spacer(Modifier.weight(1f))
                     Row(verticalAlignment = Alignment.CenterVertically) { mic(); main() }
@@ -336,10 +334,10 @@ private fun AttachmentTile(a: Attachment, remove: () -> Unit) {
             BasicText(a.name, maxLines = 1, style = TextStyle(color = t.label, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
             BasicText(a.kind.name.lowercase(), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
         }
-        // P2 touch target: the dot stays 22dp, the finger gets 44dp around it (same centre as before).
-        Box(Modifier.align(Alignment.TopEnd).offset(17.dp, (-17).dp).size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = remove)
+        // P2 touch target: the dot stays 22dp, the finger gets 48dp around it (same centre as before).
+        Box(Modifier.align(Alignment.TopEnd).offset(19.dp, (-19).dp).size(Space.x4).clip(CircleShape).clickable(role = Role.Button, onClick = remove)
             .semantics { contentDescription = removeCd }, contentAlignment = Alignment.Center) {
-            Box(Modifier.size(22.dp).clip(CircleShape).background(t.solid.copy(alpha = .75f)), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, t.onSolid, size = 10.dp, weight = 1.6.dp) }
+            Box(Modifier.size(22.dp).clip(CircleShape).background(t.solid.copy(alpha = .75f)), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, t.onSolid, size = 10.dp, weight = IconStroke.thin) }
         }
     }
 }
@@ -362,8 +360,8 @@ private fun RunModeMenu(open: Boolean, onDismiss: () -> Unit, pick: (dev.pocketa
         positioner = positionedAt { anchor, _, _, popup -> IntOffset((anchor.right - popup.width).coerceAtLeast(0), (anchor.top - popup.height - gap).coerceAtLeast(0)) },
     ) {
         Column(Modifier.width(240.dp)
-            .shadow(18.dp, RoundedCornerShape(22.dp), ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f))
-            .clip(RoundedCornerShape(22.dp)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f)).padding(vertical = 6.dp)) {
+            .shadow(18.dp, RoundedCornerShape(Radius.card), ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f))
+            .clip(RoundedCornerShape(Radius.card)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f)).padding(vertical = 6.dp)) {
             BasicText(stringResource(R.string.run_once), Modifier.padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 4.dp),
                 style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
             dev.pocketagent.agent.RunMode.entries.forEachIndexed { i, m ->
@@ -374,7 +372,7 @@ private fun RunModeMenu(open: Boolean, onDismiss: () -> Unit, pick: (dev.pocketa
                     .clickable(role = Role.Button) { pick(m) }.padding(horizontal = 18.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     BasicText(stringResource(runModeName(m)), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.body))
-                    if (m == stored) GlyphIcon(Glyph.Check, t.blue, size = 16.dp, weight = 2.2.dp)
+                    if (m == stored) GlyphIcon(Glyph.Check, t.blue, size = IconSize.medium, weight = IconStroke.bold)
                 }
             }
         }
@@ -409,18 +407,18 @@ private fun PlusMenu(
                 (anchor.top - popup.height - gap).coerceAtLeast(0))
         },
     ) {
-        val shape = RoundedCornerShape(22.dp)
+        val shape = RoundedCornerShape(Radius.card)
         Column(Modifier.width(304.dp).shadow(18.dp, shape).clip(shape).background(t.card).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val pickerRow = rememberMenuRow(2)
             Row(Modifier.fillMaxWidth().graphicsLayer { alpha = pickerRow.value }, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(Triple(R.string.plus_photos, Glyph.Photo, photos), Triple(R.string.plus_camera, Glyph.Camera, camera),
                     Triple(R.string.plus_files, Glyph.Document, files)).forEach { (label, icon, go) ->
-                    Column(Modifier.weight(1f).heightIn(min = 52.dp).clip(RoundedCornerShape(12.dp))
+                    Column(Modifier.weight(1f).heightIn(min = 52.dp).clip(RoundedCornerShape(Radius.image))
                         .background(t.line.copy(alpha = .35f)).clickable(enabled = canAdd, role = Role.Button, onClick = go)
                         .padding(vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        GlyphIcon(icon, if (canAdd) t.label else t.tertiaryLabel, size = 18.dp)
+                        GlyphIcon(icon, if (canAdd) t.label else t.tertiaryLabel, size = IconSize.medium)
                         BasicText(stringResource(label), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
                     }
                 }
@@ -451,7 +449,7 @@ private fun PlusMenu(
 @Composable
 private fun <T> PlusSegments(values: List<T>, selected: T, label: @Composable (T) -> String, onSelect: (T) -> Unit) {
     val t = tint
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(Radius.image)
     Row(Modifier.fillMaxWidth().clip(shape).background(t.line.copy(alpha = .35f))
         .then(Modifier.selectableGroup()).padding(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         values.forEach { item ->

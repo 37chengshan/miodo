@@ -326,23 +326,23 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
         Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             BasicText(stringResource(R.string.cd_conversations), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = 22.sp, fontWeight = FontWeight.Bold))
             val newLabel = stringResource(R.string.new_chat)
-            Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = newLabel, onClick = onNew)
+            Box(Modifier.size(Space.x4).clip(CircleShape).clickable(role = Role.Button, onClickLabel = newLabel, onClick = onNew)
                 .semantics { contentDescription = newLabel }, contentAlignment = Alignment.Center) {
-                GlyphIcon(Glyph.Compose, t.label, size = 20.dp)
+                GlyphIcon(Glyph.Compose, t.label, size = IconSize.regular, weight = IconStroke.regular)
             }
         }
         // tt 11-23: scheduled tasks are their own place beside the conversations, not a row deep in settings.
         val plans = dev.pocketagent.appui.SessionHolder.session?.scheduled?.plans?.collectAsState()?.value?.triggers?.size ?: 0
         Row(
-            Modifier.padding(horizontal = 12.dp).fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp))
+            Modifier.padding(horizontal = 12.dp).fillMaxWidth().heightIn(min = Space.x4).clip(RoundedCornerShape(Radius.image))
                 .clickable(role = Role.Button, onClick = onSchedules).padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            GlyphIcon(Glyph.Clock, t.label, size = 20.dp, weight = 1.8.dp)
+            GlyphIcon(Glyph.Clock, t.label, size = IconSize.regular, weight = IconStroke.regular)
             Spacer(Modifier.width(12.dp))
             BasicText(stringResource(R.string.schedules_title), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.body))
             if (plans > 0) BasicText(plans.toString(), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.body))
-            GlyphIcon(Glyph.Chevron, t.tertiaryLabel, Modifier.padding(start = 6.dp), size = 14.dp, weight = 2.dp)
+            GlyphIcon(Glyph.Chevron, t.tertiaryLabel, Modifier.padding(start = 6.dp), size = IconSize.small, weight = IconStroke.regular)
         }
         Box(Modifier.padding(horizontal = 20.dp, vertical = 6.dp).fillMaxWidth().height(0.5.dp).background(t.line))
         if (chats.list.isEmpty()) {
@@ -388,7 +388,7 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
                             origin = androidx.compose.ui.graphics.TransformOrigin(1f, .5f),
                             positioner = positionedAt { anchor, _, _, popup -> IntOffset(anchor.right - popup.width, anchor.top + (anchor.height - popup.height) / 2) },
                         ) {
-                            BasicText(stringResource(R.string.drawer_delete), Modifier.shadow(12.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(t.card)
+                            BasicText(stringResource(R.string.drawer_delete), Modifier.shadow(12.dp, RoundedCornerShape(Radius.image)).clip(RoundedCornerShape(Radius.image)).background(t.card)
                                 // Guarded by the menu's own state: a tap that dismisses the menu and then lands on
                                 // this item (it is still fading over the row) must never delete the conversation.
                                 .clickable(role = Role.Button, enabled = menu) {
@@ -404,13 +404,16 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
         Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(0.5.dp).background(t.line))
         // AUDIT B2: only the picture and the gear are buttons; the name between them is a label, not a target.
         val settingsLabel = stringResource(R.string.settings)
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(36.dp).clip(CircleShape).background(t.portrait).clickable(role = Role.Button, onClick = onSettings)
-                .semantics { contentDescription = settingsLabel }) { PocketPicture(MascotState.Idle, 36.dp, still = true) }
-            Spacer(Modifier.width(10.dp))
+        // R (UIREVIEW3): the picture keeps 36dp, the finger gets 48dp; the row's padding gives back the 6dp so nothing moves.
+        Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 16.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(Space.x4).clip(CircleShape).clickable(role = Role.Button, onClick = onSettings)
+                .semantics { contentDescription = settingsLabel }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(36.dp).clip(CircleShape).background(t.portrait)) { PocketPicture(MascotState.Idle, 36.dp, still = true) }
+            }
+            Spacer(Modifier.width(4.dp))
             BasicText(agentName(), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = FontWeight.Medium))
-            Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onSettings).semantics { contentDescription = settingsLabel },
-                contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Gear, t.secondaryLabel, size = 22.dp, weight = 1.8.dp) }
+            Box(Modifier.size(Space.x4).clip(CircleShape).clickable(role = Role.Button, onClick = onSettings).semantics { contentDescription = settingsLabel },
+                contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Gear, t.secondaryLabel, size = IconSize.regular, weight = IconStroke.regular) }
         }
     }
 }
