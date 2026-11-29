@@ -111,6 +111,15 @@ public final class DisplayFlags {
         };
     }
 
+    /**
+     * Resolves `VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP` from the platform, falling back to the documented bit
+     * (`1 << 11`) when the build hides or omits the field name.
+     */
+    public static int ownDisplayGroupFlag(Constant constant) {
+        int value = constant.value("VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP");
+        return value < 0 ? (1 << 11) : value;
+    }
+
     private static int named(Constant constant, String name, int fallback, StringBuilder missing) {
         int value = constant.value(name);
         if (value < 0) {
