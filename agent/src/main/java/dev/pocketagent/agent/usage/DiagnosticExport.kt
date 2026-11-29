@@ -243,9 +243,14 @@ object DiagnosticExport {
         val target = File(dir, "summary-${run.runId}-$stamp.json")
         val tmp = File(dir, "${target.name}.tmp")
         tmp.writeText(json.toString())
+        // A second export of the same run inside the same second — the run-end write and an owner's copy right
+        // after it — must replace the first, not fail its own rename because the target is already there.
         if (!tmp.renameTo(target)) {
-            tmp.delete()
-            return null
+            target.delete()
+            if (!tmp.renameTo(target)) {
+                tmp.delete()
+                return null
+            }
         }
         return target
     }
