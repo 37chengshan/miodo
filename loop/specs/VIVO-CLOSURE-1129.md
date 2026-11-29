@@ -145,3 +145,12 @@ A1 A2 A4 A5 B1 B3 D1 D2 D3 E1（UI/配对/帧拷贝/诊断）；F4 canTakeScreen
   - fd158bbc：25 处图标尺寸走 IconSize/IconStroke、两个文字按钮 48dp、模型页/小窗可读字号
 - 未做（改了会变外观，等真机手感）：首页快捷句 38dp、主题色圆点、LevelChip/Tabs/RepeatBar 等有底色胶囊的 48dp。
 - appui 758/0 + assembleDebug，已 push。
+
+
+## 08:43 (11-29) — release 包走查（emulator-5558 / miodo-37-b，vivo-int e5665e1e，seeded，planner = deepseek-v4.1-flash-eco）
+- 17a4a8fd：撤回批次 8 的状态行「正在做」，执行中仍显示当前步骤（F1 / 规则 4）；只转一个点阵的效果由卡片墨色呼吸圈保留。
+- 真任务「open settings and tell me which wifi is connected」：46 秒完成，回答 AndroidWifi 正确；运行中状态行、悬浮胶囊（Open Settings · Stop）、完成通知、完成态「Thought for 53s ›」+ 任务卡 + 回复操作行都正常。
+- 关于 → 导出问题日志：release 包里弹出系统分享面板，文件 summary-m1-…json（没有发出去）。
+- 深色模式：液态玻璃按钮/输入框、渐变背景、琥珀横幅正常。
+- **给后端（Codex）**：运行中状态行出现模型原始思考「Title: "查看已连接的WiFi"」。这是思考流里的标题行被当成 live thought 显示了，应在后端产出 thought 时滤掉，UI 不做字符串过滤。
+- 次要：完成态「Thought for 53s」比任务「Done in 0:46」还长（思考时间含计划阶段），先不改。
