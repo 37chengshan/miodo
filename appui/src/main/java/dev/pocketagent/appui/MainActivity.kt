@@ -291,7 +291,23 @@ class MainActivity : ComponentActivity() {
         if (autoSend) {
             val probe = java.io.File(filesDir, "probe.txt")
             lifecycleScope.launch {
-                kotlinx.coroutines.delay(800) // clock: test harness send
+                // F7: the harness force-stops the app before every case, and the accessibility service binds a
+                // moment *after* the activity starts. A fixed 800 ms raced that binding: the debug run sent
+                // before the engine was reachable and the card said "the engine is not responding"
+                // (msg01 20261129-121405, chr01 20261129-114604). Wait for the service, bounded, then send.
+                val serviceWaitStarted = System.currentTimeMillis()
+                val serviceDeadline = serviceWaitStarted + 15_000
+                while (dev.pocketagent.m0c.M0cService.instance == null &&
+                    System.currentTimeMillis() < serviceDeadline
+                ) {
+                    kotlinx.coroutines.delay(100)
+                }
+                android.util.Log.i(
+                    "M0C",
+                    "debug-send service=${dev.pocketagent.m0c.M0cService.instance != null} " +
+                        "waitedMs=${System.currentTimeMillis() - serviceWaitStarted}",
+                )
+                kotlinx.coroutines.delay(800) // clock: test harness send (and the card's first frame)
                 session.send(draft.ifBlank { "给测试收件人发消息" })
                 var bSent = false
                 while (true) {
@@ -299,8 +315,11 @@ class MainActivity : ComponentActivity() {
                     val task = st.rows.lastOrNull { it is dev.pocketagent.agent.Row.Task } as? dev.pocketagent.agent.Row.Task
                     val text = buildString {
                         append("STATE=").append(task?.state ?: "none").append('\n')
-                        append("WAITING=").append(when (st.waiting) {
-                            is dev.pocketagent.agent.Waiting.Approve -> "Approve"
+                        // CAP-2: the harness answers this card, so the line must say whether it is a send.
+                        // `send=false` is a non-send IME submit (a recipient confirmation); a send is denied.
+                        append("WAITING=").append(when (val w = st.waiting) {
+                            is dev.pocketagent.agent.Waiting.Approve ->
+                                if (w.send) "Approve send=true" else "Approve send=false"
                             is dev.pocketagent.agent.Waiting.Handoff -> "Handoff"
                             null -> "none"
                         }).append('\n')

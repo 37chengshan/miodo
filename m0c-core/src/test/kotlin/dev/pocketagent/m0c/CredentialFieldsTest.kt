@@ -16,6 +16,36 @@ import org.junit.jupiter.api.Test
 class CredentialFieldsTest {
 
     @Test
+    fun aUrlBarIsNotAPasswordBox() {
+        // CAP-2: Chrome's omnibox is `TYPE_CLASS_TEXT | TYPE_TEXT_VARIATION_URI`. The variation bits alone (0x10)
+        // are shared with `TYPE_NUMBER_VARIATION_PASSWORD`, so the old mask-only rule called the URL bar a
+        // password box and the gate refused every write into it (`sensitive_field`, measured 20261129-114604).
+        assertFalse(
+            CredentialFields.isCredentialField(
+                isPassword = false,
+                resourceId = "com.android.chrome:id/url_bar",
+                hint = "Search or type web address",
+                inputType = 0x00000001 or 0x00000010, // TYPE_CLASS_TEXT | TYPE_TEXT_VARIATION_URI
+            ),
+        )
+        // A filter/search variation is not a password either (0xb0 used to be in the password list).
+        assertFalse(
+            CredentialFields.isCredentialField(
+                isPassword = false,
+                hint = "Filter",
+                inputType = 0x00000001 or 0x000000b0, // TYPE_CLASS_TEXT | TYPE_TEXT_VARIATION_FILTER
+            ),
+        )
+        // A real number-password field keeps the class it belongs to and is still a credential field.
+        assertTrue(
+            CredentialFields.isCredentialField(
+                isPassword = false,
+                inputType = 0x00000002 or 0x00000010, // TYPE_CLASS_NUMBER | TYPE_NUMBER_VARIATION_PASSWORD
+            ),
+        )
+    }
+
+    @Test
     fun aPasswordBoxIsACredentialField() {
         // The platform flag alone is enough.
         assertTrue(CredentialFields.isCredentialField(isPassword = true))

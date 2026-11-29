@@ -7,6 +7,7 @@ import com.wangzan101.mika.core.uistate.Relocation
 import com.wangzan101.mika.core.uistate.ScreenPort
 import com.wangzan101.mika.core.uistate.ScreenSnapshot
 import com.wangzan101.mika.core.uistate.UiElement
+import com.wangzan101.mika.core.uistate.UiStates
 import com.wangzan101.mika.core.uistate.normalize
 import com.wangzan101.mika.core.uistate.relocate
 import dev.pocketagent.contracts.ActionParams
@@ -15,6 +16,7 @@ import dev.pocketagent.contracts.ActionStatus
 import dev.pocketagent.contracts.ActionTarget
 import dev.pocketagent.contracts.Element
 import dev.pocketagent.contracts.ElementRole
+import dev.pocketagent.contracts.KeySpec
 import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.ObservationStamp
 import dev.pocketagent.contracts.Window
@@ -158,6 +160,15 @@ internal class GateScreenPort(
     @Volatile
     var currentCallId: String? = null
 
+    /**
+     * CAP-2: the field the last text write went into.
+     *
+     * A submitting key names no element of its own, and the read the model holds was captured before the write, so
+     * its `focused` flag cannot answer "which field is focused now". This is the one fact the port itself knows.
+     */
+    @Volatile
+    private var lastTyped: Element? = null
+
     private fun callId(): String? = currentCallId ?: toolCallId()
 
     /**
@@ -290,14 +301,29 @@ internal class GateScreenPort(
         val named = ref ?: return refused("no_target_ref", snapshotId)
         val read = lookup(snapshotId ?: current?.id) ?: return refused(unknownSnapshot(snapshotId), snapshotId)
         val element = read.byAlias[named] ?: return refuse(named, "type", "ref_not_in_observation", read.id)
-        return submit(element, named, "type", ActionParams.SetText(text), read)
+        val result = submit(element, named, "type", ActionParams.SetText(text), read)
+        // A write the gate refused did not reach the screen; one the device accepted (even if its own read-back
+        // could not prove it) did. Only the former must not be offered as an Enter target.
+        if (result !is ActionResult.Failed || result.reason == "text_not_landed") lastTyped = element
+        return result
     }
 
+    /**
+     * Clear a field.
+     *
+     * CAP-2 addendum (G1 gap #2): `ref = null` is Mika's "the focused field" — `ScreenPort.clearAt` calls
+     * `tapXY` then `clearText(null, null)`, and refusing it meant a point-based clear could never work. The
+     * focused editor of the read the model is looking at is the field; with none focused the refusal is typed.
+     */
     override suspend fun clearText(ref: String?, snapshotId: String?): ActionResult {
-        val named = ref ?: return refused("no_target_ref", snapshotId)
         val read = lookup(snapshotId ?: current?.id) ?: return refused(unknownSnapshot(snapshotId), snapshotId)
-        val element = read.byAlias[named] ?: return refuse(named, "clear", "ref_not_in_observation", read.id)
-        return submit(element, named, "clear", ActionParams.SetText(""), read)
+        val element = if (ref != null) {
+            read.byAlias[ref] ?: return refuse(ref, "clear", "ref_not_in_observation", read.id)
+        } else {
+            read.elements.firstOrNull { it.focused && it.role == ElementRole.EDIT_TEXT }
+                ?: return refused("no_focused_field", read.id)
+        }
+        return submit(element, ref, "clear", ActionParams.SetText(""), read)
     }
 
     override suspend fun scroll(ref: String?, snapshotId: String?, down: Boolean): ActionResult {
@@ -392,8 +418,33 @@ internal class GateScreenPort(
         return submit(backTarget, null, "back_fallback", ActionParams.Tap, fallbackRead, keySuffix = ":fallback")
     }
 
-    /** One key press, same path as [back]; the gate owns the rules (a submit key with no field is a typed refusal). */
-    override suspend fun pressKey(keyCode: Int): ActionResult = submitGlobal("key", ActionParams.Key(keyCode))
+    /**
+     * One key press.
+     *
+     * A key that **submits** (Enter, Search) sends whatever is focused, so the gate refuses a bare one by name
+     * (`key_submit_needs_field`): there is no element an approval could be bound to. The engine already models the
+     * correct shape — an [ActionParams.EditorAction] on the field the text went into (`DisplayAgentStep.kt:1349`) —
+     * and the device layer turns it into a tap on the keyboard's own action key (or, when the IME is not shown, the
+     * same ENTER press the old loop makes). This port binds it to the focused editable field of the read the model
+     * is looking at, or failing that to the field the last write went into, and only refuses when there is no such
+     * field at all. Approval is unchanged: the gate classifies an editor action as `IME_SUBMIT` and asks the
+     * authenticator (hands-off still only covers what the send guard does not call a send).
+     *
+     * Measured: Messages 20261129-095514 typed the recipient and then `phone_press_key` Enter was refused, so the
+     * run could not confirm the recipient and ended "not done"; Chrome 20261129-094931 typed the URL and its Enter
+     * was refused as well. Mika's own `phone_type_text` calls this for `pressEnter`, so the refusal also made that
+     * argument dead on this path.
+     */
+    override suspend fun pressKey(keyCode: Int): ActionResult {
+        val spec = KeySpec.of(keyCode)
+        if (spec == null || !spec.submits) return submitGlobal("key", ActionParams.Key(keyCode))
+        val read = current ?: return refused("key_submit_needs_field", null)
+        val typed = lastTyped
+        val field = read.elements.firstOrNull { it.role == ElementRole.EDIT_TEXT && it.focused }
+            ?: typed?.let { t -> read.elements.firstOrNull { it.ref == t.ref && it.pkg == t.pkg && it.windowId == t.windowId } }
+            ?: return refused("key_submit_needs_field", read.id)
+        return submit(field, null, "editor", ActionParams.EditorAction(spec.wire), read)
+    }
 
     /**
      * A launch is not an input event, so it does not go through this port's gate.
@@ -829,6 +880,17 @@ internal class GateScreenPort(
      * the frame are in that same pixel space and become the 0–999 grid the model's coordinates use, so a point, a
      * row's centre and the loop's `toPx` all mean the same place.
      */
+    /**
+     * The host's element as Mika's [UiElement], with every fact the table can print (CAP-2 addendum, G1 gap #3).
+     *
+     * `resourceId`, `states`, `hint`/`placeholder`, `searchField` and `editable` were dropped here: the model could
+     * not see that a switch is on, `ActionEffect` could not see a toggle happen, and `phone_extract`/`phone_dialog`
+     * read the (still empty) window tree. `editable` is the host's own answer: after CAP-2 the host role is
+     * `EDIT_TEXT` exactly when the node reports `isEditable` (ACTION_SET_TEXT) or is an EditText —
+     * `ElementRoles.of`. `ScreenSnapshot.windows` stays empty for now: the observation carries no window tree, so
+     * `phone_extract`/`phone_dialog` still answer empty until a later task builds it; the port can only say that
+     * much.
+     */
     private fun toElement(e: Element, alias: String, width: Int, height: Int): UiElement = UiElement(
         ref = alias,
         role = roleOf(e),
@@ -839,13 +901,36 @@ internal class GateScreenPort(
             normalize(e.bounds.left, width), normalize(e.bounds.top, height),
             normalize(e.bounds.right, width), normalize(e.bounds.bottom, height),
         ),
-        resourceId = null,
+        resourceId = readableResourceId(e.ref),
         clickable = e.actionable,
         editable = e.role == ElementRole.EDIT_TEXT,
         scrollable = e.scrollable,
+        // The words on an empty field are its placeholder, not content: `hint` marks the row, `placeholder` is the
+        // text. Both come from the collector's own `hint` (ElementCollect.kt), never from the label.
+        hint = e.role == ElementRole.EDIT_TEXT && e.value.isNullOrEmpty() && !e.hint.isNullOrEmpty(),
         focused = e.focused,
         secret = e.sensitiveField,
+        placeholder = e.hint?.takeIf { e.role == ElementRole.EDIT_TEXT },
+        searchField = e.searchField,
+        states = buildSet {
+            if (e.checked == true) add(UiStates.CHECKED)
+            if (e.selected) add(UiStates.SELECTED)
+            if (!e.enabled) add(UiStates.DISABLED)
+        },
     )
+
+    /**
+     * Mika's `readableResourceId` (`ScreenReader.kt:310`): the short id after the last `/`, only when it is a word
+     * (`^[A-Za-z0-9_]{4,}$` with at least three letters) — `android:id/title` is a word too, but so is every row
+     * on Settings; the value is the extract/query contract, not an identity. A positional `path:` ref is never an id.
+     */
+    private fun readableResourceId(ref: String): String? {
+        if (ref.startsWith("path:")) return null
+        val short = ref.substringAfterLast('/')
+        return short.takeIf {
+            Regex("^[A-Za-z0-9_]{4,}$").matches(it) && Regex("[A-Za-z]{3}").containsMatchIn(it)
+        }
+    }
 
     /** The host's role names, as the strings Mika's element table prints. */
     private fun roleOf(e: Element): String = when (e.role) {

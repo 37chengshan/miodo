@@ -1083,17 +1083,14 @@ class M0cService : AccessibilityService() {
         return own ?: if (node.isClickable && roleOf(node) != ElementRole.EDIT_TEXT) aggregateChildText(node, depth = 0) else null
     }
 
-    private fun roleOf(node: AccessibilityNodeInfo): ElementRole {
-        val cls = node.className?.toString().orEmpty()
-        return when {
-            cls.contains("EditText") -> ElementRole.EDIT_TEXT
-            cls.contains("Button") -> ElementRole.BUTTON
-            cls.contains("TextView") -> ElementRole.TEXT
-            cls.contains("ImageView") -> ElementRole.IMAGE
-            cls.contains("CheckBox") || cls.contains("Switch") -> ElementRole.CHECKBOX
-            else -> ElementRole.OTHER
-        }
-    }
+    /**
+     * The one class→role rule, in `m0c-core` so it can be tested where the `AccessibilityNodeInfo` cannot.
+     *
+     * CAP-2: `isEditable` matters as much as the class name — Messages' recipient box and Chrome's URL bar are
+     * `MultiAutoCompleteTextView`/`AutoCompleteTextView`, which the old class-name check called `text`.
+     */
+    private fun roleOf(node: AccessibilityNodeInfo): ElementRole =
+        dev.pocketagent.engine.ElementRoles.of(node.className?.toString(), node.isEditable)
 
     /**
      * Every scrollable node on [displayId], as (description, live node) (TOOLS-1124 c11).
@@ -1308,13 +1305,68 @@ class M0cService : AccessibilityService() {
      * The read-back text is never returned, logged or journaled; only the verdict and a length are.
      */
     fun setTextVerified(target: dev.pocketagent.contracts.ActionTarget, node: AccessibilityNodeInfo, text: String): TextWrite {
+        // CAP-2: the window's words *before* the write. An app that replaces its field (Chrome's new-tab search
+        // box becomes a suggestion view the moment it has text) has no node left to read back, so the proof is a
+        // **new** exact occurrence of the words — compared against this list, which is the fail-closed part.
+        val before = windowTexts(target)
         val accepted = setText(node, text)
         // A refused action is not automatically a failure: read the field before deciding, because
         // some editors apply the text and still return false.
         val readBack = readBack(target, node)
-        val landed = dev.pocketagent.engine.TextLanded.landed(text, readBack)
+        if (dev.pocketagent.engine.TextLanded.landed(text, readBack)) {
+            return TextWrite(acceptedByAction = accepted, landed = true, readLength = readBack?.length)
+        }
+        // The node can be gone while the words are on screen. Give the app a bounded moment to render them, and
+        // only accept an *exact* new occurrence; if nothing new shows up it is still not landed.
+        var lastWindow = before
+        repeat(TEXT_REPLACEMENT_RETRIES) {
+            Thread.sleep(TEXT_REPLACEMENT_WAIT_MS)
+            lastWindow = windowTexts(target)
+            if (dev.pocketagent.engine.TextLanded.appearedAfterReplacement(text, before, lastWindow)) {
+                recorder.record(
+                    "text-landed",
+                    mapOf("landed" to "true", "via" to "replacement", "length" to text.length.toString()),
+                )
+                return TextWrite(acceptedByAction = accepted, landed = true, readLength = text.length)
+            }
+        }
+        val landed = dev.pocketagent.engine.TextLanded.appearedAfterReplacement(text, before, lastWindow)
         return TextWrite(acceptedByAction = accepted, landed = landed, readLength = readBack?.length)
     }
+
+    /**
+     * Every text and description string in the target's own window (CAP-2).
+     *
+     * Bounded: a page tree can be large, and this is a read-back helper, not an observation. The window is fixed
+     * by the action's own target, so the list cannot pick up another app's words.
+     */
+    private fun windowTexts(target: dev.pocketagent.contracts.ActionTarget): List<String> = onMain {
+        val out = mutableListOf<String>()
+        var budget = TEXT_SCAN_NODE_BUDGET
+        fun visit(node: AccessibilityNodeInfo, depth: Int) {
+            if (budget <= 0 || depth > TEXT_SCAN_MAX_DEPTH) return
+            budget--
+            node.text?.toString()?.takeIf { it.isNotEmpty() }?.let { out += it }
+            node.contentDescription?.toString()?.takeIf { it.isNotEmpty() }?.let { out += it }
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { visit(it, depth + 1) }
+            }
+        }
+        for (window in windowsForDisplay(target.displayId)) {
+            if (target.windowId > 0 && window.id != target.windowId) continue
+            val root = runCatching { window.root }.getOrNull() ?: continue
+            val pkg = root.packageName?.toString() ?: continue
+            if (target.pkg.isNotEmpty() && pkg != target.pkg) continue
+            visit(root, 0)
+        }
+        out
+    }
+
+    /** CAP-2: how long the read-back waits for a replaced field's words to appear, and how many exact matches. */
+    private val TEXT_REPLACEMENT_RETRIES = 4
+    private val TEXT_REPLACEMENT_WAIT_MS = 250L
+    private val TEXT_SCAN_NODE_BUDGET = 1500
+    private val TEXT_SCAN_MAX_DEPTH = 40
 
     /** What one verified write produced. Length only — never the text. */
     data class TextWrite(
@@ -1323,13 +1375,22 @@ class M0cService : AccessibilityService() {
         val readLength: Int?,
     )
 
-    /** The field's current text after refreshing the node, or null when it cannot be read. */
+    /**
+     * The field's current text after refreshing the node, with the platform's hint answer applied.
+     *
+     * CAP-2 addendum (G1 gap #2): an empty editor renders its `hintText` as `text`, so a cleared search box read
+     * "Search settings" and `TextLanded.compare("", …)` called every clear `text_not_landed`. The rule is pure and
+     * tested in `TextLanded.fieldText`; this only hands it the three facts the platform exposes.
+     */
     private fun readBack(target: dev.pocketagent.contracts.ActionTarget, fallback: AccessibilityNodeInfo): String? =
         onMain {
             val fresh = resolveNode(target) ?: fallback
             // refresh() picks up the change without re-walking every window when the node is live.
             runCatching { fresh.refresh() }
-            runCatching { fresh.text?.toString() }.getOrNull()
+            val text = runCatching { fresh.text?.toString() }.getOrNull()
+            val hint = runCatching { fresh.hintText?.toString() }.getOrNull()
+            val showing = runCatching { fresh.isShowingHintText }.getOrDefault(false)
+            dev.pocketagent.engine.TextLanded.fieldText(text, hint, showing)
         }
 
     fun setText(node: AccessibilityNodeInfo, text: String): Boolean {
@@ -1357,6 +1418,28 @@ class M0cService : AccessibilityService() {
         )
     }
 
+    /** CAP-2 diagnostics: print the IME window's node tree so a not-found action key says what it saw. */
+    fun debugImeTree() {
+        onMain {
+            var budget = 120
+            fun walk(node: AccessibilityNodeInfo, depth: Int) {
+                if (budget <= 0 || depth > 14) return
+                budget--
+                Log.i(
+                    TAG,
+                    "ime-node d=$depth id=${node.viewIdResourceName} label=${node.contentDescription ?: node.text} " +
+                        "cls=${node.className} clickable=${node.isClickable}",
+                )
+                for (i in 0 until node.childCount) node.getChild(i)?.let { walk(it, depth + 1) }
+            }
+            for (window in runCatching { windows }.getOrNull().orEmpty()) {
+                if (window.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue
+                val root = runCatching { window.root }.getOrNull() ?: continue
+                walk(root, 0)
+            }
+        }
+    }
+
     fun findImeActionNode(): AccessibilityNodeInfo? =
         onMain {
             for (window in runCatching { windows }.getOrNull().orEmpty()) {
@@ -1368,13 +1451,20 @@ class M0cService : AccessibilityService() {
         }
 
     private fun findImeActionIn(node: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? {
-        if (depth > 12) return null
+        // CAP-2: Gboard's action key sits at depth 14 in the real IME tree (measured 20261129-1134xx); the old cap
+        // of 12 made findImeActionNode answer "no key" while the key was on screen and clickable.
+        if (depth > 20) return null
         val viewId = node.viewIdResourceName.orEmpty()
         val label = (node.contentDescription?.toString() ?: node.text?.toString()).orEmpty()
         val normalized = label.trim().lowercase()
-        val looksLikeSend = viewId.endsWith(":id/key_pos_ime_action") ||
+        val gboardActionKey = viewId.endsWith(":id/key_pos_ime_action")
+        val looksLikeSend = gboardActionKey ||
             normalized in setOf("send", "发送", "search", "搜索", "done", "完成", "go", "前往", "next", "下一步")
-        if (looksLikeSend && node.isClickable) return node
+        if (looksLikeSend) {
+            // Gboard's key is a FrameLayout the a11y tree can report as not-clickable while a touch still presses
+            // it; the resource id is the platform's own name for that key, and a coordinate tap needs no ACTION_CLICK.
+            if (node.isClickable || gboardActionKey) return node
+        }
         for (index in 0 until node.childCount) {
             val child = node.getChild(index) ?: continue
             findImeActionIn(child, depth + 1)?.let { return it }
@@ -3219,6 +3309,14 @@ class M0cService : AccessibilityService() {
         Log.i(TAG, "debug-observe windows=${windows.length()} elements=${elements.length()} ownUiPresent=$ownPresent")
     }
 
+    /** CAP-2 diagnostics: which windows the service can see right now (type:package). */
+    fun windowTypesForDiagnostics(): List<String> = runCatching {
+        windows.orEmpty().mapNotNull { window ->
+            val root = runCatching { window.root }.getOrNull()
+            "${window.type}:${root?.packageName?.toString() ?: "?"}"
+        }
+    }.getOrDefault(emptyList())
+
     fun debugWindows(displayId: Int = MAIN_DISPLAY_ID) {
         val rows = JSONArray()
         onMain {
@@ -3575,13 +3673,31 @@ class M0cService : AccessibilityService() {
                 }
             }
             "observe" -> debugObserve()
+            "ime" -> {
+                val node = findImeActionNode()
+                Log.i(
+                    TAG,
+                    "debug-ime found=${node != null} id=${node?.viewIdResourceName} " +
+                        "label=${node?.contentDescription ?: node?.text} clickable=${node?.isClickable}",
+                )
+                debugImeTree()
+            }
             "windows" -> debugWindows(intent.getIntExtra("display", MAIN_DISPLAY_ID))
             "ownui" -> debugOwnUi()
             "uidemo" -> debugUiDemo()
             "clear" -> debugClear()
             "metrics" -> recordStopMetrics("manual")
             "allow" -> authenticator.allow()
-            "deny" -> authenticator.deny()
+            "deny" -> {
+                authenticator.deny()
+                recorder.record("harness-approval", mapOf("answer" to "deny"))
+            }
+            // CAP-2: the E2E harness stands in for the owner. It completes the request the gate already made —
+            // nothing about the action is skipped; a card that was never asked cannot be answered.
+            "approve" -> ApprovalSession.pendingApprovalId()?.let { id ->
+                recorder.record("harness-approval", mapOf("approvalId" to id, "answer" to "allow"))
+                ApprovalSession.deliver(id, AuthResult.SUCCESS)
+            }
             "finish-activity" -> finishApprovalActivity()
             "status" -> recorder.record(
                 "status",
