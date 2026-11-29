@@ -325,6 +325,9 @@ object SendEvidence {
         val target = ObservationFacts.observedTarget(request, observation) ?: return false
         if (target.role == dev.pocketagent.contracts.ElementRole.EDIT_TEXT) return false
         val label = target.label ?: return false
+        // "Send to 555-1234" is Messages' recipient-suggestion row, not the send control. RiskLabels sees the
+        // verb "Send" and would otherwise put an owner card on merely choosing who the conversation is with.
+        if (RECIPIENT_SUGGESTION.containsMatchIn(label)) return false
         return RiskLabels.find(label)?.category == RiskCategory.SEND
     }
 
@@ -387,6 +390,9 @@ object SendEvidence {
 
     /** `send` and the IME's own submit actions. A `search` action commits a query, not a message. */
     val SEND_ACTIONS = setOf("send", "send_message", "ime_action_send", "submit")
+
+    /** Messages labels the recipient result "Send to 555-1234"; that row only chooses the conversation. */
+    private val RECIPIENT_SUGGESTION = Regex("^send\\s+to\\b", RegexOption.IGNORE_CASE)
 
     private fun fold(text: String): String = text.trim().replace(Regex("\\s+"), " ")
 }
