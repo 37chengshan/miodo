@@ -53,6 +53,8 @@ fun ShortcutEditor(shortcut: Shortcut, apps: List<Shortcut>, zh: Boolean, backdr
     val leave = { if (!closing) closing = true }
     // Dropped once it has actually left (the spring settled at 0), not after a guessed number of milliseconds.
     LaunchedEffect(closing) { if (closing) { shown = false; androidx.compose.runtime.snapshotFlow { kState.value }.first { it <= 0.001f }; onClose() } }
+    // P1-6: system back closes the app picker first, then the editor, with the same fold as a tap outside.
+    androidx.activity.compose.BackHandler { if (choosing) choosing = false else leave() }
     val app = apps.firstOrNull { it.pkg == pkg }
     Box(Modifier.fillMaxSize().imePadding()) {
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = k }.background(Color.Black.copy(alpha = if (t.dark) .45f else .25f))

@@ -205,8 +205,12 @@ fun NoticeStrips(notices: List<SessionNotice>, onDismiss: (Long) -> Unit, onPair
     noticesToShow(notices).forEach { n ->
         key(n.id) {
             var shown by remember { mutableStateOf(false) }
+            // UIAUDIT P0-8: a strip folds away first and only then leaves the list, so the stack never jumps.
+            var leaving by remember { mutableStateOf(false) }
+            val leave = { shown = false; leaving = true }
+            LaunchedEffect(leaving) { if (leaving) { delay(280); onDismiss(n.id) } }
             val undo = onUndoMemory?.takeIf { n.id == notices.lastOrNull { m -> m.kind == SessionNoticeKind.MEMORY_RESULT }?.id }
-            LaunchedEffect(undo != null) { shown = true; if (n.kind in passing && undo == null) { delay(6_000); onDismiss(n.id) } } // clock: how long good news stays
+            LaunchedEffect(undo != null) { if (!leaving) shown = true; if (n.kind in passing && undo == null) { delay(6_000); leave() } } // clock: how long good news stays
             Reveal(shown) {
                 Strip(amber = n.kind == SessionNoticeKind.RESULT_UNKNOWN) {
                     Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -218,7 +222,7 @@ fun NoticeStrips(notices: List<SessionNotice>, onDismiss: (Long) -> Unit, onPair
                         }
                         if (go != null) BasicText(stringResource(go.first), Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = go.second).padding(horizontal = 8.dp, vertical = 14.dp),
                             style = TextStyle(color = t.blueText, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium))
-                        Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) { onDismiss(n.id) }.semantics { contentDescription = close }, contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) { leave() }.semantics { contentDescription = close }, contentAlignment = Alignment.Center) {
                             GlyphIcon(Glyph.Cross, t.secondaryLabel, size = 12.dp)
                         }
                     }

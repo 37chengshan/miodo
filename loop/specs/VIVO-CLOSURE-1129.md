@@ -85,3 +85,15 @@ A1 A2 A4 A5 B1 B3 D1 D2 D3 E1（UI/配对/帧拷贝/诊断）；F4 canTakeScreen
   - D3 记忆块进 Mika RunSpec
   - D2 冷进程里起 EngineSession（目前闹钟在无 Activity 时只记交接，下次开 app 才跑；超过 10 分钟标"需要你"）
 - 未在设备上验证：A2 前台等待、D2 冷链、B4 进程被杀矩阵、C1 日历（宿主 AddEvent 走主屏，适配器会如实拒绝）。
+
+## 11-29 00:55 集成第三批（六模块单测全绿，42ac3bc3）
+- UI 3bedd926（按 Gemini UIREVIEW-1129）：
+  - 输入框边界：清空后行数复位；grown 跨旋转保持；麦克风间距随它一起折叠
+  - 隐形头像不再能被戳；三张底部卡片先折叠再移除；遮罩淡入淡出
+  - 返回键能关闭 NamesCard 和 ShortcutEditor；hint 避让键盘
+  - 滚轮改用 CLOCK_TICK，相机快门去掉双震
+  - 未做：a1-3 槽位重建、a1-5 录音条交叉淡化（AnimatedContent 让 ComposerGateTest 挂掉，已撤回）、热区补齐剩余部分
+  - Gemini 正在复审，结论会写到 UIREVIEW2-1129.md
+- Lane C3 bf12cc60（浏览器路线和页面来源）。注意：不能走 SystemIntent.OpenLink / ShareText，它们只会去主屏。
+- Lane D 拿到临时独占授权，正在做 D6：把 D1/D3/B4/C1/C2/C3 的共享文件接线一次接完。
+- 在做：B6 短信发送和提交契约、C4 文档/OCR/附件。

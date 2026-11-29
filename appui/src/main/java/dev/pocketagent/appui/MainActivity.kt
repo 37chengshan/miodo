@@ -1,5 +1,7 @@
 package dev.pocketagent.appui
 
+import androidx.compose.foundation.layout.imePadding
+
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -471,10 +473,16 @@ class MainActivity : ComponentActivity() {
                             onMenu = { chats.keep(session); drawer = true }, onNew = { if (session.started) requestNew() else hint = needsInput },
                             missing = missing, fix = fix) }
                     }
-                    hint?.let { words ->
+                    // P1-7: fades in and out above the keyboard, and keeps its words while it fades.
+                    var lastHint by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(hint) }
+                    if (hint != null) lastHint = hint
+                    androidx.compose.animation.AnimatedVisibility(hint != null, Modifier.align(androidx.compose.ui.Alignment.BottomCenter),
+                        enter = androidx.compose.animation.fadeIn(dev.pocketagent.appui.ui.Physics.quick()),
+                        exit = androidx.compose.animation.fadeOut(dev.pocketagent.appui.ui.Physics.quick())) {
+                        val words = lastHint ?: return@AnimatedVisibility
                         // A short line above the composer: "say something first" when there is nothing to
                         // start over (B9), never a silent no-op.
-                        Box(Modifier.align(androidx.compose.ui.Alignment.BottomCenter).fillMaxWidth()
+                        Box(Modifier.fillMaxWidth().imePadding()
                             .navigationBarsPadding().padding(bottom = 96.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
                             BasicText(words, Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
                                 .background(t.card).padding(horizontal = 14.dp, vertical = 8.dp),

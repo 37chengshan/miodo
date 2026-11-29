@@ -569,7 +569,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                         val s = lerp(HomeMotion.homeAvatar.value, HomeMotion.avatar.value, picFlight.value) / HomeMotion.homeAvatar.value
                         scaleX = s; scaleY = s
                     }
-                    .pokeable(feel, reduce) { p ->
+                    // UIREVIEW a2: a faded-out cat (home, keyboard up) is not there to be poked.
+                    .then(if (home && imeUp) Modifier else Modifier.pokeable(feel, reduce) { p ->
                         pokes++
                         when (p) {
                             Poke.Tap -> if (!working) pokeFace = MascotState.Tap
@@ -579,9 +580,9 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                             Poke.Hold -> delightFor(dev.pocketagent.appui.mascot.DelightTrigger.AvatarHold)
                                 ?.let { pokeFace = it.mascotState } ?: run { if (!working) pokeFace = MascotState.Wave }
                         }
-                    })
+                    }))
             HeartBurst(hearts, burstSide, Modifier.offset {
-                val k = flight.value
+                val k = picFlight.value
                 val h = with(density) { (burstSide * 2.4f).toPx() / 2f }
                 IntOffset((lerp(from.x, to.x, k) - h).roundToInt(), (lerp(from.y, to.y, k) - h).roundToInt())
             })
@@ -616,19 +617,24 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             }
             // AUDIT-H #2: what the next send answers. It is a strip above the field, so the field keeps its place.
             // F4: an approval is its own card, above the owner strip, and it is a decision — not a question.
-            projected?.approval?.let { approval ->
-                if (runProjection != null) {
-                    val key = RunRequestKey(projected.runId, approval.requestId)
-                    val live = TaskRunProjection.decidable(projected, approval.requestId, runNow)
-                    androidx.compose.runtime.key(key) {
-                        ApprovalAskCard(
-                            approval = approval,
-                            live = live,
-                            now = runNow,
-                            onDecide = { allow -> runProjection.respond(TaskRunCommand.Decide(key, allow)) },
-                            onCancel = { runProjection.respond(TaskRunCommand.Cancel(projected.runId)) },
-                        )
-                    }
+            // UIAUDIT P0-8: the card folds in and out with the stack and keeps its words (not its buttons) while leaving.
+            var lastAsked by remember { mutableStateOf(projected) }
+            if (projected?.approval != null) lastAsked = projected
+            AnimatedVisibility(projected?.approval != null && runProjection != null,
+                enter = expandVertically(Physics.fold(), expandFrom = Alignment.Bottom) + fadeIn(Physics.quick()),
+                exit = shrinkVertically(Physics.fold(), shrinkTowards = Alignment.Bottom) + fadeOut(Physics.quick())) {
+                val shownRun = lastAsked ?: return@AnimatedVisibility
+                val approval = shownRun.approval ?: return@AnimatedVisibility
+                val key = RunRequestKey(shownRun.runId, approval.requestId)
+                val live = projected?.approval?.requestId == approval.requestId && TaskRunProjection.decidable(shownRun, approval.requestId, runNow)
+                androidx.compose.runtime.key(key) {
+                    ApprovalAskCard(
+                        approval = approval,
+                        live = live,
+                        now = runNow,
+                        onDecide = { allow -> runProjection?.respond(TaskRunCommand.Decide(key, allow)) },
+                        onCancel = { runProjection?.respond(TaskRunCommand.Cancel(shownRun.runId)) },
+                    )
                 }
             }
             OwnerCard(waitingOwner?.takeUnless { it.modelQuestion }, handedOver,

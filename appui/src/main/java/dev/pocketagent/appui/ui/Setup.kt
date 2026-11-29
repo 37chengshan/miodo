@@ -722,7 +722,7 @@ fun Welcome(onDone: () -> Unit, openModel: () -> Unit) {
             }
         }
         MainButton(stringResource(if (last) R.string.welcome_start else R.string.welcome_next), Modifier.padding(horizontal = Space.xxl).padding(bottom = Space.m)) {
-            if (last) onDone() else scope.launch { pager.animateScrollToPage(pager.currentPage + 1, animationSpec = Physics.page()) }
+            if (last) onDone() else if (!pager.isScrollInProgress) scope.launch { pager.animateScrollToPage(pager.currentPage + 1, animationSpec = Physics.page()) } // P1-8: a double tap does not skip a page
         }
     }
 }

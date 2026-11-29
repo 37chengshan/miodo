@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.KeyboardOptions
@@ -97,9 +98,14 @@ fun NamesCard(first: Boolean, backdrop: Backdrop, onClose: () -> Unit) {
     var user by remember { mutableStateOf(names.user) }
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
-    val k by animateFloatAsState(if (shown) 1f else 0f, spring(1f, 400f), label = "names")
-    val dismiss = { if (first) names.skip(); onClose() }
-    Box(Modifier.fillMaxSize()) {
+    val kState = animateFloatAsState(if (shown) 1f else 0f, spring(1f, 400f), label = "names")
+    val k by kState
+    // P1-6: it folds away before it leaves (as ShortcutEditor), sits above the keyboard, and system back closes it.
+    var leaving by remember { mutableStateOf<(() -> Unit)?>(null) }
+    LaunchedEffect(leaving) { leaving?.let { then -> shown = false; androidx.compose.runtime.snapshotFlow { kState.value }.first { it <= 0.001f }; then() } }
+    val dismiss = { if (leaving == null) leaving = { if (first) names.skip(); onClose() } }
+    androidx.activity.compose.BackHandler(enabled = leaving == null) { dismiss() }
+    Box(Modifier.fillMaxSize().imePadding()) {
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = k }.background(Color.Black.copy(alpha = if (t.dark) .45f else .25f))
             .clickable(remember { MutableInteractionSource() }, null, onClick = dismiss))
         Column(
@@ -114,7 +120,7 @@ fun NamesCard(first: Boolean, backdrop: Backdrop, onClose: () -> Unit) {
             NameField(stringResource(R.string.names_user), user, stringResource(R.string.names_user_hint), ImeAction.Done) { user = it }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 CardButton(stringResource(if (first) R.string.names_skip else R.string.cancel), t.fill, t.label, Modifier.weight(1f), dismiss)
-                CardButton(stringResource(R.string.save), t.blue, Color.White, Modifier.weight(1f)) { names.save(agent, user); onClose() }
+                CardButton(stringResource(R.string.save), t.blue, Color.White, Modifier.weight(1f)) { if (leaving == null) { names.save(agent, user); leaving = onClose } }
             }
         }
     }

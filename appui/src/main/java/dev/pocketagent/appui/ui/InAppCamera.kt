@@ -173,7 +173,7 @@ private fun CameraCard(onClose: () -> Unit, onShot: (File, ImageBitmap?) -> Unit
                 RoundKey(context.getString(R.string.camera_close), { close() }) { GlyphIcon(Glyph.Cross, Color.White, size = 16.dp) }
                 Spacer(Modifier.weight(1f))
                 val source = remember { MutableInteractionSource() }
-                Box(Modifier.size(76.dp).pressableScale(source, shape = CircleShape).clip(CircleShape).border(4.dp, Color.White, CircleShape).padding(7.dp)
+                Box(Modifier.size(76.dp).pressableScale(source, shape = CircleShape, haptic = false) /* P2: takePhoto() gives the one Confirm */.clip(CircleShape).border(4.dp, Color.White, CircleShape).padding(7.dp)
                     .clip(CircleShape).background(Color.White).clickable(source, null, role = Role.Button) { takePhoto() }
                     .semantics { contentDescription = context.getString(R.string.plus_camera) })
                 Spacer(Modifier.weight(1f))
