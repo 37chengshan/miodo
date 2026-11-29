@@ -438,6 +438,7 @@ internal class GateScreenPort(
             // A blocked app is not readable: the loop must not be handed its labels.
             protected = obs.blockedApp,
             hasWindow = obs.windows.isNotEmpty(),
+            windows = ObservationWindowTree.build(obs, { e -> aliasOf[identity(e)] }, read.frameWidth, read.frameHeight),
         )
     }
 
