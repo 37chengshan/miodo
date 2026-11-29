@@ -2139,6 +2139,36 @@ class EngineSession(
         plannerJob?.cancel()
         val token = ++sendToken
         plannerJob = scope.launch {
+            // Lane A (BACKEND-PLAN M1, A2): the run service is in the foreground before the planner's first request,
+            // so a backgrounded app is not frozen mid-plan (vivo); a refusal or a timeout ends this send with its cause.
+            // The start is asked for first; the transition is awaited beside the planner (it lands in milliseconds
+            // while the model takes seconds), so planning never waits on it. A platform refusal or a failed
+            // startForeground ends the send with its cause; a slow transition is only logged.
+            val fgsFail: (String) -> Unit = { why ->
+                failDispatch(
+                    texts.text(TextKey.EngineUnreachable),
+                    SessionNoticeKind.PLANNER_UNCONFIGURED,
+                    action = SessionNoticeAction.OPEN_SETTINGS,
+                    reason = why,
+                )
+            }
+            val fgsStart = AgentRunService.start(context)
+            if (fgsStart is AgentRunService.StartResult.Rejected) { fgsFail("fgs_failed:" + fgsStart.reason); return@launch }
+            val thisSend = coroutineContext[Job]
+            // Beside the send, not its child: the send must end when its plan ends, not when the wait does.
+            val fgsWatch = scope.launch {
+                when (val fgs = AgentRunService.awaitForeground()) {
+                    is AgentRunService.ForegroundAwait.Failed -> { fgsFail("fgs_failed:" + fgs.reason); thisSend?.cancel() }
+                    AgentRunService.ForegroundAwait.TimedOut -> android.util.Log.w("MiodoRun", "fgs-await timed out; planning goes on")
+                    AgentRunService.ForegroundAwait.Ready -> Unit
+                }
+            }
+            // A send that ends without starting a run (a chat answer, a refusal, a newer send) gives the service back.
+            // Only this send's own ending, so a newer send's service is never stopped by an older one.
+            coroutineContext[Job]?.invokeOnCompletion {
+                fgsWatch.cancel()
+                scope.launch { if (activeRunId == null && sendToken == token) AgentRunService.stop(context) }
+            }
             val buffer = ThoughtBuffer()
             val thought = LiveThought(token, thoughtId, buffer)
             liveThought = thought
