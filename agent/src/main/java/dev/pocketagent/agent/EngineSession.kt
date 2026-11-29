@@ -810,6 +810,9 @@ class EngineSession(
     /** b17 item 2: the set the owner approved for this staged task; null for a single-app plan (no card). */
     @Volatile private var approvedPackagesForThisRun: dev.pocketagent.agent.AllowedApps? = null
 
+    /** Review #3 (b): the sentence that started this run, for "the owner named the other app" in a single-app plan. */
+    @Volatile private var ownerTextForRun: String? = null
+
     /** The window key of the run in flight when it came from a scheduled task, so its outcome can be recorded. */
     private var activeWindowKey: String? = null
 
@@ -3208,6 +3211,13 @@ class EngineSession(
                             texts.text(TextKey.ConfirmAskNo),
                         )
                     },
+                    // V-04: the model's `phone_launch_app` goes through the same session seam the planned target's
+                    // launch uses; a launch that the system blocks says so instead of reading the owner's screen.
+                    // Review #3: cold is carried through, the poll is cancellable, and a switch rebinds the gate.
+                    openApp = { target, cold -> openAppDuringRunCancellable(target, cold) },
+                    rebuildEngineFor = { target ->
+                        runCatching { rebuildEngineFor(target, service, displayId, runId) }.getOrNull()
+                    },
                 ),
                 ledger = ledger,
             )
@@ -3243,6 +3253,7 @@ class EngineSession(
         }
         activeRunId = runId
         activeRequestId = requestId
+        ownerTextForRun = userText
         // R4 P1: one immutable object for this run, stored under its id. Every consumer (Old, Mika, vision, same-run
         // continuations) is handed this object or looks it up by this run's id; none re-reads or republishes.
         val runModels = freezeRunModels(runId)
@@ -3431,7 +3442,26 @@ class EngineSession(
                 // One launch, on the task's display, before the loop reads anything (TargetLaunch owns the decision).
                 // It runs here and not on Main: a virtual-display launch is a round trip through the lease shell (up
                 // to its 20 s timeout), and on Main that froze the app into an ANR before the first step.
-                launchTargetFromForeground(p, confirm = confirmTargetLaunch)
+                val launchAttempt = launchTargetFromForeground(p, confirm = confirmTargetLaunch)
+                if (activeEngine == EngineChoice.Mika &&
+                    launchAttempt is dev.pocketagent.agent.LaunchAttempt.Refused &&
+                    launchAttempt.reason == dev.pocketagent.agent.LaunchAttempt.Cause.LAUNCH_BLOCKED_BY_SYSTEM
+                ) {
+                    // V-04/H17: the system refused both ways. Do not start reading the wrong screen: say the specific
+                    // ending on the card and stop this run.
+                    val line = texts.text(TextKey.LaunchBlockedBySystem, appLabelOf(p))
+                    Log.w("MiodoLaunch", "run-ending=launch_blocked_by_system pkg=${p.pkg} detail=${launchAttempt.detail}")
+                    scope.launch {
+                        if (activeRunId == runId) {
+                            failDispatch(
+                                line,
+                                SessionNoticeKind.LAUNCH_REFUSED,
+                                reason = line,
+                            )
+                        }
+                    }
+                    return@launch
+                }
                 runCare?.muted(p.pkg)
                 val displayId = service.currentTaskDisplay()
                 val engineHandle = runCatching {
@@ -4636,6 +4666,40 @@ class EngineSession(
     internal fun takePendingOpen(): String? = pendingOpenPkg.also { pendingOpenPkg = null }
 
     /**
+     * Review #3 (b): whether this run may start [pkg] through `open_app`.
+     *
+     * The approved card wins when it exists. A single-app plan is not "any app": only its own package, an app a
+     * subtask names, or an app the owner named in the sentence. The label scan is how a person names an app
+     * ("open WeChat") while the plan carries a package.
+     */
+    private fun openAppAllowed(pkg: String, plan: AgentPlan): Boolean {
+        val decision = OpenAppPolicy.decide(
+            pkg = pkg,
+            planPkg = plan.pkg,
+            subtaskPkgs = plan.subtasks.map { it.pkg }.toSet(),
+            approved = approvedPackagesForThisRun,
+            ownerNamed = ownerNamedApp(pkg),
+        )
+        if (decision is OpenAppPolicy.Decision.Refuse) {
+            Log.w("EngineSession", "open_app refused pkg=$pkg reason=${decision.reason}")
+            return false
+        }
+        return true
+    }
+
+    /** Whether the current sentence names [pkg] by its package or by the launcher label the owner sees. */
+    private fun ownerNamedApp(pkg: String): Boolean {
+        val text = ownerTextForRun ?: return false
+        if (text.contains(pkg, ignoreCase = true)) return true
+        val labels = runCatching {
+            InstalledApps(context.applicationContext).installed()
+                .filter { it.pkg == pkg }
+                .map { it.label }
+        }.getOrDefault(emptyList())
+        return labels.any { it.isNotBlank() && text.contains(it, ignoreCase = true) }
+    }
+
+    /**
      * `open_app` mid-run (c13 / c13c K2, K5).
      *
      * Returns true only once [pkg] is really in front on this run's display. The launch is asynchronous — a cold
@@ -4643,23 +4707,26 @@ class EngineSession(
      * there yet" for an app that is about to open, and the old code turned that into a permanent refusal ("Do not
      * retry"). It polls instead, with a bound, and stops polling when the owner presses Stop.
      *
+     * Review #3 (a): a caller's `cold` is honoured by the app-options way (`FLAG_ACTIVITY_CLEAR_TASK`) and by the
+     * lease shell's existing `--activity-clear-task`.
+     *
      * K2: a true answer also tells the allowed set to *expect* this package, because the loop's own adoption rule
      * asks for evidence of a switch caused by a physical action, and this is not one (it is a tool call inside a
      * model turn, and the evidence window is two seconds).
+     *
+     * This is the synchronous seam the old planner calls. The Mika path uses [openAppDuringRunCancellable], where
+     * the wait is a suspending pause instead of `Thread.sleep` (review #3 (d)).
      */
-    private fun openAppDuringRun(pkg: String): Boolean {
-        if (pkg.isBlank()) return false
+    private fun openAppDuringRun(pkg: String, cold: Boolean = false): Boolean {
         val plan = plan ?: return false
-        // b17 item 2: a staged task may only open what the owner approved. Otherwise `open_app` was a way for the
-        // model to put an unapproved app in front of the owner — the card's set is the authorisation, and this is
-        // the path that has to honour it. Null (a single-app plan) has no card and keeps the old behaviour.
-        val approved = approvedPackagesForThisRun
-        if (approved != null && !approved.allows(pkg)) {
-            Log.w("EngineSession", "open_app refused pkg=$pkg reason=not_approved")
-            return false
-        }
+        if (!openAppAllowed(pkg, plan)) return false
         val display = runDisplay
-        val attempt = launchTargetFromForeground(plan.copy(pkg = pkg), expectedDisplay = display, confirm = false)
+        val attempt = launchTargetFromForeground(
+            plan.copy(pkg = pkg),
+            expectedDisplay = display,
+            confirm = false,
+            cold = cold,
+        )
         // b17 item 1: `open_app` starts an app without ever calling `engine.submit`, so the loop's own
         // "may have had an effect" flag missed it. A launch that was asked for counts — fail-closed like any other.
         if (attempt is dev.pocketagent.agent.LaunchAttempt.Launched) openAppLaunchedThisRun = true
@@ -4685,6 +4752,49 @@ class EngineSession(
             Thread.sleep(OPEN_APP_POLL_MS)
         }
         Log.i("EngineSession", "open_app pkg=$pkg display=$display front=$front inFront=false waited=${OPEN_APP_WAIT_MS}ms")
+        return false
+    }
+
+    /**
+     * Review #3 (d): the Mika `phone_launch_app` seam, with a cancellable front poll.
+     *
+     * Stop cancels the loop job; `delay` and the liveness check end this wait at once instead of keeping a loop
+     * thread asleep. The host switch itself (launch + engine rebind) is the same code the planned target uses.
+     */
+    private suspend fun openAppDuringRunCancellable(pkg: String, cold: Boolean): Boolean {
+        val plan = plan ?: return false
+        if (!openAppAllowed(pkg, plan)) return false
+        val display = runDisplay
+        val attempt = launchTargetFromForeground(
+            plan.copy(pkg = pkg),
+            expectedDisplay = display,
+            confirm = false,
+            cold = cold,
+        )
+        if (attempt is dev.pocketagent.agent.LaunchAttempt.Launched) openAppLaunchedThisRun = true
+        if (attempt is dev.pocketagent.agent.LaunchAttempt.Refused) {
+            Log.w("EngineSession", "open_app refused pkg=$pkg cause=${attempt.reason} detail=${attempt.detail}")
+            return false
+        }
+        val deadline = clock() + OPEN_APP_WAIT_MS
+        val alive = kotlinx.coroutines.currentCoroutineContext().isActive
+        val front = LaunchPoll.awaitFront(
+            pkg = pkg,
+            deadline = deadline,
+            now = clock,
+            front = { runCatching { engine()?.frontPackageOnDisplay(display) }.getOrNull() },
+            continueWaiting = { busy && alive },
+        )
+        if (front == pkg) {
+            pendingOpenPkg = pkg
+            Log.i("EngineSession", "open_app pkg=$pkg display=$display inFront=true")
+            return true
+        }
+        Log.i(
+            "EngineSession",
+            "open_app pkg=$pkg display=$display front=$front inFront=false " +
+                "waited=${OPEN_APP_WAIT_MS}ms cancelled=${!busy}",
+        )
         return false
     }
 
@@ -5967,6 +6077,41 @@ class EngineSession(
      * `open_app` reported success no matter what. It returns [LaunchAttempt] now; [expectedDisplay] is where the
      * caller believes the app should land, and a launch is only "verified" when the screen agrees.
      */
+    /**
+     * V-04/H17: the Mika launch order for an app on the task's virtual display.
+     *
+     * The app's `ActivityOptions.setLaunchDisplayId` way is tried first (OriginOS sometimes accepts it where the
+     * shell's `am start` is refused), then the lease shell's `am start --display <id> -n <component>`. Each way is
+     * accepted only when the task is observed on the requested display; a start that landed on display 0 is a
+     * failure, not a success. One `MiodoLaunch` line is logged per attempt by [LaunchWays].
+     */
+    private fun launchOnLeaseDisplayMika(
+        service: dev.pocketagent.m0c.M0cService,
+        pkg: String,
+        activity: String,
+        display: Int,
+        cold: Boolean,
+    ): Boolean {
+        val outcome = LaunchWays.run(
+            displayId = display,
+            appOptions = {
+                service.startActivityOnTaskDisplayFromApp(pkg, activity, display, cold) &&
+                    service.waitForTaskOnDisplay(display, pkg, APP_OPTIONS_LANDING_MS)
+            },
+            shellAmStart = {
+                service.launchOnTaskDisplayShell(pkg, activity, display) &&
+                    service.waitForTaskOnDisplay(display, pkg)
+            },
+            log = { line -> Log.i("MiodoLaunch", line) },
+        )
+        Log.i(
+            "MiodoLaunch",
+            "launch display=$display pkg=$pkg launched=${outcome.launched} " +
+                "way=${outcome.successfulWay?.wire ?: "none"} refusal=${service.launchRefusal() ?: "none"}",
+        )
+        return outcome.launched
+    }
+
     private fun launchTargetFromForeground(
         p: AgentPlan,
         runId: String = activeRunId.orEmpty(),
@@ -5974,6 +6119,8 @@ class EngineSession(
         expectedDisplay: Int? = null,
         /** Skip the pre-launch sleep and the confirmation read: a caller that will verify itself. */
         confirm: Boolean = true,
+        /** Review #3 (a): a cold start clears the app's existing task instead of bringing it to the front. */
+        cold: Boolean = false,
     ): LaunchAttempt {
         if (dev.pocketagent.engine.AppBlocklist.blocked(p.pkg)) {
             return LaunchAttempt.Refused(p.pkg, LaunchAttempt.Cause.BLOCKED)
@@ -5990,7 +6137,11 @@ class EngineSession(
                 ?: return LaunchAttempt.Refused(p.pkg, LaunchAttempt.Cause.NOT_LAUNCHABLE, "no_activity")
             val intent = Intent(Intent.ACTION_MAIN)
                 .setClassName(p.pkg, activity)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                .addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                        (if (cold) Intent.FLAG_ACTIVITY_CLEAR_TASK else 0),
+                )
             val service = engine()
             val display = expectedDisplay ?: service?.currentTaskDisplay() ?: 0
             Log.i(
@@ -6004,22 +6155,42 @@ class EngineSession(
                     LaunchAttempt.Launched(p.pkg, displayId = 0, verified = false)
                 }
                 is TargetLaunch.Decision.OnLeaseDisplay -> {
-                    val launched = service?.launchOnTaskDisplay(p.pkg, activity) ?: false
+                    val launched = if (activeEngine == EngineChoice.Mika && service != null) {
+                        // V-04/H17: OriginOS can refuse the background start or land it on display 0. The Mika
+                        // seam tries the app's ActivityOptions way, then the lease shell's `am start -n`, and
+                        // reports a blocked launch instead of running on the owner's screen.
+                        launchOnLeaseDisplayMika(service, p.pkg, activity, decision.displayId, cold)
+                    } else {
+                        service?.launchOnTaskDisplay(p.pkg, activity) ?: false
+                    }
                     if (launched) {
                         LaunchAttempt.Launched(p.pkg, decision.displayId, verified = false)
                     } else {
                         val refusal = service?.launchRefusal()
                         Log.w("EngineSession", "target launch on display ${decision.displayId} refused reason=$refusal")
-                        if (refusal == dev.pocketagent.m0c.M0cService.LAUNCH_IN_USE_ON_MAIN) {
-                            degraded.value = DegradeNotice(
-                                runId = runId,
-                                cause = DegradeCause.IN_USE_ON_MAIN,
-                                appLabel = appLabelOf(p),
-                                asksMain = false,
-                            )
-                            LaunchAttempt.Refused(p.pkg, LaunchAttempt.Cause.IN_USE_ON_MAIN, refusal)
-                        } else {
-                            LaunchAttempt.Refused(p.pkg, LaunchAttempt.Cause.LEASE_REFUSED, refusal)
+                        when {
+                            refusal == dev.pocketagent.m0c.M0cService.LAUNCH_IN_USE_ON_MAIN -> {
+                                degraded.value = DegradeNotice(
+                                    runId = runId,
+                                    cause = DegradeCause.IN_USE_ON_MAIN,
+                                    appLabel = appLabelOf(p),
+                                    asksMain = false,
+                                )
+                                LaunchAttempt.Refused(p.pkg, LaunchAttempt.Cause.IN_USE_ON_MAIN, refusal)
+                            }
+                            activeEngine == EngineChoice.Mika -> {
+                                Log.w(
+                                    "MiodoLaunch",
+                                    "ending=launch_blocked_by_system display=${decision.displayId} " +
+                                        "pkg=${p.pkg} refusal=${refusal ?: "none"}",
+                                )
+                                LaunchAttempt.Refused(
+                                    p.pkg,
+                                    LaunchAttempt.Cause.LAUNCH_BLOCKED_BY_SYSTEM,
+                                    "launch_blocked_by_system",
+                                )
+                            }
+                            else -> LaunchAttempt.Refused(p.pkg, LaunchAttempt.Cause.LEASE_REFUSED, refusal)
                         }
                     }
                 }
@@ -6499,6 +6670,13 @@ class EngineSession(
          * finds the question still there, short enough that a task nobody answers does not hold the queue forever.
          */
         private const val DEGRADE_WAIT_MS = 120_000L
+
+        /**
+         * V-04/H17: how long the app-options launch way gets to prove it landed on the task's display before the
+         * shell way is tried. A start that is still cold after this is not a success (it may have gone to display 0);
+         * the shell way then launches the resolved component.
+         */
+        private const val APP_OPTIONS_LANDING_MS = 6_000L
 
         /**
          * M01b: where the floating live window's switches live.

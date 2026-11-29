@@ -286,6 +286,7 @@
     <string name="agent_approval_timed_out">一直没等到你的确认，我什么都没发，先停在这里。</string>
     <string name="agent_reason_escaped_to_main">%1$s 跳到了你的主屏，我拉不回来——你先接手，或者把它关掉再让我试一次</string>
     <string name="agent_reason_display_lost">虚拟屏断开了，没法继续</string>
+    <string name="agent_launch_blocked_by_system">%1$s 被系统拦住，没能开到虚拟屏</string>
     <string name="agent_reason_app_closed">%1$s 被系统关掉了</string>
     <string name="agent_reason_empty_tree">%1$s 自己画界面，屏幕上没有任何可读的控件，任务没法继续</string>
     <string name="agent_reason_owner_skipped">你跳过了这个问题，我就停在这里</string>

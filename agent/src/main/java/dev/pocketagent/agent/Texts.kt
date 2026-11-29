@@ -182,6 +182,9 @@ enum class TextKey {
     /** b16: the display the task was on no longer exists (the helper/pairing went away under it). */
     ReasonDisplayLost,
 
+    /** V-04/H17: the system refused to open the target on the task's display. Names the app. */
+    LaunchBlockedBySystem,
+
     /** H8/H18: the app's process is gone (no application window on the task's display). Names the app. */
     ReasonAppClosed,
 

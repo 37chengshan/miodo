@@ -95,8 +95,26 @@ data class GateReason(val code: String, val why: String = "", val resumable: Boo
     }
 }
 
-/** 程序生成的失败原因，供界面选择对应的本地化文案。 */
-enum class FailureCode { ModelRateLimited }
+/**
+ * 程序生成的失败原因，供界面选择对应的本地化文案。
+ *
+ * Model failures are separate codes because the owner's next step differs: a rejected key is fixed on the model
+ * page, a rate limit needs waiting, a server error is the provider's, and an unreachable service is the phone's
+ * network. A single `Model` kind used to make all four read "the model service could not answer".
+ */
+enum class FailureCode {
+    /** HTTP 429 (or the provider's quota/rate-limit response): wait, or the account's own limit. */
+    ModelRateLimited,
+
+    /** HTTP 401/403 or a credential Mika cannot use: fix the key/account on the model page. */
+    ModelAuth,
+
+    /** No connection to the provider (timeout, DNS, proxy unreachable, stream cut): check the network. */
+    ModelUnreachable,
+
+    /** HTTP 5xx from the provider: its side failed, try later. */
+    ModelServer,
+}
 
 /** 任务失败的来源。 */
 enum class FailKind {

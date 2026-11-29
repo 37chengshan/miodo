@@ -41,6 +41,8 @@ object FixedTexts : Texts {
         TextKey.ReasonEngine -> "the phone would not carry out the step"
         TextKey.ReasonUncertain -> "I could not tell whether the last step happened, so I did not repeat it"
         TextKey.ReasonDisplayLost -> "the virtual screen was disconnected"
+        TextKey.LaunchBlockedBySystem ->
+            "the system blocked ${args.getOrNull(0) ?: "the app"} from opening on the hidden screen"
         TextKey.ReasonAppClosed -> "the system closed ${args.getOrNull(0) ?: "the app"}"
         TextKey.ReasonEmptyTree ->
             "${args.getOrNull(0) ?: "the app"} draws its own screen and has no readable controls, so the task cannot go on"
