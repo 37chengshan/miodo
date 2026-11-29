@@ -114,13 +114,15 @@ fun ReadyCard(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = Mod
                 BasicText(stringResource(R.string.ready_title), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
                 BasicText(stringResource(R.string.ready_left, left), style = TextStyle(color = t.amberInk, fontSize = IosType.caption, fontWeight = FontWeight.Medium))
             }
-            open.forEach { n ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            open.forEachIndexed { i, n ->
+                Row(Modifier.clip(RoundedCornerShape(Radius.icon)).clickable(role = Role.Button) { fix(n) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     StatusMark(false)
                     BasicText(needTitle(n, link), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.subheadline))
-                    BasicText(stringResource(needFix(n, link)), Modifier.heightIn(min = 32.dp).clip(CircleShape).background(t.blueSoft)
-                        .clickable(role = Role.Button) { fix(n) }.padding(horizontal = 12.dp, vertical = 6.dp),
-                        style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
+                    // F4 (11-29): one filled button for the next thing to do; the rest are rows that open the same fix.
+                    if (i == 0) BasicText(stringResource(needFix(n, link)), Modifier.heightIn(min = 32.dp).clip(CircleShape).background(t.solid)
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                        style = TextStyle(color = t.onSolid, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
+                    else GlyphIcon(Glyph.Chevron, t.tertiaryLabel, size = 14.dp, weight = 1.8.dp)
                 }
             }
             // The actual check (F6a): on home it speaks only when it ran and failed; "not checked yet" and the

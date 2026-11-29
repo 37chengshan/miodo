@@ -202,7 +202,7 @@ internal fun CopyMark(text: String, label: String, glyph: Dp = 16.dp) {
             clip.setText(AnnotatedString(text)); haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm); copied = true
         }.semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
         androidx.compose.animation.Crossfade(copied, label = "copied") { done ->
-            if (done) GlyphIcon(Glyph.Check, t.blueText, size = glyph, weight = 2.dp) else GlyphIcon(Glyph.Copy2, t.secondaryLabel, size = glyph, weight = 1.7.dp)
+            if (done) GlyphIcon(Glyph.Check, t.blueText, size = glyph, weight = 2.dp) else GlyphIcon(Glyph.Copy2, t.label.copy(alpha = .62f), size = glyph, weight = if (glyph >= 20.dp) 1.6.dp else 1.7.dp)
         }
     }
 }

@@ -260,17 +260,19 @@ private fun needWhy(n: Need) = stringResource(when (n) {
 fun NeedRows(missing: List<Need>, fix: (Need) -> Unit, items: List<Need> = checklist) {
     val t = tint
     val link = vdLink()
+    // F4 (11-29): six identical "去开启" read as noise. The next one to do gets the one filled button; the rest are plain rows.
+    val next = items.indexOfFirst { !needOk(it, missing, link) }
     items.forEachIndexed { i, n ->
         val ok = needOk(n, missing, link)
         val actionable = n in missing || !ok
-        SettingRow(needTitle(n, link), sub = needWhy(n), last = i == items.lastIndex, chevron = false,
+        SettingRow(needTitle(n, link), sub = needWhy(n), last = i == items.lastIndex, chevron = !ok && i != next,
             trailing = {
                 if (ok) Row(Modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     GlyphIcon(Glyph.Check, t.green, size = 14.dp, weight = 2.2.dp)
                     BasicText(stringResource(R.string.setup_item_enabled), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
-                } else {
-                    BasicText(stringResource(needFix(n, link)), Modifier.padding(start = 8.dp).clip(CircleShape).background(t.blueSoft)
-                        .padding(horizontal = 12.dp, vertical = 6.dp), style = TextStyle(color = t.blueText, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+                } else if (i == next) {
+                    BasicText(stringResource(needFix(n, link)), Modifier.padding(start = 8.dp).clip(CircleShape).background(t.solid)
+                        .padding(horizontal = 14.dp, vertical = 7.dp), style = TextStyle(color = t.onSolid, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
                 }
             },
             onClick = if (actionable) ({ fix(n) }) else null)

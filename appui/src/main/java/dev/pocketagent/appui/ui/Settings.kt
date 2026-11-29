@@ -190,7 +190,8 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
                 stringResource(R.string.ma_phone_connected).takeIf { paired },
             ).joinToString(" · "),
             ready = requiredMissing.isEmpty(),
-            tiles = listOf(
+            // F6 (11-29): on a fresh install three zeros say nothing (tt: no meaningless numbers); the tiles come with the first use.
+            tiles = if (today.first == 0 && today.second == 0 && models.roles.mainFallbacks.isEmpty()) emptyList() else listOf(
                 stringResource(R.string.ma_tile_today) to pluralStringResource(R.plurals.ma_tile_runs, today.first, today.first),
                 stringResource(R.string.ma_tile_usage) to "${compactCount(today.second)} tokens",
                 stringResource(R.string.ma_tile_fallbacks) to pluralStringResource(R.plurals.ma_tile_models, models.roles.mainFallbacks.size, models.roles.mainFallbacks.size),
@@ -321,6 +322,7 @@ private fun StatusCard(title: String, sub: String, ready: Boolean, tiles: List<P
             if (ready) StatusMark(ok = true)
             else dev.pocketagent.appui.ui.kit.MiodoPill(text = stringResource(R.string.settings_status_fix), ink = t.amberInk, ground = t.amberSoft)
         }
+        if (tiles.isEmpty()) return@Column
         Spacer(Modifier.height(14.dp))
         // Three tiles side by side hold at most ~9 characters each; with large text they cut words ("Fallback/s") and
         // drop the unit, so from 1.5x they become one line per number: label at the start, value at the end.

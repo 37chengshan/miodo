@@ -360,18 +360,19 @@ internal fun ReplyActions(text: String, onAskAgain: (() -> Unit)?) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     // 48dp targets side by side (Gemini UI P1-8: at 36dp with 2dp between, a thumb on copy started reading aloud).
     // Pulled left so the first glyph lines up with the reply's text, not with its 48dp box.
-    Row(Modifier.offset(x = (-11).dp)) {
-        @Composable fun act(glyph: Glyph, label: Int, ink: androidx.compose.ui.graphics.Color = t.secondaryLabel, run: () -> Unit) {
+    // F7 (11-29): Grok's row — one line of thin 20dp glyphs in the reading ink, so it belongs to the text above.
+    Row(Modifier.offset(x = (-14).dp, y = (-6).dp)) {
+        @Composable fun act(glyph: Glyph, label: Int, ink: androidx.compose.ui.graphics.Color = t.label.copy(alpha = .62f), run: () -> Unit) {
             val cd = stringResource(label)
             Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = cd, onClick = run)
                 .semantics { contentDescription = cd }, contentAlignment = Alignment.Center) {
-                GlyphIcon(glyph, ink, size = 18.dp, weight = 1.7.dp)
+                GlyphIcon(glyph, ink, size = 20.dp, weight = 1.6.dp)
             }
         }
-        CopyMark(text, stringResource(R.string.bubble_copy), glyph = 18.dp)
+        CopyMark(text, stringResource(R.string.bubble_copy), glyph = 20.dp)
         // Blue while this reply is being read; the same tap stops it.
         val reading = ReadAloud.speaking == text
-        act(Glyph.Speaker, if (reading) R.string.reply_read_stop else R.string.reply_read_aloud, if (reading) t.blueText else t.secondaryLabel) { ReadAloud.toggle(ctx, text) }
+        act(Glyph.Speaker, if (reading) R.string.reply_read_stop else R.string.reply_read_aloud, if (reading) t.blueText else t.label.copy(alpha = .62f)) { ReadAloud.toggle(ctx, text) }
         act(Glyph.Share, R.string.bubble_share) {
             runCatching {
                 ctx.startActivity(android.content.Intent.createChooser(

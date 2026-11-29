@@ -210,17 +210,19 @@ private fun AppearancePreview(dark: Boolean, accent: Accent, avatar: AvatarSize)
             PocketPicture(MascotState.Idle, (avatar.dp * 0.4f).dp)
             BasicText(stringResource(R.string.look_preview_name), style = TextStyle(color = t.label, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
         }
-        // An outgoing bubble in the chosen accent, and an incoming one in the card colour.
+        // F2 (11-29): the chat as it really looks — the owner's line in a quiet white bubble, the reply as plain text
+        // with no bubble; the accent shows where the app uses it (the live status dots), not as a bubble fill.
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            BasicText(stringResource(R.string.look_preview_out), Modifier.clip(RoundedCornerShape(Radius.row, Radius.row, 5.dp, Radius.row))
-                .background(brand).padding(horizontal = Space.m, vertical = Space.s),
-                style = TextStyle(color = Color.White, fontSize = IosType.footnote))
-        }
-        Row(Modifier.fillMaxWidth()) {
-            BasicText(stringResource(R.string.look_preview_in, stringResource(characterName(dev.pocketagent.appui.mascot.MascotLook.character))), Modifier.clip(RoundedCornerShape(Radius.row, Radius.row, Radius.row, 5.dp))
+            BasicText(stringResource(R.string.look_preview_out), Modifier.clip(RoundedCornerShape(Radius.card))
                 .background(t.card).padding(horizontal = Space.m, vertical = Space.s),
-                style = TextStyle(color = t.label, fontSize = IosType.footnote))
+                style = TextStyle(color = t.label, fontSize = IosType.subheadline))
         }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ThinkingDots(brand, Modifier.padding(end = 6.dp))
+            BasicText(stringResource(R.string.think_done, 2), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+        }
+        BasicText(stringResource(R.string.look_preview_in, stringResource(characterName(dev.pocketagent.appui.mascot.MascotLook.character))),
+            style = TextStyle(color = t.label, fontSize = IosType.subheadline))
     }
 }
 
