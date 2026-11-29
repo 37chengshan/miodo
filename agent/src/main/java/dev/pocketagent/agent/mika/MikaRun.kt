@@ -187,6 +187,8 @@ internal class MikaRun(
          * wait (a host with no owner card).
          */
         val confirmationQuestion: ((ConfirmationRequest) -> Pair<String, List<String>>)? = null,
+        /** Lightweight single-snapshot read (no stability loop) used by `phone_wait` appear/disappear polls. */
+        val observeLight: (() -> dev.pocketagent.contracts.Observation)? = null,
     )
 
     /** What a finished run tells the session. [status] is the loop's own ending, not a sentence. */
@@ -340,6 +342,7 @@ internal class MikaRun(
             // CAP-3's live list when the host gives one, else MSP's list captured at task start: one source for the model.
             installedApps = { options.listApps().ifEmpty { options.installedApps } },
             media = options.media,
+            observeLight = options.observeLight ?: { guard.read() },
         )
         holder[0] = port
         return port
@@ -879,7 +882,6 @@ internal class MikaRun(
          * tools intact.
          */
         val UNBACKED_PHONE_TOOLS: Set<String> = setOf(
-            "phone_gesture",
             "phone_set_wheel",
             "phone_system_command",
             "phone_share_text",

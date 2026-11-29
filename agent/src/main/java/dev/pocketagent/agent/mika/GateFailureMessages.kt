@@ -17,7 +17,8 @@ internal object GateFailureMessages {
         "ref_not_in_observation" to "That ref is not in the current snapshot. Read the current element list and pass a valid @eN ref from the latest snapshotId.",
         "element_not_actionable" to "That element cannot be tapped directly and has no clickable container around it. Tap a nearby clickable row/button or scroll to bring the control into view.",
         "point_not_addressable" to "No actionable element sits under that point. Observe the screen and tap an element ref or a control's center.",
-        "gesture_not_addressable" to "Raw coordinate swipes are not supported on this path. Use phone_scroll, phone_tap, or phone_back instead.",
+        "gesture_not_addressable" to "A gesture path needs at least 2 points (start and end). Use phone_swipe for a single drag, or phone_scroll, phone_tap, or phone_back instead.",
+        "multi_touch_unsupported" to "Multi-touch gestures are not supported on this path. Use a single-finger phone_swipe, phone_gesture, or phone_scroll instead.",
         "no_target_ref" to "No target element ref was given. Observe and pass the ref and snapshotId of the input field.",
         "no_scrollable_target" to "No scrollable container was found on this screen. Observe to check whether the page is already fully visible or try another control.",
         "no_foreground_window" to "No readable foreground app window is on this display right now. Call phone_diagnose to check whether the app closed or jumped to the main screen.",
@@ -34,7 +35,6 @@ internal object GateFailureMessages {
         "inline_timeout" to "Inline screen capture timed out on the virtual display helper. Retry once or call hand_to_user if the screen stays unreadable.",
         "launch_refused" to "That app could not be opened here (not installed, blocked, or not allowed for this task). Call phone_list_apps to pick an installed app, or tell the user which app is missing.",
         "invalid_package" to "No package name was given. Call phone_list_apps and pass one of the listed package names.",
-        "launch_not_an_input" to "App launch is handled outside the input gate; the target app is already open on this run's display. Call phone_observe instead of relaunching.",
         "gate_error" to "The host approval gate threw an unexpected error and nothing was dispatched. Observe the screen before retrying.",
         "unknown_outcome" to "The device accepted the input but its outcome could not be confirmed. Do not repeat blindly: observe the screen first to check whether it took effect.",
         "refused" to "The host gate refused this action and nothing was dispatched. Observe the screen and try a different control or approach.",
@@ -88,6 +88,9 @@ internal object GateFailureMessages {
         "cancelled_at_commit" to "The action was cancelled at the commit boundary. Observe if the task is still active.",
         "prepare_exception" to "Preparing the input failed unexpectedly. Observe the screen before retrying.",
     )
+
+    /** All static hint texts, exposed for tests verifying every referenced tool name is offered. */
+    internal fun allStaticHints(): Map<String, String> = MESSAGES
 
     /** Returns an actionable hint for [code], or a safe fallback for prefixed/unknown host codes. */
     fun hintFor(code: String?): String? {

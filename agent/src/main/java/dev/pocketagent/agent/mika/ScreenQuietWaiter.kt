@@ -2,6 +2,7 @@ package dev.pocketagent.agent.mika
 
 import com.wangzan101.mika.core.uistate.ScreenSnapshot
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 
 /**
  * Event-driven screen-settle and condition waiter for [GateScreenPort].
@@ -60,6 +61,7 @@ internal class ScreenQuietWaiter(
         val wanted = value?.trim()?.takeIf { it.isNotEmpty() } ?: return false
         val deadline = nowMs() + timeoutMs.coerceAtLeast(0L)
         while (true) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             val matched = when (condition) {
                 "appear" -> peek().elements.any { it.name.contains(wanted, ignoreCase = true) }
                 "disappear" -> peek().elements.none { it.name.contains(wanted, ignoreCase = true) }
@@ -70,6 +72,7 @@ internal class ScreenQuietWaiter(
             val remaining = deadline - nowMs()
             if (remaining <= 0L) return false
             sleep(minOf(remaining, WAIT_FOR_POLL_MS).coerceAtLeast(1L))
+            if (nowMs() >= deadline) return false
         }
     }
 
