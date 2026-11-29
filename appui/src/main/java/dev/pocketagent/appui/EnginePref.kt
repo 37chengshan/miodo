@@ -7,7 +7,7 @@ import dev.pocketagent.agent.EngineChoice
  * F5-B: which loop a **debug** build uses, and how to switch it from adb.
  *
  * Release is not a case here: [get] is only called with [debuggable] true, and the host passes
- * `{ EngineChoice.Old }` otherwise, so a shipped APK cannot reach Mika by any route — no preference, no Intent, no
+ * `{ EngineChoice.Mika }` otherwise (tt 11-28: the vivo gate runs Mika), so a shipped APK cannot pick the old loop — no preference, no Intent, no
  * system property. That is the plan's rule (§2 F7: the default flips only after the device gate passes), expressed as
  * code rather than as a promise.
  *
@@ -35,12 +35,12 @@ object EnginePref {
     private const val PREFS = "debug"
     private const val KEY = "engine"
 
-    /** The stored preference; [EngineChoice.Old] when absent or unreadable (a typo must not pick a loop). */
+    /** The stored preference; [EngineChoice.Mika], the default loop, when absent or unreadable. */
     fun stored(context: Context): EngineChoice {
         val raw = runCatching {
             context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
-        }.getOrNull() ?: return EngineChoice.Old
-        return parse(raw) ?: EngineChoice.Old
+        }.getOrNull() ?: return EngineChoice.Mika
+        return parse(raw) ?: EngineChoice.Mika
     }
 
     /** Stores a choice for later launches (debug only; the caller checks). */
@@ -62,8 +62,7 @@ object EnginePref {
     /**
      * This launch's choice: the Intent extra when present and valid, otherwise the stored value.
      *
-     * An unknown value in either place is [EngineChoice.Old] — a typo picks the shipped loop, never an experimental
-     * one, which is the same fail-closed direction the release gate uses.
+     * An unknown value in either place is the default, [EngineChoice.Mika]; only an explicit "old" picks the old loop.
      */
     fun forLaunch(context: Context, extra: String?, persist: Boolean = false): EngineChoice {
         val fromExtra = extra?.let(::parse)

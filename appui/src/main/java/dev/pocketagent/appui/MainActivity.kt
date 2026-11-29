@@ -246,9 +246,8 @@ class MainActivity : ComponentActivity() {
                 steps = spec.split(";").map { it.trim() }.filter { it.isNotEmpty() },
             )
         }
-        // F5-B: the loop this launch uses. Debug builds only — a release APK reads neither the Intent nor the stored
-        // preference, so the engine choice cannot be reached there at all (FULL-PLAN §2 F7: the default flips only
-        // after the device gate passes).
+        // F5-B: the loop this launch uses. tt 11-28: the vivo gate (11-29) runs the Mika port, so Mika is the default
+        // everywhere; a debug build can still pick the old loop by Intent or stored preference, a release APK cannot.
         val debuggable = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
         val engineChoice = if (debuggable) {
             EnginePref.forLaunch(
@@ -257,7 +256,7 @@ class MainActivity : ComponentActivity() {
                 persist = intent.getBooleanExtra("enginePersist", false),
             )
         } else {
-            dev.pocketagent.agent.EngineChoice.Old
+            dev.pocketagent.agent.EngineChoice.Mika
         }
         // F7: a device case names its display mode (auto / full-vd / main); a debug build applies it here so the
         // manifest's mode is the mode the run used, not just a label. Persisted like the settings page does it.

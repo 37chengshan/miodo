@@ -13,9 +13,8 @@ import org.robolectric.annotation.Config
 /**
  * F5-B: how a debug build picks its loop, and how adb sets it.
  *
- * The rule this guards is the fail-closed one: any input that is absent, misspelled or unreadable gives
- * [EngineChoice.Old]. A typo that silently selected the experimental loop would be discovered on a phone where the
- * evidence said "old" — the worst possible place to find out.
+ * tt 11-28: Mika is the default loop (the vivo gate runs it). Any input that is absent, misspelled or unreadable
+ * gives the default, [EngineChoice.Mika]; only an explicit "old" picks the old loop, and only in a debug build.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -31,41 +30,41 @@ class EnginePrefTest {
     fun tearDown() = clear()
 
     @Test
-    fun withNothingSetTheShippedLoopIsUsed() {
+    fun withNothingSetTheDefaultLoopIsUsed() {
         clear()
-        assertEquals(EngineChoice.Old, EnginePref.stored(context))
-        assertEquals(EngineChoice.Old, EnginePref.forLaunch(context, extra = null))
+        assertEquals(EngineChoice.Mika, EnginePref.stored(context))
+        assertEquals(EngineChoice.Mika, EnginePref.forLaunch(context, extra = null))
     }
 
     @Test
     fun anIntentExtraPicksTheLoopForThisLaunchOnly() {
         clear()
-        assertEquals(EngineChoice.Mika, EnginePref.forLaunch(context, extra = "mika"))
-        // Not persisted: the next launch with no extra must be back on the stored value, which is still Old.
-        assertEquals("an extra without enginePersist must not stick", EngineChoice.Old, EnginePref.stored(context))
-        assertEquals(EngineChoice.Old, EnginePref.forLaunch(context, extra = null))
+        assertEquals(EngineChoice.Old, EnginePref.forLaunch(context, extra = "old"))
+        // Not persisted: the next launch with no extra must be back on the stored value, which is still the default.
+        assertEquals("an extra without enginePersist must not stick", EngineChoice.Mika, EnginePref.stored(context))
+        assertEquals(EngineChoice.Mika, EnginePref.forLaunch(context, extra = null))
     }
 
     @Test
     fun persistingTheExtraIsHowAdbLeavesItSet() {
         clear()
-        assertEquals(EngineChoice.Mika, EnginePref.forLaunch(context, extra = "mika", persist = true))
-        assertEquals("the stored value survives the launch", EngineChoice.Mika, EnginePref.stored(context))
-        assertEquals("and a later launch with no extra uses it", EngineChoice.Mika, EnginePref.forLaunch(context, extra = null))
+        assertEquals(EngineChoice.Old, EnginePref.forLaunch(context, extra = "old", persist = true))
+        assertEquals("the stored value survives the launch", EngineChoice.Old, EnginePref.stored(context))
+        assertEquals("and a later launch with no extra uses it", EngineChoice.Old, EnginePref.forLaunch(context, extra = null))
     }
 
     @Test
-    fun aMisspellingIsTheShippedLoopNotTheExperimentalOne() {
+    fun aMisspellingIsTheDefaultLoop() {
         clear()
         // Both routes: an Intent far from any real value, and a stored value corrupted the same way. Capitalisation
         // is *not* a misspelling — the wire form is case-insensitive — so "MIKA" has its own test.
-        assertEquals(EngineChoice.Old, EnginePref.forLaunch(context, extra = "Mikaa"))
-        assertEquals(EngineChoice.Old, EnginePref.forLaunch(context, extra = "1"))
-        assertEquals("case does not matter", EngineChoice.Mika, EnginePref.forLaunch(context, extra = "MIKA"))
-        EnginePref.store(context, EngineChoice.Mika)
+        assertEquals(EngineChoice.Mika, EnginePref.forLaunch(context, extra = "Oldd"))
+        assertEquals(EngineChoice.Mika, EnginePref.forLaunch(context, extra = "1"))
+        assertEquals("case does not matter", EngineChoice.Old, EnginePref.forLaunch(context, extra = "OLD"))
+        EnginePref.store(context, EngineChoice.Old)
         context.getSharedPreferences("debug", Context.MODE_PRIVATE).edit().putString("engine", "nonsense").commit()
-        assertEquals(EngineChoice.Old, EnginePref.stored(context))
-        assertEquals(EngineChoice.Old, EnginePref.forLaunch(context, extra = null))
+        assertEquals(EngineChoice.Mika, EnginePref.stored(context))
+        assertEquals(EngineChoice.Mika, EnginePref.forLaunch(context, extra = null))
     }
 
     @Test
