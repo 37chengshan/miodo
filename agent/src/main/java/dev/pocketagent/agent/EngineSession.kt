@@ -1086,6 +1086,15 @@ class EngineSession(
     )
 
     /**
+     * C5: Mika's own routes, one session, in Mika's own format.
+     *
+     * Deliberately not the old `routines` directory: `RouteMatcher`/`RouteReplay` read [RouteCodec] files, and
+     * pointing them at the legacy `RoutineRepository` format would be a reader for a file nobody writes.
+     */
+    private val mikaRouteStore =
+        dev.pocketagent.agent.mika.capabilities.MikaRouteStore(File(context.filesDir, "routes"))
+
+    /**
      * The two W4b switches, read from the same preferences file appui writes (`"app"`).
      *
      * Read on every call rather than cached: the owner flips them on the settings page, and a cached value would keep
@@ -3778,6 +3787,9 @@ class EngineSession(
                     )
                 },
             )
+            // C5: the two route switches, read once here for this run. Recording uses its own switch; the matcher
+            // is only offered when replay is on, while `flags.replay` also turns on the loop's target capture.
+            val routeSettings = routineSettings()
             val run = dev.pocketagent.agent.mika.MikaRun(
                 options = dev.pocketagent.agent.mika.MikaRun.Options(
                     runId = runId,
@@ -3886,7 +3898,13 @@ class EngineSession(
                         batchSteps = false,
                         tablesAtBirth = true,
                         deepLinks = true,
+                        // C5: a record-only run still has to capture what the route needs; a replay run reads its
+                        // matcher for the same reason.
+                        replay = routeSettings.recordEnabled || routeSettings.replayEnabled,
                     ),
+                    routeStore = mikaRouteStore,
+                    routeRecordEnabled = routeSettings.recordEnabled,
+                    routeReplayEnabled = routeSettings.replayEnabled,
                 ),
                 ledger = ledger,
             )

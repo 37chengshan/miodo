@@ -221,6 +221,17 @@ internal class MikaRun(
          */
         val attachmentParts: List<com.wangzan101.mika.core.model.Part> = emptyList(),
         /**
+         * C5: where a clean success writes its route, and the two switches read frozen for this run.
+         *
+         * The host owns the directory (`File(filesDir, "routes")`); this run only records or matches in it. A run
+         * with no store records and replays nothing, exactly as before C5.
+         */
+        val routeStore: com.wangzan101.mika.core.replay.RouteStore? = null,
+        /** Read once when this run starts; a switch flipped mid-run cannot change what the run may record. */
+        val routeRecordEnabled: Boolean = false,
+        /** Only a replay-enabled run gets a matcher; a record-only run still captures route targets. */
+        val routeReplayEnabled: Boolean = false,
+        /**
          * D6/C4: the Lane C sandbox port. Offered to the loop's sandbox tools only while the backend says it is
          * usable; null keeps every sandbox tool out of the model's list.
          */
@@ -516,6 +527,38 @@ internal class MikaRun(
             sandbox = options.sandbox,
             deepLinks = options.flags.deepLinks,
         )
+        // C5: one learning sink per run over the session's route store, composed with the card/evidence bridge so
+        // both see the same events. The matcher is only built for a replay-enabled run; record-only runs do not
+        // offer a route back.
+        val bridgeSink = EventBridge()
+        val routeLearning = options.routeStore?.let { store ->
+            dev.pocketagent.agent.mika.capabilities.MikaRouteLearning(
+                goal = options.goal,
+                runId = options.runId,
+                store = store,
+                tools = tools.index,
+                clock = options.clock,
+                recordEnabled = { options.routeRecordEnabled },
+            )
+        }
+        val runSink: com.wangzan101.mika.core.record.RunSink = if (routeLearning == null) {
+            bridgeSink
+        } else {
+            object : com.wangzan101.mika.core.record.RunSink {
+                override fun event(e: com.wangzan101.mika.core.record.RunEvent) {
+                    // Learning first: it owns nothing but the event list, and the bridge publishes to the card.
+                    routeLearning.event(e)
+                    bridgeSink.event(e)
+                }
+
+                override fun media(mediaId: Int, png: ByteArray) = bridgeSink.media(mediaId, png)
+            }
+        }
+        val routes = if (options.routeReplayEnabled && routeLearning != null) {
+            routeLearning.matcher(options.model)
+        } else {
+            null
+        }
         // F5C item 4: the model's call id, not the target ref, is what an action is recorded under. The dispatcher
         // knows it as it starts each call; the port reads it when it builds the request, which is inside that call.
         tools.onCallId = { id -> port.currentCallId = id }
@@ -526,7 +569,9 @@ internal class MikaRun(
             // A step budget is the host's, not the loop's default: a screen loop that never ends is a run the owner
             // has to kill, and Mika's own default is meant for a supervised agent.
             maxSteps = options.maxSteps,
-            sink = EventBridge(),
+            sink = runSink,
+            // C5: a replay-enabled run gets the matcher; `flags.replay` also makes the loop capture route targets.
+            routes = routes,
             // A single transient failure (a network timeout, one 5xx) gets one retry; a provider that keeps failing
             // must not spend the task's whole wall budget on backoff. Non-transient answers are not retried (RetryPolicy.transient).
             retry = RetryPolicy(maxRetries = 1),
@@ -595,6 +640,21 @@ internal class MikaRun(
             if (host != null) {
                 finish(host, startedAt, port)
             } else {
+                // C5: only a clean success is Done; a doubtful answer or one with unconfirmed claims is Partial, and
+                // the learning gate decides the rest from the ending itself.
+                routeLearning?.finish(
+                    ending,
+                    when {
+                        ending is com.wangzan101.mika.core.agent.TaskState.Succeeded &&
+                            !ending.doubtful && ending.unconfirmed.isEmpty() ->
+                            com.wangzan101.mika.core.agent.RunOutcome.Done
+                        ending is com.wangzan101.mika.core.agent.TaskState.Succeeded ->
+                            com.wangzan101.mika.core.agent.RunOutcome.Partial
+                        ending is com.wangzan101.mika.core.agent.TaskState.Cancelled ->
+                            com.wangzan101.mika.core.agent.RunOutcome.Unknown
+                        else -> com.wangzan101.mika.core.agent.RunOutcome.NotPossible
+                    },
+                )
                 finish(ending, answerOf(ending), reasonOf(ending), startedAt, port)
             }
         }
