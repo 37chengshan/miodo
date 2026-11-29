@@ -142,9 +142,13 @@ private class PressableScaleNode(
     }
 }
 
-/** The one tap tick (light, the keyboard's). Silent when the owner turned touch feedback off system-wide. */
+/**
+ * The one tap tick. VIRTUAL_KEY, the system's own on-screen-button tick: KEYBOARD_TAP follows the keyboard's vibration
+ * switch, which vivo ships off, so back buttons and every plain button were silent there (tt 11-28, UIAUDIT P0-3).
+ * Still silent when the owner turned touch feedback off system-wide.
+ */
 internal fun tick(view: android.view.View) {
-    view.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+    view.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
 }
 
 /**

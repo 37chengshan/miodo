@@ -169,7 +169,7 @@ fun Composer(
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
 
     Box(Modifier.fillMaxWidth()) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = COMPOSER_EDGE).padding(top = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = COMPOSER_EDGE).padding(top = 4.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         AnimatedVisibility(problem != null, enter = fadeIn(), exit = fadeOut()) {
             BasicText(problem.orEmpty(), Modifier.padding(horizontal = 16.dp), style = TextStyle(color = t.red, fontSize = IosType.footnote))
         }
@@ -183,10 +183,13 @@ fun Composer(
         // VOICE-UI2 #1: while the bar is open the field becomes the bar in place — same sheet, same height, so the
         // messages above never jump.
         val barPhase = voiceBar?.phase
-        // tt 11-28 (Figma A, as GPT's box): while typing the capsule grows to two rows — the text gets the whole width
-        // and the plus, microphone and main button sit under it. The field keeps its place in the first row so focus
-        // and the caret survive the change.
-        val expanded = barPhase == null && (typing || draft.isNotEmpty())
+        // tt 11-28 (Figma A, as GPT's box) + tt 11-29 "对话框为什么这么大" (Muse / ChatGPT): one 48 dp pill while empty or one
+        // line, focused or not; only when the text wraps does the button row move under it, as in ChatGPT. Once grown it
+        // stays grown until the draft is empty, so the wider field cannot flip it back and forth between two layouts.
+        var lines by remember { mutableIntStateOf(1) }
+        var grown by remember { mutableStateOf(false) }
+        LaunchedEffect(lines, draft.isEmpty()) { if (draft.isEmpty()) grown = false else if (lines >= 2) grown = true }
+        val expanded = barPhase == null && grown
         val canSend = draft.isNotBlank() || attachments.isNotEmpty()
         // FIX1 #9: the primary action becomes Send once there is something to send, and dictation must not
         // disappear with it — otherwise typing a word first makes the microphone unreachable, and a second take
@@ -205,7 +208,7 @@ fun Composer(
                     if (reducedMotion) androidx.compose.animation.core.snap() else spring(.6f, 500f),
                     label = "plusTurn",
                 )
-                Box(Modifier.size(48.dp).pressableScale(plusSource, shape = CircleShape).clip(CircleShape)
+                Box(Modifier.size(40.dp).pressableScale(plusSource, shape = CircleShape).clip(CircleShape)
                     .clickable(plusSource, null, role = Role.Button) {
                         if (!menu) {
                             runMode = RunModePref.get(ctx)
@@ -272,7 +275,8 @@ fun Composer(
                 .chromeEdge(sheet) // tt 11-28: no edge light for now (flowingEdge kept for a later redesign)
                 // AUDIT C1: the whole capsule is the text field's target. The plus and send consume their own taps,
                 // so only the rest of the glass gets here; a gesture, not a clickable, so no extra a11y node.
-                .pointerInput(Unit) { detectTapGestures { runCatching { field.requestFocus() }; keyboard?.show() } }
+                // Not while the recording bar holds the field: a tap there must not pull the keyboard over the take (UIAUDIT P0-7).
+                .pointerInput(barPhase == null) { if (barPhase == null) detectTapGestures { runCatching { field.requestFocus() }; keyboard?.show() } }
                 .padding(4.dp),
         ) {
             if (barPhase != null) {
@@ -287,11 +291,11 @@ fun Composer(
             } else {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!expanded) plus()
-            Box(Modifier.weight(1f).heightIn(min = 40.dp).padding(start = if (expanded) 12.dp else 0.dp, end = if (expanded) 8.dp else 0.dp, top = if (expanded) 12.dp else 9.dp, bottom = 9.dp), contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.weight(1f).heightIn(min = 40.dp).padding(start = if (expanded) 12.dp else 0.dp, end = if (expanded) 8.dp else 0.dp, top = if (expanded) 8.dp else 9.dp, bottom = 9.dp), contentAlignment = Alignment.CenterStart) {
                 // Text put in from outside (a pill, "rename") leaves the caret at its end (SoftField).
-                SoftField(draft, onDraft, Modifier.fillMaxWidth().heightIn(max = 140.dp).onFocusChanged { typing = it.isFocused }.focusRequester(field),
+                SoftField(draft, onDraft, Modifier.fillMaxWidth().heightIn(max = 116.dp).onFocusChanged { typing = it.isFocused }.focusRequester(field),
                     hint = hintOverride ?: if (attachments.isEmpty()) stringResource(R.string.composer_hint, agentName()) else stringResource(R.string.composer_hint_add),
-                    hintColor = t.homePlaceholder, singleLine = false, maxLines = 6,
+                    hintColor = t.homePlaceholder, singleLine = false, maxLines = 5, onLines = { lines = it },
                     textStyle = TextStyle(color = t.label, fontSize = IosType.body, lineHeight = IosType.body * 1.25f))
             }
                     if (!expanded) { mic(); main() }
@@ -521,7 +525,7 @@ fun Modifier.flowingEdge(shape: androidx.compose.ui.graphics.Shape, dark: Boolea
 val COMPOSER_EDGE = 16.dp
 
 /** The text capsule sits this much further in than the cards above it: 16 + 18 = 34 dp, the narrower Figma A composer (tt 11-28). */
-val COMPOSER_FIELD_INSET = 18.dp
+val COMPOSER_FIELD_INSET = 0.dp
 
 /**
  * A menu row's entrance as a slice of one body: the menu's own progress runs 0 → 1 on the pop spring, and row [order]

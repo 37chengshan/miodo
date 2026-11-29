@@ -552,17 +552,20 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             val moodFace = mood.mascot().let { if (it.once && moodPlayed) MascotState.Idle else it }
             // Device walk 11-28: with the keyboard up on the home page the greeting it sits over is under the keyboard,
             // so its anchor rose into the bar and the picture sat on the ready card. It steps aside until the keyboard goes.
-            val imeUp = WindowInsets.ime.getBottom(density) > 0
+            // UIAUDIT P0-2: it either flies or fades, never both. On the home page with the keyboard up it fades where it
+            // is (picFlight stays home); everywhere else it flies exactly as the page's flight does. The page's derived
+            // imeUp, so the keyboard's slide does not recompose this every frame.
             val heroAway by androidx.compose.animation.core.animateFloatAsState(if (home && imeUp) 0f else 1f, Physics.quick(), label = "heroAway")
+            val picFlight = animateFloatAsState(if (home) 0f else 1f, if (reduce) snap() else HomeMotion.flight(), label = "picFlight")
             PocketPicture(pokeFace ?: moodFace, big, onFinished = { pokeFace = null; moodPlayed = true },
                 modifier = Modifier
                     .graphicsLayer { alpha = heroAway }
                     .offset {
-                        val k = flight.value
+                        val k = picFlight.value
                         IntOffset((lerp(from.x, to.x, k) - half).roundToInt(), (lerp(from.y, to.y, k) - half).roundToInt())
                     }
                     .graphicsLayer {
-                        val s = lerp(HomeMotion.homeAvatar.value, HomeMotion.avatar.value, flight.value) / HomeMotion.homeAvatar.value
+                        val s = lerp(HomeMotion.homeAvatar.value, HomeMotion.avatar.value, picFlight.value) / HomeMotion.homeAvatar.value
                         scaleX = s; scaleY = s
                     }
                     .pokeable(feel, reduce) { p ->
@@ -646,10 +649,19 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             QueueTray(queued, onCancel = { session.cancelQueued(it) }, onClear = session::clearQueue,
                 onEdit = { q -> if (session.cancelQueued(q.id)) { draft = if (draft.isBlank()) q.text else draft + "\n" + q.text; runCatching { focus.requestFocus() } } })
             // Memory was kept with nothing said about it (its notice is gone): the way back still stands here.
-            if (undoMemory != null && notices.none { it.kind == dev.pocketagent.agent.SessionNoticeKind.MEMORY_RESULT }) {
-                MemoryUndoPill(onClick = undoMemory)
+            // UIAUDIT P0-8: both arrive and leave on the fold spring instead of jumping the field; the reply keeps its
+            // last excerpt while it folds away.
+            val undoShown = undoMemory != null && notices.none { it.kind == dev.pocketagent.agent.SessionNoticeKind.MEMORY_RESULT }
+            var lastUndo by remember { mutableStateOf<(() -> Unit)?>(null) }
+            if (undoMemory != null) lastUndo = undoMemory
+            AnimatedVisibility(undoShown, enter = expandVertically(Physics.fold()) + fadeIn(Physics.quick()), exit = shrinkVertically(Physics.fold()) + fadeOut(Physics.quick())) {
+                lastUndo?.let { MemoryUndoPill(onClick = it) }
             }
-            replyTo?.let { (_, text) -> ReplyPreviewStrip(excerpt = text, onCancel = { replyTo = null }) }
+            var lastReply by remember { mutableStateOf("") }
+            replyTo?.let { lastReply = it.second }
+            AnimatedVisibility(replyTo != null, enter = expandVertically(Physics.fold()) + fadeIn(Physics.quick()), exit = shrinkVertically(Physics.fold()) + fadeOut(Physics.quick())) {
+                ReplyPreviewStrip(excerpt = lastReply, onCancel = { replyTo = null })
+            }
             BottomStatusStrip(busy = ui.busy, screenActual = screenStatus.actual, jump = jump.value, attachmentProblem = attachmentProblem)
             Composer(draft, { draft = it }, busy = ui.busy, canQueue = canQueue, backdrop = backdrop,
                 waiting = waitingOwner != null || ui.waiting != null || degrade?.asksMain == true,
@@ -728,6 +740,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 runCatching { voiceSettings.mode = dev.pocketagent.voice.VoiceMode.OnDevice }
                 cloudNotice.answered = true; cloudAsking = false; beginTake()
             },
+            onCancel = { cloudAsking = false },
         )
         val live = callController
         if (live != null) {

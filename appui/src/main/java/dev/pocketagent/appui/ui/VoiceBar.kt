@@ -99,7 +99,7 @@ fun RecordingBar(
     // failure's two lines and its Settings action grow it rather than being clipped at 2x font.
     val barLabel = stringResource(R.string.voice_bar)
     Row(
-        modifier.fillMaxWidth().heightIn(min = 44.dp).semantics(mergeDescendants = true) { contentDescription = barLabel },
+        modifier.fillMaxWidth().heightIn(min = 40.dp).semantics(mergeDescendants = true) { contentDescription = barLabel },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.s),
     ) {

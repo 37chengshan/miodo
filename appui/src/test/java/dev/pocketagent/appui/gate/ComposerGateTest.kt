@@ -58,17 +58,24 @@ class ComposerGateTest {
     @Test fun theCapsuleBelowTheTextFocuses() = tapAndCheck("on the capsule below the text line") { f, _, dp -> Offset(f.center.x, f.bottom + 6 * dp) }
 
     /**
-     * tt 11-28 (Figma A, GPT's box): with a draft the capsule is two rows — the text has the whole width and the
-     * send button sits under it, not beside it. Empty and unfocused it is one row again.
+     * tt 11-28 (Figma A, GPT's box) + tt 11-29 (Muse / ChatGPT, "对话框为什么这么大"): a one-line draft keeps the single
+     * 48 dp pill with the send button beside it; only a draft that wraps makes two rows — the text gets the whole width
+     * and the buttons sit under it.
      */
-    @Test fun aDraftMakesTwoRows() {
+    @Test fun aWrappingDraftMakesTwoRows() {
         gate.launch("skipWelcome" to true)
         gate.dropFocus()
         val dp = gate.context.resources.displayMetrics.density
         val oneRow = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
         val plus = compose.onNode(hasContentDescription(gate.context.getString(R.string.cd_add))).fetchSemanticsNode().boundsInRoot
         assertTrue("one row: the plus is beside the text", plus.right <= oneRow.left + 1)
-        compose.onNode(hasSetTextAction()).performTextInput("帮我把今天的截图都发到电脑上")
+        compose.onNode(hasSetTextAction()).performTextInput("发截图")
+        gate.settle(800)
+        val short = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
+        val sendShort = compose.onNode(hasContentDescription(gate.context.getString(R.string.cd_send))).fetchSemanticsNode().boundsInRoot
+        assertTrue("one line: send sits beside the text, not under it", sendShort.left >= short.right - 1)
+        assertTrue("one line: the pill stays one row (${short.height / dp} dp)", short.height <= 48 * dp)
+        compose.onNode(hasSetTextAction()).performTextInput("，帮我把今天的截图都发到电脑上，再把相册里昨天拍的三张照片整理到一个新的文件夹里")
         gate.settle(800)
         val field = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
         val send = compose.onNode(hasContentDescription(gate.context.getString(R.string.cd_send))).fetchSemanticsNode().boundsInRoot
