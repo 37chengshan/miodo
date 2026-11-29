@@ -100,9 +100,20 @@ class MikaPdfTextExtractor(
 class AndroidPdfDocumentOpener : PdfDocumentOpener {
     override fun open(bytes: ByteArray): PdfDocument {
         val file = File.createTempFile("mika-pdf-", ".pdf")
-        file.writeBytes(bytes)
-        val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-        val renderer = PdfRenderer(descriptor)
+        val descriptor = try {
+            file.writeBytes(bytes)
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        } catch (t: Throwable) {
+            file.delete()
+            throw t
+        }
+        val renderer = try {
+            PdfRenderer(descriptor)
+        } catch (t: Throwable) {
+            runCatching { descriptor.close() }
+            file.delete()
+            throw t
+        }
         return object : PdfDocument {
             override val pageCount: Int get() = renderer.pageCount
 
