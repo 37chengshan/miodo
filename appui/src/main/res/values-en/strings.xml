@@ -161,6 +161,10 @@
     <string name="about_port">An Android port of Poki (iOS), open source under AGPL-3.0.</string>
     <string name="about_license">License</string>
     <string name="about_oss">Open source</string>
+    <string name="about_problem_log">Export problem log</string>
+    <string name="about_problem_log_footer">When something goes wrong, export the latest task\'s record for the developer. It contains no message text.</string>
+    <string name="about_problem_log_none">Nothing yet</string>
+    <string name="about_problem_log_share">Share problem log</string>
     <string name="drawer_today">Today</string>
     <string name="drawer_yesterday">Yesterday</string>
     <string name="drawer_earlier">Earlier</string>
