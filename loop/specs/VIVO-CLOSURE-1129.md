@@ -50,3 +50,22 @@ A1 A2 A4 A5 B1 B3 D1 D2 D3 E1（UI/配对/帧拷贝/诊断）；F4 canTakeScreen
 - 微信 8.0.80：没有任何无障碍树 → 只能走截图 + OCR + 坐标点击（SC 车道）。
 - tt 11-29：基础功能确认没问题。后端完整计划交给 GPT（BACKEND-PLAN-1129.md），前端由我和 Gemini 负责。
 - CI 待处理：RfixReviewFindingsTest 编译失败（defs()），CaptureInlineFallbackTest 2 个失败 → 已交给 Gemini G2（RFIX2）。
+
+## 11-29 00:05 集成（37chengshan/vivo-int，六模块单测全绿）
+- 已合入：
+  - Gemini RFIX2 734a885e
+  - MSP fecc2b31（launch 两条路、V-28 系统 intent、模型失败原因细分、review #3）。冲突已解，统一成一条启动通道：GateScreenPort.launchApp（suspend），内部先走 MSP 的 openApp，再做 rebind；失败统一为 launch_blocked_by_system，并附提示。
+  - CAP-3 d165ada7（无障碍清理竞态）
+  - CAP-1 6bd87fdeb7（msg01 草稿检查、msg02 用例）
+  - SC fb5734f6（微信 OCR B1–B3：无树页面 → OCR 元素、坐标点击、粘贴后回读、发送前核对标题和草稿）
+  - Lane D D1 e33a4ac1a0（vivo-run.sh、run-summary 判定契约、DiagnosticExport）
+  - UI 1b5cdb9c + f68d1e4d（UIAUDIT P0/P1：紧凑输入框、VIRTUAL_KEY 震动、头像淡出、引用条折叠、分享/选择文本、Sheet 回弹、云端提示取消、草稿可保存、开关滑动动画、麦克风折叠）
+- 计划：BACKEND-PLAN-1129.md（GPT）。车道分配：
+  - A → CAP-3 终端（ctx_1dc9d1a7ee11）
+  - B → SC（ctx_df21e0158b72，做 B4/B5）
+  - C → MSP 终端（ctx_9facc901f608）
+  - D → CAP-1 终端（做 D2）
+- 主控待办：
+  - DiagnosticSource 适配器和两个调用点（EngineSession 运行结束时、UI 的导出按钮）
+  - 等 Gemini 审完 UI 两批后做下一批（审批卡 / OwnerCard / NoticeStrips 退场、触控区域 ≥44dp、MenuScrim 淡入淡出）
+- 需上 vivo 才能验证：VIRTUAL_KEY 是否真的震、DisplayAwake 保活、微信 OCR 读和发、输入框真机尺寸。
