@@ -102,6 +102,62 @@ internal suspend fun releaseDisplayRegardlessOfCancellation(
 }
 
 /**
+ * B4: the send a run tapped but could not read, and its one chance to be settled by a returning screen.
+ *
+ * The session calls [noteUnknown] from `finishSend` when the gate reported an unknown action and the settled screen
+ * is null — the display link dropped before anything could be read. When the run's screen comes back (a
+ * continuation on the owner's display), the session reads it once and calls [settleFromReturningScreen], which
+ * delegates to `SendLedger.reconcile`: read-only, and null when the record was already settled.
+ *
+ * Deliberately a value, not a coroutine: the rule is "never send from this path", and a class with no send method
+ * is what makes that checkable rather than a promise in a comment.
+ */
+internal class PendingSendRescue(
+    private val recovery: dev.pocketagent.agent.crossapp.PendingSendRecovery,
+    private val bubbles: dev.pocketagent.agent.crossapp.BubbleReader,
+) {
+    /** One attempt: the ledger key, the screen before the tap, and the approved words (for the conversation proof). */
+    data class Attempt(
+        val key: String,
+        val before: dev.pocketagent.contracts.Observation,
+        val approved: dev.pocketagent.agent.crossapp.ApprovedSend?,
+    )
+
+    @Volatile
+    var attempt: Attempt? = null
+        private set
+
+    /** Remembers the send the screen could not settle. Called only when the tap was reserved and the after-read failed. */
+    fun noteUnknown(
+        key: String,
+        before: dev.pocketagent.contracts.Observation,
+        approved: dev.pocketagent.agent.crossapp.ApprovedSend?,
+    ) {
+        attempt = Attempt(key, before, approved)
+    }
+
+    /** A settled key is no longer this rescue's to watch; a later attempt with another key replaces it. */
+    fun settled(key: String) {
+        if (attempt?.key == key) attempt = null
+    }
+
+    /**
+     * Settle from the screen that came back. Null when there was nothing to attempt or the record was already
+     * settled; the reservation keeps blocking either way. The outcome does not rewrite a settled record.
+     */
+    fun settleFromReturningScreen(
+        after: dev.pocketagent.contracts.Observation,
+    ): dev.pocketagent.agent.crossapp.DeliveryResult? {
+        val pending = attempt ?: return null
+        val result = runCatching {
+            recovery.settleFromScreen(pending.key, pending.before, after, pending.approved, bubbles)
+        }.getOrNull() ?: return null
+        if (result != dev.pocketagent.agent.crossapp.DeliveryResult.Unknown) attempt = null
+        return result
+    }
+}
+
+/**
  * The bundled app guides, loaded once per process.
  *
  * Knowledge is an enhancement: any failure here answers null, and the task runs exactly as it did before the
@@ -376,6 +432,22 @@ class EngineSession(
                 context.applicationContext.getSharedPreferences(SEND_LEDGER_PREFS, android.content.Context.MODE_PRIVATE),
             ),
         )
+    }
+
+    /** B4: the one adapter over the durable ledger; it exposes no send, only what may be settled read-only. */
+    private val sendRecovery by lazy {
+        dev.pocketagent.agent.crossapp.PendingSendRecovery(sendLedger)
+    }
+
+    /**
+     * B4: a send whose screen went away before it could be read.
+     *
+     * The attempt (its key and the screen before the tap) is remembered by [finishSend] and settled when the run's
+     * screen comes back — a continuation on the owner's display after a display loss. It is a value with one
+     * read-only operation; nothing here can send.
+     */
+    private val pendingSendRescue by lazy {
+        PendingSendRescue(sendRecovery, sendBubbles)
     }
 
     /**
@@ -1784,6 +1856,9 @@ class EngineSession(
         // A checkpoint with no ending is a process that died mid-run. Marking it here — before anything can resume —
         // is what keeps "interrupted" honest: a run is never left looking alive after the app is restarted.
         runCatching { markInterruptedRuns() }
+        // B4: a send the previous process reserved and never confirmed is a card, not a retry. Posted because the
+        // notice panel lives on Main and the constructor can run before the UI's first frame.
+        scope.launch(Dispatchers.Main) { runCatching { publishPendingSendRecovery() } }
         // The screen lock follows the task's state, in one place rather than at every state write: the callers that
         // end a run are many (done, ask, handback, stop, an engine that never answered), and a lock released by
         // hand at each of them is a lock somebody will forget.
@@ -4613,6 +4688,8 @@ class EngineSession(
             ?: return dev.pocketagent.agent.display.LoopResult.HandedBack(
                 dev.pocketagent.agent.display.LoopHandback.ENGINE, "continuation_planner",
             )
+        // B4: the screen that just came back is the first new evidence about a send whose tap outlived its screen.
+        settleSendFromReturningScreen(service, displayId, runId)
         publishProgress(RunProgress(runId, RunPhase.OpeningTarget, app = runAppLabel, sinceMs = clock()))
         val observer = dev.pocketagent.agent.display.RunObserver(
             store = recordStore,
@@ -5495,6 +5572,60 @@ class EngineSession(
         else -> texts.text(TextKey.MemoryNothingToForget)
     }
 
+    /** B4: the session-start card for sends that may have reached the screen without proof. */
+    private fun publishPendingSendRecovery() {
+        sendRecovery.pending().forEach { key ->
+            // RESULT_UNKNOWN is the panel's own "must not be lost" kind and survives a conversation change; the
+            // action is "look at the app", never a retry, because the tap may already have happened.
+            notice(
+                SessionNoticeKind.RESULT_UNKNOWN,
+                texts.text(TextKey.SendRecoveryPending),
+                once = true,
+                action = SessionNoticeAction.OPEN_APP,
+                dedupeKey = "recovery:$key",
+            )
+        }
+    }
+
+    /**
+     * B4: the run's screen came back after a link drop.
+     *
+     * Reads the returning screen once and asks the ledger to settle the send that may have gone. That call is
+     * read-only ([PendingSendRecovery.settleFromScreen] -> `SendLedger.reconcile`): an outgoing bubble proves
+     * delivery, the same words still in the box prove not sent, anything else stays Unknown and keeps blocking.
+     * A null answer means the record was already settled. This path never sends.
+     */
+    private fun settleSendFromReturningScreen(
+        service: dev.pocketagent.m0c.M0cService,
+        displayId: Int,
+        runId: String,
+    ) {
+        val attempt = pendingSendRescue.attempt ?: return
+        val after = runCatching { service.observeStageDisplay(displayId, runId, 1L) }.getOrNull() ?: return
+        val result = pendingSendRescue.settleFromReturningScreen(after) ?: return
+        val key = attempt.key
+        when (result) {
+            dev.pocketagent.agent.crossapp.DeliveryResult.Delivered ->
+                notice(
+                    SessionNoticeKind.SEND_RECOVERED,
+                    texts.text(TextKey.SendRecoveryConfirmed),
+                    dedupeKey = "recovered:$key",
+                )
+            dev.pocketagent.agent.crossapp.DeliveryResult.NotSent ->
+                notice(
+                    SessionNoticeKind.SEND_RECOVERED,
+                    texts.text(TextKey.SendRecoveryNotSent),
+                    dedupeKey = "recovered:$key",
+                )
+            dev.pocketagent.agent.crossapp.DeliveryResult.Unknown ->
+                notice(
+                    SessionNoticeKind.SEND_RECOVERED,
+                    texts.text(TextKey.SendRecoveryUnknown),
+                    dedupeKey = "recovered-unknown:$key",
+                )
+        }
+    }
+
     private fun finishSend(
         key: String,
         before: dev.pocketagent.contracts.Observation,
@@ -5510,6 +5641,13 @@ class EngineSession(
             SendEvidence.classifyPostSend(before, after, approved, sendBubbles, sendConversations)
         } else DeliveryResult.Unknown
         val delivery = if (pending && !sendLedger.record(key, observed, approved)) DeliveryResult.Unknown else observed
+        // B4: a tap whose screen went away is kept for the screen that comes back. Any other outcome settles the
+        // ledger already, so the remembered attempt is dropped.
+        if (pending && after == null) {
+            pendingSendRescue.noteUnknown(key, before, approved)
+        } else {
+            pendingSendRescue.settled(key)
+        }
         // Ids and booleans only: why a send settled as it did, without its words or its recipient.
         Log.i("EngineSession", "send-settle pending=$pending after=${after != null} approvedConv=${approved?.conversation} " +
             "afterConv=${afterConversation?.ref} same=${afterConversation?.ref == approved?.conversation} " +
@@ -6176,6 +6314,9 @@ class EngineSession(
         liveFrames.end(runId)
         runCatching { giveBack() }
         runDisplay = dev.pocketagent.contracts.MAIN_DISPLAY_ID
+        // B4: a link that dropped mid-send left an unconfirmed reservation; the owner's screen is where it gets its
+        // one read-only chance to settle before the stages go on.
+        settleSendFromReturningScreen(service, dev.pocketagent.contracts.MAIN_DISPLAY_ID, runId)
         crossAppState = staged
         if (!staged.resumeOn(
                 dev.pocketagent.contracts.MAIN_DISPLAY_ID,

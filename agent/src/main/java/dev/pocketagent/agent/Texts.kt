@@ -414,6 +414,23 @@ enum class TextKey {
     SendNotSent,
     SendUnconfirmed,
 
+    /**
+     * B4: a durable send the last process reserved and could not confirm.
+     *
+     * The card on session start; it points at the conversation and deliberately offers no retry, because the tap
+     * may already have reached the screen.
+     */
+    SendRecoveryPending,
+
+    /** B4: the returning screen proved the message did go out. */
+    SendRecoveryConfirmed,
+
+    /** B4: the returning screen proved the message did not go out. */
+    SendRecoveryNotSent,
+
+    /** B4: the returning screen proves neither; the reservation keeps blocking and the owner must look. */
+    SendRecoveryUnknown,
+
     /** M08b: why a send was refused before the tap, one sentence per code. */
     SendRefusedWrongApp,
     SendRefusedWrongConversation,
