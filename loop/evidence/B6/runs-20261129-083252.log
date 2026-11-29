@@ -1,0 +1,39 @@
+=== msg01 attempt 1 08:32:52 ===
+case=msg01 mode=main serial=emulator-5554
+/Users/cc/orca/workspaces/miodo/selfcheck/loop/f7/run-case.sh: line 494: 97338 Terminated: 15          adb -s "$SERIAL" logcat -v time > "$OUT/.logcat-raw.txt" 2> /dev/null
+evidence: /Users/cc/orca/workspaces/miodo/selfcheck/loop/evidence/F7/msg01/20261129-163252
+verdict: FAIL
+reason: check:msg01-draft-missing
+msg01 attempt 1 exit=2 08:34:43
+=== msg01 attempt 2 08:34:43 ===
+case=msg01 mode=main serial=emulator-5554
+/Users/cc/orca/workspaces/miodo/selfcheck/loop/f7/run-case.sh: line 494:  1052 Terminated: 15          adb -s "$SERIAL" logcat -v time > "$OUT/.logcat-raw.txt" 2> /dev/null
+evidence: /Users/cc/orca/workspaces/miodo/selfcheck/loop/evidence/F7/msg01/20261129-163443
+verdict: FAIL
+reason: check:msg01-draft-missing
+msg01 attempt 2 exit=2 08:37:05
+=== msg01 attempt 3 08:37:05 ===
+case=msg01 mode=main serial=emulator-5554
+/Users/cc/orca/workspaces/miodo/selfcheck/loop/f7/run-case.sh: line 494:  5162 Terminated: 15          adb -s "$SERIAL" logcat -v time > "$OUT/.logcat-raw.txt" 2> /dev/null
+evidence: /Users/cc/orca/workspaces/miodo/selfcheck/loop/evidence/F7/msg01/20261129-163705
+verdict: FAIL
+reason: check:msg01-draft-missing
+msg01 attempt 3 exit=2 08:39:26
+=== msg02 attempt 1 08:39:26 ===
+case=msg02 mode=main serial=emulator-5554
+/Users/cc/orca/workspaces/miodo/selfcheck/loop/f7/run-case.sh: line 494:  9323 Terminated: 15          adb -s "$SERIAL" logcat -v time > "$OUT/.logcat-raw.txt" 2> /dev/null
+evidence: /Users/cc/orca/workspaces/miodo/selfcheck/loop/evidence/F7/msg02/20261129-163926
+verdict: BLOCKED
+msg02 attempt 1 exit=2 08:43:42
+=== msg02 attempt 2 08:43:42 ===
+case=msg02 mode=main serial=emulator-5554
+/Users/cc/orca/workspaces/miodo/selfcheck/loop/f7/run-case.sh: line 494: 18033 Terminated: 15          adb -s "$SERIAL" logcat -v time > "$OUT/.logcat-raw.txt" 2> /dev/null
+evidence: /Users/cc/orca/workspaces/miodo/selfcheck/loop/evidence/F7/msg02/20261129-164342
+verdict: BLOCKED
+msg02 attempt 2 exit=2 08:48:03
+=== msg02 attempt 3 08:48:03 ===
+case=msg02 mode=main serial=emulator-5554
+/Users/cc/orca/workspaces/miodo/selfcheck/loop/f7/run-case.sh: line 494: 26885 Terminated: 15          adb -s "$SERIAL" logcat -v time > "$OUT/.logcat-raw.txt" 2> /dev/null
+evidence: /Users/cc/orca/workspaces/miodo/selfcheck/loop/evidence/F7/msg02/20261129-164803
+verdict: BLOCKED
+msg02 attempt 3 exit=2 08:52:24

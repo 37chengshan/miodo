@@ -21,6 +21,7 @@ import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.ObservationStamp
 import dev.pocketagent.contracts.Window
 import dev.pocketagent.contracts.WindowType
+import dev.pocketagent.agent.crossapp.SmsEvidence
 import dev.pocketagent.agent.crossapp.WeChatConversation
 import dev.pocketagent.agent.display.DisplayPlanningView
 import dev.pocketagent.engine.ApprovalEngine
@@ -199,7 +200,7 @@ internal class GateScreenPort(
 
     override suspend fun snapshot(): ScreenSnapshot {
         val raw = observe()
-        val obs = enrich(raw) ?: raw
+        val obs = SmsEvidence.withEvidence(enrich(raw) ?: raw)
         if (ocrFallback && obs.elements.isEmpty() && obs.windows.any { it.type == WindowType.APPLICATION }) {
             val ending = if (obs.windows.lastOrNull()?.pkg == WeChatConversation.PACKAGE) {
                 MikaHostEnding.WeChatTree
@@ -230,7 +231,7 @@ internal class GateScreenPort(
      */
     override suspend fun peek(): ScreenSnapshot {
         val raw = observe()
-        val obs = enrich(raw) ?: raw
+        val obs = SmsEvidence.withEvidence(enrich(raw) ?: raw)
         if (ocrFallback && obs.elements.isEmpty() && obs.windows.any { it.type == WindowType.APPLICATION }) {
             val ending = if (obs.windows.lastOrNull()?.pkg == WeChatConversation.PACKAGE) {
                 MikaHostEnding.WeChatTree
