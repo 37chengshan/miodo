@@ -471,4 +471,26 @@ class MicPolicyTest {
         assertTrue(MicPolicy.stops(MicDecision.Pause("x")))
         assertTrue(MicPolicy.stops(MicDecision.End("x")))
     }
+
+    @Test
+    fun anUnlockResumesListening() {
+        // The other half of the lock's pause: without this, a call paused by the lock screen would stay silent
+        // after the owner unlocked it.
+        assertEquals(MicDecision.Listen, MicPolicy.decide(MicEvent.ScreenUnlocked))
+        assertFalse(MicPolicy.stops(MicPolicy.decide(MicEvent.ScreenUnlocked)))
+    }
+
+    @Test
+    fun aRouteChangeNeverEndsTheCallAndTheReasonNamesWhichRoute() {
+        val headset = MicPolicy.decide(MicEvent.RouteChanged(Route.Headset))
+        val speaker = MicPolicy.decide(MicEvent.RouteChanged(Route.Speaker))
+        assertTrue(headset is MicDecision.Pause)
+        assertTrue(speaker is MicDecision.Pause)
+        assertFalse("a route change must not tear the call down", MicPolicy.ends(headset))
+        assertFalse(MicPolicy.ends(speaker))
+        assertTrue(
+            "the panel must be able to say which path it settled on",
+            (headset as MicDecision.Pause).reason != (speaker as MicDecision.Pause).reason,
+        )
+    }
 }
