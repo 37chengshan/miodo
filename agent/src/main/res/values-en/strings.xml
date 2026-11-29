@@ -301,4 +301,8 @@
     <string name="thinking_depth_saved">Thinking depth updated.</string>
     <string name="thinking_depth_failed">Could not save thinking depth.</string>
     <string name="attachment_resend">The queued attachments are no longer available. Select them again and resend.</string>
+    <string name="agent_send_recovery_pending">A message from an earlier run may already have gone out and could not be confirmed. Check that conversation before sending again.</string>
+    <string name="agent_send_recovery_confirmed">When the screen came back I checked: the message did go out.</string>
+    <string name="agent_send_recovery_not_sent">When the screen came back I checked: the message was not sent.</string>
+    <string name="agent_send_recovery_unknown">The screen came back, but I still cannot tell whether the message went out. Check the conversation.</string>
 </resources>

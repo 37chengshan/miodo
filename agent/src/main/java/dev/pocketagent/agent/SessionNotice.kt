@@ -94,6 +94,9 @@ enum class SessionNoticeKind {
     /** An approval was given but the send was not dispatched: nothing was typed. */
     SEND_NOT_SENT,
 
+    /** B4: a durable send recovered from a returning screen — confirmed, not sent, or still unknown. */
+    SEND_RECOVERED,
+
     /**
      * The outcome of an action is unknown: the owner must look at the app.
      *
