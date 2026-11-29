@@ -19,7 +19,7 @@ import android.util.Log
 import dev.pocketagent.m0c.M0cService
 import dev.pocketagent.m0c.display.DebugConnectionState
 import dev.pocketagent.m0c.display.VdPairing
-import dev.pocketagent.selfcheck.SelfCheckRunner
+import dev.pocketagent.selfcheck.SelfCheckTarget
 
 /**
  * [SetupProbe] over one real virtual display.
@@ -40,7 +40,8 @@ class DeviceSetupProbe(
 
     private fun requirePort(): DeviceSelfCheckPort {
         check(!closed) { "the readiness check is already over" }
-        return port ?: DeviceSelfCheckPort(service ?: throw IllegalStateException("the phone-control service is not running")).also { port = it }
+        val svc = service ?: throw IllegalStateException("the phone-control service is not running")
+        return port ?: DeviceSelfCheckPort(svc, svc).also { port = it }
     }
 
     override fun connect(): String {
@@ -66,8 +67,8 @@ class DeviceSetupProbe(
     override fun readTree(): String {
         val p = requirePort()
         p.ensureDisplay()
-        p.openTarget()
-        val tree = p.readTree()
+        if (!p.openTarget()) throw IllegalStateException("the agent screen's target did not open")
+        val tree = p.treeForSetup()
         if (tree.isEmpty()) throw IllegalStateException("the agent screen's tree was empty")
         val labelled = tree.count { it.substringAfter(": ", "").isNotBlank() }
         log("setup tree: ${tree.size} elements, $labelled labelled")
@@ -76,8 +77,8 @@ class DeviceSetupProbe(
 
     override fun act(): String {
         val p = requirePort()
-        p.tap(SelfCheckRunner.INPUT_LABEL)
-        if (!p.hasFocus(SelfCheckRunner.INPUT_LABEL)) throw IllegalStateException("the field did not take focus after the tap")
+        p.tapForSetup(SelfCheckTarget.INPUT_LABEL)
+        if (!p.focusedFieldNow()) throw IllegalStateException("the field did not take focus after the tap")
         log("setup act: tap on the message field took focus")
         return "tap on the message field took focus"
     }

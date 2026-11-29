@@ -14,6 +14,7 @@
 package dev.pocketagent.m0c.selfcheck
 
 import android.content.Context
+import android.util.Log
 import dev.pocketagent.diagnostics.Diagnostics
 import dev.pocketagent.engine.RunRecord
 import dev.pocketagent.m0c.M0cService
@@ -33,14 +34,18 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Blocking inside, non-blocking outside: [start] returns at once and the caller watches [state]. That split is what
  * lets a Compose page start a check without freezing, while the runner stays a plain blocking API whose timeouts are
  * real (`future.get(timeout)` on a worker thread — a coroutine cannot abandon a blocked shell call).
+ *
+ * The device port is built even when the accessibility service is not running: DEVICE, PERMISSIONS and MODEL can
+ * then report the truth, and HELPER/VIRTUAL_DISPLAY fail with their own sentences instead of the whole page saying
+ * "unavailable". [unavailable] is reserved for a host that cannot build a port at all.
  */
 class SelfCheckSession(
     private val context: Context,
+    /** The agent module's planner probe, or null for a build with none; MODEL is skipped when null. */
+    private val planner: PlannerProbe? = null,
     /** Where the port comes from. A seam: the real one needs the service, a shell and a display. */
     private val newPort: () -> SelfCheckPort? = {
-        M0cService.instance?.let { service ->
-            DeviceSelfCheckPort(service, ocr = dev.pocketagent.m0c.selfcheck.Ocr.of(context))
-        }
+        DeviceSelfCheckPort(context, M0cService.instance, planner)
     },
     /** The text the report is rendered in. */
     private val language: () -> String = { "zh" },
@@ -51,15 +56,14 @@ class SelfCheckSession(
     private val _report = MutableStateFlow<String?>(null)
     val report: StateFlow<String?> = _report.asStateFlow()
 
-    /** The sentence for "this build cannot run the check", or null when it can. */
+    /** The sentence for "this host cannot build the port", or null when a run can be started. */
     private val _unavailable = MutableStateFlow<String?>(null)
     val unavailable: StateFlow<String?> = _unavailable.asStateFlow()
 
     private val running = AtomicBoolean(false)
-    private var runner: SelfCheckRunner? = null
 
     @Volatile
-    private var thread: Thread? = null
+    private var runner: SelfCheckRunner? = null
 
     /**
      * Starts one run.
@@ -69,25 +73,26 @@ class SelfCheckSession(
      */
     fun start(): Boolean {
         if (!running.compareAndSet(false, true)) return false
-        val port = newPort()
+        val port = runCatching { newPort() }.getOrNull()
         if (port == null) {
             running.set(false)
-            _unavailable.value = "the phone-control service is not running"
+            _unavailable.value = "the self-check port could not be built"
             return false
         }
         _unavailable.value = null
         _report.value = null
         _state.value = SelfCheckState(phase = SelfCheckState.Phase.Running)
-        val runner = SelfCheckRunner(
+        val created = SelfCheckRunner(
             port = port,
             onProgress = { state -> _state.value = state },
+            onLine = { line -> Log.i(LOGCAT_TAG, line) },
         )
-        this.runner = runner
-        thread = Thread({
+        runner = created
+        Thread({
             try {
-                val finished = runner.run()
+                val finished = created.run()
                 _state.value = finished
-                _report.value = runCatching { runner.report(language()) }.getOrNull()
+                _report.value = runCatching { created.report(language()) }.getOrNull()
             } catch (t: Throwable) {
                 // The runner itself never throws (every item is bounded and reported); this is the last resort, and
                 // the state must still say the check is over rather than leave a page spinning.
@@ -97,12 +102,10 @@ class SelfCheckSession(
                 // release() was already called by the runner's own finally; the port's is idempotent, and this is the
                 // belt for a port whose release only the caller would have run.
                 runCatching { port.release() }
+                runner = null
                 running.set(false)
-                runnerRef.set(null)
             }
-        }, "selfcheck-run").apply { isDaemon = true }
-        runnerRef.set(runner)
-        thread!!.start()
+        }, "selfcheck-run").apply { isDaemon = true }.start()
         return true
     }
 
@@ -114,29 +117,10 @@ class SelfCheckSession(
     /** True while a run is going, for a button that must not be pressed twice. */
     val busy: Boolean get() = running.get()
 
-    private companion object {
-        /** The runner of the current run, for [cancel]. */
-        val runnerRef = java.util.concurrent.atomic.AtomicReference<SelfCheckRunner?>(null)
+    companion object {
+        /** The logcat tag; one line per item so a run can be read over adb without the screen. */
+        const val LOGCAT_TAG = "MiodoSelfCheck"
     }
-}
-
-/**
- * Text recognition, when this build has it.
- *
- * A separate object with one function because the answer is a fact about the build, not about the check: the runner
- * turns `null` into `skipped`, which is the honest outcome for a build without OCR. Wrapping the lookup in one place
- * means the report's "text recognition is not built into this build" sentence stays true by construction.
- */
-object Ocr {
-    /**
-     * A reader for screenshots of the agent's display, or null when none is built in.
-     *
-     * Currently always null: this repository has no on-device OCR in `m0c-lib` (the OCR work is W0's, in the
-     * observation layer, and it is not merged here). The seam exists so that when it lands, wiring it is one line
-     * and the self-check starts proving the screenshot path instead of skipping it.
-     */
-    @Suppress("UNUSED_PARAMETER")
-    fun of(context: Context): (() -> String?)? = null
 }
 
 /**
