@@ -115,6 +115,9 @@ class M0cService : AccessibilityService() {
          */
         const val LONG_PRESS_MS = 900L
 
+        /** Gap between the two strokes of a double-tap: well inside Android's 300 ms double-tap window. */
+        const val DOUBLE_TAP_GAP_MS = 120L
+
         private const val MIN_MS = 1L
         private const val MAX_MS = 60_000L
 
@@ -1174,6 +1177,30 @@ class M0cService : AccessibilityService() {
 
     fun boundsOf(node: AccessibilityNodeInfo): Rect = Rect().also { node.getBoundsInScreen(it) }
 
+    /**
+     * Nearest enabled, clickable ancestor-or-self within the same window and package (max 8 levels up).
+     * Used by non-sensitive tap's ACTION_CLICK-first path before falling back to a touch gesture.
+     */
+    fun clickableAncestorOrSelf(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val pkg = runCatching { node.packageName?.toString() }.getOrNull()
+        val winId = node.windowId
+        var current: AccessibilityNodeInfo? = node
+        var depth = 0
+        while (current != null && depth <= 8) {
+            val sameOwner = (pkg == null || runCatching { current.packageName?.toString() }.getOrNull() == pkg) &&
+                (winId <= 0 || current.windowId == winId)
+            if (!sameOwner) break
+            val clickable = runCatching {
+                current.isEnabled &&
+                    (current.isClickable || current.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK })
+            }.getOrDefault(false)
+            if (clickable) return current
+            current = runCatching { current.parent }.getOrNull()
+            depth++
+        }
+        return null
+    }
+
     fun isOnScreen(bounds: Rect): Boolean {
         val screen = windowManager.currentWindowMetrics.bounds
         return bounds.width() > 0 &&
@@ -1419,6 +1446,60 @@ class M0cService : AccessibilityService() {
             ),
         )
         Log.i(TAG, "gesture-enqueue x=$x y=$y display=$displayId sent=$sent")
+        if (!sent) gestureCompletion.cancelled(gestureId)
+        return if (sent) gestureId else -1L
+    }
+
+    /**
+     * Two rapid touches at ([x], [y]) on [displayId] in a single [GestureDescription] so the inter-tap gap stays
+     * within Android's 300 ms double-tap timeout (two separate dispatches can miss the window on callback latency).
+     */
+    fun dispatchDoubleTapAt(
+        x: Float,
+        y: Float,
+        displayId: Int = MAIN_DISPLAY_ID,
+        holdMs: Long = TAP_MS,
+        gapMs: Long = DOUBLE_TAP_GAP_MS,
+    ): Long {
+        val gestureId = gestureCompletion.begin()
+        val press = holdMs.coerceIn(MIN_MS, MAX_MS)
+        val gap = gapMs.coerceIn(MIN_MS, 250L)
+        val firstPath = Path().apply { moveTo(x, y) }
+        val secondPath = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(firstPath, 0L, press))
+            .addStroke(GestureDescription.StrokeDescription(secondPath, press + gap, press))
+            .setDisplayId(displayId)
+            .build()
+        val sent = dispatchGesture(
+            gesture,
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    val delay = FaultHooks.gestureCallbackDelayMs
+                    if (delay > 0L) {
+                        mainHandler.postDelayed({ gestureCompletion.completed(gestureId) }, delay)
+                    } else {
+                        gestureCompletion.completed(gestureId)
+                    }
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    gestureCompletion.cancelled(gestureId)
+                }
+            },
+            mainHandler,
+        )
+        recorder.record(
+            "double-tap-enqueue",
+            mapOf(
+                "x" to x,
+                "y" to y,
+                "display" to displayId,
+                "sent" to sent,
+                "nanos" to android.os.SystemClock.elapsedRealtimeNanos(),
+            ),
+        )
+        Log.i(TAG, "double-tap-enqueue x=$x y=$y display=$displayId sent=$sent")
         if (!sent) gestureCompletion.cancelled(gestureId)
         return if (sent) gestureId else -1L
     }

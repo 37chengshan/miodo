@@ -82,6 +82,7 @@ object ObservationFacts {
             // element's centre, so the element it acted on is the element at that point.
             dev.pocketagent.contracts.ActionParams.Tap,
             dev.pocketagent.contracts.ActionParams.LongPress,
+            dev.pocketagent.contracts.ActionParams.DoubleTap,
             -> elementsMatching(request, observation)
             is dev.pocketagent.contracts.ActionParams.TapAt -> observation.elements
                 .lastOrNull {

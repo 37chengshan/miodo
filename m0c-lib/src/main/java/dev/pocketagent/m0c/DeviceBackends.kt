@@ -404,6 +404,11 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                     sensitive -> failed("sensitive_long_press_refused")
                     else -> prepareLongPress(request, cancelled)
                 }
+                // Same rule as LongPress: a sensitive target never gets a coordinate double-tap primitive.
+                ActionParams.DoubleTap -> when {
+                    sensitive -> failed("sensitive_double_tap_refused")
+                    else -> prepareDoubleTap(request, cancelled)
+                }
                 is ActionParams.EditorAction -> prepareEditor(request, sensitive, cancelled)
                 // Back names no element: nothing to resolve, nothing that can be relabelled under us.
                 ActionParams.Back -> InputPreparationResult.Ready(BackPreparation(request))
@@ -633,6 +638,19 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         if (!service.isOnScreen(bounds)) return failed("long_press_target_offscreen")
         return InputPreparationResult.Ready(
             GesturePreparation(request, sensitive = false, x = bounds.exactCenterX(), y = bounds.exactCenterY(), kind = "long_press"),
+        )
+    }
+
+    private fun prepareDoubleTap(
+        request: ActionRequest,
+        cancelled: () -> Boolean,
+    ): InputPreparationResult {
+        if (!service.settleBeforeCommit(cancelled)) return failed("cancelled_before_commit")
+        val node = service.resolveNode(request.target) ?: return failed("node_missing")
+        val bounds = service.boundsOf(node)
+        if (!service.isOnScreen(bounds)) return failed("double_tap_target_offscreen")
+        return InputPreparationResult.Ready(
+            GesturePreparation(request, sensitive = false, x = bounds.exactCenterX(), y = bounds.exactCenterY(), kind = "double_tap"),
         )
     }
 
@@ -1035,10 +1053,29 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         // window can have arrived since the screen was observed, and the tap would land on it.
         val putBack = service.letGestureThrough(prep.request.target.displayId)
         hitTestRefusal(prep)?.let { putBack(); return ImmediateCommit(it) }
-        // The kind decides how long the finger stays down: a "long_press" gesture that used the tap duration would
-        // report a hold it never made.
-        val holdMs = if (prep.kind == "long_press") M0cService.LONG_PRESS_MS else M0cService.TAP_MS
-        val gestureId = service.dispatchGestureAt(prep.x, prep.y, prep.request.target.displayId, holdMs)
+        // Gap #9: for a non-sensitive element tap, try semantic ACTION_CLICK on the clickable ancestor-or-self first;
+        // if the node is missing, not clickable, or ACTION_CLICK returns false, fall back to a coordinate touch.
+        // Sensitive taps never reach here (they go through commitSemantic with a single ACTION_CLICK and no fallback).
+        if (prep.kind == "tap" && !prep.sensitive) {
+            val clickable = runCatching {
+                service.resolveNode(prep.request.target)?.let(service::clickableAncestorOrSelf)
+            }.getOrNull()
+            val clicked = clickable != null &&
+                runCatching { clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
+            if (clicked) {
+                service.recordPhysicalEvent(prep.request, "accessibility_click", sensitive = false)
+                putBack()
+                return ImmediateCommit(ActionResult(ActionStatus.COMPLETED, "accessibility_click"))
+            }
+        }
+        val gestureId = if (prep.kind == "double_tap") {
+            service.dispatchDoubleTapAt(prep.x, prep.y, prep.request.target.displayId)
+        } else {
+            // The kind decides how long the finger stays down: a "long_press" gesture that used the tap duration would
+            // report a hold it never made.
+            val holdMs = if (prep.kind == "long_press") M0cService.LONG_PRESS_MS else M0cService.TAP_MS
+            service.dispatchGestureAt(prep.x, prep.y, prep.request.target.displayId, holdMs)
+        }
         val sent = gestureId >= 0L
         if (sent) {
             service.recordPhysicalEvent(prep.request, prep.kind, prep.sensitive)
