@@ -48,7 +48,7 @@ class MikaSpeedFlagsGateTest {
     private val display = 7
     private val pkg = "com.example.chat"
 
-    private class World(
+    private inner class World(
         private val displayId: Int,
         private val pkg: String,
         private val authAnswer: AuthResult = AuthResult.CANCEL,
