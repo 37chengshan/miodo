@@ -19,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -295,13 +296,17 @@ fun DrawerHost(
             CompositionLocalProvider(LocalCovered provides (coveredAbove || panelOnTop)) { content() }
             val handle by remember(open, reduce) { derivedStateOf { !reduce && (open || p.value > 0.01f) } }
             if (handle) {
-                val k = p.value.coerceIn(0f, 1f)
-                val cardShape = RoundedCornerShape((28 * k).dp)
+                // P1-8: the progress is read only while drawing, so the drag does not recompose this every frame.
+                val veilColor = Color.Black.copy(alpha = if (t.dark) 0.20f else 0.08f)
+                val lineColor = t.line
                 Box(
                     Modifier.fillMaxSize()
-                        .graphicsLayer { alpha = k }
-                        .background(Color.Black.copy(alpha = if (t.dark) 0.20f else 0.08f))
-                        .border(0.5.dp, t.line, cardShape)
+                        .graphicsLayer { alpha = p.value.coerceIn(0f, 1f) }
+                        .drawBehind {
+                            val r = androidx.compose.ui.geometry.CornerRadius((28 * p.value.coerceIn(0f, 1f)).dp.toPx())
+                            drawRoundRect(veilColor, cornerRadius = r)
+                            drawRoundRect(lineColor, cornerRadius = r, style = androidx.compose.ui.graphics.drawscope.Stroke(0.5.dp.toPx()))
+                        }
                         .clickable(remember { MutableInteractionSource() }, null, onClickLabel = dismissLabel) { onOpen(false) }
                         .semantics { contentDescription = dismissLabel },
                 )
