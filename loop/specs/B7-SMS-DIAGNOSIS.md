@@ -97,7 +97,6 @@ without a send card; it must not create `recipient=周五见, body=""`.
 ### 3.4 Rebuild and matrix
 
 After D6b lands, rebuild and install a fresh APK, then run:
-
 ```sh
 loop/f7/run-case.sh msg01 main emulator-5554 --engine mika   # ×3, expect PASS
 F7_APPROVE_SEND=1 loop/f7/run-case.sh msg02 main emulator-5554 --engine mika  # ×3, expect exactly one send
@@ -106,3 +105,54 @@ F7_APPROVE_SEND=1 loop/f7/run-case.sh msg02 main emulator-5554 --engine mika  # 
 Both cases must start with `pm clear com.google.android.apps.messaging` (fixed here). An ANR is recorded and retried
 once after a cold start. Attach `results.md`, `checks.json`, `journal.jsonl`, `model-trace.slice.jsonl`,
 `screen-tree.xml`, and `approvals.txt` for all six.
+
+## 4. Post-D6b result (2026-11-29, APK built from `e7a2cf46`, installed on `emulator-5560`)
+
+D6b merged at `0f003fe9`; fresh unseeded debug APK installed. Matrix log: `loop/evidence/B7/final-105541.log`.
+Every run used the new `pm clear` and the screen-based msg01 goal.
+
+| case | attempt | verdict | final state | cause |
+|---|---|---:|---|---|
+| msg01 | `185541` | FAIL | Done | model typed `周五见` into `compose_message_text`, then replied Done without Back; final tree is the conversation with an empty composer and no saved-draft row. |
+| msg01 | `185834` | FAIL | Failed | app ANR: `ActivityManager: Skip duplicated ANR, pid=26504 executing service dev.pocketagent.appui.proto/dev.pocketagent.m0c.M0cService`; no Messages draft. |
+| msg01 | `190232` | FAIL | Done | planner/model returned after turn 1 with no screen tool call; final tree is Messages' Welcome/Sign In screen, no draft. |
+| msg02 | `190340` | BLOCKED | Running | recipient results row `"Send to 555-1234"` still creates `reason=term` approvals (`recipient=Send to 555-1234`, `body=5551234`); harness answers `send=false`, model retries. |
+| msg02 | `190823` | BLOCKED | Running | same `term` false positive on the recipient-suggestion row; seven `Approve send=false`; no send card. |
+| msg02 | `191321` | FAIL | Failed | model reached Send, but repeated taps answered `send_already_pending`; 3 `send=true` cards, no outgoing bubble/provider row, composer still holds `周五见`. |
+
+This matrix is 0/3 msg01 and 0/3 msg02. The classifier fix below (`SendEvidence` no longer calls `"Send to ..."` a
+send) did not affect these card decisions because `SensitivityRules.classify` still classifies the label as
+`term` before `SendGate.isSend` is consulted.
+
+### 4.1 Exact shared fix still needed for the `term` false positive
+
+In `m0c-core/src/main/kotlin/dev/pocketagent/engine/SensitivityRules.kt`, after `reason` is computed, do not let a
+Messages recipient-suggestion row reach the approval path:
+
+```kotlin
+// Messages calls its recipient result "Send to 555-1234"; that row chooses the conversation, not a send.
+if (request.target.pkg == SmsObservationEvidence.PACKAGE &&
+    request.target.label.orEmpty().trim().startsWith("Send to ", ignoreCase = true)
+) return SensitivityReason.NONE
+```
+
+Put the predicate in `SmsObservationEvidence` (same package) and test it in `m0c-core`; this is the reason the
+harness logs `approval_requested {reason=term, recipient=Send to 555-1234, body=5551234}`. A `"Send to"` target
+must never become a send card or a send-ledger entry. `"Send SMS"` and an editor-action `Submit` must stay sends.
+
+### 4.2 Draft save and the remaining msg01 failures
+
+The only msg01 pass before the final matrix (`184144`) pressed Back after typing; the failing runs did not. The
+model/loop fix belongs in the shared `MikaRun`/prompt layer: after typing a non-sent SMS body, require or perform
+Back to commit the saved draft before replying Done. This is not in the checker; the checker correctly reports an
+empty final composer. The two non-model failures are an app-service ANR (`185834`) and an empty planner response
+(`190232`); neither is a draft-check bug.
+
+### 4.3 Offline evidence
+
+- `:agent:testDebugUnitTest --tests 'dev.pocketagent.agent.wechat.WeChatNoTreeMatrixTest'` — 11/11.
+- `:agent:testDebugUnitTest --tests 'dev.pocketagent.agent.SmsWiringTest'` — 2/2.
+- Full `:agent:testDebugUnitTest` — green after the classifier change.
+- Raw per-run evidence is under `loop/evidence/F7/msg01/20261129-185541|185834|190232/` and
+  `loop/evidence/F7/msg02/20261129-190340|190823|191321/`.
+
