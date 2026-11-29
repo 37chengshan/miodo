@@ -1,0 +1,20 @@
+{
+  "schema": "f7-manifest-1",
+  "case": "set01",
+  "mode": "main",
+  "engine": "mika",
+  "kind": "candidate",
+  "commit": "68fa5c36e1850344c05103e1070ece3e2f4d5f7d",
+  "apk": {"package": "dev.pocketagent.appui.proto", "versionName": "0.0.1-t10"},
+  "device": {"serial": "emulator-5556", "model": "sdk_gphone64_arm64", "android": "14"},
+  "startedAt": "20261129-120031",
+  "timezone": "Asia/Shanghai",
+  "draft": "\u5728\u8bbe\u7f6e\u91cc\u641c\u7d22 Display\uff0c\u6253\u5f00\u663e\u793a\u8bbe\u7f6e",
+  "finalState": "Done",
+  "runId": null,
+  "startFailure": null,
+  "counts": {"observations": 6, "actions": 20},
+  "timings": {"firstTokenMs": 2856, "runWallMs": 163135, "runWallSource": "engine"},
+  "collected": ["/Users/cc/orca/workspaces/miodo/smc-t/loop/evidence/F7/set01/20261129-120031/model-trace.jsonl", "/Users/cc/orca/workspaces/miodo/smc-t/loop/evidence/F7/set01/20261129-120031/observe-trace.jsonl", "/Users/cc/orca/workspaces/miodo/smc-t/loop/evidence/F7/set01/20261129-120031/journal.jsonl", "/Users/cc/orca/workspaces/miodo/smc-t/loop/evidence/F7/set01/20261129-120031/probe.txt", "/Users/cc/orca/workspaces/miodo/smc-t/loop/evidence/F7/set01/20261129-120031/logcat.txt", "/Users/cc/orca/workspaces/miodo/smc-t/loop/evidence/F7/set01/20261129-120031/01-before.png", "/Users/cc/orca/workspaces/miodo/smc-t/loop/evidence/F7/set01/20261129-120031/03-result.png", "/Users/cc/orca/workspaces/miodo/smc-t/loop/evidence/F7/set01/20261129-120031/screen-tree.xml"],
+  "missing": [{"path": "/Users/cc/orca/workspaces/miodo/smc-t/loop/evidence/F7/set01/20261129-120031/model-trace.jsonl.1", "requirement": "optional"}, {"path": "/Users/cc/orca/workspaces/miodo/smc-t/loop/evidence/F7/set01/20261129-120031/observe-trace.jsonl.1", "requirement": "optional"}, {"path": "/Users/cc/orca/workspaces/miodo/smc-t/loop/evidence/F7/set01/20261129-120031/runs", "requirement": "optional"}]
+}
