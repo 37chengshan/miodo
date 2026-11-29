@@ -38,7 +38,7 @@ class MikaAttachments(
     /** Local ML Kit OCR; null when this host has no recogniser. */
     private val ocr: ScreenOcr? = null,
     /** Host document extraction (the bundled `extract_pdf.py` or another controlled backend); null means PDF is unreadable. */
-    private val pdfText: (suspend (OutgoingAttachment) -> String)? = null,
+    private val pdfText: (suspend (OutgoingAttachment) -> PdfTextResult)? = null,
     /** One part's text cap; the failure list says when the rest was cut. */
     private val maxChars: Int = 40_000,
 ) {
@@ -89,11 +89,25 @@ class MikaAttachments(
                             "PDF text extraction is not available on this host; the file was not silently dropped.",
                         )
                     } else {
-                        val text = runCatching { extractor(attachment) }.getOrElse {
+                        val extraction = runCatching { extractor(attachment) }.getOrElse {
                             failures += AttachmentFailure(attachment.name, "pdf_text_failed", "The PDF extractor failed.")
                             null
                         }
-                        if (text != null) addText(parts, failures, attachment.name, "PDF", text)
+                        when (extraction) {
+                            is PdfTextResult.Text -> {
+                                addText(parts, failures, attachment.name, "PDF", extraction.text)
+                                extraction.truncated.forEach { code ->
+                                    failures += AttachmentFailure(
+                                        attachment.name, code,
+                                        "The PDF was only partly read ($code).",
+                                    )
+                                }
+                            }
+                            is PdfTextResult.Failed -> failures += AttachmentFailure(
+                                attachment.name, extraction.code, extraction.message,
+                            )
+                            null -> Unit
+                        }
                     }
                 }
                 else -> failures += AttachmentFailure(
