@@ -62,15 +62,20 @@ verdict_for() {
   )
 }
 
-check "a clean run is PASS" PASS "$(verdict_for Succeeded "" 0)"
+# The probe writes `TaskState`'s own names (`AgentTypes.kt`: Running, NeedsYou, YourTurn, Done, Failed, Stopped).
+# The earlier cases here said `Succeeded`/`Cancelled`, which the app cannot emit: a real run ends `Done` (VD01
+# 20261129-092246), and that word was not a terminal state the wait knew, so every passing run sat out the whole
+# five-minute budget. `Done` is a pass, `Stop`ped is not, and a word the app cannot print is never a pass.
+check "a clean run is PASS" PASS "$(verdict_for Done "" 0)"
 check "a run that failed is FAIL" FAIL "$(verdict_for Failed "" 0)"
-check "a cancelled run is FAIL, not a pass" FAIL "$(verdict_for Cancelled "" 0)"
-check "a successful run missing a required artifact is BLOCKED" BLOCKED "$(verdict_for Succeeded "" 2)"
+check "a stopped run is FAIL, not a pass" FAIL "$(verdict_for Stopped "" 0)"
+check "a successful run missing a required artifact is BLOCKED" BLOCKED "$(verdict_for Done "" 2)"
 check "a run that never started is BLOCKED" BLOCKED "$(verdict_for none "" 0)"
 check "an unexplained state is BLOCKED" BLOCKED "$(verdict_for "" "" 0)"
-check "a missing artifact beats a successful state" BLOCKED "$(verdict_for Succeeded "why=LLM not configured" 1)"
+check "a state the probe cannot emit is BLOCKED, never a pass" BLOCKED "$(verdict_for Succeeded "" 0)"
+check "a missing artifact beats a successful state" BLOCKED "$(verdict_for Done "why=LLM not configured" 1)"
 check "a failure is reported as FAIL even with artifacts missing" FAIL "$(verdict_for Failed "" 3)"
-check "a logged start refusal is BLOCKED even if the state says succeeded" BLOCKED "$(verdict_for Succeeded "kind=UNCONFIGURED" 0)"
+check "a logged start refusal is BLOCKED even if the state says done" BLOCKED "$(verdict_for Done "kind=UNCONFIGURED" 0)"
 
 # F5C-B3 item 2: the wait must not accept a terminal state that belongs to the previous task.
 #
@@ -134,9 +139,15 @@ wait_for_probe() {
     # Bound the extracted loop's polls: the shipped condition is wall-clock, and this stub advances the clock only
     # when the loop reads it, so a mistake here would spin forever instead of failing. Rewritten with a substring
     # replace on the literal condition, not a regex.
-    bounded=${wait_block/'-lt $(( deadline \/ 1000 )) ]; do'/'-lt $(( deadline \/ 1000 )) ] && [ "$(cat "$probe_counter")" -lt "$polls_max" ]; do'}
+    # `\/` inside single quotes is a literal backslash, not the `/` the script prints: this replace never matched,
+    # so the poll ceiling was dead from the day it was written and a non-breaking word ran the stub to the clock
+    # instead (99 polls on the stale case). The pattern below is the line exactly as `run-case.sh` has it.
+    bounded=${wait_block/'-lt $(( deadline / 1000 )) ]; do'/'-lt $(( deadline / 1000 )) ] && [ "$(cat "$probe_counter")" -lt "$polls_max" ]; do'}
     eval "$bounded"
-    echo "$seen_live:$state:$start_failure"
+    # The poll count is part of the answer: a terminal word the loop does not recognise still *ends* here (the poll
+    # ceiling), so the state alone cannot tell "broke out at once" from "sat out the whole budget". VD01
+    # 20261129-092246 spent 300 s that way with a `Done` probe and a green verdict.
+    echo "$seen_live:$state:$start_failure:$(cat "$probe_counter")"
     rm -rf "$OUT"
   )
 }
@@ -145,12 +156,15 @@ wait_for_probe() {
 # Its state is deliberately reported as `none`, not as the stale `Failed`: the verdict reads `none` as BLOCKED
 # ("no run happened"), which is the truth here, while `Failed` would claim this run failed.
 check "a stale terminal state is not this run's" \
-  "0:none:probe never reported this run as live (terminal from the first read)" \
+  "0:none:probe never reported this run as live (terminal from the first read):6" \
   "$(wait_for_probe Failed,Failed,Failed)"
-# The run showing itself alive and then ending is accepted, and its state is the run's.
-check "a run seen alive then finished is accepted" "1:Succeeded:" "$(wait_for_probe none,Running,Succeeded)"
+# The run showing itself alive and then ending is accepted, its state is the run's, and the wait *breaks* there:
+# three polls (none, Running, Done), not the whole budget.
+check "a run seen alive then finished is accepted" "1:Done::3" "$(wait_for_probe none,Running,Done)"
 # A short run: `none` then a terminal state is still "seen alive" (the row existed before the probe caught Running).
-check "a short run that only ever reads none then Succeeded is accepted" "1:Succeeded:" "$(wait_for_probe none,Succeeded,Succeeded)"
+check "a short run that only ever reads none then Done is accepted" "1:Done::2" "$(wait_for_probe none,Done,Done)"
+# The app's own stop is terminal too, and the wait must not keep polling it.
+check "a stopped run ends the wait" "1:Stopped::2" "$(wait_for_probe none,Stopped,Stopped)"
 
 # F5C-B3 item 3: the logcat stopper must never signal a process group.
 stopper_block=$(sed -n '/^stop_logcat() {$/,/^}$/p' "$script")
@@ -200,27 +214,37 @@ rm -rf "$OUT"
 # F5C: `runWallMs` must be the run's lifetime, not this script's.
 #
 # 20261128-170544 reported 306 271 ms for a run whose engine logged `engine-ended` at 01:06:19.6, having started at
-# 01:05:44.0 — the missing 271 s was artifact collection. The block is read out of the shipped script and driven with
-# the recorded numbers.
+# 01:05:44.0 — the missing 271 s was artifact collection. 20261129-092246 then reported 317 570 ms under
+# `runWallSource: harness` for a 78.8 s run: the parse read `.logcat-raw.txt`, which the artifact step had already
+# moved to `logcat.full.txt`, so it silently fell back every time. Both numbers are fixtures here, and the parse is
+# the shipped one, reading the file name the script actually leaves behind.
 wall_block=$(sed -n '/^total_ms=0$/,/^fi$/p' "$script")
-if [ -z "$wall_block" ]; then
-  echo "FAIL could not find the wall-time block in run-case.sh" >&2
+wall_fn=$(sed -n '/^run_ms_from_logcat() {$/,/^}$/p' "$script")
+if [ -z "$wall_block" ] || [ -z "$wall_fn" ]; then
+  echo "FAIL could not find the wall-time block or its logcat parse in run-case.sh" >&2
   exit 1
 fi
 run_wall_for() {
-  # $1 = logcat-from (ms), $2 = engine-ended "HH:MM:SS.mmm" or "" (no engine line)
+  # $1 = logcat-from (ms), $2 = engine-ended "HH:MM:SS.mmm" or "" (no engine line in the logcat)
   (
     set -u
     OUT=$(mktemp -d)
     F7_PKG=stub.pkg
-    A="true"
     echo "$1" > "$OUT/.logcat-from"
-    [ -n "$2" ] && printf '%s\n' "$2" > "$OUT/.engine-ended"
-    ended=$2
+    if [ -n "$2" ]; then
+      # The real shape of a `logcat -v time` line: date, time, tag, pid, message. The decoy line after it must not
+      # be chosen (`tail -1` of the engine-ended matches, not of every M0C line).
+      printf '11-28 %s I/M0C     (23753): engine-ended task=m1-4b2c5dd6\n' "$2" > "$OUT/logcat.full.txt"
+      printf '11-28 %s I/M0C     (23753): fg-event pkg=com.android.systemui\n' "$2" >> "$OUT/logcat.full.txt"
+    fi
     RUN_WALL_SOURCE=""
-    # The fallback asks the device for the time; a stub answers so the branch is reachable.
-    # `$A date +%s%3N`: the subcommand is $1.
-    A() { if [ "$1" = "date" ]; then echo 1795856760000; fi; }
+    # The fallback asks the device for the time through `$A date +%s%3N`; a 16 000 ms answer makes it distinguishable
+    # from the 35 647. `A` must be **empty**: as a variable it expands before the function of the same name could run,
+    # so a leftover `A="true"` turned `$A date` into `true` and the fallback into `0 - started`. The date stub answers
+    # the one call the fallback makes and delegates everything the parse needs.
+    A=""
+    date() { case "$1" in +%s%3N) echo 1795856760000 ;; *) command date "$@" ;; esac; }
+    eval "$wall_fn"
     eval "$wall_block"
     echo "$total_ms:${RUN_WALL_SOURCE:-none}"
     rm -rf "$OUT"
@@ -229,9 +253,9 @@ run_wall_for() {
 # 01:05:44.000 local start, engine-ended 01:06:19.647: the run took 35.6 s, not the 306 s the harness waited.
 check "the run's wall time comes from the engine's own end" \
   "35647:engine" "$(run_wall_for 1795856744000 01:06:19.647)"
-# No engine line (the app died, or an old logcat) keeps the falling-back behaviour and names it; that branch is a
-# three-line arithmetic over `$A date` and is covered by the manifest's own `runWallSource` field, which the first case
-# above already reads. Asserting it here would need a device-time stub inside `$( )` under `set -u`.
+# No engine line (the app died, or an old logcat) keeps the falling-back behaviour and names it.
+check "no engine line falls back to the harness and says so" \
+  "16000:harness" "$(run_wall_for 1795856744000 "")"
 
 # The argument contract: an unknown case or mode must be refused before anything touches the device.
 "$script" >/dev/null 2>&1; check "no arguments is a usage error" 4 "$?"
@@ -251,7 +275,7 @@ ANDROID_SERIAL=no-such-device-xyz "$script" jd01 auto --engine=mika >/dev/null 2
 check "--engine=VALUE parses" 3 "$?"
 
 # Every case the script offers must be one the plan names.
-for case_id in jd01 vd01 ask01 time01 ui01 flow01; do
+for case_id in jd01 vd01 ask01 time01 ui01 flow01 set01 chr01 msg01; do
   "$script" "$case_id" not-a-mode >/dev/null 2>&1
   check "case $case_id is recognised (rejected only for its mode)" 4 "$?"
 done

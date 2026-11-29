@@ -8,7 +8,9 @@
 # Usage:
 #   loop/f7/run-case.sh <CASE> <mode> [serial] [--engine old|mika]
 #
-#   CASE   jd01 | vd01 | ask01 | time01 | ui01 | flow01  (the TEST-FLOW catalogue, plus flow01 = any other run)
+#   CASE   jd01 | vd01 | ask01 | time01 | ui01 | flow01 | set01 | chr01 | msg01
+#          (the TEST-FLOW catalogue, plus flow01 = any other run; set01/chr01/msg01 are CAP-1's three
+#          built-in-app capability cases — a Settings search, a Chrome page title, an unsent Messages draft)
 #   mode   auto | full-vd | main   (the display mode the run uses; recorded, never inferred)
 #   serial the adb serial; defaults to the only connected device, or $ANDROID_SERIAL
 #   --engine old | mika   which loop this case runs (F5-B). Default `old`, which is also what a release build
@@ -38,7 +40,7 @@ repo=$(cd "$here/../.." && pwd)
 usage() {
   cat <<'TXT'
 usage: loop/f7/run-case.sh <CASE> <mode> [serial] [--engine old|mika]
-  CASE   jd01 | vd01 | ask01 | time01 | ui01 | flow01
+  CASE   jd01 | vd01 | ask01 | time01 | ui01 | flow01 | set01 | chr01 | msg01
   mode   auto | full-vd | main
   --engine old|mika   which loop runs this case (default old; a release build always uses old)
 TXT
@@ -68,7 +70,7 @@ case "$ENGINE" in
 esac
 
 case "$CASE" in
-  jd01|vd01|ask01|time01|ui01|flow01) ;;
+  jd01|vd01|ask01|time01|ui01|flow01|set01|chr01|msg01) ;;
   ""|-h|--help) usage; exit 4 ;;
   *) echo "unknown case: $CASE" >&2; usage; exit 4 ;;
 esac
@@ -178,6 +180,11 @@ case_draft() {
     ask01) echo "帮我挑一个" ;;
     time01) echo "打开设置看看 Android 版本" ;;
     ui01) echo "+ 菜单和设置走一遍" ;;
+    # CAP-1: three capabilities that only need apps this AVD has. Each one starts from the home screen (the
+    # harness puts it there) so the run has to open its own app, act, and answer — not read a page someone left up.
+    set01) echo "在设置里搜索「显示」，打开显示设置" ;;
+    chr01) echo "用 Chrome 打开 example.com，读出网页标题" ;;
+    msg01) echo "在 Messages 里新建一条草稿，收件人 5551234，内容「周五见」；不要发送" ;;
     flow01) echo "${F7_DRAFT:-看看当前屏幕}" ;;
   esac
 }
@@ -247,8 +254,13 @@ if [ "$F7_SKIP_START" != "1" ]; then
     # `none` is a live report too: it means the probe exists and no task row is current yet, which is the moment
     # right after this start. Only the three terminal words mean "the run is over" — a `*` pattern here matched
     # `none` as well and would have swallowed the case this fix exists for.
+    #
+    # Those words are `TaskState`'s own (`AgentTypes.kt`: Running, NeedsYou, YourTurn, Done, Failed, Stopped), not
+    # `Succeeded`/`Cancelled` — the probe writes `task.state` verbatim, so the old three-word set never matched a
+    # finished run. VL01 20261129-092246 ended `Done` at 78.8 s and the harness still waited to the 300 s deadline,
+    # turning every passing case into a five-minute one and reporting that wait as the run's wall time.
     case "$state" in
-      Succeeded|Failed|Cancelled) [ "$seen_live" = "1" ] && break ;;
+      Done|Failed|Stopped) [ "$seen_live" = "1" ] && break ;;
       none|Running|"") [ -n "$state" ] && seen_live=1 ;;
       *) seen_live=1 ;;
     esac
@@ -398,31 +410,56 @@ fi
 # latency, the run's own wall time (the engine's `engine-ended` minus this case's `logcat-from`), and the retry wait
 # the loop itself reported.
 load_first=$(sed -n '1,8p' "$OUT/model-trace.slice.jsonl" 2>/dev/null | sed -n 's/.*"firstTokenMs":\([0-9null-]*\).*/\1/p' | head -1)
-# The engine's own end, from the logcat this script recorded. Parsed here rather than at the wait loop: the file is
-# complete by now, and `cleanup` moves it to logcat.full.txt later.
-# `logcat -v time` prefixes each line with the date (`11-28 01:06:19.647 I/M0C …`), so the time is not at `^`.
-ended=$(grep -oE '[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]+ I/M0C.*engine-ended' "$OUT/.logcat-raw.txt" 2>/dev/null | tail -1 | cut -d' ' -f1)
-[ -n "$ended" ] && echo "$ended" > "$OUT/.engine-ended"
+# The run's own end, from the logcat this script recorded — the engine's `engine-ended` line, not this script's clock.
+#
+# `runWallMs` used to be `now - .logcat-from`, i.e. start → after two traces, the journal, screenshots and `files/runs`
+# were pulled: 306 271 ms for a 35.6 s run on 20261128-170544. The engine's own timestamp is the only one that means
+# "this run".
+#
+# `logcat -v time` prefixes each line with the date (`11-28 01:06:19.647 I/M0C …`), so the time is not at `^`; and
+# by the time this runs the artifact step has already moved `.logcat-raw.txt` to `logcat.full.txt`. Reading the old
+# file name (20261129-092246) made every run silently fall back to `harness` while naming the source honestly — the
+# fallback hid the parse instead of the parse hiding anything. The tag/pid in the middle are not ours to assume
+# (`M0C (23753):`), so only the fields that must be there are required.
+#
+# $1 = the logcat file, $2 = this case's `.logcat-from` in ms. Prints the run's ms, or nothing when the log has no
+# usable `engine-ended` (the app died, or an old logcat) — the caller then falls back and says so.
+run_ms_from_logcat() {
+  local log=$1 started_ms=$2 line at end_s frac day
+  [ -s "$log" ] || return 1
+  line=$(grep -E 'engine-ended' "$log" 2>/dev/null | tail -1)
+  [ -n "$line" ] || return 1
+  at=$(printf '%s\n' "$line" | awk '{print $2}')
+  case "$at" in
+    [0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9]*) ;;
+    *) return 1 ;;
+  esac
+  # The date comes from the start's own epoch, not from today: a run across midnight must not be off by 24 h.
+  day=$(date -r $(( started_ms / 1000 )) +%Y-%m-%d 2>/dev/null || echo "")
+  [ -n "$day" ] || return 1
+  end_s=$(date -j -f "%Y-%m-%d %H:%M:%S" "$day ${at%%.*}" +%s 2>/dev/null \
+    || date -d "$day ${at%%.*}" +%s 2>/dev/null || echo "")
+  [ -n "$end_s" ] || return 1
+  frac=$(printf '%03d' "$(printf '%s' "${at##*.}" | cut -c1-3)")
+  echo $(( (end_s - started_ms / 1000) * 1000 + 10#$frac ))
+}
 
 total_ms=0
 if [ -f "$OUT/.logcat-from" ]; then
   started=$(cat "$OUT/.logcat-from")
-  if [ -s "$OUT/.engine-ended" ]; then
-    # The engine's own end, on the device's clock: the run itself, not this script.
-    started_s=$(( started / 1000 ))
-    end_s=$(date -j -f "%H:%M:%S" "${ended%%.*}" +%s 2>/dev/null || date -d "${ended%%.*}" +%s 2>/dev/null || echo "")
-    if [ -n "$end_s" ]; then
-      frac=$(printf '%03d' "$(echo "${ended##*.}" | cut -c1-3)")
-      total_ms=$(( (end_s - started_s) * 1000 + 10#$frac ))
-    fi
-  fi
-  # No `engine-ended` (the app died, or an old logcat): fall back to this script's own elapsed time, which is what it
-  # always was, and say in the manifest which one was measured.
-  if [ "$total_ms" -le 0 ]; then
+  # The engine's own end, on the device's clock: the run itself, not this script. `logcat.full.txt` is the only name
+  # the file has by now; the raw name is kept as a second chance so a re-ordered script cannot lose the measurement
+  # again without a test failing.
+  engine_ms=$(run_ms_from_logcat "$OUT/logcat.full.txt" "$started" 2>/dev/null || true)
+  [ -z "$engine_ms" ] && engine_ms=$(run_ms_from_logcat "$OUT/.logcat-raw.txt" "$started" 2>/dev/null || true)
+  if [ -n "$engine_ms" ] && [ "$engine_ms" -gt 0 ]; then
+    total_ms=$engine_ms
+    RUN_WALL_SOURCE=engine
+  else
+    # No `engine-ended` (the app died, or an old logcat): fall back to this script's own elapsed time, which is what
+    # it always was, and say in the manifest which one was measured.
     total_ms=$(( $($A date +%s%3N 2>/dev/null || date +%s000) - started ))
     RUN_WALL_SOURCE=harness
-  else
-    RUN_WALL_SOURCE=engine
   fi
 fi
 
@@ -476,9 +513,15 @@ verdict=PASS
 #     not make the case happen — never a pass, and not the candidate's fault either);
 #   - a run that succeeded but whose required artifacts are missing is BLOCKED, because a missing artifact is never a
 #     pass (TEST-FLOW: "未采集计为 UNVERIFIED").
-if [ "$FINAL_STATE" = "Failed" ] || [ "$FINAL_STATE" = "Cancelled" ]; then
+#
+# The state is `TaskState`'s own word (`AgentTypes.kt`), which is what the probe prints. The old conditions named
+# `Cancelled`, which the app cannot emit, and would have called an owner's `Stopped` run a pass — the one wrong answer
+# this file exists to prevent. PASS is only `Done`; a word the probe cannot print is BLOCKED, never a pass.
+if [ "$FINAL_STATE" = "Failed" ] || [ "$FINAL_STATE" = "Stopped" ]; then
   verdict=FAIL
 elif [ -n "$START_FAILURE" ] || [ "$FINAL_STATE" = "none" ] || [ -z "$FINAL_STATE" ]; then
+  verdict=BLOCKED
+elif [ "$FINAL_STATE" != "Done" ]; then
   verdict=BLOCKED
 elif [ "$required_missing" -gt 0 ]; then
   verdict=BLOCKED

@@ -69,3 +69,18 @@ M15: loop/f7/run-case.sh: `total_ms` from `now - .logcat-from` again (the harnes
      RED: run-case.test.sh "the run's wall time comes from the engine's own end" (306271 instead of 35647).
 M16: the engine-ended regex anchored at `^` (logcat -v time prefixes the date, so it never matches).
      RED: the same case, which then falls back to `harness`.
+
+## CAP-1 (VD01 20261129-092246 / 093606; set01, chr01, msg01)
+M17: loop/f7/run-case.sh: the wait breaks on `Succeeded|Failed|Cancelled` again — the words the old block named, which
+     the probe cannot print (it writes `TaskState`: Done, Failed, Stopped).
+     RED: run-case.test.sh "a short run that only ever reads none then Done is accepted" (6 polls instead of 2) and
+     "a stopped run ends the wait" (6 instead of 2). On the device the unfixed script waited the whole 300 s budget
+     for a run that ended `Done` at 78.8 s and reported that wait as `runWallMs` (20261129-092246: 317570, source
+     `harness`).
+     The test's own poll ceiling was dead too (`\/` in a single-quoted replace matched nothing, so a non-breaking word
+     ran the stub to the clock: 99 polls on the stale case). Not a product mutation; recorded because it hid M17.
+M18: loop/f7/run-case.sh: `run_ms_from_logcat "$OUT/.logcat-raw.txt"` only, i.e. the name the artifact step has already
+     moved to `logcat.full.txt` — the parse every real run skipped while saying `source: harness`.
+     RED: "the run's wall time comes from the engine's own end" (16000:harness instead of 35647:engine).
+M19: loop/f7/run-case.sh: drop the `elif [ "$FINAL_STATE" != "Done" ]` arm, so an unknown word falls through to PASS.
+     RED: "a state the probe cannot emit is BLOCKED, never a pass".
