@@ -32,11 +32,11 @@ object Radius {
     /** Grouped settings cards, notes, status cards and approval record cards. */
     val group = 16.dp
     /** Choice cards and finished compact cards. */
-    val choice = 18.dp
+    val choice = 22.dp // D3 (11-29): cards share one corner; 18/22/26 side by side read as three systems
     /** Content cards: the home ready card, bubbles, onboarding cards, buttons. */
     val card = 22.dp
     /** Task and handoff cards, the + menu. */
-    val task = 26.dp
+    val task = 22.dp
     /** Floating sheets and the glass approval card. */
     val sheet = 30.dp
 }

@@ -146,7 +146,6 @@ fun TaskCard(
                 alpha = if (reduce) 1f else opacity.value
             }
             .solidCard(shape)
-            .then(if (waits) Modifier.border(1.dp, t.amberLine, shape) else Modifier)
             .then(if (over) Modifier.clickable(role = Role.Button) { open = !isOpen } else Modifier)
             .then(if (waits) Modifier.semantics { stateDescription = needsYouCd } else Modifier)
             .padding(horizontal = if (over) 12.dp else 14.dp, vertical = if (over) 10.dp else 13.dp),
@@ -157,12 +156,11 @@ fun TaskCard(
             // Avatar rule: active & waiting-for-you tasks (Running / NeedsYou / YourTurn) show the companion
             // because it is actively working or waiting on you; finished tasks (Done / Failed / Stopped) show
             // the target app's brand icon so historical cards scan cleanly by app.
-            when {
-                blue || waits -> Box(Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).background(if (blue) t.blueSoft else t.amberSoft), contentAlignment = Alignment.TopCenter) {
-                    // Only a running card moves (one decoder each); a list of finished cards stays still.
-                    MascotBust(if (blue) MascotState.PhoneUse else MascotState.Idle, 30.dp, still = !blue)
-                }
-                else -> AppIcon(task.pkg, task.app, knownApps.firstOrNull { it.pkg == task.pkg || it.app == task.app }?.brand ?: 0xFF0177FDL, 28.dp)
+            // D3 (11-29, UI-SYSTEM-1129 §3): every task card leads with the app it works in; the state is one mark at the
+            // end (done ✓ / failed ✕ / stopped, an amber dot while it waits on you). The mascot already speaks in the
+            // status line and the top bar, and an amber frame was a third way to say "waiting".
+            run {
+                AppIcon(task.pkg, task.app, knownApps.firstOrNull { it.pkg == task.pkg || it.app == task.app }?.brand ?: 0xFF0177FDL, 28.dp)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (over) 2.dp else 1.dp)) {
                 BasicText(task.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = ink, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
@@ -213,6 +211,7 @@ fun TaskCard(
                 }
             }
             if (over) EndMark(task.state, animate = wasActive && !reduce)
+            else if (waits) Box(Modifier.size(10.dp).clip(CircleShape).background(t.amber).semantics { contentDescription = needsYouCd })
         }
         // A failure the owner can fix: one tap to the page that fixes it, using the navigation the setup
         // card already has. Only for reasons that have such a page (a key, an empty account).
