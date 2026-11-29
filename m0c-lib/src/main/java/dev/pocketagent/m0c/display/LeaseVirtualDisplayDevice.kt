@@ -353,8 +353,10 @@ class LeaseVirtualDisplayDevice(
      * On devices like vivo Android 17 where the static file never appears (`file_never_appeared`), promoting inline
      * capture avoids paying a 5 s file-poll timeout on every subsequent screenshot, OCR pass, or `checkScreen`.
      */
+    // vivo 11-28: inline answered 146 KB in one call while the file path spent its whole 10 s budget on `stat`
+    // replies adbd never delivered (service_to_fd errors). Inline first everywhere; the file path is the fallback.
     @Volatile
-    var preferInlineCapture: Boolean = false
+    var preferInlineCapture: Boolean = true
         private set
 
     /**
@@ -488,8 +490,20 @@ class LeaseVirtualDisplayDevice(
         }
     }
 
-    suspend fun captureAnyPng(lease: VirtualDisplayLease, timeoutMs: Long = 2_000): ByteArray? =
-        captureThrough(lease, timeoutMs = timeoutMs, minBytes = 64, tag = "live-frame")
+    suspend fun captureAnyPng(lease: VirtualDisplayLease, timeoutMs: Long = 2_000): ByteArray? {
+        // vivo 11-28: the helper writes the file and replies FRAME, yet the app's `stat` over the paired shell reads
+        // nothing (file_never_appeared). The inline channel needs no file, so it answers whenever the file path fails.
+        if (!preferInlineCapture) {
+            captureThrough(lease, timeoutMs = timeoutMs, minBytes = 64, tag = "live-frame")?.let { return it }
+            if (lastCaptureRefusal == "helper_noframe") return null
+        }
+        val inline = captureInlinePng(lease, timeoutMs = maxOf(timeoutMs, 3_000), minBytes = 64)
+        if (inline != null && !preferInlineCapture) {
+            preferInlineCapture = true
+            log("frame-inline-promoted why=live-frame bytes=${inline.size}")
+        }
+        return inline
+    }
 
     /** The one capture path: judge the lease, ask the helper, then wait for a whole PNG in the file. */
     private suspend fun captureThrough(
