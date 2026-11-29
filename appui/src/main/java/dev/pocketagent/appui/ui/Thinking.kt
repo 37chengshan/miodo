@@ -178,7 +178,7 @@ private fun Modifier.fadeTop(): Modifier = this.graphicsLayer { compositingStrat
  * offscreen layer) and read in the draw phase, so it never recomposes; still when covered or motion is reduced.
  */
 @Composable
-private fun Modifier.shimmer(glint: Color): Modifier {
+internal fun Modifier.shimmer(glint: Color): Modifier {
     // Reduced motion: the word simply takes the band's colour.
     if (rememberReducedMotion()) return this.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         .drawWithCache { onDrawWithContent { drawContent(); drawRect(glint, blendMode = BlendMode.SrcAtop) } }

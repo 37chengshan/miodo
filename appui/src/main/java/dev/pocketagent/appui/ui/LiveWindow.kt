@@ -44,6 +44,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -230,11 +232,22 @@ internal fun LiveMiniWindow(frame: LiveFrame?, status: LiveStatus, onOpen: () ->
     val ring = if (status.needsYou) t.amber else if (t.dark) Color.White.copy(alpha = .14f) else Color.Black.copy(alpha = .08f)
     val openLabel = stringResource(R.string.live_open)
     val needs = stringResource(R.string.live_needs_you)
+    // While the agent has the phone, a brand-blue light runs round the window's edge (tt 11-28: operation motion);
+    // amber when it needs the owner (the ring above), still when it is only holding a finished app or motion is reduced.
+    val flowing = !status.needsYou && status.holding == null && !rememberReducedMotion()
+    val edge = if (flowing) rememberInfiniteTransition(label = "edge").animateFloat(0f, 1f,
+        infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "p") else null // ambient: the agent is acting
+    val edgeColor = t.blue
     Box(
         Modifier.width(WINDOW_WIDTH)
             .shadow(16.dp, shape, ambientColor = Color.Black.copy(alpha = .18f), spotColor = Color.Black.copy(alpha = .18f))
             .clip(shape).background(Color(0xFF111214))
             .border(if (status.needsYou) 2.dp else 0.5.dp, ring, shape)
+            .drawWithContent {
+                drawContent()
+                val p = edge?.value ?: return@drawWithContent
+                drawOutline(shape.createOutline(size, layoutDirection, this), edgeBrush(edgeColor, p, center), style = Stroke(3.dp.toPx()))
+            }
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = openLabel, onClick = onOpen)
             .semantics { contentDescription = openLabel; if (status.needsYou) stateDescription = needs },
     ) {
@@ -257,6 +270,17 @@ internal fun LiveMiniWindow(frame: LiveFrame?, status: LiveStatus, onOpen: () ->
             }
         }
     }
+}
+
+/** A comet of [c] round the edge at loop position [p]: a bright head, a fading tail, a faint glow everywhere else. */
+internal fun edgeBrush(c: Color, p: Float, center: Offset): Brush {
+    val n = 36
+    val stops = Array(n + 1) { i ->
+        val f = i / n.toFloat()
+        val v = ((f - p) % 1f + 1f) % 1f
+        f to c.copy(alpha = 0.18f + 0.82f * v * v * v)
+    }
+    return Brush.sweepGradient(*stops, center = center)
 }
 
 /** The collapsed form: the cat and how far it is, amber when it needs the owner. */

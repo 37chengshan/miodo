@@ -1,6 +1,19 @@
 package dev.pocketagent.appui.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -179,14 +192,16 @@ private fun StepRail(steps: List<ProcessStep>, tone: Tone, over: Boolean, fold: 
     val shown = steps.drop(hidden)
     val rows = (if (hidden > 0) 1 else 0) + shown.size
     Column {
-        if (hidden > 0) RailRow(first = true, last = rows == 1) {
+        if (hidden > 0) RailRow(first = true, last = rows == 1, reached = true, done = true) {
             BasicText(stringResource(R.string.process_earlier, hidden), style = TextStyle(color = tint.tertiaryLabel, fontSize = IosType.footnote))
         }
         shown.forEachIndexed { i, s ->
             val index = i + (if (hidden > 0) 1 else 0)
             key(hidden + i) {
-                RailRow(first = index == 0, last = index == rows - 1, inserted = s.inserted, mark = { StepMark(s.state, tone, over, s.inserted) }) {
-                    StepText(s, if (s.state == StepState.Current) detail else null)
+                val prevDone = if (i == 0) hidden > 0 else shown[i - 1].state == StepState.Done
+                RailRow(first = index == 0, last = index == rows - 1, inserted = s.inserted, reached = prevDone, done = s.state == StepState.Done,
+                    mark = { StepMark(s.state, tone, over, s.inserted) }) {
+                    StepText(s, if (s.state == StepState.Current) detail else null, live = !over && tone == Tone.Blue)
                 }
             }
         }
@@ -198,10 +213,20 @@ private fun RailRow(
     first: Boolean,
     last: Boolean,
     inserted: Boolean = false,
+    /** The step before this one is done: the line into this mark is filled. */
+    reached: Boolean = false,
+    /** This step is done: the line out of its mark is filled. */
+    done: Boolean = false,
     mark: @Composable () -> Unit = { Canvas(Modifier.size(MARK)) { drawCircle(Color.Gray.copy(alpha = .35f), radius = 2.dp.toPx()) } },
     content: @Composable () -> Unit,
 ) {
     val line = tint.line
+    val fillColor = tint.green
+    val reduce = rememberReducedMotion()
+    // The rail is the progress (tt 11-28: operation motion): a finished step fills the line down to the next mark,
+    // out of the tick first, then into the next mark.
+    val outFill by animateFloatAsState(if (done) 1f else 0f, if (reduce) snap() else tween(320, easing = FastOutSlowInEasing), label = "railOut")
+    val inFill by animateFloatAsState(if (reached) 1f else 0f, if (reduce) snap() else tween(220, delayMillis = 260, easing = LinearOutSlowInEasing), label = "railIn")
     val detour = stringResource(R.string.live_step_inserted)
     Row(
         Modifier.fillMaxWidth()
@@ -209,7 +234,10 @@ private fun RailRow(
                 if (first && last) return@drawBehind
                 val x = MARK.toPx() / 2
                 val cy = (ROW_PAD + MARK / 2).toPx()
-                drawLine(line, Offset(x, if (first) cy else 0f), Offset(x, if (last) cy else size.height), strokeWidth = 1.5.dp.toPx())
+                val w = 1.5.dp.toPx()
+                drawLine(line, Offset(x, if (first) cy else 0f), Offset(x, if (last) cy else size.height), strokeWidth = w)
+                if (!first && inFill > 0f) drawLine(fillColor, Offset(x, 0f), Offset(x, cy * inFill), strokeWidth = w)
+                if (!last && outFill > 0f) drawLine(fillColor, Offset(x, cy), Offset(x, cy + (size.height - cy) * outFill), strokeWidth = w)
             }
             .then(if (inserted) Modifier.semantics(mergeDescendants = true) { stateDescription = detour } else Modifier)
             .padding(vertical = ROW_PAD),
@@ -221,10 +249,11 @@ private fun RailRow(
 }
 
 @Composable
-private fun StepText(s: ProcessStep, detail: String?) {
+private fun StepText(s: ProcessStep, detail: String?, live: Boolean = false) {
     val t = tint
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        BasicText(s.text, style = TextStyle(
+        // The step under way carries the same blue sweep as "Thinking": the agent is on it now.
+        BasicText(s.text, if (live && s.state == StepState.Current && !s.inserted) Modifier.shimmer(t.blue) else Modifier, style = TextStyle(
             color = if (s.state == null || s.state == StepState.Done || s.inserted) t.secondaryLabel else if (s.state == StepState.Failed) t.red else t.label,
             fontSize = if (s.inserted) IosType.footnote else IosType.subheadline,
             fontWeight = if (s.state == StepState.Current || s.state == StepState.Waiting) FontWeight.Medium else FontWeight.Normal,
@@ -244,12 +273,26 @@ private fun StepMark(state: StepState?, tone: Tone, over: Boolean, inserted: Boo
     val accent = when (tone) { Tone.Blue -> t.blue; Tone.Amber -> t.amber; Tone.Plain -> t.green }
     val size = if (inserted) 14.dp else MARK
     val reduce = rememberReducedMotion()
-    Box(Modifier.size(size).clip(CircleShape).background(t.card), contentAlignment = Alignment.Center) {
+    // A step that just finished (it was under way a moment ago): the green disc springs in and the tick draws itself.
+    val prev = remember { arrayOf(state) }
+    val k = remember(state) { Animatable(if (!reduce && state == StepState.Done && (prev[0] == StepState.Current || prev[0] == StepState.Waiting)) 0f else 1f) }
+    SideEffect { prev[0] = state }
+    LaunchedEffect(state) { if (k.value < 1f) k.animateTo(1f, spring(0.55f, 420f)) }
+    val working = (state == StepState.Current) && !over && tone == Tone.Blue
+    Box(Modifier.size(size).clip(if (working) RoundedCornerShape(3.dp) else CircleShape).background(t.card), contentAlignment = Alignment.Center) {
         when (state) {
-            StepState.Done -> Box(Modifier.fillMaxSize().clip(CircleShape).background(t.green), contentAlignment = Alignment.Center) {
+            StepState.Done -> Box(Modifier.fillMaxSize().graphicsLayer { val s = 0.4f + 0.6f * k.value; scaleX = s; scaleY = s }
+                .clip(CircleShape).background(t.green).drawWithContent {
+                    // The tick is revealed left to right, after the disc has mostly grown.
+                    val r = ((k.value - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                    clipRect(right = this.size.width * (0.2f + 0.8f * r)) { this@drawWithContent.drawContent() }
+                }, contentAlignment = Alignment.Center) {
                 GlyphIcon(Glyph.Check, Color.White, size = if (inserted) 10.dp else 12.dp, weight = 2.dp) }
             StepState.Failed -> Box(Modifier.fillMaxSize().clip(CircleShape).background(t.red), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, Color.White, size = 10.dp) }
-            StepState.Current, StepState.Waiting -> if (over) GlyphIcon(Glyph.Stop, t.secondaryLabel, size = 12.dp, weight = 2.dp) else {
+            StepState.Current, StepState.Waiting -> if (over) GlyphIcon(Glyph.Stop, t.secondaryLabel, size = 12.dp, weight = 2.dp)
+            // The agent working this step: the thinking dot matrix, in the card's accent (tt 11-28).
+            else if (working) ThinkingDots(accent, size = size - 2.dp)
+            else {
                 // Breathing ring with inner dot (Poki TaskStepRow geometry); static when reduced motion or covered.
                 val pulse = if (reduce) null else rememberInfiniteTransition(label = "now")
                     .animateFloat(0.45f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "k") // ambient: "now" breathing
