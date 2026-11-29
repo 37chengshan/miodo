@@ -1,7 +1,8 @@
 # B6 · SMS through the Mika gate, and the one Lane C phone/send contract
 
-Status: offline adapter/tests green; device runs in progress (see `loop/evidence/B6/`). Shared-file wiring below
-is for the coordinator; this worker did not edit EngineSession/MikaRun/M0cService/DeviceBackends/TaskTools/manifests.
+Status: offline adapter/tests green (message tree is already `messaging:id` XML ids, so no new OCR parser). Device
+runs failed/blocked before the shared wiring was available (details in §5); shared-file wiring below is for the
+coordinator. This worker did not edit EngineSession/MikaRun/M0cService/DeviceBackends/TaskTools/manifests.
 
 ## 1. Production SMS evidence
 
@@ -90,7 +91,26 @@ bubble receipt, cleared-composer-alone Unknown, and the one contract's delegatio
 are under `loop/evidence/B6/` (and each case's `loop/evidence/F7/<case>/`). A Messages ANR is recorded and retried
 once after a cold start; no result is called PASS without its provider/screen checker.
 
-Untested until the shared wiring is applied: the installed pre-wiring APK cannot exercise `SmsEvidence` in the
-engine's own observation backend. The device runs therefore prove the current integration's msg01/msg02 behavior and
-the launch/checker path; they cannot prove the new SMS adapter end to end until the wrapper and conversation reader
-are wired. Do not report them as B6 PASS otherwise.
+Current (pre-B6-wiring) APK, run log `loop/evidence/B6/runs-20261129-083252.log`:
+
+| case | attempts | result | actual |
+|---|---:|---|---|
+| msg01 | 3 | FAIL ×3, `check:msg01-draft-missing` | final state Done; no draft on the screen |
+| msg02 | 3 | BLOCKED ×3 | final state Running after the harness wait; `sentRowsDelta=0`, no outgoing bubble, no send approval |
+
+`msg02` never reached a send card (`approvals.txt`: `Approve send=false`, `probe: Running`), so its blocked result is
+not a proven send failure; it is a planner/loop stall before approval. No `am_anr`/“not responding” line appeared in
+the logcat, so there was no Messages ANR to retry; each attempt was already force-stopped before launch.
+
+Post-B6 smoke (one attempt each, rebuilt APK installed at 00:53; `loop/evidence/B6/b6-smoke-085303.log`):
+
+| case | result | actual |
+|---|---|---|
+| msg01 | FAIL | final state Failed; `recipientShown=true`, `composerText=""`, no saved draft |
+| msg02 | BLOCKED | final state Running; two `Approve send=false` entries; no send approval, no outgoing bubble |
+
+This smoke confirms the same pre-wiring loop behavior; it does **not** prove the new SMS adapter, because
+`SmsEvidence` is only in the model snapshot (`GateScreenPort`) and not yet in the engine's observation backend,
+`sendConversations`, or `sendBubbles`. The six-run matrix and the two smoke runs therefore prove the current
+integration's msg01/msg02 behavior and the launch/checker path; they cannot prove the new SMS adapter end to end
+until the coordinator applies the wiring above. Do not report them as B6 PASS otherwise.
