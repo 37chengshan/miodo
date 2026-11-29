@@ -206,6 +206,28 @@ internal class MikaRun(
          * the planned target's launch cannot take two different routes.
          */
         val openApp: (suspend (String, Boolean) -> Boolean)? = null,
+        /**
+         * D6/D3: the host's memory block for this run, rendered by the app's own live source at run start (the
+         * `MikaMemoryForRun` seam). It becomes the loop's `ContextKind.Memory` context; null injects nothing.
+         */
+        val memory: String? = null,
+        /**
+         * D6/C4: the Lane C sandbox port. Offered to the loop's sandbox tools only while the backend says it is
+         * usable; null keeps every sandbox tool out of the model's list.
+         */
+        val sandbox: com.wangzan101.mika.core.cap.sandbox.SandboxPort? = null,
+        /**
+         * D6/C1: the host's alarm readback. The tool-facing port fills `nextAlarmBefore/After` only where the gated
+         * V-28 result left them null, so the tool's AlarmCheck can say "unconfirmed" honestly; the run's own
+         * Stop/observations keep the raw port.
+         */
+        val readNextAlarm: (() -> Long?)? = null,
+        /**
+         * D6/C3: the host's gated task-display browser open — `Ok` only after the named package really has the URL
+         * in front. Null keeps `phone_open_link` unadvertised; this is not `SystemIntent.OpenLink`, which routes to
+         * the owner's main display on purpose. Share stays null until the approved task-display share path exists.
+         */
+        val browserOpen: (suspend (String, String) -> com.wangzan101.mika.core.uistate.ActionResult)? = null,
     )
 
     /** What a finished run tells the session. [status] is the loop's own ending, not a sentence. */
@@ -220,6 +242,8 @@ internal class MikaRun(
         val hostEnding: MikaHostEnding? = null,
         /** The host's wire-level rule (`display_lost`, `vd-escape`, `app_closed_by_system`, `empty_tree_no_effect`). */
         val hostDetail: String? = null,
+        /** D6/C3: the browser pages this run really showed (URL-bar reads), so the card can cite what opened. */
+        val browserSources: List<dev.pocketagent.agent.mika.capabilities.BrowserSource> = emptyList(),
     )
 
     /** A run in flight, as the session holds it. */
@@ -273,6 +297,9 @@ internal class MikaRun(
 
     /** F5C item 6: writes this run's observation rows, one per read whose tool result reaches the bridge. */
     private val observeTrace = MikaObserveTrace(options.observeTrace)
+
+    /** D6/C3: the tool-facing browser port for this run, so its recorded URL-bar sources reach [Finished]. */
+    private var browserPort: dev.pocketagent.agent.mika.capabilities.BrowserScreenPort? = null
 
     /**
      * Review #3 (c): the engine a successful `open_app` switch moved this run to, or null before any switch.
@@ -435,10 +462,27 @@ internal class MikaRun(
         options.plan.forEachIndexed { i, _ ->
             publish(RunUiEvent.Step(options.runId, nextSeq(), startedAt, i, dev.pocketagent.agent.runui.StepUiState.Pending))
         }
+        // D6/C1: the model-facing port is the gated V-28 action plus the AlarmManager readback; the run's own port
+        // stays raw for Stop and the observation guards. C4: the sandbox port comes from the session's options.
+        val toolScreen: com.wangzan101.mika.core.uistate.ScreenPort =
+            options.readNextAlarm?.let { read -> AlarmReadbackPort(port, read) } ?: port
+        // D6/C3: the browser App route rides the same one chain; the open callback is the host's task-display launch
+        // (not SystemIntent.OpenLink), and the URLs the browser really showed are recorded from its URL bar.
+        val browserActions = options.browserOpen?.let { open ->
+            dev.pocketagent.agent.mika.capabilities.MikaBrowserActions(open = open, clock = options.clock)
+        }
+        val dispatchScreen: com.wangzan101.mika.core.uistate.ScreenPort = browserActions
+            ?.let { actions ->
+                dev.pocketagent.agent.mika.capabilities.BrowserScreenPort(toolScreen, actions)
+                    .also { browserPort = it }
+            }
+            ?: toolScreen
         val tools = toolDispatcher(
-            port,
+            dispatchScreen,
             inlineScreen = options.flags.inlineScreen,
             disabledTools = options.disabledTools,
+            sandbox = options.sandbox,
+            deepLinks = options.flags.deepLinks,
         )
         // F5C item 4: the model's call id, not the target ref, is what an action is recorded under. The dispatcher
         // knows it as it starts each call; the port reads it when it builds the request, which is inside that call.
@@ -497,6 +541,7 @@ internal class MikaRun(
                         goal = options.goal,
                         threadId = options.runId,
                         priorTurns = options.priorTurns,
+                        memory = options.memory,
                     ),
                     inbox,
                 )
@@ -806,6 +851,7 @@ internal class MikaRun(
             actions = (port as? GateScreenPort)?.actions.orEmpty(),
             hostEnding = hostEnding,
             hostDetail = hostDetail,
+            browserSources = browserPort?.sources.orEmpty(),
         )
         finished = record
         options.onFinished(record)
@@ -1011,3 +1057,29 @@ internal const val MIKA_BASE_PROMPT =
         "When you have the answer, reply to the owner in plain text with no tool call — that reply is what " +
         "finishes the task and is shown as its result. Do not call end_not_done to report a finished task: " +
         "it means the task could not be done."
+
+/**
+ * D6/C1: the tool-facing screen port. The gated action path is the delegate's own V-28 `systemAction` — exactly one
+ * dispatch route, never a second one — and this wrapper only adds the AlarmManager readback into the fields the
+ * gated result left null, so the alarm tools' `AlarmCheck` reads the phone rather than a claim. The run keeps the
+ * raw port for Stop, the observation guards and everything else.
+ */
+internal class AlarmReadbackPort(
+    private val delegate: com.wangzan101.mika.core.uistate.ScreenPort,
+    private val readNextAlarm: () -> Long?,
+) : com.wangzan101.mika.core.uistate.ScreenPort by delegate {
+    override val supportsSystemActions: Boolean get() = true
+
+    override suspend fun systemAction(
+        action: com.wangzan101.mika.core.uistate.SystemAction,
+    ): com.wangzan101.mika.core.uistate.SystemActionResult {
+        val before = runCatching { readNextAlarm() }.getOrNull()
+        val result = delegate.systemAction(action)
+        val after = runCatching { readNextAlarm() }.getOrNull()
+        return result.copy(
+            nextAlarmBefore = result.nextAlarmBefore ?: before,
+            nextAlarmAfter = result.nextAlarmAfter ?: after,
+            alarmReadable = result.alarmReadable || after != null || before != null,
+        )
+    }
+}

@@ -14,6 +14,11 @@ data class RunSpec(
     val goal: String,
     val threadId: String,
     val priorTurns: List<Turn> = emptyList(),
+    /**
+     * D6: the host's memory block for this run, rendered by the app's own live source (it becomes the
+     * `ContextKind.Memory` context). Null means the host injected nothing; the loop's own store is a separate path.
+     */
+    val memory: String? = null,
     val provenance: RunProvenance = RunProvenance(),
     /** null 表示默认能力；子 Run 可给严格子集。 */
     val capabilities: Set<String>? = null,

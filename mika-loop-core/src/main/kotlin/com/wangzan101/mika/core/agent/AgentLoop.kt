@@ -275,7 +275,7 @@ class AgentLoop(
 
     /** 新入口:同一对话里的插话和控制经 [inbox] 进入;旧入口继续使用相同的执行路径。 */
     suspend fun run(spec: RunSpec, inbox: RunInbox): TaskState {
-        suspend fun start() = runInternal(spec.goal, spec.priorTurns, inbox, spec.provenance, spec.threadId, spec.tokenBudget)
+        suspend fun start() = runInternal(spec.goal, spec.priorTurns, inbox, spec.provenance, spec.threadId, spec.tokenBudget, spec.memory)
         // App 在整个运行外层装好共享 tally,子任务也沿用;直接走核心入口时由这里保证 RunSpec 的预算生效。
         if (spec.tokenBudget == null || currentCoroutineContext()[RunUsageTally] != null) return start()
         return withContext(RunUsageTally(spec.tokenBudget)) { start() }
@@ -287,6 +287,8 @@ class AgentLoop(
     private suspend fun runInternal(
         task: String, priorTurns: List<Turn>, inbox: RunInbox?, runProvenance: RunProvenance, threadId: String,
         tokenBudget: Long? = null,
+        /** D6: the host's rendered memory block (see [RunSpec.memory]); the loop's own store stays separate. */
+        hostMemory: String? = null,
     ): TaskState {
         cancelRequested = false
         provenance = runProvenance
@@ -311,7 +313,7 @@ class AgentLoop(
         replay?.reset()
         lastEnd = null
         try {
-            end = runLoop(task, priorTurns, inbox)
+            end = runLoop(task, priorTurns, hostMemory, inbox)
             lastEnd = end
             return end
         } catch (e: CancellationException) {
@@ -323,11 +325,11 @@ class AgentLoop(
         }
     }
 
-    private suspend fun runLoop(task: String, priorTurns: List<Turn>, inbox: RunInbox?): TaskState {
+    private suspend fun runLoop(task: String, priorTurns: List<Turn>, hostMemory: String?, inbox: RunInbox?): TaskState {
         val end = try {
             coroutineScope {
                 // 插话的信号装在整个运行的上下文里:撤掉也不丢东西的等待据此提前结束(见 waitOrSteer)
-                val body = async(inbox?.signal ?: EmptyCoroutineContext) { loop(task, priorTurns, inbox) }
+                val body = async(inbox?.signal ?: EmptyCoroutineContext) { loop(task, priorTurns, hostMemory, inbox) }
                 job = body
                 if (cancelRequested) body.cancel()
                 body.await()
@@ -386,7 +388,7 @@ class AgentLoop(
         job?.cancel()
     }
 
-    private suspend fun loop(raw: String, rawPrior: List<Turn>, inbox: RunInbox?): TaskState {
+    private suspend fun loop(raw: String, rawPrior: List<Turn>, hostMemory: String?, inbox: RunInbox?): TaskState {
         // 用户发来的屏幕:这一句给全(那句话、截图、详情),之前几轮里的收成一行;下面都用换好的这句
         val shots = UserScreenTurns(userScreens, zone, tools.seesImages, canAskVision = !tools.seesImages && tools.vision != null && tools.definitions().any { it.name == VIEW_USER_SCREEN },
             image = { tools.modelImage(it, null) }, seen = tools::noteUserScreen).also { screens = it }
@@ -480,7 +482,7 @@ class AgentLoop(
                 // 之前几轮读到的东西查得到时说一句(只在有记过运行的轮次、提供了 history_read 时)
                 if (tools.definitions().any { it.name == HISTORY_READ }) Feedback.format("history_hint", "turns" to prior) else prior
             },
-            memory = listOfNotNull(ProfileContext.render(profileSnapshot), block?.message).takeIf { it.isNotEmpty() }?.joinToString("\n\n"),
+            memory = listOfNotNull(ProfileContext.render(profileSnapshot), block?.message, hostMemory).takeIf { it.isNotEmpty() }?.joinToString("\n\n"),
             observed = observed,
             channel = if (knowledge != null) channelLine(matched) else null,
             knowledge = matched, knowledgeNote = toolsNote(tools.scriptsOffered()), withLinks = flags.deepLinks,
