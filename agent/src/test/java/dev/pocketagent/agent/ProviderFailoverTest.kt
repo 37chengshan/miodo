@@ -135,6 +135,20 @@ class ProviderFailoverTest {
     }
 
     @Test
+    fun aForbiddenKeyIsReportedRatherThanWalked() {
+        // 403 is the same class as 401: the key is not spendable at this provider, and walking the list would spend
+        // the owner's quota on answers that are the same refusal.
+        Servers().use { servers ->
+            val (planner, _) = planner(servers, firstCode = 403)
+            val failure = runCatching { planner.plan("给妈妈发消息", PlanContext(language = "zh")) }.exceptionOrNull()
+            assertNotNull(failure)
+            assertEquals(ModelFailure.KEY, ModelFailure.of(failure!!))
+            assertEquals("the second provider must not be tried", 0, servers.second.requestCount)
+            assertNull("nothing switched, so nothing is recorded", planner.lastSwitch)
+        }
+    }
+
+    @Test
     fun anOutOfCreditAccountIsReportedRatherThanWalked() {
         Servers().use { servers ->
             val (planner, _) = planner(servers, firstCode = 402)

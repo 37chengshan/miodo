@@ -1,5 +1,7 @@
 package dev.pocketagent.trigger
 
+import dev.pocketagent.contracts.json.Json
+import dev.pocketagent.contracts.json.JsonValue
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -178,5 +180,17 @@ class FileTriggerStoreTest {
         // A failed one-shot is still in the file: its failure is something the owner can read on the plan page.
         assertTrue(store.get("plan") != null)
         assertFalse(store.get("plan")!!.enabled)
+    }
+
+    @Test
+    fun aFileWithoutAVersionIsTheDocumentAnOlderBuildWrote() = withTempDir { dir ->
+        // The codec's `version` key was added after the first writers: a file from before it has no key at all, and
+        // the decoder treats a missing version as the current shape (a *newer* version is refused, above).
+        val file = dir.resolve("triggers.json")
+        FileTriggerStore(file).upsert(plan("older"))
+        val current = Json.parse(file.readText()) as JsonValue.JsonObject
+        file.writeText(Json.stringify(JsonValue.JsonObject(current.fields - "version")))
+        val reopened = FileTriggerStore(file)
+        assertEquals("older", reopened.all().single().id)
     }
 }
