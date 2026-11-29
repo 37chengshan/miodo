@@ -475,7 +475,7 @@ class RfixReviewFindingsTest {
 
         port.snapshot()
         // Single-finger gesture routes through ApprovalEngine as ActionParams.Swipe.
-        val single = port.gesture(listOf(listOf(200 to 800, 200 to 300)), durationMs = 350L)
+        val single = port.gesture(listOf(listOf(200 to 500, 200 to 300)), durationMs = 350L) // inside the test screen (SC fb5734f6)
         assertTrue("single-finger gesture must succeed, was $single", single is MikaActionResult.Ok)
         assertEquals(ActionKind.SWIPE, w.prepared.single().params.kind)
 

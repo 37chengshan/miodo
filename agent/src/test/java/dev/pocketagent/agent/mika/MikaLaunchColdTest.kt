@@ -46,7 +46,8 @@ class MikaLaunchColdTest {
             launchApp = { pkg, cold -> seen = pkg to cold; true },
         )
         val result = port.openApp("com.android.settings", cold = true)
-        assertEquals("the host launch is reported as done", MikaActionResult.Ok(changed = true), result)
+        // CAP-3 23bbdee9: a done launch does not claim the screen changed; the next read says what it shows.
+        assertEquals("the host launch is reported as done", MikaActionResult.Ok(changed = null), result)
         assertEquals("and cold was not dropped", "com.android.settings" to true, seen)
     }
 
@@ -64,7 +65,8 @@ class MikaLaunchColdTest {
             latestStamp = { null },
             launchApp = { _, c -> cold = c; true },
         )
-        port.openApp("com.android.settings", cold = false)
+        // Another app than the one in front: a warm open of the front app is a no-op and never reaches the host.
+        port.openApp("com.android.chrome", cold = false)
         assertEquals(false, cold)
     }
 }
