@@ -46,7 +46,7 @@ import java.time.ZoneId
  * Edits of substance, each stated where it happens:
  *   - the plan store is one file (`:m0c-core`'s [FileTriggerStore]), so there is no sidecar to reconcile;
  *   - a due plan runs through [TriggerHost] — this app's `EngineSession` — instead of Mika's `TaskService`,
- *     and a cold process with no host claims nothing (see [fire]);
+ *     and a cold process hands the due plan to the run service through [ColdDispatch] (see [fire]);
  *   - notices use the run service's existing channel, so this module declares no channel or icon of its own;
  *   - Mika's `quitRequested` feature flag does not exist here: an alarm is cancelled only when the owner turns
  *     the plan off, so a scheduled task never silently disappears.
@@ -255,18 +255,23 @@ private const val REMINDER_CHANNEL = "agent_reminder"
     /**
      * The alarm went off: claim what is due and dispatch it.
      *
-     * With no [host] (a cold process that only the alarm receiver woke) nothing is claimed. A window claimed but
-     * never dispatched would be recorded as an unknown outcome, and the owner would lose a run for a reason they
-     * did not cause; leaving the plan due means the next app start arms an alarm for right now.
+     * D2: a cold process (only the alarm receiver is running) no longer claims nothing. The due window goes through
+     * [ColdTriggerHost], which records one [ColdDispatchEntry] and starts the run service; the session the service
+     * brings up drains the entry and starts the run with that same window key, so the plan's slot and the run's
+     * result stay one fact. The cold host is installed only for this dispatch and cleared afterwards — the real
+     * session installs its own host on start. A hand-off the session cannot take is reported as needing the person,
+     * never as a successful or silently lost run (see [ColdDispatch.drain]).
      */
     @Synchronized
     fun fire(context: Context) {
-        if (host == null) {
-            arm(context, null)
-            return
+        val cold = host == null
+        if (cold) host = ColdTriggerHost(context.applicationContext)
+        try {
+            engine(context, store(context)).fire(System.currentTimeMillis())
+            refresh(context)
+        } finally {
+            if (cold) host = null
         }
-        engine(context, store(context)).fire(System.currentTimeMillis())
-        refresh(context)
     }
 
     /** After a device time-zone change, plans following the old zone move; a plan pinned elsewhere stays. */
