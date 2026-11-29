@@ -43,7 +43,7 @@ internal fun ThinkingDots(color: Color, modifier: Modifier = Modifier, size: Dp 
                 val lit = if (t == null) DotCluster.still(i) else DotCluster.light(i, t)
                 // Outer dots a little smaller, as in the reference: the cluster reads round, not as a grid.
                 val r = dot * (1f - 0.35f * DotCluster.radius(i))
-                drawCircle(color.copy(alpha = 0.3f + 0.7f * lit), radius = r, center = Offset(center.x + x * reach, center.y + y * reach))
+                drawCircle(color.copy(alpha = (0.42f + 0.58f * lit) * color.alpha), radius = r, center = Offset(center.x + x * reach, center.y + y * reach))
             }
         }
     }
