@@ -1,0 +1,40 @@
+# vivo 对账表 · 2026-11-29 真机测试前（V2405A，OriginOS，Android 17 / SDK 37）
+
+来源：VIVO-BUGS-1123（A–H18）、VIVO-FINDINGS-1123PM（F1–F16 + 虚拟屏探针）、VIVO-CHECKLIST-1124、参考项目真机清单 V-01..V-28（Mika/PhoneGo 文档 + 我们的 vivo 历史）。
+三份代码审计（haiku，只读，cap-1 @ 68fa5c36）+ 主控复核。**11-24 的清单那一轮没在真机上跑过**，其中各行都算「待真机」。
+
+关键事实：11-27 起任务循环是 Mika 移植版；旧循环（DisplayAgentLoop）上的修复**不算** Mika 路径已修。候选包把默认引擎切到 Mika（release 也是，0f7d82eb）。
+
+## 1. 今晚在修 / 已合入候选
+| 项 | 来源 | 状态 | 谁 |
+|---|---|---|---|
+| Mika 默认引擎（release 也走 Mika） | 审计 gap | 已合 0f7d82eb | 主控 |
+| swipe/scroll 到底/launch/list apps | G1 #1 #4 | 已合（CAP-3 c6e84099） | omp |
+| 点击兜底、双击、返回兜底 | G1 #9 #10、V-16 | 已合（G4 668087b1） | Gemini |
+| 等屏幕安静、inlineScreen/tablesAtBirth 提速 | G1 #7 | 已合（G3 bd141d2a） | Gemini |
+| 完成动作不再谎报「屏幕变了」(NoEffect) | set01 失败根因、G1 #8 | 已合（23bbdee9 + OBS） | omp/Gemini |
+| 窗口树/提取/对话框工具、失败提示、截图/OCR/诊断接口 | G1 #3 #7 #8 | 已合 vivo-int（OBS 4119f6ab） | Gemini |
+| 短信收件框可编辑、Enter 走门、clear_text 提示文字、元素属性 | G1 #2 #3、msg01 | 已合 vivo-int（CAP-2 31aac81c） | omp |
+| Mika 路径：对话历史（C1/C7）、已装应用列表（C4/C6） | VIVO-BUGS | 进行中 MSP | omp |
+| Mika 路径：屏幕丢失/进程没了/空树空转（H8、A2/A3/F5、V-17）、app 跳主屏（H17）、交接原因（F2/F3）、结束日志（F12）、无端口快速失败（F6） | VIVO-BUGS/FINDINGS | 进行中 MSP | omp |
+| release 可用的完整自检（设备/权限/助手/虚拟屏焦点/设置落屏/非黑帧/返回效果/存活/模型） | V-03/06/14、SC-1..9 | 进行中 SC | omp |
+| vivo 静态截图永远出不来 → 用视频流最近一帧；「读不到屏幕」改成具体原因 | C3/H3/H18、F14 | 进行中 FRAME | Gemini |
+| 候选包合并结果独立审查（门禁绕过、合并错误） | — | 进行中 REVIEW | Gemini |
+
+## 2. 代码里已修、只差真机确认
+A1 A2 A4 A5 B1 B3 D1 D2 D3 E1（UI/配对/帧拷贝/诊断）；F4 canTakeScreenshot；F9/A5 停止不进聊天；F10/A6 配对假成功；F13 断开≠没配对；F16；探针：TRUSTED 标志、setDisplayImePolicy 兜底、Android 17 WindowManager；V-01 targetSdk 36（release 包实测 36、v2 签名）；V-05 WRTE；V-08；V-15 静音 deny；V-23 不静默跑主屏；V-26。
+
+## 3. 部分修 / 仍开着（明天测试前会列给 tt）
+- C2/H2 静音失败提示是否「每个 app 只说一次」；C5 发送白名单（微信）未查；D4 D5 浮窗生命周期；H4 无画面时浮窗占位；H5/H12 步骤样式（11-28 已改 RunProcess，待真机看）；H7/H9 排队规则；H11 追问卡；H14 失败卡下一步；H15 输入框流光已关；A3/A7 对话进入抖动；B2/B4 按压与震动；H1 深色冷启动白闪。
+- V-04 后台启动被拦（走 shell am start --display，需真机）；V-09 Wi-Fi 变化重新连；V-20 受限设置引导没接；V-21 release 仍是 debug 签名（侧载够用）；V-24 120Hz；V-27 步骤重复；V-28 时钟等系统 intent 未钉包名。
+- 看图：eco 模型不能看图（FULL-PLAN §4），微信这类 0 节点的 app 只能靠 OCR 文字；视觉模型接入需 tt 批准。
+
+## 4. 只能真机验
+淘宝冷启动跳回主屏、悬浮球可点区域、多 App 到发送（指纹、只发一次）、首页流畅度（release）、锁屏、通知 RemoteInput 配对、无线调试开关路径与真授权（ro.adb.secure=1）、后台被杀是否关无障碍。
+
+## 5. 明天的顺序
+1. 装 release 包 → 无障碍关一下再开（V-03）→ 跑自检，看模型是 eco。
+2. 只读冒烟：设置看版本、飞行模式状态。
+3. 核心任务：设置搜索、时钟建闹钟、联系人、浏览器读网页、短信草稿不发送、一个 tt 常用 app。
+4. 故障：中途停止、关无线调试、授权取消、错配对码。
+主控全程看 logcat（MiodoSelfCheck、engine-ended、model-failed、frame-refused），问题当场修、当场重装。

@@ -21,6 +21,8 @@ internal object GateFailureMessages {
         "no_target_ref" to "No target element ref was given. Observe and pass the ref and snapshotId of the input field.",
         "no_scrollable_target" to "No scrollable container was found on this screen. Observe to check whether the page is already fully visible or try another control.",
         "no_foreground_window" to "No readable foreground app window is on this display right now. Wait a moment and observe again.",
+        "launch_refused" to "That app could not be opened here (not installed, blocked, or not allowed for this task). Call phone_list_apps to pick an installed app, or tell the user which app is missing.",
+        "invalid_package" to "No package name was given. Call phone_list_apps and pass one of the listed package names.",
         "launch_not_an_input" to "App launch is handled outside the input gate; the target app is already open on this run's display. Call phone_observe instead of relaunching.",
         "gate_error" to "The host approval gate threw an unexpected error and nothing was dispatched. Observe the screen before retrying.",
         "unknown_outcome" to "The device accepted the input but its outcome could not be confirmed. Do not repeat blindly: observe the screen first to check whether it took effect.",

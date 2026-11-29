@@ -454,13 +454,13 @@ internal class GateScreenPort(
      * as an input. An already-front app is a no-op so a single-app run does not waste a turn.
      */
     override suspend fun openApp(packageName: String, cold: Boolean): ActionResult {
-        if (packageName.isBlank()) return ActionResult.Failed("invalid_package")
+        if (packageName.isBlank()) return ActionResult.Failed("invalid_package", GateFailureMessages.hintFor("invalid_package"))
         val window = foreground(observe())
         if (!cold && window?.pkg == packageName) return ActionResult.Ok(changed = null)
         return if (launchApp(packageName, cold)) {
             ActionResult.Ok(changed = null)
         } else {
-            ActionResult.Failed("launch_refused")
+            ActionResult.Failed("launch_refused", GateFailureMessages.hintFor("launch_refused"))
         }
     }
 

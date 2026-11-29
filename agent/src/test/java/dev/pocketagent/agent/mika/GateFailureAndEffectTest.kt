@@ -32,6 +32,7 @@ import dev.pocketagent.engine.EngineConfig
 import dev.pocketagent.journal.InMemoryJournalStore
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -197,9 +198,12 @@ class GateFailureAndEffectTest {
     fun completedActionWhoseScreenChangedStillReportsDone() {
         val results = runTapAndCollectToolResults(World(mutateOnCommit = true))
         val tapResult = results.lastOrNull().orEmpty()
+        // The fixture changes one button's label: Mika's InterfaceDiff counts that as a small local change (below
+        // EffectTuning.MAJOR_MIN), never as no_effect. What this guards is that a real change is not reported as none.
+        assertFalse("changed screen must not be no_effect: $tapResult", "\"kind\":\"no_effect\"" in tapResult)
         assertTrue(
-            "changed screen must be classified as done: $tapResult",
-            "\"kind\":\"done\"" in tapResult,
+            "changed screen must be classified as a change: $tapResult",
+            "\"kind\":\"done\"" in tapResult || "\"kind\":\"small_change\"" in tapResult,
         )
     }
 
@@ -217,8 +221,9 @@ class GateFailureAndEffectTest {
         assertTrue("hint tells model to use valid ref: ${stale.hint}", stale.hint!!.contains("ref", ignoreCase = true))
 
         val launch = p.openApp("com.android.chrome") as MikaActionResult.Failed
-        assertEquals("launch_not_an_input", launch.reason)
-        assertTrue("hint tells model to call phone_observe: ${launch.hint}", launch.hint.orEmpty().contains("phone_observe"))
+        // CAP-3 made launch a real host seam (no longer "launch_not_an_input"); an unwired seam refuses, with a hint.
+        assertEquals("launch_refused", launch.reason)
+        assertTrue("hint tells model to call phone_list_apps: ${launch.hint}", launch.hint.orEmpty().contains("phone_list_apps"))
 
         val keyRefusal = p.pressKey(66) as MikaActionResult.Failed
         assertEquals("key_submit_needs_field", keyRefusal.reason)
