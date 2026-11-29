@@ -16,6 +16,15 @@ class PendingSendRecovery(private val ledger: SendLedger) {
     /** Whether these exact words to this exact conversation are already reserved by an earlier process. */
     fun blocks(draft: ApprovedSend): Boolean = ledger.conflicts(draft)
 
+    /** Private owner-review data, retained across restart; never exposed to a model tool or diagnostics. */
+    fun snapshot(key: String): SendRecoverySnapshot? = ledger.recoverySnapshot(key)
+
+    internal fun resolveFromOwner(snapshot: SendRecoverySnapshot, result: DeliveryResult): Boolean =
+        ledger.resolveFromOwner(snapshot, result)
+
+    fun settlePersistedFromScreen(after: dev.pocketagent.contracts.Observation, conversations: ConversationReader, bubbles: BubbleReader): Map<String, DeliveryResult> =
+        pending().mapNotNull { key -> ledger.reconcilePersisted(key, after, conversations, bubbles)?.let { key to it } }.toMap()
+
     /**
      * Mark a send whose reply was lost as Unknown.
      *
@@ -37,5 +46,6 @@ class PendingSendRecovery(private val ledger: SendLedger) {
         after: dev.pocketagent.contracts.Observation,
         approved: ApprovedSend? = null,
         bubbles: BubbleReader = BubbleReader.ByRef,
-    ): DeliveryResult? = ledger.reconcile(key, before, after, approved, bubbles)
+        conversations: ConversationReader = ConversationReader.ByRef,
+    ): DeliveryResult? = ledger.reconcile(key, before, after, approved, bubbles, conversations)
 }

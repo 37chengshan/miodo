@@ -3,7 +3,6 @@ package dev.pocketagent.appui
 import android.app.Application
 import dev.pocketagent.agent.AgentRunService
 import dev.pocketagent.agent.EngineChoice
-import dev.pocketagent.agent.runui.TaskRunLedger
 import dev.pocketagent.agent.trigger.ColdDispatch
 import dev.pocketagent.agent.trigger.TriggerRuntime
 import dev.pocketagent.appui.ui.PrefsPlanner
@@ -15,7 +14,8 @@ class MiodoApplication : Application() {
         AgentRunService.ensureRuntime = { app ->
             if (TriggerRuntime.host == null && ColdDispatch.peek(app).isNotEmpty()) {
                 SessionHolder.get(app) {
-                    engineSession(app, PrefsPlanner(app), engineChoice = EngineChoice.Mika, runLedger = TaskRunLedger())
+                    engineSession(app, PrefsPlanner(app), engineChoice = EngineChoice.Mika,
+                        runLedger = dev.pocketagent.agent.runui.TaskRunHold.getOrCreate())
                 }
             }
         }

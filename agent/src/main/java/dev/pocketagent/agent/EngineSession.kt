@@ -157,6 +157,7 @@ internal object TaskDisplayBrowser {
 internal class PendingSendRescue(
     private val recovery: dev.pocketagent.agent.crossapp.PendingSendRecovery,
     private val bubbles: dev.pocketagent.agent.crossapp.BubbleReader,
+    private val conversations: ConversationReader = ConversationReader.ByRef,
 ) {
     /** One attempt: the ledger key, the screen before the tap, and the approved words (for the conversation proof). */
     data class Attempt(
@@ -192,7 +193,7 @@ internal class PendingSendRescue(
     ): dev.pocketagent.agent.crossapp.DeliveryResult? {
         val pending = attempt ?: return null
         val result = runCatching {
-            recovery.settleFromScreen(pending.key, pending.before, after, pending.approved, bubbles)
+            recovery.settleFromScreen(pending.key, pending.before, after, pending.approved, bubbles, conversations)
         }.getOrNull() ?: return null
         if (result != dev.pocketagent.agent.crossapp.DeliveryResult.Unknown) attempt = null
         return result
@@ -448,6 +449,8 @@ class EngineSession(
      * no way to reach Mika at all.
      */
     private val enginePreference: () -> EngineChoice = { EngineChoice.Old },
+    /** The same encrypted evidence store is used by screen recovery and local owner review. */
+    private val sendRecoveryCrypto: dev.pocketagent.secrets.SecretCrypto = dev.pocketagent.secrets.AndroidKeystoreCrypto(),
 ) : AgentSession {
 
     /** The loop this task is running, frozen when it started. [EngineChoice.Old] until a task starts. */
@@ -475,6 +478,7 @@ class EngineSession(
             dev.pocketagent.secrets.PrefsKeyValueStore(
                 context.applicationContext.getSharedPreferences(SEND_LEDGER_PREFS, android.content.Context.MODE_PRIVATE),
             ),
+            recoveryCodec = dev.pocketagent.agent.crossapp.SendRecoveryCodec(sendRecoveryCrypto),
         )
     }
 
@@ -491,8 +495,9 @@ class EngineSession(
      * read-only operation; nothing here can send.
      */
     private val pendingSendRescue by lazy {
-        PendingSendRescue(sendRecovery, sendBubbles)
+        PendingSendRescue(sendRecovery, sendBubbles, sendConversations)
     }
+    private var sendReviewJob: Job? = null
 
     /**
      * M08b: the guard the engine is built with.
@@ -1226,6 +1231,7 @@ class EngineSession(
 
     /** The request id of each frozen run, so a continuation/stage of run A cannot inherit run B's message id. */
     private val requestIdByRun = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val mikaTimelines = java.util.concurrent.ConcurrentHashMap<String, dev.pocketagent.agent.mika.MikaTaskTimeline>()
     private val preparedAttachmentsByRun = java.util.concurrent.ConcurrentHashMap<String,
         dev.pocketagent.agent.mika.capabilities.AttachmentParts>()
 
@@ -1770,9 +1776,13 @@ class EngineSession(
             kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { pending.await() }
         } finally {
             remindJob.cancel()
-            synchronized(waitLock) { if (waiter === pending) waiter = null }
-            waitingFlow.value = null
-            mutable.update { it.copy(mood = Mood.Working) }
+            val ownsWait = synchronized(waitLock) {
+                if (waiter === pending) { waiter = null; true } else false
+            }
+            if (ownsWait && waitingFlow.value?.waitKey == key) {
+                waitingFlow.value = null
+                mutable.update { it.copy(mood = if (activeRunId != null) Mood.Working else Mood.Ready) }
+            }
         }
     }
 
@@ -2044,7 +2054,7 @@ class EngineSession(
     private fun runWorkingForQueue(): Boolean = dev.pocketagent.agent.queue.QueueIntake.runWorking(
         state.value,
         plannerActive = plannerJob?.isActive == true,
-        loopActive = loopJob?.isActive == true,
+        loopActive = loopJob?.isActive == true || sendReviewJob?.isActive == true,
     )
 
     /**
@@ -2125,7 +2135,7 @@ class EngineSession(
      * `claimed` to the UI for the moment between "this is starting" and "this started".
      */
     private fun drainQueue() {
-        if (closed || state.value.busy) return
+        if (closed || state.value.busy || sendReviewJob?.isActive == true) return
         val next = followUps.claimNext({ it == conversationId }, onlyConversation = conversationId).firstOrNull() ?: return
         // Claimed is visible to the UI and hides the line; removing it now is what makes it "started", and the
         // window key (for a scheduled line) travels with the run instead of the queue entry.
@@ -2275,7 +2285,10 @@ class EngineSession(
         endTaskWithReason(reason, state = state)
         plan = null
         val failedRun = activeRunId
-        activeRunId?.let { id -> clearRunState(id) }
+        activeRunId?.let { id ->
+            mikaTimelines.remove(id)?.finish(dev.pocketagent.agent.runui.RunResult.Failed, clock(), reason = reason)
+            clearRunState(id)
+        }
         activeRunId = null
         AgentRunService.stop(context)
         // D1: a run that existed and could not be dispatched still gets its summary, with the start failure named.
@@ -2614,6 +2627,11 @@ class EngineSession(
         // Nothing to run: an empty line with no attachment has no goal, and queueing it would show a blank row.
         // Checked here rather than only inside the intake rule because a drained line skips the rule.
         if (text.isBlank() && options.attachments.isEmpty()) return
+        // A queued/scheduled sentence is not a person's answer to a local send review.
+        if (sendReviewJob?.isActive == true && origin != OwnerInputOrigin.Owner) {
+            enqueue(text, if (origin == OwnerInputOrigin.Schedule) QueuedSource.Scheduled else QueuedSource.Explicit, options)
+            return
+        }
         // F5: one intake rule, in `QueueIntake`, so the session cannot drift from the order that matters — an answer
         // to a question in flight comes before "busy", because the run asking is by definition busy (H9). A line
         // drained from the queue is already past this decision: it was queued when it was said, so re-deciding it
@@ -2642,6 +2660,16 @@ class EngineSession(
                 }
                 is dev.pocketagent.agent.queue.SendIntake.Refuse -> return
             }
+        }
+        if (options.attachments.isEmpty() && dev.pocketagent.agent.crossapp.SendReviewWords.requestsReview(text)) {
+            if (origin == OwnerInputOrigin.Owner) {
+                if (addUserRow) mutable.update { it.copy(rows = it.rows + Row.User(++seq, text)) }
+                reviewUnconfirmedSends()
+            } else {
+                notice(SessionNoticeKind.RESULT_UNKNOWN, texts.text(TextKey.SendReviewOwnerOnly))
+                scope.launch { drainQueue() }
+            }
+            return
         }
         if (origin in setOf(OwnerInputOrigin.Owner, OwnerInputOrigin.Queue) && options.attachments.isEmpty()) {
             dev.pocketagent.model.ThinkingDepth.fromOwnerText(text)?.let { depth ->
@@ -3732,11 +3760,21 @@ class EngineSession(
         /** C4: the owner's attachment bytes for this run; the first user message carries what they become. */
         attachments: List<OutgoingAttachment>,
         sendOutcome: (String, dev.pocketagent.contracts.Observation, dev.pocketagent.contracts.Observation?) -> dev.pocketagent.agent.display.LoopResult,
+        wholePlan: AgentPlan = plan,
+        step: Int? = null,
+        stageGuard: SendGuard = sendGuard,
+        meter: dev.pocketagent.agent.display.BudgetMeter? = null,
     ): suspend (String, dev.pocketagent.engine.ApprovalEngine, Int) -> dev.pocketagent.agent.mika.MikaRun.Finished {
         return { userText, engine, displayId ->
             val ledger = dev.pocketagent.agent.runui.TaskRunHold.current()
                 ?: throw IllegalStateException("no card ledger installed")
             val appLabel = plan.app.ifBlank { plan.pkg }
+            val timeline = mikaTimelines.getOrPut(runId) {
+                dev.pocketagent.agent.mika.MikaTaskTimeline(
+                    runId, wholePlan.title, wholePlan.app, wholePlan.steps, taskRowFor(runId), ledger,
+                )
+            }
+            val events = timeline.segment(step)
             // G3a/C1/C7: the same conversation rows the old planner replays, through Mika's own prior turns. The
             // owner's current sentence is already in the rows and has no reply yet, so `recent` drops it; the goal
             // below is that sentence.
@@ -3820,6 +3858,10 @@ class EngineSession(
                     taskRowId = taskRowFor(runId),
                     model = model,
                     expectsSend = plan.sendsMessage,
+                    budgetMeter = meter,
+                    maxSteps = meter?.turnsLeft()?.coerceIn(1, dev.pocketagent.agent.mika.MikaRun.MAX_STEPS_FOR_OPTIONS) ?: dev.pocketagent.agent.mika.MikaRun.MAX_STEPS_FOR_OPTIONS,
+                    publishEvent = events,
+                    persistSmsDraft = step == null && !plan.sendsMessage,
                     settleSend = { approval, before, after ->
                         val ticket = sendDrafts.current()?.takeIf {
                             it.runId == runId && it.approvalId == approval.approvalId
@@ -3912,7 +3954,7 @@ class EngineSession(
                     },
                     // Review #3: cold is carried through, the poll is cancellable, and a switch rebinds the gate.
                     rebuildEngineFor = { target ->
-                        runCatching { rebuildEngineFor(target, service, displayId, runId) }.getOrNull()
+                        runCatching { rebuildEngineFor(target, service, displayId, runId, stageGuard) }.getOrNull()
                     },
                     // D1: the port's own actions (call ids and statuses, never words) go into the release summary.
                     onFinished = { finished -> noteExportActions(finished) },
@@ -4182,6 +4224,7 @@ class EngineSession(
                 }
                 runCare?.muted(p.pkg)
                 val displayId = service.currentTaskDisplay()
+                settleSendFromReturningScreen(service, displayId, runId)
                 val engineHandle = runCatching {
                     // The engine gates, names and observes the app this task opens. Without it a send to another
                     // app fell back to the bundled inbox's recipientRef and was refused as effect_unobservable.
@@ -4270,6 +4313,7 @@ class EngineSession(
                             service = service,
                             attachments = attachments,
                             sendOutcome = settlement.wrap(::finishSend),
+                            meter = runMeter,
                         )
                     } else {
                         null
@@ -4510,7 +4554,12 @@ class EngineSession(
                 clearRunState(runId)
                 // D1: the release funnel. `finishRun` is already posted to Main from above, so this lands after it and
                 // the run id guard makes a second write impossible; a cancelled or thrown run still gets a summary.
-                scope.launch { completeRunDiagnostic(runId) }
+                scope.launch {
+                    // finishRun was posted first. A refusal/exception without it still closes the card, while
+                    // clearing model state on the loop thread must not discard a pending Main-thread ending.
+                    mikaTimelines.remove(runId)?.finish(dev.pocketagent.agent.runui.RunResult.Failed, clock(), reason = "run_interrupted")
+                    completeRunDiagnostic(runId)
+                }
             }
         }
     }
@@ -4959,8 +5008,13 @@ class EngineSession(
         val layer = displayLayerFor(displayId, leaseId = null, care = runCare, clock = loopClock, runId = runId)
         val loop = DisplayRun(
             engine = handle,
-            // A continuation is the same task on a different screen: it stays on the loop that started it (Mika has
-            // no escape continuation yet — see DisplayRun.engineChoice), so no engineChoice is passed here.
+            engineChoice = activeEngine,
+            mikaRun = if (activeEngine == EngineChoice.Mika) mikaRunFactory(
+                runId, plan, goal, requestId = requestIdFor(runId),
+                models = modelsForRun(runId) ?: throw IllegalStateException("run models no longer active"),
+                service = service, attachments = emptyList(),
+                sendOutcome = settlement.wrap(::finishSend), meter = meter,
+            ) else null,
             sendOutcome = settlement.wrap(::finishSend),
             planner = plannerForContinuation,
             displayId = displayId,
@@ -5638,6 +5692,12 @@ class EngineSession(
             val rule = ended.detail?.takeIf { Regex("[a-z]{1,20}(_[a-z0-9]{1,20}){1,6}").matches(it) } ?: "-"
             Log.i("EngineSession", "run-ended run=$runId reason=${ended.reason} rule=$rule")
         }
+        mikaTimelines.remove(runId)?.finish(
+            if (result is dev.pocketagent.agent.display.LoopResult.Done) dev.pocketagent.agent.runui.RunResult.Done
+            else dev.pocketagent.agent.runui.RunResult.Failed,
+            clock(), reason = (result as? dev.pocketagent.agent.display.LoopResult.HandedBack)?.detail,
+            answer = (result as? dev.pocketagent.agent.display.LoopResult.Done)?.answer,
+        )
         // c13b R5: the run's meter is no longer anyone's to pause.
         activeMeter = null
         // M08b: the approval that ends with this run ends with its draft; the guard must never compare a finished
@@ -5928,6 +5988,37 @@ class EngineSession(
         }
     }
 
+    override fun reviewUnconfirmedSends() {
+        if (closed || busy || sendReviewJob?.isActive == true) return
+        sendReviewJob = scope.launch {
+            val snapshots = withContext(Dispatchers.IO) { sendRecovery.pending().mapNotNull(sendRecovery::snapshot) }
+            val proof = snapshots.firstOrNull()
+            if (proof == null) {
+                notice(SessionNoticeKind.RESULT_UNKNOWN, texts.text(TextKey.SendReviewUnavailable))
+                return@launch
+            }
+            val prompt = texts.text(TextKey.SendReviewPrompt,
+                runCatching {
+                    val pm = context.packageManager
+                    pm.getApplicationLabel(pm.getApplicationInfo(proof.draft.pkg, 0)).toString()
+                }.getOrDefault(proof.draft.pkg), proof.draft.recipient, proof.draft.body)
+            val said = awaitOwner(null, prompt, 5 * 60_000L, null, modelQuestion = false)
+                .let { it as? OwnerAnswer.Said }?.text?.trim()?.lowercase()
+            val decision = dev.pocketagent.agent.crossapp.SendReviewWords.decision(said)
+            val saved = decision != DeliveryResult.Unknown && withContext(Dispatchers.IO) {
+                sendRecovery.resolveFromOwner(proof, decision)
+            }
+            if (saved) {
+                pendingSendRescue.settled(proof.draft.ledgerKey)
+                noticeFlow.update { list -> list.filterNot { it.dedupeKey == "recovery:${proof.draft.ledgerKey}" } }
+            }
+            notice(SessionNoticeKind.SEND_RECOVERED, texts.text(
+                if (saved) TextKey.SendReviewSaved else TextKey.SendReviewKept,
+            ))
+            mutable.update { it.copy(mood = Mood.Ready) }
+        }.also { job -> job.invokeOnCompletion { scope.launch { drainQueue() } } }
+    }
+
     /**
      * B4: the run's screen came back after a link drop.
      *
@@ -5941,29 +6032,27 @@ class EngineSession(
         displayId: Int,
         runId: String,
     ) {
-        val attempt = pendingSendRescue.attempt ?: return
+        if (pendingSendRescue.attempt == null && sendRecovery.pending().isEmpty()) return
         val after = runCatching { service.observeStageDisplay(displayId, runId, 1L) }.getOrNull() ?: return
-        val result = pendingSendRescue.settleFromReturningScreen(after) ?: return
-        val key = attempt.key
-        when (result) {
-            dev.pocketagent.agent.crossapp.DeliveryResult.Delivered ->
-                notice(
-                    SessionNoticeKind.SEND_RECOVERED,
-                    texts.text(TextKey.SendRecoveryConfirmed),
-                    dedupeKey = "recovered:$key",
-                )
-            dev.pocketagent.agent.crossapp.DeliveryResult.NotSent ->
-                notice(
-                    SessionNoticeKind.SEND_RECOVERED,
-                    texts.text(TextKey.SendRecoveryNotSent),
-                    dedupeKey = "recovered:$key",
-                )
-            dev.pocketagent.agent.crossapp.DeliveryResult.Unknown ->
-                notice(
-                    SessionNoticeKind.SEND_RECOVERED,
-                    texts.text(TextKey.SendRecoveryUnknown),
-                    dedupeKey = "recovered-unknown:$key",
-                )
+        val attempt = pendingSendRescue.attempt
+        val results = if (attempt != null) {
+            pendingSendRescue.settleFromReturningScreen(after)?.let { mapOf(attempt.key to it) }.orEmpty()
+        } else {
+            sendRecovery.settlePersistedFromScreen(after, sendConversations, sendBubbles)
+        }
+        results.forEach { (key, result) ->
+            val text = when (result) {
+                DeliveryResult.Delivered -> TextKey.SendRecoveryConfirmed
+                DeliveryResult.NotSent -> TextKey.SendRecoveryNotSent
+                DeliveryResult.Unknown -> TextKey.SendRecoveryUnknown
+            }
+            if (result != DeliveryResult.Unknown) {
+                noticeFlow.update { list -> list.filterNot { it.dedupeKey == "recovery:$key" } }
+            }
+            notice(
+                SessionNoticeKind.SEND_RECOVERED, texts.text(text),
+                dedupeKey = if (result == DeliveryResult.Unknown) "recovered-unknown:$key" else "recovered:$key",
+            )
         }
     }
 
@@ -6482,6 +6571,7 @@ class EngineSession(
         val unverified = dev.pocketagent.agent.display.LoopResult.HandedBack(
             dev.pocketagent.agent.display.LoopHandback.ENGINE, "cross_app_stage_unverified",
         )
+        settleSendFromReturningScreen(service, displayId, runId)
         val screen = runCatching { service.observeStageDisplay(displayId, runId, 1L) }.getOrNull()
         val pkg = when (val d = dev.pocketagent.agent.crossapp.CrossAppSendStage.decide(
             plan, sendDrafts.composition(), screen, conversations = sendConversations,
@@ -6535,9 +6625,18 @@ class EngineSession(
         // same device-facing seams from the factory — a chat whose tree is withheld is read from the picture here,
         // and a locked phone is refused rather than tapped.
         val layer = displayLayerFor(displayId, leaseId = leaseId, care = care, clock = clock, runId = runId)
-        // A cross-app stage is a separate segment under the same task: same loop as the first, so none is chosen here.
+        val sendGoal = dev.pocketagent.agent.crossapp.CrossAppSendStage.prompt(plan)
         return settlement.verdict(DisplayRun(
             engine = engineHandle,
+            engineChoice = activeEngine,
+            mikaRun = if (activeEngine == EngineChoice.Mika) mikaRunFactory(
+                runId, plan.copy(pkg = pkg, app = appLabelFor(pkg, plan)), sendGoal,
+                leaseId = leaseId, requestId = requestIdFor(runId),
+                models = modelsForRun(runId) ?: throw IllegalStateException("run models no longer active"),
+                service = service, attachments = emptyList(),
+                sendOutcome = settlement.wrap(::finishSend), wholePlan = plan,
+                stageGuard = stageGuard, meter = meter,
+            ) else null,
             // The same settlement as a single-app send: delivery is classified from the screen and the ledger
             // entry the guard wrote ahead is settled, so an unconfirmed send says so and is never repeated.
             sendOutcome = settlement.wrap(::finishSend),
@@ -6867,9 +6966,17 @@ class EngineSession(
         // a16: the same device-facing seams as the first round, from the factory. A stage whose app draws its own
         // screen (no accessibility tree) could not be read before this, and a locked phone was acted on.
         val layer = displayLayerFor(displayId, leaseId = leaseId, care = care, clock = clock, runId = runId)
-        // A staged plan's sub-step: same rule as the other segments — it runs the loop the task started on.
         val run = DisplayRun(
             engine = engineHandle,
+            engineChoice = activeEngine,
+            mikaRun = if (activeEngine == EngineChoice.Mika) mikaRunFactory(
+                runId, plan.copy(pkg = input.pkg, app = label, to = "", body = "", steps = listOf(input.subtask.title)), prompt,
+                leaseId = leaseId, requestId = requestIdFor(runId),
+                models = modelsForRun(runId) ?: throw IllegalStateException("run models no longer active"),
+                service = service, attachments = emptyList(),
+                sendOutcome = ::finishSend, wholePlan = plan,
+                step = plan.subtasks.indexOf(input.subtask), stageGuard = draftStageGuard, meter = meter,
+            ) else null,
             planner = planner,
             displayId = displayId,
             packageName = input.pkg,
@@ -7322,6 +7429,8 @@ class EngineSession(
     }
 
     override fun stop() {
+        sendReviewJob?.cancel()
+        sendReviewJob = null
         // M08b: a stop ends the approval, so it ends the draft the send guard would compare.
         runCatching { sendDrafts.clear() }
         // Invalidating the token first means anything already in flight (a callback parsed before
@@ -7340,6 +7449,7 @@ class EngineSession(
         activeRunId?.let { runId ->
             // R4 P1: the old run's frozen objects go with the Stop. A thread that has not reached the Mika factory
             // yet then looks up null and refuses; it can neither read nor overwrite the next run's freeze.
+            mikaTimelines.remove(runId)?.finish(dev.pocketagent.agent.runui.RunResult.Stopped, clock())
             clearRunState(runId)
             clearLiveStream(runId)
             liveFrames.end(runId)
@@ -7535,6 +7645,8 @@ class EngineSession(
 
     override fun close() {
         closed = true
+        mikaTimelines.values.forEach { it.finish(dev.pocketagent.agent.runui.RunResult.Stopped, clock()) }
+        mikaTimelines.clear()
         lingerTimer.cancel()
         // G6: a session that goes away never leaves a helper holding a display.
         lingering.releaseNow(dev.pocketagent.agent.display.LingeringScreen.ReleaseReason.SESSION_CLOSED)

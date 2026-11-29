@@ -177,7 +177,17 @@ wait_for_probe() {
     # `\/` inside single quotes is a literal backslash, not the `/` the script prints: this replace never matched,
     # so the poll ceiling was dead from the day it was written and a non-breaking word ran the stub to the clock
     # instead (99 polls on the stale case). The pattern below is the line exactly as `run-case.sh` has it.
-    bounded=${wait_block/'-lt $(( deadline / 1000 )) ]; do'/'-lt $(( deadline / 1000 )) ] && [ "$(cat "$probe_counter")" -lt "$polls_max" ]; do'}
+    # Bash 3.2 evaluates the arithmetic embedded in a pattern replacement before this block defines deadline.
+    # Keep this a literal replacement on macOS as well as Bash 5; the shipped loop and its verdict are unchanged.
+    bounded=$(F7_WAIT_BLOCK="$wait_block" python3 - <<'PY'
+import os
+block = os.environ["F7_WAIT_BLOCK"]
+old = '-lt $(( deadline / 1000 )) ]; do'
+new = '-lt $(( deadline / 1000 )) ] && [ "$(cat "$probe_counter")" -lt "$polls_max" ]; do'
+assert block.count(old) == 1, "the shipped wait condition changed"
+print(block.replace(old, new))
+PY
+)
     eval "$bounded"
     # The poll count is part of the answer: a terminal word the loop does not recognise still *ends* here (the poll
     # ceiling), so the state alone cannot tell "broke out at once" from "sat out the whole budget". VD01

@@ -20,6 +20,7 @@ object TaskRunHold {
     private var installed: TaskRunLedger? = null
 
     /** Publishes the process's ledger. Idempotent: installing the same instance twice keeps it. */
+    @Synchronized
     fun install(ledger: TaskRunLedger) {
         installed = ledger
     }
@@ -27,7 +28,12 @@ object TaskRunHold {
     /** The process's ledger, or null when no UI has been built in this process (a service, a test). */
     fun current(): TaskRunLedger? = installed
 
+    /** A cold service and every recreated Activity acquire the same process ledger. */
+    @Synchronized
+    fun getOrCreate(): TaskRunLedger = installed ?: TaskRunLedger().also { installed = it }
+
     /** Drops the installed ledger, for a test that must not leak one into the next. */
+    @Synchronized
     fun clear() {
         installed = null
     }

@@ -24,42 +24,24 @@ class MikaPathWiringTest {
     private val displayRun = java.io.File("src/main/java/dev/pocketagent/agent/DisplayRun.kt").readText()
 
     @Test
-    fun theFirstSegmentPicksTheLoopAndTheOtherThreeSayWhyTheyDoNot() {
-        // Four DisplayRun constructions: the first segment (which picks), and the escape continuation, the cross-app
-        // stage and a staged sub-step (which stay on the loop the task started). Each of the latter three carries a
-        // one-line reason, so a reader of any of them knows the omission is deliberate rather than forgotten.
-        val runs = constructions("DisplayRun(")
-            // `rebuildEngineFor` and the comment above it mention the name too; a construction has `engine =`.
-            .filter { it.second.contains("engine =") }
-        assertEquals("the first segment plus three later segments", 4, runs.size)
-        val picking = runs.filter { it.second.contains("engineChoice = activeEngine") }
-        assertEquals("exactly one construction picks the loop", 1, picking.size)
-        runs.filter { it !in picking }.forEach { (line, body) ->
-            val where = labelBefore(line) + "\n" + body
-            assertTrue(
-                "EngineSession.kt:$line is a later segment and must say so in a comment",
-                where.contains("loop the task started") ||
-                    where.contains("stays on the loop") ||
-                    where.contains("same loop as the first"),
-            )
+    fun everySegmentUsesTheTasksFrozenLoopAndHasAMikaFactory() {
+        val runs = constructions("DisplayRun(").filter { it.second.contains("engine =") }
+        assertEquals("first, continuation, send and subtask", 4, runs.size)
+        runs.forEach { (line, body) ->
+            assertTrue("EngineSession.kt:$line silently defaults to the old loop", body.contains("engineChoice = activeEngine"))
+            assertTrue("EngineSession.kt:$line has no conditional Mika factory", body.contains("mikaRun = if (activeEngine == EngineChoice.Mika)"))
+            assertTrue("EngineSession.kt:$line must use the session's shared factory", body.contains("mikaRunFactory("))
         }
     }
 
     @Test
-    fun theMikaFactoryAndCardAreOnlyPassedOnTheMikaPath() {
-        // The old path must be byte-for-byte what it was: a ledger on an Old run would publish card events nothing
-        // reads, and a factory would be a second loop reachable one branch away.
-        val picking = constructions("DisplayRun(").filter { it.second.contains("engineChoice = activeEngine") }
-        assertEquals("one construction picks, so one is checked", 1, picking.size)
-        val (line, body) = picking.single()
-        assertTrue(
-            "EngineSession.kt:$line must gate runLedger on the Mika choice",
-            body.contains("runLedger = if (activeEngine == EngineChoice.Mika)"),
-        )
-        assertTrue(
-            "EngineSession.kt:$line must gate mikaRun on the Mika choice",
-            body.contains("mikaRun = if (activeEngine == EngineChoice.Mika)"),
-        )
+    fun theFirstSegmentPassesItsCardOnlyOnTheMikaPath() {
+        val first = constructions("DisplayRun(").first { it.second.contains("engine =") }.second
+        assertTrue(first.contains("runLedger = if (activeEngine == EngineChoice.Mika)"))
+        assertTrue(first.contains("mikaRun = if (activeEngine == EngineChoice.Mika)"))
+        val factory = source.substringAfter("private fun mikaRunFactory(").substringBefore("private fun taskRowFor")
+        assertTrue("all segments publish through one task timeline", factory.contains("publishEvent = events"))
+        assertTrue("the factory cannot reset the task's ledger", factory.contains("TaskRunHold.current()"))
     }
 
     /** The 14 lines of comment above a construction, which is where a segment says which loop it is on. */

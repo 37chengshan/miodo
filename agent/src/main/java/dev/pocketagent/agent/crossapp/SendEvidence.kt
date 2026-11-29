@@ -562,10 +562,17 @@ class DraftSendGuard(
      * durable transaction. A refusal here is executed by the gate — nothing reaches the screen without a record.
      */
     override fun onDispatchAuthorized(request: ActionRequest, approval: Approval?): SendProblem? {
+        return reserve(approval, null)
+    }
+
+    override fun onDispatchAuthorized(request: ActionRequest, approval: Approval?, fresh: Observation): SendProblem? =
+        reserve(approval, fresh)
+
+    private fun reserve(approval: Approval?, fresh: Observation?): SendProblem? {
         val ledger = ledger ?: return null
         val draft = approved() ?: return SendProblem.StaleApproval
         val origin = approval?.let(ownerAuth::origin) ?: ApprovalOrigin.Unknown
-        return when (val begin = ledger.beginDispatch(draft, origin)) {
+        return when (val begin = ledger.beginDispatch(draft, origin, fresh, conversations, bubbles)) {
             is SendLedger.DispatchBegin.Recorded -> null
             is SendLedger.DispatchBegin.Refused -> begin.problem
         }
@@ -589,7 +596,10 @@ class DraftSendGuard(
 class SendLedger(
     private val store: KeyValueStore,
     private val clock: () -> Long = { System.currentTimeMillis() },
+    private val recoveryCodec: SendRecoveryCodec? = null,
 ) {
+
+    constructor(store: KeyValueStore, clock: () -> Long) : this(store, clock, null)
 
     /** A send's persisted state. */
     sealed interface State {
@@ -632,16 +642,29 @@ class SendLedger(
      * A store that cannot write durably answers [DispatchBegin.Refused] with [SendProblem.LedgerUnavailable] —
      * the send then does not happen, because an unrecorded send could be repeated as a first attempt.
      */
-    fun beginDispatch(draft: ApprovedSend, origin: ApprovalOrigin = ApprovalOrigin.Unknown): DispatchBegin =
+    fun beginDispatch(
+        draft: ApprovedSend,
+        origin: ApprovalOrigin = ApprovalOrigin.Unknown,
+        before: Observation? = null,
+        conversations: ConversationReader = ConversationReader.ByRef,
+        bubbles: BubbleReader = BubbleReader.ByRef,
+    ): DispatchBegin =
         synchronized(lock) {
             val key = draft.ledgerKey
             val existing = read(key)
-            val conflicting = records().any { it.key != key && it.blocks && it.bodyKey == bodyKeyOf(draft) }
+            val conflicting = records().any { it.key != key && it.blocks && (it.bodyKey.isEmpty() || it.bodyKey == bodyKeyOf(draft)) }
+            if (conflicting || existing?.state?.isBlocking == true || existing?.state is State.Settled) {
+                return DispatchBegin.Refused(SendProblem.AlreadyPending)
+            }
+            val codec = recoveryCodec
+            val proof = if (before != null && codec != null) {
+                val snapshot = SendRecoverySnapshot.capture(draft, before, conversations, bubbles)
+                    ?: return DispatchBegin.Refused(SendProblem.Unreadable)
+                runCatching { codec.encode(snapshot) }.getOrNull()
+                    ?: return DispatchBegin.Refused(SendProblem.LedgerUnavailable)
+            } else null
             when {
-                conflicting -> return DispatchBegin.Refused(SendProblem.AlreadyPending)
-                existing?.state?.isBlocking == true -> return DispatchBegin.Refused(SendProblem.AlreadyPending)
-                existing?.state is State.Settled -> return DispatchBegin.Refused(SendProblem.AlreadyPending)
-                put(key, encode("dispatching", bodyKeyOf(draft), draft.runId, origin.name)) -> DispatchBegin.Recorded(key)
+                put(key, encode("dispatching", bodyKeyOf(draft), draft.runId, origin.name), proof) -> DispatchBegin.Recorded(key)
                 else -> DispatchBegin.Refused(SendProblem.LedgerUnavailable)
             }
         }
@@ -659,7 +682,9 @@ class SendLedger(
         val existing = read(key)
         val body = existing?.bodyKey?.takeIf { it.isNotEmpty() } ?: draft?.let(::bodyKeyOf).orEmpty()
         val run = existing?.runId?.takeIf { it.isNotEmpty() } ?: draft?.runId.orEmpty()
-        put(key, encode(stateWire(result), body, run, ""))
+        val saved = put(key, encode(stateWire(result), body, run, ""))
+        if (saved && result != DeliveryResult.Unknown) store.remove("send.recovery.$key")
+        saved
     }
 
     /** The explicit settle API: the key is the draft's, never an action id the caller invented. */
@@ -696,7 +721,7 @@ class SendLedger(
      */
     fun conflicts(draft: ApprovedSend, exceptKey: String? = null): Boolean =
         synchronized(lock) {
-            records().any { it.key != exceptKey && it.blocks && it.bodyKey == bodyKeyOf(draft) }
+            records().any { it.key != exceptKey && it.blocks && (it.bodyKey.isEmpty() || it.bodyKey == bodyKeyOf(draft)) }
         }
 
     /** Which way the card was answered, when a record kept that fact. */
@@ -708,6 +733,35 @@ class SendLedger(
     fun unconfirmed(): List<String> = synchronized(lock) {
         records().filter { it.state == State.Dispatching || it.state == State.Settled(DeliveryResult.Unknown) }
             .map { it.key }
+    }
+
+    /** Missing, legacy or undecryptable evidence never removes an unresolved reservation. */
+    fun recoverySnapshot(key: String): SendRecoverySnapshot? = synchronized(lock) {
+        if (key !in unconfirmed()) return null
+        val encoded = store.get("send.recovery.$key") ?: return null
+        recoveryCodec?.decode(key, encoded)?.takeIf { proof ->
+            val current = read(key)
+            current?.bodyKey == bodyKeyOf(proof.draft) && current.runId == proof.draft.runId
+        }
+    }
+
+    /** Read-only post-restart reconciliation; a durable write is required before reporting delivery. */
+    fun reconcilePersisted(key: String, after: Observation, conversations: ConversationReader, bubbles: BubbleReader): DeliveryResult? = synchronized(lock) {
+        val proof = recoverySnapshot(key) ?: return null
+        val result = proof.classify(after, conversations, bubbles)
+        if (result == DeliveryResult.Unknown) return result
+        if (record(key, result, proof.draft)) result else DeliveryResult.Unknown
+    }
+
+    /** A local owner's explicit review updates bookkeeping only; the next send still needs a fresh approval. */
+    internal fun resolveFromOwner(reviewed: SendRecoverySnapshot, result: DeliveryResult): Boolean = synchronized(lock) {
+        if (result == DeliveryResult.Unknown) return false
+        val draft = reviewed.draft
+        val current = read(draft.ledgerKey) ?: return false
+        if (!current.blocks || current.bodyKey != bodyKeyOf(draft) || recoverySnapshot(draft.ledgerKey)?.draft != draft) return false
+        val saved = put(draft.ledgerKey, encode(stateWire(result), current.bodyKey, current.runId, ApprovalOrigin.Owner.name))
+        if (saved) store.remove("send.recovery.${draft.ledgerKey}")
+        saved
     }
 
     /**
@@ -724,12 +778,12 @@ class SendLedger(
         after: Observation,
         approved: ApprovedSend? = null,
         bubbles: BubbleReader = BubbleReader.ByRef,
-    ): DeliveryResult? {
+        conversations: ConversationReader = ConversationReader.ByRef,
+    ): DeliveryResult? = synchronized(lock) {
         val current = state(key)
         if (current !is State.Dispatching && current != State.Settled(DeliveryResult.Unknown)) return null
-        val result = SendEvidence.classifyPostSend(before, after, approved, bubbles)
-        record(key, result, approved)
-        return result
+        val result = SendEvidence.classifyPostSend(before, after, approved, bubbles, conversations)
+        if (record(key, result, approved)) result else DeliveryResult.Unknown
     }
 
     private data class Record(
@@ -748,15 +802,21 @@ class SendLedger(
         get() = this == State.Dispatching || this == State.Settled(DeliveryResult.Unknown)
 
     /** One durable write: the record and the index together, or nothing. */
-    private fun put(key: String, value: String): Boolean {
+    private fun put(key: String, value: String, proof: String? = null): Boolean {
         val index = store.get(KEY_INDEX)?.split('\n')?.filter { it.isNotBlank() }?.toMutableSet() ?: mutableSetOf()
         index.add(key)
-        return store.putAll(
-            mapOf(
-                prefix + key to value,
-                KEY_INDEX to index.joinToString("\n"),
-            ),
-        )
+        val values = buildMap {
+            put(prefix + key, value)
+            put(KEY_INDEX, index.joinToString("\n"))
+            if (proof != null) put("send.recovery.$key", proof)
+        }
+        val previous = values.keys.associateWith(store::get)
+        if (store.putAll(values)) return true
+        // SharedPreferences may update memory even when commit() fails. Restore the previous visible state,
+        // so the caller's Unknown cannot be followed by an in-memory Delivered on the next read.
+        store.putAll(previous.mapNotNull { (k, v) -> v?.let { k to it } }.toMap())
+        previous.filterValues { it == null }.keys.forEach(store::remove)
+        return false
     }
 
     private fun read(key: String): Record? {
@@ -773,7 +833,11 @@ class SendLedger(
         return Record(
             key = key,
             state = state,
-            bodyKey = parts.getOrNull(1).orEmpty(),
+            bodyKey = parts.getOrNull(1).orEmpty().let { body ->
+                if (body.startsWith("b64:")) runCatching {
+                    String(java.util.Base64.getDecoder().decode(body.removePrefix("b64:")), Charsets.UTF_8)
+                }.getOrDefault("") else body
+            },
             runId = parts.getOrNull(2).orEmpty(),
             extra = if (parts.size >= 5) parts.getOrNull(3).orEmpty() else "",
         )
@@ -794,9 +858,9 @@ class SendLedger(
             DeliveryResult.Unknown -> "unknown"
         }
 
-        /** `state@bodyKey@runId@extra@ts` — the body key never contains `@`. */
+        /** Base64 frames routes that contain @; the reader also accepts the original unframed records. */
         fun encode(state: String, bodyKey: String, runId: String, extra: String): String =
-            "$state@$bodyKey@$runId@$extra@${System.currentTimeMillis()}"
+            "$state@b64:${java.util.Base64.getEncoder().encodeToString(bodyKey.toByteArray(Charsets.UTF_8))}@$runId@$extra@${System.currentTimeMillis()}"
 
         /**
          * The message's identity across runs: app, conversation route, SHA-256 of the folded body.

@@ -424,7 +424,7 @@ internal class DispatchGate(
                 // under the commit lock and immediately before physical input; a crash after this point still
                 // leaves the durable "may have executed" record and never permits an automatic resend.
                 if (sendIsAuthorised) {
-                    config.sendGuard.onDispatchAuthorized(request, approval)?.let { problem ->
+                    config.sendGuard.onDispatchAuthorized(request, approval, validationObservation)?.let { problem ->
                         val refusal = GateRefusal(refuse(problem.wire), Stage.REJECTED)
                         return@withCommitLock FinalOutcome.Refuse(
                             GateOutcome(refusal.result, dispatched = false, refusal = refusal),
