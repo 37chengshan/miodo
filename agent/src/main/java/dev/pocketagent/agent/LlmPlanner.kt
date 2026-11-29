@@ -41,9 +41,21 @@ private fun installedAppsForPrompt(context: Context): List<String> =
  * [installedAppsForPrompt]), one line per package, sorted so two turns produce identical bytes.
  */
 internal fun installedAppLines(apps: List<dev.pocketagent.agent.knowledge.AppNameResolver.InstalledApp>): List<String> =
+    installedAppPairs(apps).map { (pkg, label) -> "$label = $pkg" }
+
+/**
+ * The same list as `(package, label)`, after the one dedupe/sort rule [installedAppLines] renders.
+ *
+ * The Mika path needs pairs: its loop takes `(package, label)` for knowledge matching and app-name labels, while the
+ * model reads the rendered lines. Both come from here so a list that says 淘宝 = com.taobao.taobao and the labels
+ * the loop resolves cannot disagree — and a second copy of the sort order is how C4/C6 would come back.
+ */
+internal fun installedAppPairs(
+    apps: List<dev.pocketagent.agent.knowledge.AppNameResolver.InstalledApp>,
+): List<Pair<String, String>> =
     apps.distinctBy { it.pkg }
         .sortedWith(compareBy({ it.label.lowercase() }, { it.pkg }))
-        .map { "${it.label} = ${it.pkg}" }
+        .map { it.pkg to it.label }
 
 /**
  * The real planner. Settings and the key are read from their stores on **every** plan, so saving a

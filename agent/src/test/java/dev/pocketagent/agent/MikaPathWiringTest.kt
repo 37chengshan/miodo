@@ -143,6 +143,36 @@ class MikaPathWiringTest {
         assertTrue("and a non-debug build must be the default, Mika", "EngineChoice.Mika" in branch.substringAfter("} else {"))
     }
 
+    @Test
+    fun theSessionAsksAboutAnAppClosedDisplayLikeADisplayLostOne() {
+        // H8/H18: a host ending must reach the one EscapePolicy question the old loop uses — Auto asks before
+        // continuing on the owner's screen, VirtualOnly stops, and a yes continues. A new reason that skipped this
+        // block would end every app-closed task with no way to carry on.
+        val block = source.substringAfter("val screenLost = result is", "").substringBefore("val helperLine")
+        assertTrue("the app-closed reason is recognised", "LoopHandback.APP_CLOSED" in block)
+        assertTrue("and goes through the same resolution", "if (escaped || screenLost || appClosed)" in block)
+        assertTrue("with its own degrade cause", "DegradeCause.APP_CLOSED_BY_SYSTEM" in block)
+    }
+
+    @Test
+    fun theMikaFactoryCarriesHistoryAppsAndTheHostSeams() {
+        // C1/C7: prior turns are the conversation's own allowed rows, paired for Mika; B4/C6: the app list is the
+        // old planner's sorted list. b16/H8: the display and the escape watcher are the session's live facts, and
+        // W2a/F2/F3: the owner wait is the same port the old loop uses. Each is a parameter whose default would
+        // silently leave the Mika path without it.
+        val factory = source.substringAfter("private fun mikaRunFactory(", "").substringBefore("private fun taskRowFor")
+        for (needed in listOf(
+            "priorTurns = dev.pocketagent.agent.mikaTurnsOf(",
+            "installedApps = installed,",
+            "displayExists = { service.displayExists(displayId) },",
+            "listTasks = if (leaseId != null)",
+            "moveTask = if (leaseId != null)",
+            "waitForOwner = waitForOwner,",
+        )) {
+            assertTrue("the Mika factory must wire `$needed`", needed in factory)
+        }
+    }
+
     /** Each `name(` call, with its start line and full argument text. */
     private fun constructions(name: String): List<Pair<Int, String>> = bracketCalls(source, name)
 

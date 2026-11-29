@@ -1,10 +1,18 @@
 package dev.pocketagent.agent.mika
 
 import com.wangzan101.mika.core.agent.AgentLoop
+import com.wangzan101.mika.core.agent.FailKind
 import com.wangzan101.mika.core.agent.RetryPolicy
 import com.wangzan101.mika.core.agent.SpeedFlags
 import com.wangzan101.mika.core.agent.TaskState as MikaTaskState
+import com.wangzan101.mika.core.agent.Turn
 import com.wangzan101.mika.core.assembly.toolDispatcher
+import com.wangzan101.mika.core.run.RunId
+import com.wangzan101.mika.core.run.RunInbox
+import com.wangzan101.mika.core.run.RunInput
+import com.wangzan101.mika.core.run.RunSpec
+import com.wangzan101.mika.core.tool.HandBack
+import com.wangzan101.mika.core.tool.HandBackOutcome
 import com.wangzan101.mika.core.model.Capabilities
 import com.wangzan101.mika.core.model.ModelReply
 import com.wangzan101.mika.core.model.StopReason
@@ -16,14 +24,24 @@ import dev.pocketagent.agent.runui.RunResult
 import dev.pocketagent.agent.runui.RunUiEvent
 import dev.pocketagent.agent.runui.StepUiState
 import dev.pocketagent.agent.runui.TaskRunLedger
+import dev.pocketagent.agent.display.DisplayPlanningView
+import dev.pocketagent.agent.display.MechanicalBudget
+import dev.pocketagent.agent.display.OwnerAnswer
+import dev.pocketagent.agent.display.WaitForOwner
 import dev.pocketagent.agent.runui.ToolOutcome
 import dev.pocketagent.contracts.ActionStatus
 import dev.pocketagent.engine.EvidenceLedger
+import dev.pocketagent.engine.ObservationFacts
+import dev.pocketagent.m0c.display.TaskMove
+import dev.pocketagent.obstacle.HumanReason
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -115,6 +133,50 @@ internal class MikaRun(
         val media: ScreenObservationMedia = ScreenObservationMedia(),
         /** Tool names withheld from the model because this host does not back them yet. */
         val disabledTools: Set<String> = UNBACKED_PHONE_TOOLS,
+        /**
+         * G3a/C1/C7: the earlier turns of this conversation, through Mika's own history mechanism.
+         *
+         * `AgentLoop.run(RunSpec)` puts them in a pinned `prior_turns` context block (clip = Int.MAX_VALUE), so the
+         * current goal is never compressed away and the model can resolve "try that again" without asking which
+         * task.
+         * Empty for a caller with no conversation (a test, a one-shot).
+         */
+        val priorTurns: List<Turn> = emptyList(),
+        /**
+         * C4/C6: the phone's installed apps, `(package, label)`, sorted by label the way `installedAppLines` sorts.
+         *
+         * Two uses: the loop's `installedApps` input (knowledge matching and app-name labels), and one block in the
+         * system prompt, because a list the model does not receive is a fact it will deny ("Taobao is not
+         * installed").
+         */
+        val installedApps: List<Pair<String, String>> = emptyList(),
+        /**
+         * b16: whether the task's display still exists. Asked before and after every read, like the old loop.
+         *
+         * Defaulted true for every host without a device layer; the session's factory passes the platform's answer.
+         */
+        val displayExists: () -> Boolean = { true },
+        /** VD-1124 §3: the shell's root-task listing and the move that brings an escaped task home. Null on main. */
+        val listTasks: (() -> List<TaskMove.RootTask>?)? = null,
+        val moveTask: ((Int) -> TaskMove.MoveOutcome?)? = null,
+        /** True while a hand-over is in progress: the app being on the owner's screen is then intended. */
+        val handedOver: () -> Boolean = { false },
+        /**
+         * W2a/F2/F3: where the loop's `hand_to_user` waits for the owner.
+         *
+         * Null keeps Mika's own LocalInteraction behaviour (a caller with no UI); the session passes the same
+         * [WaitForOwner] the old loop uses, so the concrete reason reaches the card and "handled it" can be bounded.
+         */
+        val waitForOwner: WaitForOwner? = null,
+        /** How long one owner wait may last; the old loop's one hour. */
+        val handoverTimeoutMs: Long = dev.pocketagent.agent.display.OWNER_WAIT_MS,
+        /**
+         * The owner-facing sentence for a [MikaHostEnding], or null to use its wire detail.
+         *
+         * The session has the copy table and the app label, so a card can say "the system closed Notion" rather
+         * than a code.
+         */
+        val hostEndingText: (MikaHostEnding) -> String? = { null },
     )
 
     /** What a finished run tells the session. [status] is the loop's own ending, not a sentence. */
@@ -125,6 +187,10 @@ internal class MikaRun(
         val reason: String?,
         val stoppedAtMs: Long?,
         val actions: List<GateScreenPort.GateAction>,
+        /** Non-null when the host itself ended the run: display lost, app closed, an empty tree, or an escaped app. */
+        val hostEnding: MikaHostEnding? = null,
+        /** The host's wire-level rule (`display_lost`, `vd-escape`, `app_closed_by_system`, `empty_tree_no_effect`). */
+        val hostDetail: String? = null,
     )
 
     /** A run in flight, as the session holds it. */
@@ -179,27 +245,29 @@ internal class MikaRun(
     /** F5C item 6: writes this run's observation rows, one per read whose tool result reaches the bridge. */
     private val observeTrace = MikaObserveTrace(options.observeTrace)
 
+    /** F12: the last tool the model called, including tools that never reach the port (end_not_done, hand_to_user). */
+    @Volatile
+    private var lastTool: String? = null
+
     /** What the run ended with, once it has. Read by an inline caller that wanted the outcome, not a handle. */
     @Volatile
     private var finished: Finished? = null
 
+    /** The loop currently running, so a host fact found while waiting can stop it. */
+    @Volatile
+    private var currentLoop: AgentLoop? = null
+
+    /** A host decision waits here when it is made off the loop's coroutine (the owner wait); read after it ends. */
+    @Volatile
+    private var pendingHalt: MikaHalt? = null
+
+    /** F3: "handled it" on an unchanged screen is the old loop's mechanical bound, not a new counter. */
+    private val handledUnchanged = MechanicalBudget()
+
     /** Starts the run on [scope]; the returned handle is what the session keeps for stop and for its timeline. */
     fun start(scope: CoroutineScope): Handle {
         check(started.compareAndSet(false, true)) { "a run starts once" }
-        val port = GateScreenPort(
-            engine = options.engine,
-            displayId = options.displayId,
-            packageName = options.pkg,
-            runId = options.runId,
-            clock = options.clock,
-            observe = { boundObservation(options).also { lastRead = it; observeTrace.read(it) } },
-            latestStamp = { options.latestStamp() },
-            onAction = { action -> publishAction(action) },
-            waiter = ScreenQuietWaiter(contentVersion = options.contentVersion),
-            launchApp = options.launchApp,
-            installedApps = options.listApps,
-            media = options.media,
-        )
+        val port = createPort()
         val startedAt = options.clock()
         val job = scope.launch {
             runLoop(port, startedAt)
@@ -217,20 +285,7 @@ internal class MikaRun(
      */
     suspend fun runInline(): Finished {
         check(started.compareAndSet(false, true)) { "a run starts once" }
-        val port = GateScreenPort(
-            engine = options.engine,
-            displayId = options.displayId,
-            packageName = options.pkg,
-            runId = options.runId,
-            clock = options.clock,
-            observe = { boundObservation(options).also { lastRead = it; observeTrace.read(it) } },
-            latestStamp = { options.latestStamp() },
-            onAction = { action -> publishAction(action) },
-            waiter = ScreenQuietWaiter(contentVersion = options.contentVersion),
-            launchApp = options.launchApp,
-            installedApps = options.listApps,
-            media = options.media,
-        )
+        val port = createPort()
         return try {
             runLoop(port, options.clock())
             finished ?: Finished(options.runId, MikaTaskState.Cancelled, null, null, options.clock(), port.actions.toList())
@@ -239,6 +294,45 @@ internal class MikaRun(
             // recorded the outcome; nothing may be thrown from the finally itself.
             runCatching { stopInFlight(port) }
         }
+    }
+
+    /**
+     * The one port a run talks to the phone through, with the host's own checks in front of every read.
+     *
+     * The guard needs the port's recorded actions to count taps that changed nothing, and the port needs the guard
+     * for its reads; the small holder breaks that cycle without a second observation path.
+     */
+    private fun createPort(): GateScreenPort {
+        val holder = arrayOfNulls<GateScreenPort>(1)
+        val guard = MikaHostGuard(
+            displayId = options.displayId,
+            pkg = options.pkg,
+            displayExists = options.displayExists,
+            handedOver = options.handedOver,
+            listTasks = options.listTasks,
+            moveTask = options.moveTask,
+            observe = { boundObservation(options) },
+            clock = options.clock,
+            actions = { holder[0]?.actions?.toList().orEmpty() },
+            log = { line -> DisplayPlanningView.logger(line) },
+        )
+        val port = GateScreenPort(
+            engine = options.engine,
+            displayId = options.displayId,
+            packageName = options.pkg,
+            runId = options.runId,
+            clock = options.clock,
+            observe = { guard.read().also { lastRead = it; observeTrace.read(it) } },
+            latestStamp = { options.latestStamp() },
+            onAction = { action -> publishAction(action) },
+            waiter = ScreenQuietWaiter(contentVersion = options.contentVersion),
+            launchApp = options.launchApp,
+            // CAP-3's live list when the host gives one, else MSP's list captured at task start: one source for the model.
+            installedApps = { options.listApps().ifEmpty { options.installedApps } },
+            media = options.media,
+        )
+        holder[0] = port
+        return port
     }
 
     /** The last ending, for a caller that ran the loop inline and wants it without a handle. */
@@ -286,7 +380,7 @@ internal class MikaRun(
         val loop = AgentLoop(
             model = options.model,
             tools = tools,
-            basePrompt = MIKA_BASE_PROMPT,
+            basePrompt = basePromptWithApps(),
             // A step budget is the host's, not the loop's default: a screen loop that never ends is a run the owner
             // has to kill, and Mika's own default is meant for a supervised agent.
             maxSteps = options.maxSteps,
@@ -294,19 +388,154 @@ internal class MikaRun(
             retry = RetryPolicy(),
             flags = options.flags,
             clock = options.clock,
+            // C4/C6: the same installed list the old planner puts in its prompt, for Mika's knowledge matching and
+            // app-name labels. The prompt block above is what the model reads; this is what the loop's own matching
+            // uses, and both come from one sorted list so they cannot disagree.
+            installedApps = { options.installedApps },
         )
+        currentLoop = loop
         // F5C item 5: the loop's own state is the trace's turn. Bound here, before the first model call, so even
         // that call's row names the step it belongs to.
         options.turnSource?.bind { loop.state.value }
-        val ending: MikaTaskState = try {
-            // The simple entry point: no inbox means no mid-run steer, which is what a run the session owns wants —
-            // a second sentence is the session's to queue, not the loop's to consume (H9).
-            loop.run(options.goal)
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            finish(MikaTaskState.Cancelled, null, null, startedAt, port)
-            throw e
+        // F2/F3: `hand_to_user` waits inside the loop; the session's own wait port is how the card learns the concrete
+        // reason and how "handled it" comes back. Without it the loop would wait for an answer nobody can send.
+        val inbox = RunInbox()
+        coroutineScope {
+            val ownerWatcher = if (options.waitForOwner != null) {
+                launch { watchOwner(loop, inbox) }
+            } else {
+                null
+            }
+            val ending: MikaTaskState = try {
+                // RunSpec carries the conversation's earlier turns into Mika's own pinned context block (G3a), so
+                // "现在再试一下" resolves against what this conversation already said; the goal itself is the task
+                // message and is never compressed away.
+                loop.run(
+                    RunSpec(
+                        id = RunId(options.runId),
+                        goal = options.goal,
+                        threadId = options.runId,
+                        priorTurns = options.priorTurns,
+                    ),
+                    inbox,
+                )
+            } catch (e: CancellationException) {
+                ownerWatcher?.cancel()
+                // A host fact carried as cancellation is not the owner's Stop: it has its own ending and reason.
+                val host = pendingHalt ?: (e as? MikaHalt)
+                if (host != null) {
+                    finish(host, startedAt, port)
+                    return@coroutineScope
+                }
+                finish(MikaTaskState.Cancelled, null, null, startedAt, port)
+                throw e
+            } finally {
+                ownerWatcher?.cancel()
+            }
+            val host = pendingHalt
+            if (host != null) {
+                finish(host, startedAt, port)
+            } else {
+                finish(ending, answerOf(ending), reasonOf(ending), startedAt, port)
+            }
         }
-        finish(ending, answerOf(ending), reasonOf(ending), startedAt, port)
+    }
+
+    /**
+     * C4/C6: Mika's base prompt plus the phone's installed apps, as `label = package` lines.
+     *
+     * The old planner sends this list as data with a header ("choose a package only from this list") so the model
+     * cannot deny an app that is on the phone. It is the same rendered list (`installedAppLines`), one heading, and
+     * no cap: a truncated list is what made the model say Taobao was not installed.
+     */
+    private fun basePromptWithApps(): String {
+        val apps = options.installedApps
+        if (apps.isEmpty()) return MIKA_BASE_PROMPT
+        return buildString {
+            append(MIKA_BASE_PROMPT)
+            append("\n\nApps installed on this phone (label = package); choose a package only from this list:\n")
+            apps.forEach { (pkg, label) -> append("- ").append(label).append(" = ").append(pkg).append('\n') }
+        }.trimEnd()
+    }
+
+    /**
+     * F2/F3: while the loop waits on `hand_to_user`, ask the owner through the session's own wait.
+     *
+     * The wait is started from Mika's state, which carries the loop's concrete reason and message; the request path
+     * stays the session's `WaitForOwner`, so the card is the same card the old loop opens (not a second prompt). The
+     * answer becomes Mika's `HandBack`, with the loop's own `askId` so a late button cannot answer a later ask.
+     */
+    private suspend fun watchOwner(loop: AgentLoop, inbox: RunInbox) {
+        val wait = options.waitForOwner ?: return
+        loop.state.collect { state ->
+            if (state is MikaTaskState.WaitingTakeover) {
+                // A later state change (or Stop) cancels this collect, and the answer is then dropped with it.
+                // A hand-over, not a question: the model's message is the card's detail, while the kind comes from
+                // the reason ("login" opens a take-over card; an unnamed reason opens the blocked card). Passing it
+                // as a question would offer Answer/Skip/Cancel and no way to take the screen.
+                val answer = try {
+                    wait.takeOver(
+                        reason = humanReasonOf(state.reason),
+                        detail = state.message,
+                        timeoutMs = options.handoverTimeoutMs,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    DisplayPlanningView.logger("mika-owner-wait failed=${e.javaClass.simpleName}")
+                    null
+                }
+                DisplayPlanningView.logger("mika-owner-wait reason=${state.reason} answered=${answer != null}")
+                val back = handBackFor(answer, state)
+                inbox.send(RunInput.HandBack(back, loop.activeAsk?.askId))
+                if (pendingHalt != null) return@collect
+            }
+        }
+    }
+
+    /**
+     * What the owner's answer means to Mika's `hand_to_user`, and F3's bound on an unchanged screen.
+     *
+     * "Handled it" on the screen the step was refused on twice in a row is the measured card that reappears with
+     * nothing changed; the same [MechanicalBudget] the old loop uses ends the run with `owner_handled_unchanged`
+     * rather than asking again. Before that it tells the model, through the tool result's note, that the screen did
+     * not move — so the retry can differ from the attempt that failed.
+     */
+    private fun handBackFor(answer: OwnerAnswer?, state: MikaTaskState.WaitingTakeover): HandBack {
+        if (answer === OwnerAnswer.Handled) {
+            val signature = lastRead?.let(ObservationFacts::screenSignature)
+            val after = runCatching { options.observe() }.getOrNull()?.let(ObservationFacts::screenSignature)
+            if (signature != null && after == signature) {
+                val verdict = handledUnchanged.record("owner_handled_unchanged", signature, options.runId, 0)
+                if (verdict is MechanicalBudget.Verdict.Stuck) {
+                    haltAndStop(MikaHalt(MikaHostEnding.OwnerHandledUnchanged, verdict.reason))
+                    return HandBack(HandBackOutcome.aborted)
+                }
+                return HandBack(HandBackOutcome.complete, note = OWNER_HANDLED_UNCHANGED)
+            }
+            after?.let(handledUnchanged::recordSuccess)
+        }
+        return when (answer) {
+            OwnerAnswer.Handled -> HandBack(HandBackOutcome.complete)
+            OwnerAnswer.FinishedMyself -> HandBack(HandBackOutcome.complete, userFinished = true)
+            OwnerAnswer.Skipped -> HandBack(HandBackOutcome.skipped)
+            is OwnerAnswer.Said -> HandBack(HandBackOutcome.complete, note = answer.text)
+            null -> HandBack(HandBackOutcome.timeout)
+        }
+    }
+
+    /** The loop waits off its own coroutine here, so stopping it means both cancelling it and leaving the reason. */
+    private fun haltAndStop(halt: MikaHalt) {
+        pendingHalt = halt
+        currentLoop?.cancel()
+    }
+
+    /** The old loop's reason names, for the card's kind; "other", "decision" and "access_blocked" have no human kind. */
+    private fun humanReasonOf(reason: String): HumanReason? = when (reason) {
+        "captcha" -> HumanReason.CAPTCHA
+        "login" -> HumanReason.LOGIN
+        "payment" -> HumanReason.PAYMENT
+        else -> null
     }
 
     /**
@@ -321,6 +550,7 @@ internal class MikaRun(
             when (e) {
                 is RunEvent.ModelReply -> {
                     e.tool?.let { name ->
+                        lastTool = "${e.toolCallId ?: name}/$name"
                         // F5C item 4: the card pairs a result with its call by the call's id, so the running entry
                         // is keyed by the model's own call id (`toolCallId`). Keying it by the tool *name* was the
                         // defect: two `phone_tap` calls in a row are two calls, and the second overwrote the first's
@@ -395,12 +625,24 @@ internal class MikaRun(
         if (step > 0) Unit
     }
 
-    private fun finish(ending: MikaTaskState, answer: String?, reason: String?, startedAt: Long, port: ScreenPort) {
+    private fun finish(
+        ending: MikaTaskState,
+        answer: String?,
+        reason: String?,
+        startedAt: Long,
+        port: ScreenPort,
+        hostEnding: MikaHostEnding? = null,
+        hostDetail: String? = null,
+    ) {
         val result = when (ending) {
             is MikaTaskState.Succeeded -> RunResult.Done
             is MikaTaskState.Cancelled -> RunResult.Stopped
             else -> RunResult.Failed
         }
+        // F12: one line per ending, with the identity of the last action and the loop's own reason. A release build
+        // has no run record to read, so logcat is the only evidence of why a task stopped; screen text and typed
+        // input never appear here.
+        logEnding(ending, reason, hostEnding, hostDetail, port)
         publish(
             RunUiEvent.Ended(
                 runId = options.runId, seq = nextSeq(), atMs = options.clock(),
@@ -411,9 +653,52 @@ internal class MikaRun(
             runId = options.runId, status = ending, answer = answer, reason = reason,
             stoppedAtMs = if (result == RunResult.Stopped) options.clock() else null,
             actions = (port as? GateScreenPort)?.actions.orEmpty(),
+            hostEnding = hostEnding,
+            hostDetail = hostDetail,
         )
         finished = record
         options.onFinished(record)
+    }
+
+    /** A host ending, in the same shape as any other so the card and the session read one vocabulary. */
+    private fun finish(halt: MikaHalt, startedAt: Long, port: ScreenPort) {
+        val sentence = options.hostEndingText(halt.ending) ?: halt.detail
+        finish(
+            MikaTaskState.Failed(sentence, FailKind.Guard),
+            answer = null,
+            reason = sentence,
+            startedAt = startedAt,
+            port = port,
+            hostEnding = halt.ending,
+            hostDetail = halt.detail,
+        )
+    }
+
+    private fun logEnding(
+        ending: MikaTaskState,
+        reason: String?,
+        hostEnding: MikaHostEnding?,
+        hostDetail: String?,
+        port: ScreenPort,
+    ) {
+        val last = (port as? GateScreenPort)?.actions?.lastOrNull()
+        val kind = when (ending) {
+            is MikaTaskState.Succeeded -> "done"
+            is MikaTaskState.Cancelled -> "stopped"
+            is MikaTaskState.Failed -> "failed"
+            else -> "other"
+        }
+        // A host ending's rule *is* its wire fact; otherwise the loop's own reason and FailKind are the answer.
+        val engineReason = hostDetail ?: reason ?: "none"
+        val rule = hostDetail ?: hostEnding?.name?.lowercase()
+            ?: (ending as? MikaTaskState.Failed)?.kind?.name?.lowercase()
+            ?: "none"
+        DisplayPlanningView.logger(
+            "mika-end run=${options.runId} ending=$kind engineReason=$engineReason rule=$rule " +
+                "lastTool=${lastTool ?: "none"} " +
+                "lastAction=${last?.let { "${it.toolCallId}/${it.kind}" } ?: "none"} " +
+                "lastStatus=${last?.status ?: "none"} display=${options.displayId}",
+        )
     }
 
     private fun answerOf(state: MikaTaskState): String? = (state as? MikaTaskState.Succeeded)?.answer
@@ -434,12 +719,16 @@ internal class MikaRun(
      */
     private fun boundObservation(options: Options): dev.pocketagent.contracts.Observation {
         val obs = options.observe()
-        return if (options.bindsTo(obs)) obs else obs.copy(
-            displayId = options.displayId,
-            windows = emptyList(),
-            elements = emptyList(),
-        )
+        // A frame from another display, another app or an older generation is not "the screen this run is looking
+        // at". The honest answer is a blank frame: Mika's loop treats an unreadable screen as a reason to wait, and
+        // the host guard's empty-tree rules decide when waiting is over. Returning the foreign frame itself is how a
+        // model acts on display 0 while the task thinks it is on its own display.
+        return if (options.bindsTo(obs)) obs else blankOf(obs)
     }
+
+    /** The same observation's identity with nothing on it: no windows, no elements, and not a blocked app. */
+    private fun blankOf(obs: dev.pocketagent.contracts.Observation): dev.pocketagent.contracts.Observation =
+        obs.copy(windows = emptyList(), elements = emptyList(), blockedApp = false, imeKey = null)
 
     // ---- plumbing ----------------------------------------------------------------------------
 
@@ -507,6 +796,10 @@ internal class MikaRun(
             "phone_add_calendar_event",
             "phone_calendar_bulk_insert",
         )
+        /** F3: what the model is told when "handled it" left the screen exactly where the refused step found it. */
+        const val OWNER_HANDLED_UNCHANGED =
+            "The owner says they handled it, but the screen has not changed: the same step will be refused again. " +
+                "Do something else, ask the owner, or finish with your answer."
     }
 }
 

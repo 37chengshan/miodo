@@ -46,6 +46,9 @@ object ArmPolicy {
     /** What one `id` run says about the channel. */
     fun isShellIdentity(output: String): Boolean = output.contains("uid=2000(shell)")
 
+    /** True when a failed attempt cannot be made different by trying again. */
+    fun hopeless(noAdbPort: Boolean, wirelessDebuggingOn: Boolean): Boolean = noAdbPort || !wirelessDebuggingOn
+
     /**
      * Runs [arm] up to [ATTEMPTS] times, pausing [BACKOFF_MS] between attempts — and never starting one
      * that cannot finish before [deadlineAtMs].

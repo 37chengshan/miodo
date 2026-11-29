@@ -41,6 +41,9 @@ object FixedTexts : Texts {
         TextKey.ReasonEngine -> "the phone would not carry out the step"
         TextKey.ReasonUncertain -> "I could not tell whether the last step happened, so I did not repeat it"
         TextKey.ReasonDisplayLost -> "the virtual screen was disconnected"
+        TextKey.ReasonAppClosed -> "the system closed ${args.getOrNull(0) ?: "the app"}"
+        TextKey.ReasonEmptyTree ->
+            "${args.getOrNull(0) ?: "the app"} draws its own screen and has no readable controls, so the task cannot go on"
         TextKey.ReasonNoView -> "I could not read the screen of ${args.getOrNull(0)}"
         TextKey.OwnerBlockedForeground ->
             "something else is in front of the app I was acting in"

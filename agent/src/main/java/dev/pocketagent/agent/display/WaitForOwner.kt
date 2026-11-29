@@ -36,6 +36,9 @@ sealed interface OwnerAnswer {
     data class Said(val text: String) : OwnerAnswer
 }
 
+/** How long one wait for the owner may last before the run is handed back. One hour, shared by both loops. */
+const val OWNER_WAIT_MS = 60L * 60 * 1000
+
 /**
  * The wait itself: blocks until the owner answers, the run is stopped, or [timeoutMs] passes.
  *
@@ -71,4 +74,18 @@ fun interface WaitForOwner {
     ): OwnerAnswer? = await(reason, question, timeoutMs)
     suspend fun ask(question: String, timeoutMs: Long, choices: List<String>): OwnerAnswer? =
         await(null, question, timeoutMs)
+
+    /**
+     * A hand-over whose card must show what the person has to do, without being a question.
+     *
+     * Mika's `hand_to_user` carries the model's instruction ("sign in with the work account", "finish the payment")
+     * and a reason from its own vocabulary, only some of which are [HumanReason]s. Passing that instruction as
+     * `question` would open the Question card (Answer/Skip/Cancel) and offer no way to take the screen — the one
+     * action a hand-over exists for. [detail] is shown like a question's words but the card's kind comes from
+     * [reason] alone, so "login" opens the take-over card and an unnamed reason opens the blocked card.
+     *
+     * Defaulted to the plain wait for hosts that predate this, so every existing caller keeps its behaviour.
+     */
+    suspend fun takeOver(reason: HumanReason?, detail: String?, timeoutMs: Long): OwnerAnswer? =
+        await(reason, null, timeoutMs)
 }
