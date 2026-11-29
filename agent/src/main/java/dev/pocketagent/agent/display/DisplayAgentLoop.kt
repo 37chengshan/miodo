@@ -696,6 +696,7 @@ internal class DisplayAgentLoop(
         is dev.pocketagent.contracts.ActionParams.Tap -> "tap"
         is dev.pocketagent.contracts.ActionParams.TapAt -> "tap_text"
         dev.pocketagent.contracts.ActionParams.LongPress -> "long_press"
+        dev.pocketagent.contracts.ActionParams.DoubleTap -> "double_tap"
         is dev.pocketagent.contracts.ActionParams.SetText -> "type"
         is dev.pocketagent.contracts.ActionParams.EditorAction -> "press_key"
         is dev.pocketagent.contracts.ActionParams.Scroll -> "scroll"

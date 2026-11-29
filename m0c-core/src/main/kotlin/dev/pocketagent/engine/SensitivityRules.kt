@@ -168,7 +168,7 @@ object SensitivityRules {
         }
         if (observation == null) {
             return when (request.params) {
-                ActionParams.Tap, is ActionParams.TapAt, ActionParams.LongPress, is ActionParams.Swipe ->
+                ActionParams.Tap, is ActionParams.TapAt, ActionParams.LongPress, ActionParams.DoubleTap, is ActionParams.Swipe ->
                     SensitivityReason.UNKNOWN
                 // A key is decided by which key it is (above), never by the observation, so a missing observation
                 // changes nothing here.
@@ -180,7 +180,9 @@ object SensitivityRules {
             ActionParams.Tap -> classifyElementTap(request, observation, skipObservedSemantics, unknownAsSafe)
             // A hold is *more* consequential than a tap on the same element (a row menu can offer delete), so it is
             // classified exactly like the tap on that element rather than being waved through.
-            ActionParams.LongPress -> classifyElementTap(request, observation, skipObservedSemantics, unknownAsSafe)
+            ActionParams.LongPress,
+            ActionParams.DoubleTap,
+            -> classifyElementTap(request, observation, skipObservedSemantics, unknownAsSafe)
             is ActionParams.TapAt -> classifyPointTap(
                 params.x,
                 params.y,
