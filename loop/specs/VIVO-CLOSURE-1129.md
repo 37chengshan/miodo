@@ -15,10 +15,13 @@
 | 完成动作不再谎报「屏幕变了」(NoEffect) | set01 失败根因、G1 #8 | 已合（23bbdee9 + OBS） | omp/Gemini |
 | 窗口树/提取/对话框工具、失败提示、截图/OCR/诊断接口 | G1 #3 #7 #8 | 已合 vivo-int（OBS 4119f6ab） | Gemini |
 | 短信收件框可编辑、Enter 走门、clear_text 提示文字、元素属性 | G1 #2 #3、msg01 | 已合 vivo-int（CAP-2 31aac81c） | omp |
-| Mika 路径：对话历史（C1/C7）、已装应用列表（C4/C6） | VIVO-BUGS | 进行中 MSP | omp |
-| Mika 路径：屏幕丢失/进程没了/空树空转（H8、A2/A3/F5、V-17）、app 跳主屏（H17）、交接原因（F2/F3）、结束日志（F12）、无端口快速失败（F6） | VIVO-BUGS/FINDINGS | 进行中 MSP | omp |
-| release 可用的完整自检（设备/权限/助手/虚拟屏焦点/设置落屏/非黑帧/返回效果/存活/模型） | V-03/06/14、SC-1..9 | 进行中 SC | omp |
+| Mika 路径：对话历史（C1/C7）、已装应用列表（C4/C6） | VIVO-BUGS | 已合 vivo-int（MSP c3590532） | omp |
+| Mika 路径：屏幕丢失/进程没了/空树空转（H8、A2/A3/F5、V-17）、app 跳主屏（H17）、交接原因（F2/F3）、结束日志（F12）、无端口快速失败（F6） | VIVO-BUGS/FINDINGS | 已合 vivo-int（MSP 14985038 + c3590532） | omp |
+| release 可用的完整自检（设备/权限/助手/虚拟屏焦点/设置落屏/非黑帧/返回效果/存活/模型） | V-03/06/14、SC-1..9 | 已合 vivo-int（SC 0e3803ba）+ 设置页「完整自检」卡（主控） | omp/主控 |
 | vivo 静态截图永远出不来 → 用视频流最近一帧；「读不到屏幕」改成具体原因 | C3/H3/H18、F14 | 进行中 FRAME | Gemini |
+| Mika 追问（ask_user / 确认）走主人卡片，答案回到同一任务（H11） | VIVO-BUGS | 已合 vivo-int（MSP e1bb5e3f） | omp |
+| 后台启动兜底 am start --display、系统 intent 钉包名、模型失败具体原因（V-04/V-28/H17） | 参考清单 | 进行中 MSP | omp |
+| 排队规则（H9）、静音提示每 app 一次（C2/H2）、发送白名单位置报告（C5） | VIVO-BUGS | 进行中 SC | omp |
 | 候选包合并结果独立审查（门禁绕过、合并错误） | — | 进行中 REVIEW | Gemini |
 
 ## 2. 代码里已修、只差真机确认
