@@ -2815,12 +2815,12 @@ class EngineSession(
                 requestId = requestId,
                 // C1: the answer appears while it is written, in the one row this send owns.
                 reply = { snapshot -> publishReplySnapshot(snapshot, token) },
-                reasoning = { piece ->
+                thought = { snapshot ->
                 // Called on the client's worker thread. The callback may arrive after Stop (it was
                 // already in flight); the token check drops it, and nothing is ever published for an
                 // ended row (ThoughtRows.withText refuses one anyway).
                 if (token != sendToken) return@PlanContext
-                buffer.append(piece)?.let { live -> updateThought(thoughtId, live) }
+                buffer.replace(snapshot)?.let { live -> updateThought(thoughtId, live) }
                 // A piece kept back by the throttle must appear even if no more reasoning arrives.
                 if (flushJob?.isActive != true) {
                     buffer.millisUntilNextFlush()?.let { wait ->
@@ -3766,6 +3766,8 @@ class EngineSession(
         meter: dev.pocketagent.agent.display.BudgetMeter? = null,
     ): suspend (String, dev.pocketagent.engine.ApprovalEngine, Int) -> dev.pocketagent.agent.mika.MikaRun.Finished {
         return { userText, engine, displayId ->
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (activeRunId != runId) throw kotlinx.coroutines.CancellationException("run no longer active")
             val ledger = dev.pocketagent.agent.runui.TaskRunHold.current()
                 ?: throw IllegalStateException("no card ledger installed")
             val appLabel = plan.app.ifBlank { plan.pkg }
@@ -3806,7 +3808,7 @@ class EngineSession(
             // F5C item 5: the trace's `turn` is the loop's real step, not a constant. The model is built before the
             // run (the run needs it), so the coordinates come from one object both sides hold: the run binds it to
             // the loop's own state before the first call, the model asks it for each row.
-            val turns = dev.pocketagent.agent.mika.MikaTurnSource(runId = runId)
+            val turns = dev.pocketagent.agent.mika.MikaTurnSource(runId = runId, turnOffset = meter?.turns() ?: 0)
             // C1: the answer row this run owns, and the token that ends its life (Stop, the next send, a restored
             // conversation). The model hands a snapshot of the text it has written so far and the row grows in place;
             // the run's ending then finalises that row through `publishAssistant`, exactly like the old engine.
@@ -3977,6 +3979,8 @@ class EngineSession(
                 ),
                 ledger = ledger,
             )
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (activeRunId != runId) throw kotlinx.coroutines.CancellationException("run no longer active")
             run.runInline()
         }
     }
@@ -5991,7 +5995,9 @@ class EngineSession(
     override fun reviewUnconfirmedSends() {
         if (closed || busy || sendReviewJob?.isActive == true) return
         sendReviewJob = scope.launch {
-            val snapshots = withContext(Dispatchers.IO) { sendRecovery.pending().mapNotNull(sendRecovery::snapshot) }
+            val snapshots = withContext(Dispatchers.IO) {
+                runCatching { sendRecovery.pending().mapNotNull(sendRecovery::snapshot) }.getOrDefault(emptyList())
+            }
             val proof = snapshots.firstOrNull()
             if (proof == null) {
                 notice(SessionNoticeKind.RESULT_UNKNOWN, texts.text(TextKey.SendReviewUnavailable))

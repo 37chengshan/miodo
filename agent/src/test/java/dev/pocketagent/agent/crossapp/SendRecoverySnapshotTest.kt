@@ -67,6 +67,7 @@ class SendRecoverySnapshotTest {
         val restarted = ledger()
         assertEquals(DeliveryResult.Delivered, restarted.reconcilePersisted(draft.ledgerKey, screen(sent = true), ConversationReader.ByRef, BubbleReader.ByRef))
         assertEquals(DeliveryResult.Delivered, ledger().outcome(draft.ledgerKey))
+        assertEquals(SendLedger.ResolutionSource.ObservedScreen, ledger().resolutionSourceOf(draft.ledgerKey))
         assertNull("settled private evidence is deleted", store.get("send.recovery.${draft.ledgerKey}"))
         assertNull("settled results cannot be rewritten", restarted.reconcilePersisted(draft.ledgerKey, screen(draft.body), ConversationReader.ByRef, BubbleReader.ByRef))
     }
@@ -112,7 +113,8 @@ class SendRecoverySnapshotTest {
         assertFalse(ledger().resolveFromOwner(proof, DeliveryResult.Unknown))
         assertTrue(ledger().resolveFromOwner(proof, DeliveryResult.NotSent))
         assertEquals(DeliveryResult.NotSent, ledger().outcome(draft.ledgerKey))
-        assertEquals(ApprovalOrigin.Owner, ledger().originOf(draft.ledgerKey))
+        assertEquals("reviewing is not the original biometric approval", ApprovalOrigin.Unknown, ledger().originOf(draft.ledgerKey))
+        assertEquals(SendLedger.ResolutionSource.OwnerReview, ledger().resolutionSourceOf(draft.ledgerKey))
         assertFalse(ledger().resolveFromOwner(proof, DeliveryResult.Delivered))
         assertFalse(ledger().conflicts(draft.copy(runId = "new-request")))
     }
@@ -122,5 +124,22 @@ class SendRecoverySnapshotTest {
         assertTrue(ledger().beginDispatch(withAt, before = screen(withAt.body, route = "project@office")) is SendLedger.DispatchBegin.Recorded)
         assertTrue(ledger().conflicts(withAt.copy(runId = "restarted")))
         assertNotNull(ledger().recoverySnapshot(withAt.ledgerKey))
+    }
+
+    @Test fun aLateLinkDropCannotUndoASettledDelivery() {
+        val ledger = reserve()
+        assertTrue(ledger.record(draft.ledgerKey, DeliveryResult.Delivered))
+        assertFalse(ledger.record(draft.ledgerKey, DeliveryResult.Unknown))
+        assertEquals(DeliveryResult.Delivered, ledger.outcome(draft.ledgerKey))
+    }
+
+    @Test fun anOlderApkStillRecognizesAnOrdinaryPendingSendAfterRollback() {
+        reserve()
+        val fields = store.get("send.${draft.ledgerKey}")!!.split('@')
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(draft.body.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        val oldIdentity = draft.pkg + "\u0001" + draft.conversation!!.route + "\u0001" + hash
+        assertEquals("dispatching", fields[0])
+        assertEquals("the original reader splits on @ without decoding", oldIdentity, fields[1])
     }
 }

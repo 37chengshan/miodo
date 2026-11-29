@@ -360,6 +360,14 @@ class LlmPlanner(
         // worker thread and read by nobody else until the turn finishes, so no lock is needed.
         val replySoFar = StringBuilder()
         var lastVisible: String? = null
+        var lastThought: String? = null
+        fun publishThought(document: String) {
+            val visible = PartialPlanThought.visible(document)
+            if (visible != null && visible != lastThought) {
+                lastThought = visible
+                runCatching { context.thought(visible) }
+            }
+        }
         val listener = object : TurnListener {
             override fun onReasoning(piece: String) {
                 deliveredLive = true
@@ -370,6 +378,7 @@ class LlmPlanner(
             override fun onText(piece: String) {
                 replySoFar.append(piece)
                 pace.wrote(piece)
+                publishThought(replySoFar.toString())
                 // C1: the answer the owner will read is a field of a document that is still arriving, so the visible
                 // text is taken from everything received so far — not from this piece. A task's JSON yields nothing
                 // here, which is why a task plan never flashes a sentence.
@@ -412,6 +421,8 @@ class LlmPlanner(
         // nothing (a proxy that dropped them) is filled the same way; a streaming one that did
         // deliver must not repeat the whole text as a second piece.
         if (!deliveredLive) turn.reasoning?.takeIf { it.isNotEmpty() }?.let(context.reasoning)
+        // Whole-response providers and proxies that omit text deltas use the same explicit progress field.
+        publishThought(turn.text.orEmpty())
         return PlannerJson.parse(turn.text, turn.stop, context)
     }
 

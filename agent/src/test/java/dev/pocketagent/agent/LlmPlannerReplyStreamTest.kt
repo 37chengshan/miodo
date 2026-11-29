@@ -31,7 +31,7 @@ class LlmPlannerReplyStreamTest {
     private val secrets = SecretStore(MemoryKeyValueStore(), AesGcmCrypto())
 
     /** A transport whose reply is scripted piece by piece; the pieces are also what a streaming provider would send. */
-    private fun planner(pieces: List<String>, whole: String, stop: StopReason = StopReason.EndTurn): LlmPlanner {
+    private fun planner(pieces: List<String>, whole: String, stop: StopReason = StopReason.EndTurn, raw: List<String> = emptyList()): LlmPlanner {
         secrets.put(SecretStore.LLM, "sk-test-key")
         config.save("deepseek", "https://api.deepseek.com", "deepseek-reasoner")
         return LlmPlanner(config, secrets) { _, _ ->
@@ -40,8 +40,9 @@ class LlmPlannerReplyStreamTest {
 
                 override fun start(request: ChatRequest, listener: TurnListener): PendingTurn = object : PendingTurn {
                     override fun await(): Turn {
+                        raw.forEach { listener.onReasoning(it) }
                         pieces.forEach { listener.onText(it) }
-                        return Turn(whole, null, emptyList(), stop, Usage(1, 1, 0, 0), 1)
+                        return Turn(whole, raw.joinToString("").ifEmpty { null }, emptyList(), stop, Usage(1, 1, 0, 0), 1)
                     }
 
                     override fun cancel() {}
@@ -51,6 +52,31 @@ class LlmPlannerReplyStreamTest {
     }
 
     private fun context(seen: MutableList<String>) = PlanContext(language = "zh", reply = { seen += it })
+
+    @Test fun progressStreamsFromItsFieldWhileRawTitleMetadataKeepsItsOwnChannel() {
+        val thoughts = mutableListOf<String>()
+        val diagnostic = mutableListOf<String>()
+        val whole = """{"thought":"Read the connected Wi-Fi","reply":"answer","title":"internal title"}"""
+        planner(listOf("{\"thought\":\"Read ", "the connected Wi-Fi\",\"reply\":\"answer\"}"), whole,
+            raw = listOf("Title: \"Check connected WiFi\""))
+            .plan("check wifi", PlanContext(thought = { thoughts += it }, reasoning = { diagnostic += it }))
+        assertEquals(listOf("Read ", "Read the connected Wi-Fi"), thoughts)
+        assertEquals(listOf("Title: \"Check connected WiFi\""), diagnostic)
+    }
+
+    @Test fun aWholeResponseUsesTheSameExplicitProgressField() {
+        val thoughts = mutableListOf<String>()
+        planner(emptyList(), """{"thought":"Read the network name","reply":"answer"}""", raw = listOf("Title: metadata"))
+            .plan("x", PlanContext(thought = { thoughts += it }))
+        assertEquals(listOf("Read the network name"), thoughts)
+    }
+
+    @Test fun aProviderWithoutAProgressFieldCannotBackfillItFromRawReasoning() {
+        val thoughts = mutableListOf<String>()
+        planner(emptyList(), """{"reply":"answer"}""", raw = listOf("Title: metadata"))
+            .plan("x", PlanContext(thought = { thoughts += it }))
+        assertTrue(thoughts.isEmpty())
+    }
 
     @Test
     fun aReplyIsShownWhileItIsWritten() {

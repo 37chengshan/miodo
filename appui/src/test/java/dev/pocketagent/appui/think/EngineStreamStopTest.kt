@@ -15,6 +15,7 @@ import dev.pocketagent.secrets.SecretCrypto
 import dev.pocketagent.secrets.SecretStore
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -139,7 +140,9 @@ class EngineStreamStopTest {
     fun stopClosesTheStreamNotOnlyTheRow() {
         // The row ends the moment Stop runs; the proof that the call was really cancelled is the
         // server seeing its socket closed while it still had the reply open (THINK-FIX1 item 2).
-        val server = HangingSseServer("data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"先想\"}}]}\n\n")
+        val server = HangingSseServer(
+            """data: {"choices":[{"index":0,"delta":{"reasoning_content":"Title: metadata","content":"{\"thought\":\"先想"}}]}""" + "\n\n",
+        )
         val session = EngineSession(context, planner(server.baseUrl), clock = { 1_000L },
             foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
         ).also { probe = it }
@@ -148,6 +151,8 @@ class EngineStreamStopTest {
             awaitRows {
                 session.state.value.rows.filterIsInstance<Row.Thought>().any { it.text.isNotEmpty() }
             }
+            assertEquals("only explicit progress is visible, never the raw title metadata", "先想",
+                session.state.value.rows.filterIsInstance<Row.Thought>().single().text)
             session.stop()
             assertTrue(
                 "the HTTP call must be cancelled, not just ignored",

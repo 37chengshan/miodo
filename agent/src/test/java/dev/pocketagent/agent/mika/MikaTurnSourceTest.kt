@@ -27,6 +27,16 @@ class MikaTurnSourceTest {
 
     private val display = 7
 
+    @Test fun laterSegmentsKeepTaskWideTraceTurns() = runBlocking {
+        val fixture = MikaCardLedgerTest()
+        val turns = MikaTurnSource(runId = "staged-task", turnOffset = 7)
+        val model = Recording(turns)
+        MikaRun(fixture.options(fixture.world(), model).copy(turnSource = turns), TaskRunLedger()).runInline()
+        assertTrue(model.seen.isNotEmpty())
+        assertEquals((8 until 8 + model.seen.size).toList(), model.seen.map { it.turn })
+        assertEquals(List(model.seen.size) { 1 }, model.seen.map { it.attempt })
+    }
+
     /** A model that records its own coordinates and takes three steps: launch, observe, answer. */
     private class Recording(private val turns: MikaTurnSource) : ChatModel {
         override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 8_000, reasoning = false)

@@ -601,6 +601,8 @@ class SendLedger(
 
     constructor(store: KeyValueStore, clock: () -> Long) : this(store, clock, null)
 
+    enum class ResolutionSource { ObservedScreen, OwnerReview }
+
     /** A send's persisted state. */
     sealed interface State {
         /** A card was answered against the approved screen; nothing has reached the input layer yet. */
@@ -680,9 +682,13 @@ class SendLedger(
      */
     fun record(key: String, result: DeliveryResult, draft: ApprovedSend? = null): Boolean = synchronized(lock) {
         val existing = read(key)
+        val settled = existing?.state as? State.Settled
+        if (settled != null && settled.result != DeliveryResult.Unknown && settled.result != result) return false
         val body = existing?.bodyKey?.takeIf { it.isNotEmpty() } ?: draft?.let(::bodyKeyOf).orEmpty()
         val run = existing?.runId?.takeIf { it.isNotEmpty() } ?: draft?.runId.orEmpty()
-        val saved = put(key, encode(stateWire(result), body, run, ""))
+        val origin = existing?.extra.orEmpty().substringBefore('|')
+        val source = if (result == DeliveryResult.Unknown) "" else ResolutionSource.ObservedScreen.name
+        val saved = put(key, encode(stateWire(result), body, run, "$origin|$source"))
         if (saved && result != DeliveryResult.Unknown) store.remove("send.recovery.$key")
         saved
     }
@@ -697,8 +703,8 @@ class SendLedger(
     ): SendSettlement {
         val key = draft.ledgerKey
         val result = SendEvidence.classifyPostSend(before, after, draft, bubbles, conversations)
-        record(key, result, draft)
-        return SendSettlement(result, SendEvidence.outcomeKey(result), mayRetry(key))
+        val durable = if (record(key, result, draft)) result else DeliveryResult.Unknown
+        return SendSettlement(durable, SendEvidence.outcomeKey(durable), durable != DeliveryResult.Unknown && mayRetry(key))
     }
 
     /** The recorded outcome, or null when this send was never recorded. */
@@ -726,7 +732,11 @@ class SendLedger(
 
     /** Which way the card was answered, when a record kept that fact. */
     fun originOf(key: String): ApprovalOrigin? = read(key)?.extra?.let { extra ->
-        ApprovalOrigin.entries.firstOrNull { it.name == extra }
+        ApprovalOrigin.entries.firstOrNull { it.name == extra.substringBefore('|') }
+    }
+
+    fun resolutionSourceOf(key: String): ResolutionSource? = read(key)?.extra?.substringAfter('|', "")?.let { value ->
+        ResolutionSource.entries.firstOrNull { it.name == value }
     }
 
     /** Sends still waiting for evidence, for the card's "I tapped send and could not confirm" line. */
@@ -759,7 +769,8 @@ class SendLedger(
         val draft = reviewed.draft
         val current = read(draft.ledgerKey) ?: return false
         if (!current.blocks || current.bodyKey != bodyKeyOf(draft) || recoverySnapshot(draft.ledgerKey)?.draft != draft) return false
-        val saved = put(draft.ledgerKey, encode(stateWire(result), current.bodyKey, current.runId, ApprovalOrigin.Owner.name))
+        val extra = current.extra.substringBefore('|') + "|" + ResolutionSource.OwnerReview.name
+        val saved = put(draft.ledgerKey, encode(stateWire(result), current.bodyKey, current.runId, extra))
         if (saved) store.remove("send.recovery.${draft.ledgerKey}")
         saved
     }
@@ -858,9 +869,13 @@ class SendLedger(
             DeliveryResult.Unknown -> "unknown"
         }
 
-        /** Base64 frames routes that contain @; the reader also accepts the original unframed records. */
-        fun encode(state: String, bodyKey: String, runId: String, extra: String): String =
-            "$state@b64:${java.util.Base64.getEncoder().encodeToString(bodyKey.toByteArray(Charsets.UTF_8))}@$runId@$extra@${System.currentTimeMillis()}"
+        /** Keep ordinary records readable by an older APK; only ambiguous routes need new framing. */
+        fun encode(state: String, bodyKey: String, runId: String, extra: String): String {
+            val framed = if ('@' in bodyKey) {
+                "b64:" + java.util.Base64.getEncoder().encodeToString(bodyKey.toByteArray(Charsets.UTF_8))
+            } else bodyKey
+            return "$state@$framed@$runId@$extra@${System.currentTimeMillis()}"
+        }
 
         /**
          * The message's identity across runs: app, conversation route, SHA-256 of the folded body.

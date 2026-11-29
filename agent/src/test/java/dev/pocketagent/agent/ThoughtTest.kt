@@ -9,6 +9,17 @@ import org.junit.Test
 /** THINK: the thought row's cap, its live/ended rules and its storage form. */
 class ThoughtTest {
 
+    @Test fun progressSnapshotsReplaceInsteadOfConcatenatingAndStillObeyStopAndThrottle() {
+        val buffer = ThoughtBuffer(nanoTime = { 0L })
+        assertEquals("Read", buffer.replace("Read"))
+        assertNull(buffer.replace("Read Wi-Fi"))
+        assertEquals("Read Wi-Fi", buffer.text())
+        assertEquals("Read Wi-Fi", buffer.flush())
+        buffer.close()
+        assertNull(buffer.replace("late metadata"))
+        assertEquals("Read Wi-Fi", buffer.text())
+    }
+
     @Test
     fun theRowEndsOnceAndKeepsItsFirstEndTime() {
         var rows = ThoughtRows.start(emptyList(), id = 7, startedAt = 1_000)
