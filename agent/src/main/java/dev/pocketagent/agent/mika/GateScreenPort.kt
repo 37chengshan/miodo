@@ -375,11 +375,16 @@ internal class GateScreenPort(
         synchronized(actions) { if (at < actions.size && actions[at].toolCallId == key) actions[at] = final else actions += final }
         onAction(final)
         return when (status) {
-            ActionStatus.COMPLETED -> ActionResult.Ok(changed = true)
+            // Leave changed=null so ScreenSession.withEffect actually compares before/after and reports
+            // EffectKind.NoEffect honestly when an action had no visible effect on the screen.
+            ActionStatus.COMPLETED -> ActionResult.Ok(changed = null)
             ActionStatus.DISPATCHED -> ActionResult.Ok(changed = null)
             // The host cannot say what happened: the model must reconcile, never be told it worked.
-            ActionStatus.UNKNOWN -> ActionResult.Failed("unknown_outcome")
-            ActionStatus.NOT_DISPATCHED -> ActionResult.Failed(code ?: "refused")
+            ActionStatus.UNKNOWN -> ActionResult.Failed("unknown_outcome", GateFailureMessages.hintFor("unknown_outcome"))
+            ActionStatus.NOT_DISPATCHED -> {
+                val reason = code ?: "refused"
+                ActionResult.Failed(reason, GateFailureMessages.hintFor(reason))
+            }
         }
     }
 
@@ -468,12 +473,12 @@ internal class GateScreenPort(
 
     private fun refused(code: String, snapshotId: String?): ActionResult {
         record(key(), null, "refused", ActionStatus.NOT_DISPATCHED, code, snapshotId)
-        return ActionResult.Failed(code)
+        return ActionResult.Failed(code, GateFailureMessages.hintFor(code))
     }
 
     private fun refuse(ref: String?, kind: String, code: String, snapshotId: String?): ActionResult {
         record(key(), ref, kind, ActionStatus.NOT_DISPATCHED, code, snapshotId)
-        return ActionResult.Failed(code)
+        return ActionResult.Failed(code, GateFailureMessages.hintFor(code))
     }
 
     private fun key(): String = callId()?.takeIf { it.isNotBlank() } ?: "a${++actionSeq}"
