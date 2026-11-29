@@ -3152,6 +3152,7 @@ class EngineSession(
                     // The observation the old loop reads: the engine's own backend for this display. The binding
                     // check is the run's, on every frame.
                     observe = { engine.observeForLoop() },
+                    observeLight = { service.observeLightOn(displayId, taskId = runId) },
                     bindsTo = { obs -> obs.displayId == displayId },
                     clock = { System.currentTimeMillis() },
                     plan = plan.steps,
@@ -3161,7 +3162,7 @@ class EngineSession(
                     listApps = { appsForNaming?.installed()?.map { it.pkg to it.label }.orEmpty() },
                     latestStamp = { engine.latestStampForRun() },
                     turnSource = turns,
-                    contentVersion = { engine()?.currentContentVersion() },
+                    contentVersion = { engine()?.currentContentVersion(displayId) },
                     media = engine()?.let {
                         dev.pocketagent.agent.mika.ScreenObservationMedia.forService(it, displayId, plan.pkg)
                     } ?: dev.pocketagent.agent.mika.ScreenObservationMedia(),

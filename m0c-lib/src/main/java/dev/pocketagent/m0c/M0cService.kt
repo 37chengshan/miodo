@@ -145,6 +145,7 @@ class M0cService : AccessibilityService() {
     private var agentPackage: String? = null
     private val contentVersions = ContentVersionTracker()
     val eventHub = dev.pocketagent.engine.AccessibilityEventHub()
+    private val windowDisplayIds = java.util.concurrent.ConcurrentHashMap<Int, Int>()
     @Volatile
     private var foregroundStateChangedNanos: Long = 0L
 
@@ -274,9 +275,24 @@ class M0cService : AccessibilityService() {
         Thread({ recoverIfNeeded() }, "m0c-recovery").start()
     }
 
+    private fun resolveEventDisplayId(event: AccessibilityEvent): Int? {
+        val winId = event.windowId
+        if (winId >= 0) {
+            windowDisplayIds[winId]?.let { return it }
+        }
+        val fromSource = runCatching { event.source?.window?.displayId }.getOrNull()
+        if (fromSource != null && fromSource >= 0) {
+            if (winId >= 0) windowDisplayIds[winId] = fromSource
+            return fromSource
+        }
+        if (event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) return MAIN_DISPLAY_ID
+        return if (winId >= 0) MAIN_DISPLAY_ID else null
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val event = event ?: return
         val receivedNanos = android.os.SystemClock.elapsedRealtimeNanos()
+        val eventDisplayId = resolveEventDisplayId(event)
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             foregroundStateChangedNanos = receivedNanos
         }
@@ -284,6 +300,7 @@ class M0cService : AccessibilityService() {
             type = event.eventType.toString(),
             packageName = event.packageName?.toString(),
             windowKnown = event.windowId >= 0,
+            displayId = eventDisplayId,
         )
         recorder.record(
             "invalidation",
@@ -291,6 +308,7 @@ class M0cService : AccessibilityService() {
                 "type" to event.eventType,
                 "pkg" to event.packageName?.toString(),
                 "windowKnown" to (event.windowId >= 0),
+                "displayId" to eventDisplayId,
                 "contentVersion" to version,
                 "receivedNanos" to receivedNanos,
                 "publishedNanos" to android.os.SystemClock.elapsedRealtimeNanos(),
@@ -334,6 +352,7 @@ class M0cService : AccessibilityService() {
                         packageName = pkg,
                         text = text,
                         atMs = System.currentTimeMillis(),
+                        displayId = eventDisplayId,
                     ),
                 )
             }
@@ -351,6 +370,8 @@ class M0cService : AccessibilityService() {
     }
 
     fun currentContentVersion(): Long = contentVersions.current()
+
+    fun currentContentVersion(displayId: Int): Long = contentVersions.currentForDisplay(displayId)
 
     /**
      * After a foreground window transition, require observed geometry to remain
@@ -560,6 +581,14 @@ class M0cService : AccessibilityService() {
         val direct = runCatching { windows }.getOrNull().orEmpty()
         val perDisplay = runCatching { windowsOnAllDisplays }.getOrNull()
         val pushed = runCatching { perDisplay?.get(displayId) }.getOrNull().orEmpty()
+        if (perDisplay != null) {
+            for (i in 0 until perDisplay.size()) {
+                val dId = perDisplay.keyAt(i)
+                perDisplay.valueAt(i)?.forEach { info -> windowDisplayIds[info.id] = dId }
+            }
+        } else {
+            direct.forEach { info -> windowDisplayIds[info.id] = MAIN_DISPLAY_ID }
+        }
         // The order is a value, not an `if` ladder spread through this method: the bug was that only the first
         // source existed, and it answers "empty" in states that look exactly like "no screen".
         val order = dev.pocketagent.engine.WindowSources.pick(
@@ -698,6 +727,36 @@ class M0cService : AccessibilityService() {
             lastCaptureNote = note
             emptyList()
         }
+
+    /**
+     * Single lightweight snapshot on [displayId] without multi-frame stability polling, for fast `waitFor` polls.
+     */
+    fun observeLightOn(displayId: Int, taskId: String = "light"): dev.pocketagent.contracts.Observation {
+        val captured = tryCaptureAppWindowsOn(displayId)
+        val blocked = captured.any { dev.pocketagent.engine.AppBlocklist.blocked(it.pkg) }
+        val windows = captured.map {
+            dev.pocketagent.contracts.Window(
+                pkg = it.pkg,
+                type = dev.pocketagent.contracts.WindowType.APPLICATION,
+                ownedByUs = it.pkg == packageName,
+                activity = it.activity,
+                windowId = it.windowId,
+                displayId = displayId,
+            )
+        }
+        val elements = if (blocked) emptyList() else captured.flatMap { it.elements }
+        return dev.pocketagent.contracts.Observation(
+            taskId = taskId,
+            epoch = 0L,
+            capturedAt = System.currentTimeMillis(),
+            generation = 0L,
+            contentVersion = currentContentVersion(displayId),
+            displayId = displayId,
+            windows = windows,
+            elements = elements,
+            blockedApp = blocked,
+        )
+    }
 
     /**
      * The package of the window on top of the **owner's** screen, as `pkg/class`, or null when unreadable.
@@ -1818,8 +1877,18 @@ class M0cService : AccessibilityService() {
      *
      * Read by the fallback's log line so `outcome=no_capture` names a cause instead of only a failure.
      */
+    private data class CaptureRefusalRecord(val reason: String, val displayId: Int, val windowId: Int?)
+
     @Volatile
     private var lastTaskFrameRefusal: String = "none"
+
+    @Volatile
+    private var lastTaskFrameRefusalRecord = CaptureRefusalRecord("none", MAIN_DISPLAY_ID, null)
+
+    private fun recordCaptureRefusal(reason: String, displayId: Int, windowId: Int? = null) {
+        lastTaskFrameRefusal = reason
+        lastTaskFrameRefusalRecord = CaptureRefusalRecord(reason, displayId, windowId)
+    }
 
     /**
      * Whether the last failed capture failed because the platform refused to photograph the window.
@@ -1830,6 +1899,15 @@ class M0cService : AccessibilityService() {
      * [taskFrameRefusal].
      */
     fun lastCaptureWasProtected(): Boolean = lastTaskFrameRefusal == "screenshot_secure"
+
+    /** Scoped to the display and window the refusal came from so a prior window's FLAG_SECURE never sticks. */
+    fun lastCaptureWasProtected(displayId: Int, windowId: Int? = null): Boolean {
+        val rec = lastTaskFrameRefusalRecord
+        if (rec.reason != "screenshot_secure") return false
+        if (rec.displayId != displayId) return false
+        if (windowId != null && rec.windowId != null && rec.windowId != windowId) return false
+        return true
+    }
 
     /**
      * The screen as a picture, for the text fallback and the OCR pass.
@@ -1879,11 +1957,11 @@ class M0cService : AccessibilityService() {
         if (displayId == MAIN_DISPLAY_ID) return null
         val lease = displayLeases[displayId]
         if (lease == null) {
-            lastTaskFrameRefusal = "no_lease_for_display"
+            recordCaptureRefusal("no_lease_for_display", displayId)
             return null
         }
         if (lease.binding.displayId != displayId) {
-            lastTaskFrameRefusal = "stale_lease_binding"
+            recordCaptureRefusal("stale_lease_binding", displayId)
             return null
         }
         val identity = dev.pocketagent.m0c.display.VirtualDisplayLease(
@@ -1893,16 +1971,16 @@ class M0cService : AccessibilityService() {
         )
         val device = deviceFor(identity)
         if (device == null) {
-            lastTaskFrameRefusal = "no_task_device"
+            recordCaptureRefusal("no_task_device", displayId)
             return null
         }
         val frame = device.captureBestStillPng(identity)
         if (frame != null) {
-            lastTaskFrameRefusal = "none"
+            recordCaptureRefusal("none", displayId)
             lastTaskFrameWasRecapture = device.preferInlineCapture
             return frame
         }
-        lastTaskFrameRefusal = device.lastCaptureRefusal
+        recordCaptureRefusal(device.lastCaptureRefusal, displayId)
         // No window fallback here: a cropped picture returned as bare bytes loses the origin that makes its points
         // tappable. The caller that wants a window shot asks captureScreenFrame, which carries it (H1).
         return null
@@ -1950,7 +2028,7 @@ class M0cService : AccessibilityService() {
         val candidates = windowCandidates(displayId)
         val chosen = dev.pocketagent.m0c.display.CaptureWindow.choose(candidates, allowed)
         if (chosen == null) {
-            lastTaskFrameRefusal = "no_target_window"
+            recordCaptureRefusal("no_target_window", displayId)
             return null
         }
         // Re-read the windows immediately before the shot: a window can close, or its id be reused by another app,
@@ -1962,7 +2040,7 @@ class M0cService : AccessibilityService() {
             cardVisible = reviewUp,
         )
         if (refusal != null) {
-            lastTaskFrameRefusal = refusal.name.lowercase()
+            recordCaptureRefusal(refusal.name.lowercase(), displayId, chosen.windowId)
             return null
         }
         // No bounds, no picture: a cropped image whose origin is unknown cannot be tapped on, and neither can one
@@ -1970,29 +2048,29 @@ class M0cService : AccessibilityService() {
         // negative coordinate is a real place and is accepted (VD-1124 J5).
         val bounds = chosen.bounds
         if (bounds == null || bounds.width <= 0 || bounds.height <= 0) {
-            lastTaskFrameRefusal = "no_bounds"
+            recordCaptureRefusal("no_bounds", displayId, chosen.windowId)
             return null
         }
-        val shot = windowShot(chosen.windowId, timeoutMs)
+        val shot = windowShot(chosen.windowId, displayId, timeoutMs)
         if (shot == null) {
-            if (lastTaskFrameRefusal == "none") lastTaskFrameRefusal = "screenshot_unavailable"
+            if (lastTaskFrameRefusal == "none") recordCaptureRefusal("screenshot_unavailable", displayId, chosen.windowId)
             return null
         }
         // The window can move while it is being photographed (a dialog being dismissed, the IME appearing). The bytes
         // are cropped to where it was; if it is not there now, the origin does not describe this picture.
         val after = liveWindows(displayId).firstOrNull { it.windowId == chosen.windowId }?.bounds
         if (after == null || after != bounds) {
-            lastTaskFrameRefusal = "window_moved"
+            recordCaptureRefusal("window_moved", displayId, chosen.windowId)
             return null
         }
         // H5: the approval card is read once more, *after* the shot. Read only at the start, a card that came up
         // during the capture would be in the picture — the owner's own question, cropped to the target window, given
         // to the model as the page.
         if (ball && capsuleUi.reviewCardVisible()) {
-            lastTaskFrameRefusal = "card_visible"
+            recordCaptureRefusal("card_visible", displayId, chosen.windowId)
             return null
         }
-        lastTaskFrameRefusal = "none"
+        recordCaptureRefusal("none", displayId, chosen.windowId)
         return dev.pocketagent.m0c.display.CapturedFrame(
             png = shot,
             originX = bounds.left,
@@ -2058,22 +2136,22 @@ class M0cService : AccessibilityService() {
      * FLAG_SECURE comes back as the platform's own error code and is reported as `screenshot_secure` — the caller's
      * `FrameSample` judgement then refuses it exactly like a blank capture always has.
      */
-    private suspend fun windowShot(windowId: Int, timeoutMs: Long): ByteArray? {
+    private suspend fun windowShot(windowId: Int, displayId: Int, timeoutMs: Long): ByteArray? {
         // The platform rate-limits screenshots (ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT on API 34): two steps in
         // quick succession get the second refused. One bounded retry after the platform's own interval, and only for
         // that code — a secure window must not be retried, and a real failure must not be masked by a second attempt.
-        val first = windowShotOnce(windowId, timeoutMs)
+        val first = windowShotOnce(windowId, displayId, timeoutMs)
         if (first != null) return first
         if (lastTaskFrameRefusal != "screenshot_interval") return null
         kotlinx.coroutines.delay(SCREENSHOT_RETRY_MS)
-        lastTaskFrameRefusal = "none"
-        val second = windowShotOnce(windowId, timeoutMs)
-        if (second == null && lastTaskFrameRefusal == "none") lastTaskFrameRefusal = "screenshot_interval"
+        recordCaptureRefusal("none", displayId, windowId)
+        val second = windowShotOnce(windowId, displayId, timeoutMs)
+        if (second == null && lastTaskFrameRefusal == "none") recordCaptureRefusal("screenshot_interval", displayId, windowId)
         return second
     }
 
     /** One attempt; [lastTaskFrameRefusal] carries the platform's own reason when it fails. */
-    private suspend fun windowShotOnce(windowId: Int, timeoutMs: Long): ByteArray? {
+    private suspend fun windowShotOnce(windowId: Int, displayId: Int, timeoutMs: Long): ByteArray? {
         val latch = java.util.concurrent.CountDownLatch(1)
         val result = java.util.concurrent.atomic.AtomicReference<ByteArray?>()
         val reason = java.util.concurrent.atomic.AtomicReference("timeout")
@@ -2114,7 +2192,7 @@ class M0cService : AccessibilityService() {
         }
         val png = result.get()
         if (screenshotAttempt.get() == mine) {
-            if (png == null) lastTaskFrameRefusal = reason.get()
+            if (png == null) recordCaptureRefusal(reason.get(), displayId, windowId)
         }
         return png
     }
