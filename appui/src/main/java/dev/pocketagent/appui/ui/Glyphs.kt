@@ -62,7 +62,7 @@ enum class Glyph {
 }
 
 @Composable
-fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier, size: Dp = 20.dp, weight: Dp = 2.dp) {
+fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier, size: Dp = IconSize.regular, weight: Dp = IconStroke.regular) {
     Canvas(modifier.size(size)) {
         val w = this.size.width; val s = weight.toPx()
         // Kubai's line set (MIT) where it has the icon: one drawing hand for the whole app.

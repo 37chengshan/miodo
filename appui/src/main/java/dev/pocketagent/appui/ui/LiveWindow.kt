@@ -261,12 +261,12 @@ internal fun LiveMiniWindow(frame: LiveFrame?, status: LiveStatus, onOpen: () ->
                 style = TextStyle(color = if (status.needsYou) t.amber else Color.White, fontSize = IosType.caption2, fontWeight = FontWeight.Medium, lineHeight = IosType.caption2 * 1.25f))
         }
         LiveBadge(Modifier.align(Alignment.TopStart).padding(6.dp), amber = status.needsYou)
-        // Collapse: a small mark, a full 40 dp target in the corner.
+        // Collapse: a small mark, a full 48 dp target in the corner.
         val collapse = stringResource(R.string.live_collapse)
-        Box(Modifier.align(Alignment.TopEnd).size(40.dp).clickable(enabled = enabled, role = Role.Button, onClickLabel = collapse, onClick = onCollapse)
+        Box(Modifier.align(Alignment.TopEnd).size(48.dp).clickable(enabled = enabled, role = Role.Button, onClickLabel = collapse, onClick = onCollapse)
             .semantics { contentDescription = collapse }, contentAlignment = Alignment.Center) {
             Box(Modifier.size(22.dp).clip(CircleShape).background(Color.Black.copy(alpha = .45f)), contentAlignment = Alignment.Center) {
-                GlyphIcon(Glyph.Minus, Color.White, size = 12.dp, weight = 2.dp)
+                GlyphIcon(Glyph.Minus, Color.White, size = IconSize.micro, weight = IconStroke.bold)
             }
         }
     }
@@ -312,9 +312,9 @@ internal fun LiveCapsule(status: LiveStatus, onExpand: () -> Unit, enabled: Bool
         if (label != null) BasicText(label, Modifier.widthIn(max = 168.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = if (status.needsYou) t.amberInk else t.label, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"))
         if (onClose != null) {
             val close = stringResource(R.string.live_close_screen)
-            Box(Modifier.size(36.dp).clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClickLabel = close, onClick = onClose)
+            Box(Modifier.size(48.dp).clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClickLabel = close, onClick = onClose)
                 .semantics { contentDescription = close }, contentAlignment = Alignment.Center) {
-                GlyphIcon(Glyph.Cross, t.secondaryLabel, size = 12.dp, weight = 1.6.dp)
+                GlyphIcon(Glyph.Cross, t.secondaryLabel, size = IconSize.micro, weight = IconStroke.thin)
             }
         }
     }
@@ -442,7 +442,7 @@ fun LiveViewer(
             val close = stringResource(R.string.live_close)
             Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = close, onClick = onClose)
                 .semantics { contentDescription = close }, contentAlignment = Alignment.Center) {
-                GlyphIcon(Glyph.ArrowDown, Color.White, size = 18.dp, weight = 2.dp)
+                GlyphIcon(Glyph.ArrowDown, Color.White, size = IconSize.medium, weight = IconStroke.regular)
             }
             BasicText(stringResource(R.string.live_title, app), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = TextStyle(color = Color.White, fontSize = IosType.body, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center))

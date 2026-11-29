@@ -150,7 +150,7 @@ fun ThoughtRow(
             }
             if (canOpen) {
                 val turn by animateFloatAsState(if (panel) 90f else 0f, if (reduced) androidx.compose.animation.core.snap() else spring(0.8f, 500f), label = "chev")
-                GlyphIcon(Glyph.Chevron, t.secondaryLabel, Modifier.padding(start = 4.dp).graphicsLayer { rotationZ = turn }, size = 14.dp, weight = 1.8.dp)
+                GlyphIcon(Glyph.Chevron, t.secondaryLabel, Modifier.padding(start = 4.dp).graphicsLayer { rotationZ = turn }, size = IconSize.small, weight = IconStroke.regular)
             }
         }
         val body = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 18.sp)

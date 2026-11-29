@@ -30,11 +30,14 @@ import dev.pocketagent.agent.Row
 import dev.pocketagent.agent.StepState
 import dev.pocketagent.agent.TaskState
 import dev.pocketagent.appui.glass.rememberReducedMotion
+import androidx.compose.ui.graphics.Color
+import dev.pocketagent.appui.ui.AppearancePrefs
+import dev.pocketagent.appui.ui.MiodoTheme
+import dev.pocketagent.appui.ui.ThemeMode
 import dev.pocketagent.appui.ui.liveFormMotion
 import dev.pocketagent.appui.ui.LiveCapsule
 import dev.pocketagent.appui.ui.LiveMiniWindow
 import dev.pocketagent.appui.ui.LiveStatus
-import dev.pocketagent.appui.ui.LocalTint
 import dev.pocketagent.appui.ui.Tint
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -135,7 +138,17 @@ class LiveOverlay(context: Context) {
         v.setViewTreeLifecycleOwner(o); v.setViewTreeSavedStateRegistryOwner(o)
         v.addView(ComposeView(ctx).apply {
             setContent {
-                CompositionLocalProvider(LocalTint provides Tint(isSystemInDarkTheme()), androidx.compose.foundation.LocalIndication provides dev.pocketagent.appui.glass.PressIndication) {
+                val look = remember { AppearancePrefs(ctx) }
+                val systemDark = isSystemInDarkTheme()
+                val dark = when (look.mode) {
+                    ThemeMode.System -> systemDark
+                    ThemeMode.Light -> false
+                    ThemeMode.Dark -> true
+                }
+                val t = Tint(dark).let { base ->
+                    base.copy(blue = Color(if (dark) look.accent.dark else look.accent.light))
+                }
+                MiodoTheme(dark = dark, tintOverride = t) {
                     val f by frame.collectAsState()
                     val s by status.collectAsState()
                     val st by stream.collectAsState()

@@ -229,7 +229,7 @@ private fun VoiceForm(
 private fun ModeRow(m: VoiceMode, sub: Int, current: VoiceMode, onMode: (VoiceMode) -> Unit, last: Boolean = false) {
     val t = tint
     SettingRow(voiceModeName(m), sub = stringResource(sub), chevron = false, last = last,
-        trailing = if (m == current) ({ GlyphIcon(Glyph.Check, t.blueText, size = 18.dp, weight = 2.2.dp) }) else null,
+        trailing = if (m == current) ({ GlyphIcon(Glyph.Check, t.blueText, size = IconSize.medium, weight = IconStroke.bold) }) else null,
         onClick = { onMode(m) })
 }
 
@@ -271,7 +271,7 @@ private fun VoiceProviderPicker(current: String, onBack: () -> Unit, onPick: (As
         Section {
             AsrProviders.all.forEachIndexed { i, s ->
                 SettingRow(voiceProviderName(s), sub = stringResource(voiceNoteOf(s.id)), chevron = false, last = i == AsrProviders.all.lastIndex,
-                    trailing = if (s.id == current) ({ GlyphIcon(Glyph.Check, t.blueText, size = 18.dp, weight = 2.2.dp) }) else null,
+                    trailing = if (s.id == current) ({ GlyphIcon(Glyph.Check, t.blueText, size = IconSize.medium, weight = IconStroke.bold) }) else null,
                     onClick = { onPick(s) })
             }
         }

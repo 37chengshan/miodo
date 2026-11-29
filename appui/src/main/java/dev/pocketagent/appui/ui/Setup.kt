@@ -268,7 +268,7 @@ fun NeedRows(missing: List<Need>, fix: (Need) -> Unit, items: List<Need> = check
         SettingRow(needTitle(n, link), sub = needWhy(n), last = i == items.lastIndex, chevron = !ok && i != next,
             trailing = {
                 if (ok) Row(Modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    GlyphIcon(Glyph.Check, t.green, size = 14.dp, weight = 2.2.dp)
+                    GlyphIcon(Glyph.Check, t.green, size = IconSize.small, weight = IconStroke.bold)
                     BasicText(stringResource(R.string.setup_item_enabled), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
                 } else if (i == next) {
                     BasicText(stringResource(needFix(n, link)), Modifier.padding(start = 8.dp).clip(CircleShape).background(t.solid)
@@ -406,7 +406,7 @@ private fun FullCheckMark(s: dev.pocketagent.selfcheck.CheckStatus) {
         // Usable with a limit: a green ring, not the full green — the row's own sentence names the limit.
         dev.pocketagent.selfcheck.CheckStatus.Partial -> Box(
             Modifier.size(22.dp).clip(CircleShape).background(t.green.copy(alpha = 0.18f)), contentAlignment = Alignment.Center,
-        ) { GlyphIcon(Glyph.Check, t.green, size = 14.dp, weight = 2.2.dp) }
+        ) { GlyphIcon(Glyph.Check, t.green, size = IconSize.small, weight = IconStroke.bold) }
         dev.pocketagent.selfcheck.CheckStatus.Running -> Box(
             Modifier.size(22.dp).clip(CircleShape).background(t.blueSoft), contentAlignment = Alignment.Center,
         ) { Box(Modifier.size(8.dp).clip(CircleShape).background(t.blue)) }
@@ -643,7 +643,7 @@ fun IssueNotice(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = M
         ) {
             // 11-22: the mark sits on the first line's centre; centred on the block it floated beside line two of three.
             val firstLine = Modifier.align(Alignment.Top).padding(top = with(androidx.compose.ui.platform.LocalDensity.current) { ((18.sp.toPx() - (if (fixed) 14 else 8).dp.toPx()) / 2).coerceAtLeast(0f).toDp() })
-            if (fixed) GlyphIcon(Glyph.Check, t.green, firstLine, size = 14.dp, weight = 2.2.dp) else Box(firstLine.size(Space.s).clip(CircleShape).background(t.amber))
+            if (fixed) GlyphIcon(Glyph.Check, t.green, firstLine, size = IconSize.small, weight = IconStroke.bold) else Box(firstLine.size(Space.s).clip(CircleShape).background(t.amber))
             Spacer(Modifier.width(Space.m))
             BasicText(stringResource(if (fixed) R.string.issue_fixed else when (need) {
                 Need.Network -> R.string.issue_network; Need.Accessibility -> R.string.issue_access; Need.Model -> R.string.issue_model; else -> R.string.issue_unlock }),

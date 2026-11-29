@@ -401,9 +401,9 @@ private fun ApprovalPage(onBack: () -> Unit) {
     GroupedPage(stringResource(R.string.settings_approval), onBack) {
         Section(footer = stringResource(if (handsOff) R.string.approval_footer_hands_off else R.string.approval_footer)) {
             SettingRow(stringResource(R.string.approval_every), sub = stringResource(R.string.approval_every_sub), chevron = false,
-                trailing = { if (!handsOff) GlyphIcon(Glyph.Check, tint.blue, size = 18.dp, weight = 2.2.dp) }, onClick = { pick(false) })
+                trailing = { if (!handsOff) GlyphIcon(Glyph.Check, tint.blue, size = IconSize.medium, weight = IconStroke.bold) }, onClick = { pick(false) })
             SettingRow(stringResource(R.string.approval_hands_off), sub = stringResource(R.string.approval_hands_off_sub), chevron = false, last = true,
-                trailing = { if (handsOff) GlyphIcon(Glyph.Check, tint.blue, size = 18.dp, weight = 2.2.dp) }, onClick = { pick(true) })
+                trailing = { if (handsOff) GlyphIcon(Glyph.Check, tint.blue, size = IconSize.medium, weight = IconStroke.bold) }, onClick = { pick(true) })
         }
     }
 }

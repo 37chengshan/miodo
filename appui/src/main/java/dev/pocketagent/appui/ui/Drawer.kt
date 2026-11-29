@@ -326,23 +326,23 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
         Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             BasicText(stringResource(R.string.cd_conversations), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = 22.sp, fontWeight = FontWeight.Bold))
             val newLabel = stringResource(R.string.new_chat)
-            Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = newLabel, onClick = onNew)
+            Box(Modifier.size(Space.x4).clip(CircleShape).clickable(role = Role.Button, onClickLabel = newLabel, onClick = onNew)
                 .semantics { contentDescription = newLabel }, contentAlignment = Alignment.Center) {
-                GlyphIcon(Glyph.Compose, t.label, size = 20.dp)
+                GlyphIcon(Glyph.Compose, t.label, size = IconSize.regular, weight = IconStroke.regular)
             }
         }
         // tt 11-23: scheduled tasks are their own place beside the conversations, not a row deep in settings.
         val plans = dev.pocketagent.appui.SessionHolder.session?.scheduled?.plans?.collectAsState()?.value?.triggers?.size ?: 0
         Row(
-            Modifier.padding(horizontal = 12.dp).fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.image))
+            Modifier.padding(horizontal = 12.dp).fillMaxWidth().heightIn(min = Space.x4).clip(RoundedCornerShape(Radius.image))
                 .clickable(role = Role.Button, onClick = onSchedules).padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            GlyphIcon(Glyph.Clock, t.label, size = 20.dp, weight = 1.8.dp)
+            GlyphIcon(Glyph.Clock, t.label, size = IconSize.regular, weight = IconStroke.regular)
             Spacer(Modifier.width(12.dp))
             BasicText(stringResource(R.string.schedules_title), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.body))
             if (plans > 0) BasicText(plans.toString(), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.body))
-            GlyphIcon(Glyph.Chevron, t.tertiaryLabel, Modifier.padding(start = 6.dp), size = 14.dp, weight = 2.dp)
+            GlyphIcon(Glyph.Chevron, t.tertiaryLabel, Modifier.padding(start = 6.dp), size = IconSize.small, weight = IconStroke.regular)
         }
         Box(Modifier.padding(horizontal = 20.dp, vertical = 6.dp).fillMaxWidth().height(0.5.dp).background(t.line))
         if (chats.list.isEmpty()) {
@@ -409,8 +409,8 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
                 .semantics { contentDescription = settingsLabel }) { PocketPicture(MascotState.Idle, 36.dp, still = true) }
             Spacer(Modifier.width(10.dp))
             BasicText(agentName(), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = FontWeight.Medium))
-            Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onSettings).semantics { contentDescription = settingsLabel },
-                contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Gear, t.secondaryLabel, size = 22.dp, weight = 1.8.dp) }
+            Box(Modifier.size(Space.x4).clip(CircleShape).clickable(role = Role.Button, onClick = onSettings).semantics { contentDescription = settingsLabel },
+                contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Gear, t.secondaryLabel, size = IconSize.regular, weight = IconStroke.regular) }
         }
     }
 }

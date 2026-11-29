@@ -186,7 +186,7 @@ private fun CameraCard(onClose: () -> Unit, onShot: (File, ImageBitmap?) -> Unit
 @Composable
 private fun RoundKey(label: String, onClick: () -> Unit, icon: @Composable () -> Unit) {
     val source = remember { MutableInteractionSource() }
-    Box(Modifier.size(44.dp).pressableScale(source, shape = CircleShape).clip(CircleShape).background(Color.White.copy(alpha = 0.16f))
+    Box(Modifier.size(Space.x4).pressableScale(source, shape = CircleShape).clip(CircleShape).background(Color.White.copy(alpha = 0.16f))
         .clickable(source, null, role = Role.Button, onClick = onClick).semantics { contentDescription = label }, contentAlignment = Alignment.Center) { icon() }
 }
 
