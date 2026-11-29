@@ -45,7 +45,7 @@ class MikaTapAndBackFallbackTest {
     private val pkg = "com.android.settings"
     private val winId = 370
 
-    private class World(
+    private inner class World(
         var current: Observation,
         var authAnswer: AuthResult = AuthResult.SUCCESS,
         var onCommit: (ActionRequest, World) -> ActionResult = { _, w ->
