@@ -102,6 +102,48 @@ internal suspend fun releaseDisplayRegardlessOfCancellation(
 }
 
 /**
+ * D6/C3: the URL open the browser App route uses, on the **task's display**, never the owner's.
+ *
+ * `SystemIntent.OpenLink` is deliberately not this: it routes to the owner's display, and a task on a hidden
+ * display must not put its page in front of the owner. On a virtual display the only channel that can start an
+ * activity is the lease shell, and the URL travels inside single quotes. That is safe here because [url] rejects
+ * every string that could end the quote or split the argument (a quote, a backslash, whitespace or a control
+ * character) and every scheme but http(s); a model-supplied URL never reaches the shell unchecked.
+ *
+ * Pure so the validator and the command shape are testable without a device; the session owns the launch and the
+ * front-window proof.
+ */
+internal object TaskDisplayBrowser {
+    private const val MAX_URL_CHARS = 2_000
+
+    /** The URL as it may be handed to the shell, or null when it is not a plain http(s) address. */
+    fun url(raw: String): String? {
+        val value = raw.trim()
+        if (value.isEmpty() || value.length > MAX_URL_CHARS) return null
+        if (value.any { it == '\'' || it == '\\' || it.isWhitespace() || it.code < 0x20 || it.code == 0x7f }) return null
+        val parsed = runCatching { android.net.Uri.parse(value) }.getOrNull() ?: return null
+        if (parsed.scheme?.lowercase() !in setOf("http", "https")) return null
+        if (parsed.host.isNullOrBlank()) return null
+        return value
+    }
+
+    /** The lease shell's `am start --display N` with the URL as one quoted argument and the package pinned. */
+    fun command(displayId: Int, url: String, pkg: String): String =
+        "am start --display $displayId -a android.intent.action.VIEW -d '$url' -p ${safePackage(pkg)}"
+
+    /** What `am` printed means nobody will show the page; null is "no shell to ask". */
+    fun refused(output: String?): Boolean {
+        if (output == null) return true
+        val text = output.lowercase()
+        return "error:" in text || "exception" in text ||
+            "unable to resolve" in text || "permission denial" in text
+    }
+
+    /** A package id is letters, digits, dots and underscores; anything else is dropped, never passed through. */
+    fun safePackage(pkg: String): String = pkg.filter { it.isLetterOrDigit() || it == '.' || it == '_' }
+}
+
+/**
  * B4: the send a run tapped but could not read, and its one chance to be settled by a returning screen.
  *
  * The session calls [noteUnknown] from `finishSend` when the gate reported an unknown action and the settled screen
@@ -463,28 +505,62 @@ class EngineSession(
      * evidence; every other app keeps the existing `chatEvidence` route.
      */
     private val sendConversations = ConversationReader { observation ->
-        if (dev.pocketagent.engine.ObservationFacts.foregroundPackage(observation) ==
-            dev.pocketagent.agent.crossapp.WeChatConversation.PACKAGE
-        ) {
-            dev.pocketagent.agent.crossapp.WeChatConversation.read(observation)
-        } else {
-            inboxConversations.of(observation)
+        when (dev.pocketagent.engine.ObservationFacts.foregroundPackage(observation)) {
+            dev.pocketagent.agent.crossapp.WeChatConversation.PACKAGE ->
+                dev.pocketagent.agent.crossapp.WeChatConversation.read(observation)
+            // B6/B7: Messages has no `conv:` marker; the To field/header was turned into one by the evidence
+            // adapter, so the reader sees the same route the gate's backend and the card were built from.
+            dev.pocketagent.engine.SmsObservationEvidence.PACKAGE ->
+                // A stage screen read is raw; the evidence adapter is applied here so the reader sees the To-field
+                // route the gate's own backend will also produce.
+                dev.pocketagent.agent.crossapp.SmsEvidence.conversations()
+                    .of(dev.pocketagent.agent.crossapp.SmsEvidence.withEvidence(observation))
+            else -> inboxConversations.of(observation)
         }
     }
-    private val sendBubbles = BubbleReader.byEvidence { it.chatEvidence }
+
+    /**
+     * B6/B7: an SMS bubble's direction comes from the id/geometry the evidence adapter added, not from the raw
+     * element (Messages' rows carry no `chatEvidence` until [SmsObservationEvidence] runs).
+     */
+    private val sendBubbles = BubbleReader { element ->
+        if (element.pkg == dev.pocketagent.engine.SmsObservationEvidence.PACKAGE) {
+            dev.pocketagent.agent.crossapp.SmsEvidence.bubbles().of(element)
+        } else {
+            dev.pocketagent.agent.crossapp.BubbleReader.byEvidence { it.chatEvidence }.of(element)
+        }
+    }
+    /** 完全放手: read at every check, never cached (a mid-run switch must apply to the next send). */
+    private fun handsOffNow(): Boolean =
+        runCatching { settingsPort?.read(setOf(SettingId.ApprovalMode))?.get(SettingId.ApprovalMode) }
+            .getOrNull() == "hands_off"
+
+    /** Who answered a card: the one fact only the authenticator knows. */
+    private val sendOwnerAuth = OwnerAuth { approval ->
+        if (engine()?.authenticator?.confirmedByOwner(approval) == true) ApprovalOrigin.Owner
+        else ApprovalOrigin.Unknown
+    }
+
+    /**
+     * B6/B7: Lane B's phone contract over the same durable book and ledger. The SMS send stage uses it so an SMS send
+     * is one card on the production gate, not a second approval path.
+     */
+    private val phoneApproval by lazy {
+        dev.pocketagent.agent.crossapp.PhoneApprovalContract(
+            drafts = sendDrafts,
+            ledger = sendLedger,
+            ownerAuth = sendOwnerAuth,
+            handsOff = { handsOffNow() },
+        )
+    }
+
     private val sendGuard: dev.pocketagent.engine.SendGuard by lazy {
         SendWiring.guard(sendDrafts, SendWiring.SendGuardOptions(
-            handsOff = {
-                runCatching { settingsPort?.read(setOf(SettingId.ApprovalMode))?.get(SettingId.ApprovalMode) }
-                    .getOrNull() == "hands_off"
-            },
+            handsOff = { handsOffNow() },
             ledger = sendLedger,
             conversations = sendConversations,
             bubbles = sendBubbles,
-            ownerAuth = OwnerAuth { approval ->
-                if (engine()?.authenticator?.confirmedByOwner(approval) == true) ApprovalOrigin.Owner
-                else ApprovalOrigin.Unknown
-            },
+            ownerAuth = sendOwnerAuth,
             requireProvenConversation = true,
             // VD-1124 a15: when a cross-app send stage has confirmed a conversation, the card must be for that one.
             // A single-app run never calls confirmConversation, so this answers true and nothing changes for it.
@@ -824,7 +900,53 @@ class EngineSession(
      * production value is the app's own file.
      */
     private val followUps = queue ?: FollowUpQueue(FileFollowUpQueueStore(File(context.filesDir, "followups.json")))
-    private val queuedAttachments = mutableMapOf<String, List<OutgoingAttachment>>()
+
+    /**
+     * C4: the queued line's attachment bytes, one directory per conversation.
+     *
+     * The queue file carries the text and a `hasAttachments` flag; a process restart used to find the flag and not
+     * the file, so the line had to be sent again. This store writes the bytes atomically before the queue entry, and
+     * refuses to hand a line's file to a different conversation.
+     */
+    private fun queuedAttachmentStore(
+        conversation: String,
+    ): dev.pocketagent.agent.mika.capabilities.MikaQueuedAttachments =
+        dev.pocketagent.agent.mika.capabilities.MikaQueuedAttachments(
+            dir = File(File(context.filesDir, QUEUED_ATTACHMENT_DIR), safeConversationDir(conversation)),
+            conversationId = conversation,
+        )
+
+    /** A conversation id is generated here, but a directory name still never takes a path separator from input. */
+    private fun safeConversationDir(id: String): String =
+        id.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.takeIf { it.isNotEmpty() }
+            ?: id.hashCode().toString()
+
+    /**
+     * C4: a line that moves into another conversation keeps its bytes.
+     *
+     * `carryOver` moves only the queue entries (a plan's line is not the chat's), and items of a dropped conversation
+     * can never run again. This moves the former and deletes the latter, so a carried scheduled line still has its
+     * attachment and no orphan file outlives its line.
+     */
+    private fun carryQueuedAttachments(
+        carried: List<QueuedFollowUp>,
+        previousOwners: Map<String, String>,
+        keptIds: Set<String>,
+    ) {
+        (previousOwners.keys - keptIds).forEach { id ->
+            previousOwners[id]?.let { owner -> queuedAttachmentStore(owner).remove(id) }
+        }
+        carried.forEach { item ->
+            val old = previousOwners[item.id] ?: return@forEach
+            if (old == item.conversationId) return@forEach
+            val found = queuedAttachmentStore(old).take(item.id)
+            if (found is dev.pocketagent.agent.mika.capabilities.QueuedAttachmentLookup.Found) {
+                if (queuedAttachmentStore(item.conversationId).put(item.id, found.attachments)) {
+                    queuedAttachmentStore(old).remove(item.id)
+                }
+            }
+        }
+    }
     private var activeModelTrace: ModelTrace? = null
     private var crossAppAttachments: Pair<String, List<OutgoingAttachment>>? = null
 
@@ -962,6 +1084,15 @@ class EngineSession(
         recorder = routineRecorder,
         settings = ::routineSettings,
     )
+
+    /**
+     * C5: Mika's own routes, one session, in Mika's own format.
+     *
+     * Deliberately not the old `routines` directory: `RouteMatcher`/`RouteReplay` read [RouteCodec] files, and
+     * pointing them at the legacy `RoutineRepository` format would be a reader for a file nobody writes.
+     */
+    private val mikaRouteStore =
+        dev.pocketagent.agent.mika.capabilities.MikaRouteStore(File(context.filesDir, "routes"))
 
     /**
      * The two W4b switches, read from the same preferences file appui writes (`"app"`).
@@ -1844,7 +1975,12 @@ class EngineSession(
         // b11 D4: a previous process's leftovers. A typed line whose chat is gone is deleted (nothing could ever
         // show or run it); a scheduled line belongs to a plan that still exists, so it moves into this conversation
         // and runs here — which also resolves the plan's window instead of leaving it hanging.
+        val queuedOwnersBeforeCarry = followUps.changes.value.associate { it.id to it.conversationId }
         val carried = runCatching { followUps.carryOver(conversationId) }.getOrDefault(emptyList())
+        // C4: a scheduled line moved here keeps its attachment bytes; a dropped chat line's file goes with it.
+        runCatching {
+            carryQueuedAttachments(carried, queuedOwnersBeforeCarry, followUps.changes.value.map { it.id }.toSet())
+        }.onFailure { Log.w("EngineSession", "queued attachment carry-over failed", it) }
         // Refresh once, now, so the strip is right from the first frame.
         publishQueued(followUps.changes.value)
         if (carried.isNotEmpty()) {
@@ -1927,10 +2063,15 @@ class EngineSession(
             modeOverride = options.modeOverride.takeIf { source == QueuedSource.Explicit },
             hasAttachments = options.attachments.isNotEmpty(),
         )
+        // C4: the bytes are written before the line is durable, so a restart finds both or neither.
+        val bytesStored = !item.hasAttachments || queuedAttachmentStore(item.conversationId).put(item.id, options.attachments)
+        if (item.hasAttachments && !bytesStored) {
+            notice(SessionNoticeKind.TERMINAL_FAILED, context.getString(R.string.attachment_resend))
+            return
+        }
         if (followUps.add(item)) {
             // Synchronous, so a caller that enqueued (or the plans page right after startScheduled) already sees it.
             publishQueued(followUps.changes.value)
-            if (item.hasAttachments) queuedAttachments[item.id] = options.attachments
             // b10 item 5: a line the owner typed while a task was running says what it is in **one** place — the
             // queue strip — and reaches the chat when it actually starts (drainQueue's own send adds the row then).
             // Adding it here made the same sentence appear three times: a bubble, the strip, and a notice. A
@@ -1943,6 +2084,7 @@ class EngineSession(
                 )
             }
         } else {
+            if (bytesStored && item.hasAttachments) queuedAttachmentStore(item.conversationId).remove(item.id)
             notice(
                 SessionNoticeKind.COMMAND_NOT_DELIVERED,
                 texts.text(TextKey.CommandNotDelivered),
@@ -1952,15 +2094,21 @@ class EngineSession(
         }
     }
 
-    override fun cancelQueued(id: String): Boolean =
-        (followUps.cancel(id) != null).also { removed ->
-            if (removed) queuedAttachments.remove(id)
-            publishQueued(followUps.changes.value)
-        }
+    override fun cancelQueued(id: String): Boolean {
+        val cancelled = followUps.cancel(id)
+        if (cancelled != null) queuedAttachmentStore(cancelled.conversationId).remove(id)
+        publishQueued(followUps.changes.value)
+        return cancelled != null
+    }
 
     override fun clearQueue() {
-        followUps.changes.value.filter { it.conversationId == conversationId }.forEach { queuedAttachments.remove(it.id) }
+        followUps.changes.value.filter { it.conversationId == conversationId }.forEach {
+            queuedAttachmentStore(it.conversationId).remove(it.id)
+        }
         followUps.dropConversation(conversationId)
+        // Any queued file of this conversation that no line names any more goes too; other conversations' files
+        // are in their own directories and are untouched.
+        queuedAttachmentStore(conversationId).clear()
         publishQueued(followUps.changes.value)
     }
 
@@ -1978,7 +2126,10 @@ class EngineSession(
         // window key (for a scheduled line) travels with the run instead of the queue entry.
         followUps.remove(next.id)
         publishQueued(followUps.changes.value)
-        val outgoing = queuedAttachments.remove(next.id)
+        val lookup = queuedAttachmentStore(next.conversationId).take(next.id)
+        val outgoing = (lookup as? dev.pocketagent.agent.mika.capabilities.QueuedAttachmentLookup.Found)
+            ?.attachments
+            ?.also { queuedAttachmentStore(next.conversationId).remove(next.id) }
         if (next.hasAttachments && outgoing == null) {
             notice(SessionNoticeKind.TERMINAL_FAILED, context.getString(R.string.attachment_resend))
             scope.launch { drainQueue() }
@@ -2507,16 +2658,27 @@ class EngineSession(
         // Only a picture needs the snapshot read: it is both the gate and the planner's dispatch source, so a
         // settings edit cannot judge one main model and send to another (review R6 P1-3). A text-only line lets the
         // planner resolve its own reader, which keeps injected planners (legacy config, tests) working.
-        val attachmentSnapshot = options.attachments.takeIf { list -> list.any { it.isImage } }
-            ?.let { snapshotsFactory(context).snapshot() }
-        val attachments = attachmentsForModel(options.attachments, attachmentSnapshot)
-        if (text.isBlank() && attachments.isEmpty()) return
-        val prompt = plannerInput.ifBlank { context.getString(R.string.attachment_only_prompt) }
         // Only a line that starts something: an answer or a queued line must not move the run that is planning.
         activeRunMode = options.resolveMode(preferredRunMode())
         // F5-B: the loop is frozen here, next to the mode and for the same reason. A preference changed while this
-        // task runs cannot move it to the other engine: the decision is this line, once.
+        // task runs cannot move it to the other engine: the decision is this line, once. Read before the attachment
+        // gate because the two engines need different things from a picture: the old planner drops it for a model
+        // without vision, while the Mika run OCRs it to text (C4).
         chooseEngine()
+        // Only a picture needs the snapshot read: it is both the gate and the planner's dispatch source, so a
+        // settings edit cannot judge one main model and send to another (review R6 P1-3). A text-only line lets the
+        // planner resolve its own reader, which keeps injected planners (legacy config, tests) working.
+        val attachmentSnapshot = options.attachments.takeIf { list -> list.any { it.isImage } }
+            ?.let { snapshotsFactory(context).snapshot() }
+        val attachments = if (activeEngine == EngineChoice.Mika) {
+            // C4 owns the outcome: image-as-image for a vision model, local OCR text otherwise, a typed failure
+            // when neither is possible. The old filter here would remove the image before that adapter saw it.
+            options.attachments
+        } else {
+            attachmentsForModel(options.attachments, attachmentSnapshot)
+        }
+        if (text.isBlank() && attachments.isEmpty()) return
+        val prompt = plannerInput.ifBlank { context.getString(R.string.attachment_only_prompt) }
         runStartedByOwner = origin == OwnerInputOrigin.Owner
         // W4a: "记住…" and "忘掉…" are answered here, before the model is asked. They are not tasks — nothing is
         // opened and no screen is read — and asking the planner first would cost a call and then have to undo
@@ -3522,6 +3684,8 @@ class EngineSession(
         models: RunModels,
         /** The live service the task display and the escape watcher belong to. */
         service: dev.pocketagent.m0c.M0cService,
+        /** C4: the owner's attachment bytes for this run; the first user message carries what they become. */
+        attachments: List<OutgoingAttachment>,
     ): suspend (String, dev.pocketagent.engine.ApprovalEngine, Int) -> dev.pocketagent.agent.mika.MikaRun.Finished {
         return { userText, engine, displayId ->
             val ledger = dev.pocketagent.agent.runui.TaskRunHold.current()
@@ -3546,6 +3710,41 @@ class EngineSession(
             if (snapshot.main !is dev.pocketagent.model.RoleBinding.Ready) {
                 throw IllegalStateException("model settings are not usable: ${snapshot.blockedBy}")
             }
+            // C4: the frozen main model's vision decides whether a picture travels as an image or as local OCR. The
+            // adapter is built once per run; a picture for a model that declared vision would otherwise be replaced
+            // by "[screenshot omitted]" at the transport, and a PDF would arrive as binary noise.
+            val mainVision = (snapshot.main as dev.pocketagent.model.RoleBinding.Ready).vision == true
+            val runCaps = dev.pocketagent.agent.mika.MIKA_CAPABILITIES.copy(vision = mainVision)
+            val attachmentParts = if (attachments.isEmpty()) {
+                dev.pocketagent.agent.mika.capabilities.AttachmentParts(emptyList(), emptyList())
+            } else {
+                val ocr = dev.pocketagent.m0c.display.MlKitOcr()
+                withContext(Dispatchers.IO) {
+                    dev.pocketagent.agent.mika.capabilities.MikaAttachments(
+                        vision = mainVision,
+                        ocr = ocr,
+                        // C4b: the platform's PDF renderer plus the same local OCR; a failed page is a typed failure,
+                        // never an empty prompt.
+                        pdfText = { attachment ->
+                            dev.pocketagent.agent.mika.capabilities.MikaPdfTextExtractor(ocr).extract(attachment)
+                        },
+                    ).parts(attachments)
+                }.also { parts ->
+                    if (parts.failures.isNotEmpty()) {
+                        // The owner's own files are news when they cannot be read; the code is the adapter's stable
+                        // word, and the notice is keyed per file so a retry does not stack duplicates.
+                        withContext(Dispatchers.Main.immediate) {
+                            parts.failures.forEach { failure ->
+                                notice(
+                                    SessionNoticeKind.ATTACHMENT_PROBLEM,
+                                    texts.text(TextKey.AttachmentProblem, failure.name, failure.code),
+                                    dedupeKey = "attachment:${runId}:${failure.name}:${failure.code}",
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             // One recorder per run: the set is process-wide inside, so the write still happens once.
             val verification = snapshots.verified
             // F5C item 5: the trace's `turn` is the loop's real step, not a constant. The model is built before the
@@ -3562,7 +3761,7 @@ class EngineSession(
             val model = dev.pocketagent.agent.mika.MikaModelChain.build(
                 snapshot = snapshot,
                 credentialOf = { binding -> snapshots.credentialOf(binding) },
-                caps = dev.pocketagent.agent.mika.MIKA_CAPABILITIES,
+                caps = runCaps,
                 redact = { key -> activeModelTrace?.redactCredential(key) },
                 context = { turns.context() },
                 // The turning model's own words; reasoning has its own channel (the card's reasoning activity).
@@ -3588,6 +3787,9 @@ class EngineSession(
                     )
                 },
             )
+            // C5: the two route switches, read once here for this run. Recording uses its own switch; the matcher
+            // is only offered when replay is on, while `flags.replay` also turns on the loop's target capture.
+            val routeSettings = routineSettings()
             val run = dev.pocketagent.agent.mika.MikaRun(
                 options = dev.pocketagent.agent.mika.MikaRun.Options(
                     runId = runId,
@@ -3599,7 +3801,9 @@ class EngineSession(
                     approvals = "",
                     taskRowId = taskRowFor(runId),
                     model = model,
-                    capabilities = dev.pocketagent.agent.mika.MIKA_CAPABILITIES,
+                    capabilities = runCaps,
+                    // C4: what the adapter read joins this run's first user message; its failures are notices above.
+                    attachmentParts = attachmentParts.parts,
                     // The observation the old loop reads: the engine's own backend for this display. The binding
                     // check is the run's, on every frame.
                     observe = { engine.observeForLoop() },
@@ -3685,6 +3889,22 @@ class EngineSession(
                     },
                     // D1: the port's own actions (call ids and statuses, never words) go into the release summary.
                     onFinished = { finished -> noteExportActions(finished) },
+                    // D6/C3: `phone_open_link` opens on this task's display and only claims Ok once the package is
+                    // in front. Share stays null (unadvertised) until an approved task-display share path exists.
+                    browserOpen = { url, target -> openBrowserLinkOnRunDisplay(url, target) },
+                    // D6/C3: deepLinks is what offers `phone_open_link` at all; the other flags are the gate-safe set.
+                    flags = com.wangzan101.mika.core.agent.SpeedFlags(
+                        inlineScreen = true,
+                        batchSteps = false,
+                        tablesAtBirth = true,
+                        deepLinks = true,
+                        // C5: a record-only run still has to capture what the route needs; a replay run reads its
+                        // matcher for the same reason.
+                        replay = routeSettings.recordEnabled || routeSettings.replayEnabled,
+                    ),
+                    routeStore = mikaRouteStore,
+                    routeRecordEnabled = routeSettings.recordEnabled,
+                    routeReplayEnabled = routeSettings.replayEnabled,
                 ),
                 ledger = ledger,
             )
@@ -4021,6 +4241,7 @@ class EngineSession(
                             requestId = requestId,
                             models = runModels,
                             service = service,
+                            attachments = attachments,
                         )
                     } else {
                         null
@@ -5275,6 +5496,99 @@ class EngineSession(
         return false
     }
 
+    /**
+     * D6/C3: opens a web page in [pkg] on this run's own display, and returns Ok only once [pkg] is really in front.
+     *
+     * The app is first brought onto the run's display through the same launch path `open_app` uses (the blocklist,
+     * installed check, app-options/shell order and the lease), then the URL is delivered: through the app's own
+     * startActivity on the owner's screen, or through the lease shell's `am start --display N` on a hidden one.
+     * The front-window poll is the proof; [TaskDisplayBrowser] owns the URL validation and the shell shape.
+     */
+    private suspend fun openBrowserLinkOnRunDisplay(
+        rawUrl: String,
+        pkg: String,
+    ): com.wangzan101.mika.core.uistate.ActionResult {
+        val url = TaskDisplayBrowser.url(rawUrl)
+            ?: return com.wangzan101.mika.core.uistate.ActionResult.Failed(
+                "invalid_link",
+                "A web link needs a plain http(s) URL without quotes, spaces or control characters.",
+            )
+        val plan = plan
+            ?: return com.wangzan101.mika.core.uistate.ActionResult.Failed(
+                "no_task", "No task is running, so there is no display to open the link on.",
+            )
+        if (!openAppAllowed(pkg, plan)) {
+            return com.wangzan101.mika.core.uistate.ActionResult.Failed(
+                "not_allowed",
+                "$pkg is not in this task's scope, so the link was not opened.",
+            )
+        }
+        val display = runDisplay
+        // The app goes on the task's display first; the URL must not land on a screen nobody owns.
+        if (!openAppDuringRunCancellable(pkg, cold = false)) {
+            return com.wangzan101.mika.core.uistate.ActionResult.Failed(
+                "launch_failed",
+                "$pkg could not be opened on this task's display.",
+            )
+        }
+        val delivered = if (display == dev.pocketagent.contracts.MAIN_DISPLAY_ID) {
+            // The owner's screen: this process may start an activity there, and the package is pinned so no chooser
+            // can hand the URL to another app.
+            runCatching {
+                launcher(
+                    Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                        .setPackage(pkg)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+                )
+                true
+            }.getOrDefault(false)
+        } else {
+            val service = engine()
+                ?: return com.wangzan101.mika.core.uistate.ActionResult.Failed(
+                    "no_engine", "The device layer is not reachable, so the link was not opened.",
+                )
+            if (service.currentTaskDisplay() != display) {
+                // The lease book now names a different task display: opening there would be another task's screen.
+                return com.wangzan101.mika.core.uistate.ActionResult.Failed(
+                    "display_changed",
+                    "This task's display changed; observe the screen before opening the link again.",
+                )
+            }
+            val output = service.runOnTaskDisplay(
+                TaskDisplayBrowser.command(display, url, pkg),
+                timeoutMs = 20_000,
+            )
+            !TaskDisplayBrowser.refused(output)
+        }
+        if (!delivered) {
+            Log.w("EngineSession", "browser-open pkg=$pkg display=$display refused by the display")
+            return com.wangzan101.mika.core.uistate.ActionResult.Failed(
+                "open_failed", "$pkg did not accept the link on this task's display.",
+            )
+        }
+        val front = LaunchPoll.awaitFront(
+            pkg = pkg,
+            deadline = clock() + OPEN_APP_WAIT_MS,
+            now = clock,
+            front = { runCatching { engine()?.frontPackageOnDisplay(display) }.getOrNull() },
+            // The pause is a suspending delay: Stop cancels this coroutine there, so the loop needs only the
+            // session's own busy latch as a non-suspending check.
+            continueWaiting = { busy },
+        )
+        if (front != pkg) {
+            Log.i("EngineSession", "browser-open pkg=$pkg display=$display front=$front inFront=false")
+            return com.wangzan101.mika.core.uistate.ActionResult.Failed(
+                "opened_elsewhere",
+                "$pkg was asked to open the link but is not in front on display $display; observe the screen before using it.",
+            )
+        }
+        Log.i("EngineSession", "browser-open pkg=$pkg display=$display inFront=true")
+        return com.wangzan101.mika.core.uistate.ActionResult.Ok(
+            changed = true,
+            hint = "opened the link in $pkg on this task's display",
+        )
+    }
+
     /** One line for how the run ended, from [LoopOutcome] so both languages have it. */
     private fun finishRun(
         runId: String,
@@ -6166,11 +6480,18 @@ class EngineSession(
         // virtual one. The proof the owner's screen still needs is the same one every other send needs: the guard's
         // fresh `check`, which runs at dispatch.
         val planner = runCatching { modelDisplayPlanner(pkg, runId = runId) }.getOrElse { return unverified }
+        // B6/B7: Messages' send stage uses Lane B's phone contract over the same book/ledger; every other stage
+        // keeps the ordinary send guard. Neither is a second gate — both submit through this ApprovalEngine.
+        val stageGuard = if (pkg == dev.pocketagent.engine.SmsObservationEvidence.PACKAGE) {
+            phoneApproval.sendGuard()
+        } else {
+            sendStageGuard
+        }
         val engineHandle = runCatching {
             service.newEngine(
                 taskId = runId,
                 displayId = displayId,
-                sendGuard = sendStageGuard,
+                sendGuard = stageGuard,
                 targetPackageOverride = pkg,
             )
         }.getOrNull() ?: return unverified
@@ -7125,8 +7446,12 @@ class EngineSession(
         // would be deleted with them. carryOver already drops everything that is neither this conversation's nor a
         // plan's, so it does the dropping too.
         val previousConversation = conversationId
+        val queuedOwnersBeforeReset = followUps.changes.value.associate { it.id to it.conversationId }
         conversationId = newConversationId()
         val carriedOnReset = runCatching { followUps.carryOver(conversationId) }.getOrDefault(emptyList())
+        runCatching {
+            carryQueuedAttachments(carriedOnReset, queuedOwnersBeforeReset, followUps.changes.value.map { it.id }.toSet())
+        }.onFailure { Log.w("EngineSession", "queued attachment carry-over failed", it) }
         publishQueued(followUps.changes.value)
         // A plan's pending run is not the chat's, so it goes on running here (which is what resolves its window).
         if (carriedOnReset.isNotEmpty()) scope.launch { drainQueue() }
@@ -7212,6 +7537,9 @@ class EngineSession(
 
         /** D1: how many reported model calls one release summary keeps; a run is bounded, and so is the export. */
         private const val EXPORT_TURNS_CAP = 240
+
+        /** C4: where the queued lines' attachment bytes live, one directory per conversation. */
+        private const val QUEUED_ATTACHMENT_DIR = "queued_attachments"
 
         /** M08b: where the send outcomes live, next to the rest of the app's own prefs files. */
         const val SEND_LEDGER_PREFS = "send_ledger"

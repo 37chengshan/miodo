@@ -431,6 +431,9 @@ enum class TextKey {
     /** B4: the returning screen proves neither; the reservation keeps blocking and the owner must look. */
     SendRecoveryUnknown,
 
+    /** C4: one attachment the run could not read, with the adapter's stable code: `%1$s` name, `%2$s` code. */
+    AttachmentProblem,
+
     /** M08b: why a send was refused before the tap, one sentence per code. */
     SendRefusedWrongApp,
     SendRefusedWrongConversation,

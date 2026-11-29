@@ -275,7 +275,7 @@ class AgentLoop(
 
     /** 新入口:同一对话里的插话和控制经 [inbox] 进入;旧入口继续使用相同的执行路径。 */
     suspend fun run(spec: RunSpec, inbox: RunInbox): TaskState {
-        suspend fun start() = runInternal(spec.goal, spec.priorTurns, inbox, spec.provenance, spec.threadId, spec.tokenBudget, spec.memory)
+        suspend fun start() = runInternal(spec.goal, spec.priorTurns, inbox, spec.provenance, spec.threadId, spec.tokenBudget, spec.memory, spec.attachmentParts)
         // App 在整个运行外层装好共享 tally,子任务也沿用;直接走核心入口时由这里保证 RunSpec 的预算生效。
         if (spec.tokenBudget == null || currentCoroutineContext()[RunUsageTally] != null) return start()
         return withContext(RunUsageTally(spec.tokenBudget)) { start() }
@@ -289,6 +289,8 @@ class AgentLoop(
         tokenBudget: Long? = null,
         /** D6: the host's rendered memory block (see [RunSpec.memory]); the loop's own store stays separate. */
         hostMemory: String? = null,
+        /** C4: attachment parts for the first user message (see [RunSpec.attachmentParts]). */
+        attachmentParts: List<Part> = emptyList(),
     ): TaskState {
         cancelRequested = false
         provenance = runProvenance
@@ -313,7 +315,7 @@ class AgentLoop(
         replay?.reset()
         lastEnd = null
         try {
-            end = runLoop(task, priorTurns, hostMemory, inbox)
+            end = runLoop(task, priorTurns, hostMemory, attachmentParts, inbox)
             lastEnd = end
             return end
         } catch (e: CancellationException) {
@@ -325,11 +327,19 @@ class AgentLoop(
         }
     }
 
-    private suspend fun runLoop(task: String, priorTurns: List<Turn>, hostMemory: String?, inbox: RunInbox?): TaskState {
+    private suspend fun runLoop(
+        task: String,
+        priorTurns: List<Turn>,
+        hostMemory: String?,
+        attachmentParts: List<Part>,
+        inbox: RunInbox?,
+    ): TaskState {
         val end = try {
             coroutineScope {
                 // 插话的信号装在整个运行的上下文里:撤掉也不丢东西的等待据此提前结束(见 waitOrSteer)
-                val body = async(inbox?.signal ?: EmptyCoroutineContext) { loop(task, priorTurns, hostMemory, inbox) }
+                val body = async(inbox?.signal ?: EmptyCoroutineContext) {
+                    loop(task, priorTurns, hostMemory, attachmentParts, inbox)
+                }
                 job = body
                 if (cancelRequested) body.cancel()
                 body.await()
@@ -388,7 +398,13 @@ class AgentLoop(
         job?.cancel()
     }
 
-    private suspend fun loop(raw: String, rawPrior: List<Turn>, hostMemory: String?, inbox: RunInbox?): TaskState {
+    private suspend fun loop(
+        raw: String,
+        rawPrior: List<Turn>,
+        hostMemory: String?,
+        attachmentParts: List<Part>,
+        inbox: RunInbox?,
+    ): TaskState {
         // 用户发来的屏幕:这一句给全(那句话、截图、详情),之前几轮里的收成一行;下面都用换好的这句
         val shots = UserScreenTurns(userScreens, zone, tools.seesImages, canAskVision = !tools.seesImages && tools.vision != null && tools.definitions().any { it.name == VIEW_USER_SCREEN },
             image = { tools.modelImage(it, null) }, seen = tools::noteUserScreen).also { screens = it }
@@ -487,7 +503,9 @@ class AgentLoop(
             channel = if (knowledge != null) channelLine(matched) else null,
             knowledge = matched, knowledgeNote = toolsNote(tools.scriptsOffered()), withLinks = flags.deepLinks,
             skillsIndex = index,
-            taskImages = opening?.images.orEmpty(), screens = opening?.details.orEmpty(),
+            // C4: the host's attachment parts follow the task text in the same user message; they are user-authored,
+            // so the compressor keeps them beside the words they came with.
+            taskImages = opening?.images.orEmpty() + attachmentParts, screens = opening?.details.orEmpty(),
         )
         val history = start.messages.toMutableList()
         // 带了「从通知里得来的」那一段:记一笔(只记长度)。给了就算,不看最后放没放得下

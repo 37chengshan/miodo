@@ -178,6 +178,7 @@ object FixedTexts : Texts {
         TextKey.SendRecoveryConfirmed -> "When the screen came back I checked: the message did go out."
         TextKey.SendRecoveryNotSent -> "When the screen came back I checked: the message was not sent."
         TextKey.SendRecoveryUnknown -> "The screen came back, but I still cannot tell whether the message went out. Check the conversation."
+        TextKey.AttachmentProblem -> "The attachment “${args.getOrNull(0)}” could not be read by this run (${args.getOrNull(1)})."
         TextKey.SendRefusedWrongApp -> "I did not send: the screen is a different app now. Confirm again."
         TextKey.SendRefusedWrongConversation -> "I did not send: another conversation is open. Confirm again with the right one."
         TextKey.SendRefusedBodyChanged -> "I did not send: the text on screen is not the text you approved. Confirm the new text."

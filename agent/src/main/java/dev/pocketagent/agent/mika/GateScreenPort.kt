@@ -954,7 +954,30 @@ internal class GateScreenPort(
         val read = lookup(snapshotId)
             ?: return ElementResolution.Refused(refused(unknownSnapshot(snapshotId), snapshotId))
         val named = read.byAlias[ref]
-            ?: return ElementResolution.Refused(refuse(ref, kind, "ref_not_in_observation", snapshotId))
+        if (named == null) {
+            // B7 §3.2: Messages' real send control is a plain `Text` (desc "Send SMS") whose clickable ancestor is
+            // the row. The model names the synthetic `Compose:Draft:Send`, which has no alias and used to end as
+            // `effect_unobservable`; resolving it here lets the normal tap path pick the ancestor and the gate
+            // submit a send card. A synthetic name with no real control is its own typed refusal.
+            val control = sendControlForSyntheticTarget(ref, read)
+            if (control != null) {
+                return ElementResolution.Found(
+                    ResolvedElement(
+                        control,
+                        read,
+                        relocatedTo = null,
+                        beforeSig = ObservationFacts.screenSignature(observe()),
+                    ),
+                )
+            }
+            return ElementResolution.Refused(
+                if (isSyntheticSendTarget(ref)) {
+                    refuse(ref, kind, "target_not_found", snapshotId)
+                } else {
+                    refuse(ref, kind, "ref_not_in_observation", snapshotId)
+                },
+            )
+        }
         // An OCR row has no platform node to relocate: its identity is the pixels the model saw, and the action
         // is a coordinate tap at that row's centre, guarded by the observation generation.
         if (named.ref.startsWith(OcrObservation.REF_PREFIX)) {
@@ -994,6 +1017,45 @@ internal class GateScreenPort(
             }
             else -> ElementResolution.Refused(refuse(ref, kind, "ref_expired", snapshotId))
         }
+    }
+
+    /**
+     * B7 §3.2: a name the model gives for "the Send control" that is not an alias in this read.
+     *
+     * Mika's compose flow names `Compose:Draft:Send` (and reports it back as "Send SMS" / "Send to …"); Messages'
+     * tree has no such alias. This recognises those descriptions so a real send control in the same read can be used,
+     * and nothing else — a tap on any other non-alias ref keeps the ordinary refusal.
+     */
+    private fun isSyntheticSendTarget(ref: String): Boolean {
+        val value = ref.trim().lowercase()
+        if (value == "compose:draft:send") return true
+        if (value == "send" || value == "send sms" || value == "发送" || value.startsWith("send to ")) return true // i18n-allow: matched control word, never shown
+        return ("send" in value || "发送" in value) && // i18n-allow: matched control word, never shown
+            ("draft" in value || "compose" in value || "sms" in value || "element" in value || "target" in value)
+    }
+
+    /**
+     * The real node a synthetic send target names, or null when this screen has no send control.
+     *
+     * The measured Messages button is `Text`, desc "Send SMS", with `clickable=false`; the ancestor is the actual
+     * target, and [clickableAncestorFor] is what turns this row into it. The id check comes first so a label that
+     * merely says "Send" elsewhere cannot win over the real `send_message_button`.
+     */
+    private fun sendControlForSyntheticTarget(ref: String, read: Issued): Element? {
+        if (!isSyntheticSendTarget(ref)) return null
+        val visible = read.elements.filter { it.visible && !it.sensitive }
+        val byId = visible.firstOrNull { element ->
+            val id = element.ref.substringAfter(':').lowercase()
+            (id.endsWith(":id/send_message_button") || id.contains("send_message_button") ||
+                id.contains("send_button")) && isSendWord(element)
+        }
+        return byId ?: visible.firstOrNull(::isSendWord)
+    }
+
+    /** The words the SMS send control carries, in the two languages the harness measured. */
+    private fun isSendWord(element: Element): Boolean {
+        val words = listOfNotNull(element.label, element.value).joinToString(" ").trim().lowercase()
+        return words == "send" || words == "send sms" || words == "发送" || words.startsWith("send to ") // i18n-allow: matched control word, never shown
     }
 
     private fun locatorsOf(elements: List<Element>): List<ElementLocator> {

@@ -306,4 +306,5 @@
     <string name="agent_send_recovery_confirmed">画面回来后我看过了：那条消息确实已经发出。</string>
     <string name="agent_send_recovery_not_sent">画面回来后我看过了：那条消息没有发出去。</string>
     <string name="agent_send_recovery_unknown">画面回来了，但我还是无法确认那条消息有没有发出去。请先看对话。</string>
+    <string name="agent_attachment_problem">附件「%1$s」这次没能读取（%2$s）。</string>
 </resources>

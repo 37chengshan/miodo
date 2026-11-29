@@ -179,6 +179,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.SendRecoveryConfirmed -> R.string.agent_send_recovery_confirmed
         TextKey.SendRecoveryNotSent -> R.string.agent_send_recovery_not_sent
         TextKey.SendRecoveryUnknown -> R.string.agent_send_recovery_unknown
+        TextKey.AttachmentProblem -> R.string.agent_attachment_problem
         TextKey.SendRefusedWrongApp -> R.string.agent_send_refused_wrong_app
         TextKey.SendRefusedWrongConversation -> R.string.agent_send_refused_wrong_conversation
         TextKey.SendRefusedBodyChanged -> R.string.agent_send_refused_body_changed
