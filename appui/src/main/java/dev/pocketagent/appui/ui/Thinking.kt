@@ -84,6 +84,8 @@ fun ThoughtRow(
     expandedByDefault: Boolean? = null,
     /** False when the producer cannot say how long it thought: the line then says nothing about time. */
     timed: Boolean = true,
+    /** Live only: what the run is doing now (a step under way, a wait), said in place of "thinking" and its sentence. */
+    liveLabel: String? = null,
 ) {
     val t = tint
     val live = endedAt == null
@@ -121,10 +123,10 @@ fun ThoughtRow(
                 // Live: the brand-blue dot matrix (tt 11-28); done: the quiet sparkle. Inside the crossfade, so icon and words change together.
                 if (l) Row(verticalAlignment = Alignment.CenterVertically) {
                     ThinkingDots(t.blue, Modifier.padding(end = 6.dp))
-                    BasicText(stringResource(R.string.think_live), Modifier.shimmer(t.blue), style = style.copy(color = t.tertiaryLabel, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold))
+                    BasicText(liveLabel ?: stringResource(R.string.think_live), Modifier.shimmer(t.blue), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = style.copy(color = t.tertiaryLabel, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold))
                     if (timed) BasicText(" · " + stringResource(R.string.think_secs, secs), style = style.copy(color = t.tertiaryLabel))
                     // What it is thinking right now, one line on the same row (Grok's "搜索中 …" status).
-                    ThinkText.latest(text)?.let { BasicText(it, Modifier.padding(start = 8.dp), style = style.copy(color = t.tertiaryLabel), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
+                    if (liveLabel == null) ThinkText.latest(text)?.let { BasicText(it, Modifier.padding(start = 8.dp), style = style.copy(color = t.tertiaryLabel), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
                 } else Row(verticalAlignment = Alignment.CenterVertically) {
                     GlyphIcon(Glyph.Sparkle, t.secondaryLabel, Modifier.padding(end = 6.dp), size = 15.dp)
                     BasicText(if (timed) stringResource(R.string.think_done, secs) else stringResource(R.string.think_untimed), style = style)

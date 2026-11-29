@@ -144,7 +144,7 @@ internal fun RunProcess(view: ProcessView, running: Boolean, over: Boolean, open
         }
         val detail = view.latestTool?.takeIf { running && it.running }?.let { stringResource(it.res, *it.args.toTypedArray()) }
         StepRail(view.steps, tone, over = over, fold = running, detail = detail)
-        if (!over) view.liveThought?.let { th -> key(th.startedAt) { ThoughtRow(th.text, th.startedAt, null) } }
+        // The live thought is the conversation's status line above the card now (TaskStatusLine), not a second line in it.
         if (over) Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             val t = tint
             view.log.forEachIndexed { i, item ->
