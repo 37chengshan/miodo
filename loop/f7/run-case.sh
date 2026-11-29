@@ -259,7 +259,7 @@ if [ "$F7_SKIP_START" != "1" ]; then
     #
     # Those words are `TaskState`'s own (`AgentTypes.kt`: Running, NeedsYou, YourTurn, Done, Failed, Stopped), not
     # `Succeeded`/`Cancelled` — the probe writes `task.state` verbatim, so the old three-word set never matched a
-    # finished run. VL01 20261129-092246 ended `Done` at 78.8 s and the harness still waited to the 300 s deadline,
+    # finished run. VD01 20261129-092246 ended `Done` at 78.8 s and the harness still waited to the 300 s deadline,
     # turning every passing case into a five-minute one and reporting that wait as the run's wall time.
     case "$state" in
       Done|Failed|Stopped) [ "$seen_live" = "1" ] && break ;;
