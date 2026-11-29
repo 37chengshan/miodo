@@ -419,7 +419,10 @@ internal class GateScreenPort(
         synchronized(actions) { if (at < actions.size && actions[at].toolCallId == key) actions[at] = final else actions += final }
         onAction(final)
         return when (status) {
-            ActionStatus.COMPLETED -> ActionResult.Ok(changed = true)
+            // A completed injection is not a changed screen. Leaving `changed` null lets ScreenSession settle,
+            // diff before/after and classify Done / SmallChange / NoEffect honestly; claiming true here made a tap
+            // that did nothing look like `small_change`, so the model never retried (set01 20261129-120337).
+            ActionStatus.COMPLETED -> ActionResult.Ok(changed = null)
             ActionStatus.DISPATCHED -> ActionResult.Ok(changed = null)
             // The host cannot say what happened: the model must reconcile, never be told it worked.
             ActionStatus.UNKNOWN -> ActionResult.Failed("unknown_outcome")
