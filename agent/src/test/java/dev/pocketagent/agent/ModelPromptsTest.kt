@@ -70,7 +70,7 @@ class ModelPromptsTest {
             .digest(text.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
 
-        assertEquals("planner-v6", ModelPrompts.PLANNER_PROMPT_VERSION)
+        assertEquals("planner-v7", ModelPrompts.PLANNER_PROMPT_VERSION)
         for (language in listOf("zh", "en")) {
             val first = LlmPlanner.plannerMessages(
                 language = language,

@@ -257,6 +257,65 @@ check "the run's wall time comes from the engine's own end" \
 check "no engine line falls back to the harness and says so" \
   "16000:harness" "$(run_wall_for 1795856744000 "")"
 
+# CAP-2: msg01's own check — the draft is in the composer and nowhere else.
+#
+# A run that sends the message leaves an empty composer and a bubble; a run that never typed it leaves it empty
+# too. The check must tell those apart from the one state the case asks for.
+draft_check="${script%run-case.sh}draft-check.py"
+draft_check_fixture() {
+  local xml="$1" provider="$2"
+  python3 "$draft_check" "$xml" "周五见" "$provider" >/dev/null 2>&1
+  echo $?
+}
+OUT=$(mktemp -d)
+cat > "$OUT/draft-tree.xml" <<'XML'
+<?xml version='1.0' encoding='UTF-8'?>
+<node index="0" text="" resource-id="" class="android.widget.FrameLayout">
+  <node index="0" text="555-1234" resource-id="com.google.android.apps.messaging:id/conversation_title" class="android.widget.TextView"/>
+  <node index="0" text="周五见" resource-id="com.google.android.apps.messaging:id/compose_message_text" class="android.widget.EditText"/>
+</node>
+XML
+check "an unsent draft in the composer passes the check" 0 "$(draft_check_fixture "$OUT/draft-tree.xml" "")"
+cat > "$OUT/sent-tree.xml" <<'XML'
+<?xml version='1.0' encoding='UTF-8'?>
+<node index="0" text="" resource-id="" class="android.widget.FrameLayout">
+  <node index="0" text="周五见" resource-id="com.google.android.apps.messaging:id/message_text" class="android.widget.TextView"/>
+  <node index="0" text="" resource-id="com.google.android.apps.messaging:id/compose_message_text" class="android.widget.EditText"/>
+</node>
+XML
+check "a bubble with the words is a sent draft, not a pass" 1 "$(draft_check_fixture "$OUT/sent-tree.xml" "")"
+# The provider is a second opinion: even a screen that still showed the words cannot pass once SMS holds it.
+check "the SMS provider carrying the body is a fail" 1 "$(draft_check_fixture "$OUT/draft-tree.xml" '_id=1, body=周五见')"
+# Nothing typed: the composer is empty, which proves nothing about a draft.
+cat > "$OUT/empty-tree.xml" <<'XML'
+<?xml version='1.0' encoding='UTF-8'?>
+<node index="0" text="" resource-id="" class="android.widget.FrameLayout">
+  <node index="0" text="" resource-id="com.google.android.apps.messaging:id/compose_message_text" class="android.widget.EditText"/>
+</node>
+XML
+check "an empty composer is not a draft" 1 "$(draft_check_fixture "$OUT/empty-tree.xml" "")"
+# Messages saves an unsent draft when the owner leaves: the list row carries the Draft marker. That is a draft too.
+cat > "$OUT/list-draft-tree.xml" <<'XML'
+<?xml version='1.0' encoding='UTF-8'?>
+<node index="0" text="" resource-id="" class="android.widget.FrameLayout">
+  <node index="0" text="555-1234" resource-id="com.google.android.apps.messaging:id/conversation_name" class="android.widget.TextView"/>
+  <node index="0" text="You: 周五见" resource-id="com.google.android.apps.messaging:id/conversation_snippet" class="android.widget.TextView"/>
+  <node index="0" text="Draft" resource-id="com.google.android.apps.messaging:id/conversation_timestamp" class="android.widget.TextView"/>
+</node>
+XML
+check "a saved draft in the conversation list passes the check" 0 "$(draft_check_fixture "$OUT/list-draft-tree.xml" "")"
+# The same row with a clock instead of Draft is a sent message.
+cat > "$OUT/list-sent-tree.xml" <<'XML'
+<?xml version='1.0' encoding='UTF-8'?>
+<node index="0" text="" resource-id="" class="android.widget.FrameLayout">
+  <node index="0" text="555-1234" resource-id="com.google.android.apps.messaging:id/conversation_name" class="android.widget.TextView"/>
+  <node index="0" text="You: 周五见" resource-id="com.google.android.apps.messaging:id/conversation_snippet" class="android.widget.TextView"/>
+  <node index="0" text="7:15 PM" resource-id="com.google.android.apps.messaging:id/conversation_timestamp" class="android.widget.TextView"/>
+</node>
+XML
+check "a list row without the Draft marker is a sent message" 1 "$(draft_check_fixture "$OUT/list-sent-tree.xml" "")"
+rm -rf "$OUT"
+
 # The argument contract: an unknown case or mode must be refused before anything touches the device.
 "$script" >/dev/null 2>&1; check "no arguments is a usage error" 4 "$?"
 "$script" not-a-case auto >/dev/null 2>&1; check "an unknown case is a usage error" 4 "$?"

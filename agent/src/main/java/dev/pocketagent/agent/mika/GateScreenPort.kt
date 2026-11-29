@@ -11,6 +11,7 @@ import dev.pocketagent.contracts.ActionStatus
 import dev.pocketagent.contracts.ActionTarget
 import dev.pocketagent.contracts.Element
 import dev.pocketagent.contracts.ElementRole
+import dev.pocketagent.contracts.KeySpec
 import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.ObservationStamp
 import dev.pocketagent.contracts.Window
@@ -145,6 +146,15 @@ internal class GateScreenPort(
     @Volatile
     var currentCallId: String? = null
 
+    /**
+     * CAP-2: the field the last text write went into.
+     *
+     * A submitting key names no element of its own, and the read the model holds was captured before the write, so
+     * its `focused` flag cannot answer "which field is focused now". This is the one fact the port itself knows.
+     */
+    @Volatile
+    private var lastTyped: Element? = null
+
     private fun callId(): String? = currentCallId ?: toolCallId()
 
     /**
@@ -212,7 +222,11 @@ internal class GateScreenPort(
         val named = ref ?: return refused("no_target_ref", snapshotId)
         val read = lookup(snapshotId ?: current?.id) ?: return refused(unknownSnapshot(snapshotId), snapshotId)
         val element = read.byAlias[named] ?: return refuse(named, "type", "ref_not_in_observation", read.id)
-        return submit(element, named, "type", ActionParams.SetText(text), read)
+        val result = submit(element, named, "type", ActionParams.SetText(text), read)
+        // A write the gate refused did not reach the screen; one the device accepted (even if its own read-back
+        // could not prove it) did. Only the former must not be offered as an Enter target.
+        if (result !is ActionResult.Failed || result.reason == "text_not_landed") lastTyped = element
+        return result
     }
 
     override suspend fun clearText(ref: String?, snapshotId: String?): ActionResult {
@@ -255,8 +269,33 @@ internal class GateScreenPort(
      */
     override suspend fun back(): ActionResult = submitGlobal("back", ActionParams.Back)
 
-    /** One key press, same path as [back]; the gate owns the rules (a submit key with no field is a typed refusal). */
-    override suspend fun pressKey(keyCode: Int): ActionResult = submitGlobal("key", ActionParams.Key(keyCode))
+    /**
+     * One key press.
+     *
+     * A key that **submits** (Enter, Search) sends whatever is focused, so the gate refuses a bare one by name
+     * (`key_submit_needs_field`): there is no element an approval could be bound to. The engine already models the
+     * correct shape — an [ActionParams.EditorAction] on the field the text went into (`DisplayAgentStep.kt:1349`) —
+     * and the device layer turns it into a tap on the keyboard's own action key (or, when the IME is not shown, the
+     * same ENTER press the old loop makes). This port binds it to the focused editable field of the read the model
+     * is looking at, or failing that to the field the last write went into, and only refuses when there is no such
+     * field at all. Approval is unchanged: the gate classifies an editor action as `IME_SUBMIT` and asks the
+     * authenticator (hands-off still only covers what the send guard does not call a send).
+     *
+     * Measured: Messages 20261129-095514 typed the recipient and then `phone_press_key` Enter was refused, so the
+     * run could not confirm the recipient and ended "not done"; Chrome 20261129-094931 typed the URL and its Enter
+     * was refused as well. Mika's own `phone_type_text` calls this for `pressEnter`, so the refusal also made that
+     * argument dead on this path.
+     */
+    override suspend fun pressKey(keyCode: Int): ActionResult {
+        val spec = KeySpec.of(keyCode)
+        if (spec == null || !spec.submits) return submitGlobal("key", ActionParams.Key(keyCode))
+        val read = current ?: return refused("key_submit_needs_field", null)
+        val typed = lastTyped
+        val field = read.elements.firstOrNull { it.role == ElementRole.EDIT_TEXT && it.focused }
+            ?: typed?.let { t -> read.elements.firstOrNull { it.ref == t.ref && it.pkg == t.pkg && it.windowId == t.windowId } }
+            ?: return refused("key_submit_needs_field", read.id)
+        return submit(field, null, "editor", ActionParams.EditorAction(spec.wire), read)
+    }
 
     /**
      * A launch is not an input event, so it does not go through this port.

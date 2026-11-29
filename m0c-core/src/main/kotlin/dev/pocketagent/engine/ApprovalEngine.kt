@@ -208,7 +208,9 @@ class ApprovalEngine(
 
         val observedTarget = candidateTarget
             ?: return handoff(request.actionId, "target_unobservable", approval = null)
-        val effectDigest = ObservationFacts.effect(observation, request.target.pkg, config.recipientRef)
+        // CAP-2: an IME submit on a recipient field has its own effect (the field's words, empty body);
+        // `effectFor` falls back to it only when the configured conversation title/body pair is absent.
+        val effectDigest = ObservationFacts.effectFor(request, observation, config.recipientRef)
             ?: return handoff(request.actionId, "effect_unobservable", approval = null)
         val boundRequest = bindToObserved(request, observedTarget)
         // M08c: every send is the owner's own confirmation, whatever the approval mode would otherwise do. The
@@ -555,7 +557,7 @@ class ApprovalEngine(
                 if (TargetDigests.compute(observedTarget!!) != approval.targetDigest) {
                     return handoff(actionId, "target_identity_changed", approval)
                 }
-                val effect = ObservationFacts.effect(observation, observedTarget.pkg, config.recipientRef)
+                val effect = ObservationFacts.effectFor(approval.action, observation, config.recipientRef)
                     ?: return handoff(actionId, "effect_unobservable", approval)
                 if (effect != approval.effectDigest) {
                     return handoff(actionId, "effect_digest_mismatch", approval)
@@ -580,7 +582,7 @@ class ApprovalEngine(
 
         val isIntentAction = approval.action.params is ActionParams.System
         val observedEffect = if (!mutations.skipRecheck && !isIntentAction) {
-            ObservationFacts.effect(observation, approval.action.target.pkg, config.recipientRef)!!
+            ObservationFacts.effectFor(approval.action, observation, config.recipientRef)!!
         } else {
             // For an intent there is no on-screen effect to read; the ticket's own digest is what was approved, and
             // the gate compares against it below like it does for any other action.
@@ -621,7 +623,7 @@ class ApprovalEngine(
             // are the whole set of things that can change under it.
             if (approval.action.params is ActionParams.System) return EnqueueRevalidation.Ok(fresh)
             val freshTarget = ObservationFacts.observedTarget(approval.action, fresh)
-            val freshEffect = ObservationFacts.effect(fresh, approval.action.target.pkg, config.recipientRef)
+            val freshEffect = ObservationFacts.effectFor(approval.action, fresh, config.recipientRef)
             if (freshTarget == null || TargetDigests.compute(freshTarget) != approval.targetDigest ||
                 freshEffect != approval.effectDigest
             ) {
@@ -695,6 +697,7 @@ class ApprovalEngine(
         return when (outcome.result.status) {
             ActionStatus.COMPLETED, ActionStatus.DISPATCHED -> verifyAfterDispatch(
                 approval = approval,
+                before = observation,
                 baselineBubbles = baselineBubbles,
                 inputResult = outcome.result,
             )
@@ -712,8 +715,13 @@ class ApprovalEngine(
         }
     }
 
+    /**
+     * @param before the observation the action was admitted against; the non-send IME submit's proof is a diff
+     *   against it (CAP-2, [SubmitEffect]), while a send keeps the bubble rule.
+     */
     private fun verifyAfterDispatch(
         approval: Approval,
+        before: Observation,
         baselineBubbles: Int,
         inputResult: ActionResult,
     ): FlowResult {
@@ -725,19 +733,33 @@ class ApprovalEngine(
             return finishIntent(approval, sys.intent, inputResult)
         }
         val after = observationBackend.observe(taskId, epoch)
+        // A non-send IME submit (empty body, editor action, not a send) is judged by [SubmitEffect], which needs
+        // the field to be *gone* in one of its positive cases — so the generic "the target must still be there"
+        // check is switched off for exactly that class.
+        val nonSendSubmit = approval.effectDigest.body.isEmpty() &&
+            approval.action.params is ActionParams.EditorAction &&
+            !config.sendGuard.isSend(approval.action, after)
         val problem = observationProblem(
             after,
             approval.observedGeneration,
             approval.action,
             observedIncarnation = approval.observedIncarnation,
+            requireTarget = !nonSendSubmit,
         )
-        val verified = problem == null && EffectVerifier.hasAttributableEffect(
-            observation = after,
-            pkg = approval.action.target.pkg,
-            recipientRef = config.recipientRef,
-            effect = approval.effectDigest,
-            preBubbleCount = baselineBubbles,
-        )
+        // CAP-2: a non-send IME submit (effect body empty) is proved by the screen it changed — a new chip, a
+        // consumed/cleared field, or focus moving to the body. A send-shaped effect keeps the bubble rule, so a
+        // recipient confirmation can never be mistaken for a delivered message.
+        val verified = problem == null && if (nonSendSubmit) {
+            SubmitEffect.proved(before, after, approval.action, approval.effectDigest)
+        } else {
+            EffectVerifier.hasAttributableEffect(
+                observation = after,
+                pkg = approval.action.target.pkg,
+                recipientRef = config.recipientRef,
+                effect = approval.effectDigest,
+                preBubbleCount = baselineBubbles,
+            )
+        }
         val evidence = Evidence(
             observedAt = after.capturedAt,
             generation = after.generation,
@@ -959,6 +981,13 @@ class ApprovalEngine(
         request: ActionRequest?,
         observedIncarnation: String? = null,
         allowIncarnationChange: Boolean = false,
+        /**
+         * CAP-2: whether the action's element must still be in [observation]. A non-send IME submit *consumes* its
+         * field (the recipient becomes a chip, the screen becomes the conversation), so requiring it after the press
+         * would call every successful confirmation `target_unobservable`. The caller passes false only for that
+         * class and lets [SubmitEffect] decide from the before/after pair.
+         */
+        requireTarget: Boolean = true,
     ): String? {
         // S3: the observation must be wholly on the display the request names — the main display for the hands-off
         // path, or a virtual one while a backend is bound to it. It used to demand MAIN_DISPLAY_ID outright, which
@@ -1003,7 +1032,7 @@ class ApprovalEngine(
         }
         // A tap needs an element to land on. A system intent does not: it names an alarm, an event or a page, and
         // requiring a target here refused every intent before the code that knows what to do with them could run.
-        if (request != null && request.params !is ActionParams.TapAt &&
+        if (requireTarget && request != null && request.params !is ActionParams.TapAt &&
             !ObservationFacts.actsOnTheWindow(request.params) &&
             ObservationFacts.observedTarget(request, observation) == null
         ) {

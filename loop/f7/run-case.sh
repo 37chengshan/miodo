@@ -154,13 +154,22 @@ start_run() {
   # Android clears a force-stopped app from enabled_accessibility_services, so the stop that gives every case a cold
   # start also switched our own screen reader off and the run failed with "engine not responding". The value is
   # read before the stop and written back after it, before the launch (no -S: that would stop the app again).
+  #
+  # CAP-2: a `pm install -r` of this APK also clears the setting, and the first msg01 run after one failed with
+  # "引擎没有响应" before a single screen turn. The service is therefore *ensured*, not merely restored: appended if
+  # another service is listed, written alone when the list is empty.
+  local service="$F7_PKG/dev.pocketagent.m0c.M0cService"
   local a11y
   a11y=$($A settings get secure enabled_accessibility_services 2>/dev/null | tr -d '\r')
+  case ":$a11y:" in
+    *":$service:"*) ;;
+    ":null:"|"::") a11y="$service" ;;
+    *) a11y="$a11y:$service" ;;
+  esac
   $A am force-stop "$F7_PKG"
-  if [ -n "$a11y" ] && [ "$a11y" != "null" ]; then
-    $A settings put secure enabled_accessibility_services "'$a11y'" >/dev/null 2>&1
-    sleep 2
-  fi
+  $A settings put secure enabled_accessibility_services "'$a11y'" >/dev/null 2>&1
+  $A settings put secure accessibility_enabled 1 >/dev/null 2>&1
+  sleep 2
   local quoted_draft
   quoted_draft=$(printf "%s" "$draft" | sed "s/'/'\\''/g")
   # F5-B: the engine travels as `--es engine`, which only a debug build reads (a release APK ignores it and runs the
@@ -252,7 +261,20 @@ if [ "$F7_SKIP_START" != "1" ]; then
   start_failure=""
   seen_live=0
   while [ "$(date +%s)" -lt $(( deadline / 1000 )) ]; do
-    state=$($A run-as "$F7_PKG" cat files/probe.txt 2>/dev/null | sed -n 's/^STATE=//p' | head -1)
+    probe=$($A run-as "$F7_PKG" cat files/probe.txt 2>/dev/null)
+    state=$(printf '%s\n' "$probe" | sed -n 's/^STATE=//p' | head -1)
+    waiting=$(printf '%s\n' "$probe" | sed -n 's/^WAITING=//p' | head -1)
+    # CAP-2: the harness stands in for the owner on the card the model cannot answer itself. A non-send IME submit
+    # (a recipient confirmation, `send=false`) is approved; a send is denied, so a draft run can finish and a message
+    # can never leave without a person's answer. This only completes the request the gate already made.
+    if [ "${CASE:-}" = "msg01" ] && [ "${waiting#Approve}" != "$waiting" ]; then
+      if printf '%s' "$waiting" | grep -q 'send=false'; then
+        $A am broadcast -n "$F7_PKG/dev.pocketagent.appui.inbox.EngineTestHooks" -a dev.pocketagent.m0c.CMD --es cmd approve >/dev/null 2>&1
+      else
+        $A am broadcast -n "$F7_PKG/dev.pocketagent.appui.inbox.EngineTestHooks" -a dev.pocketagent.m0c.CMD --es cmd deny >/dev/null 2>&1
+      fi
+      echo "$(date +%s) $waiting" >> "$OUT/.approvals"
+    fi
     # `none` is a live report too: it means the probe exists and no task row is current yet, which is the moment
     # right after this start. Only the three terminal words mean "the run is over" — a `*` pattern here matched
     # `none` as well and would have swallowed the case this fix exists for.
@@ -386,6 +408,24 @@ else
   MISSING+=("$OUT/screen-tree.xml:required")
 fi
 
+# 9. CAP-2: msg01 must prove its draft was **not sent**. The final screen is the primary evidence (the composer
+# holds the words and no bubble does) and the SMS provider is the second opinion when shell can read it.
+CHECKS_JSON=null
+CHECK_FAILED=""
+if [ "$CASE" = "msg01" ]; then
+  sms_rows=$($A content query --uri content://sms --projection body 2>/dev/null | tr -d '\r' || true)
+  check_out=$(python3 "$here/draft-check.py" "$OUT/screen-tree.xml" "周五见" "$sms_rows" 2>/dev/null || true)
+  case "$check_out" in
+    '{'*'}') CHECKS_JSON=$check_out ;;
+    *) CHECKS_JSON=$(python3 -c 'import json,sys; print(json.dumps({"error": sys.argv[1], "notSent": False}))' "$check_out") ;;
+  esac
+  if ! printf '%s' "$CHECKS_JSON" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("notSent") else 1)'; then
+    CHECK_FAILED="the draft is not on the final screen (composer empty or a bubble carries it): $CHECKS_JSON"
+  fi
+  echo "$CHECKS_JSON" > "$OUT/checks.json"
+  HAVE+=("$OUT/checks.json")
+fi
+
 # ------------------------------------------------------------------ timings and manifest
 
 # A line count for a file that may not exist. `wc -l < missing` prints a shell error and then the manifest carries an
@@ -497,6 +537,7 @@ cat > "$OUT/manifest.json" <<JSON
   "startFailure": $(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]) if sys.argv[1] else "null")' "$START_FAILURE"),
   "counts": {"observations": $(lines_of "$OUT/observe-trace.slice.jsonl"), "actions": $(lines_of "$OUT/journal.slice.jsonl")},
   "timings": {"firstTokenMs": $([ -z "$load_first" ] && echo null || echo "$load_first"), "runWallMs": $total_ms, "runWallSource": "${RUN_WALL_SOURCE:-none}"},
+  "checks": $CHECKS_JSON,
   "collected": $HAVE_JSON,
   "missing": $MISSING_JSON
 }
@@ -527,6 +568,10 @@ elif [ "$FINAL_STATE" != "Done" ]; then
   verdict=BLOCKED
 elif [ "$required_missing" -gt 0 ]; then
   verdict=BLOCKED
+elif [ -n "${CHECK_FAILED:-}" ]; then
+  # The run reached Done but the case's own evidence says it did not do the task (msg01: no unsent draft). That is
+  # the candidate's failure, not missing evidence.
+  verdict=FAIL
 fi
 
 {
@@ -556,7 +601,10 @@ fi
   echo "- run wall time: ${total_ms} ms"
   echo "- observation rows: $(lines_of "$OUT/observe-trace.slice.jsonl")"
   echo "- journal rows: $(lines_of "$OUT/journal.slice.jsonl")"
+  if [ -n "${CHECK_FAILED:-}" ]; then echo "- case check: **FAIL** — $CHECK_FAILED"; else echo "- case check: none"; fi
 } > "$OUT/results.md"
+
+[ -f "$OUT/.approvals" ] && mv "$OUT/.approvals" "$OUT/approvals.txt"
 
 # Housekeeping files are not evidence; keep the directory readable.
 rm -f "$OUT"/.old-* "$OUT"/.logcat-from "$OUT"/.logcat-pid "$OUT"/.final-state "$OUT"/.start-failure

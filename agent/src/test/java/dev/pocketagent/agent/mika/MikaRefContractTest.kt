@@ -180,6 +180,9 @@ class MikaRefContractTest {
         /** Every request the gate handed to the device layer. "Zero submits" is this list's size. */
         val prepared = mutableListOf<ActionRequest>()
 
+        /** CAP-2: the screen the app shows after the device commits (the test's "the press worked"). */
+        var afterCommit: (() -> Unit)? = null
+
         private val observationBackend = object : ObservationBackend {
             override fun observe(taskId: String, epoch: Long): Observation = current
         }
@@ -202,6 +205,7 @@ class MikaRefContractTest {
                 guard: () -> Boolean,
             ): InputCommit = object : InputCommit {
                 override fun awaitResult(): ActionResult {
+                    afterCommit?.invoke()
                     current = current.copy(
                         generation = current.generation + 1,
                         contentVersion = current.contentVersion + 1,
@@ -491,6 +495,93 @@ class MikaRefContractTest {
         val result = p.back()
         assertEquals("no_foreground_window", (result as com.wangzan101.mika.core.uistate.ActionResult.Failed).reason)
         assertEquals(0, w.prepared.size)
+    }
+
+    // ---- CAP-2: a submitting key binds to the field, not the void ----------------------------
+
+    /**
+     * A recipient-entry screen: one editable field with words in it, captured before the write (so not focused).
+     * The write lands, and the app then shows the conversation — the shape Messages produces after Enter.
+     */
+    private fun recipientEntryScreen(): Observation = Observation(
+        taskId = "t", epoch = 1L, capturedAt = 1_000, generation = 1, displayId = display,
+        windows = listOf(Window(settings, WindowType.APPLICATION, windowId = 370, displayId = display)),
+        elements = listOf(
+            Element(
+                ref = "com.android.settings:id/search_src_text",
+                role = ElementRole.EDIT_TEXT, label = "To", value = "",
+                pkg = settings, windowId = 370, bounds = Bounds(40, 200, 1040, 300),
+                actionable = true, focused = false, displayId = display,
+            ),
+        ),
+    )
+
+    private fun conversationScreen(): Observation = Observation(
+        taskId = "t", epoch = 1L, capturedAt = 2_000, generation = 2, displayId = display,
+        windows = listOf(Window(settings, WindowType.APPLICATION, windowId = 370, displayId = display)),
+        elements = listOf(
+            Element(
+                ref = "com.android.settings:id/title", role = ElementRole.TEXT, label = "5551234",
+                pkg = settings, windowId = 370, bounds = Bounds(0, 80, 800, 160), displayId = display,
+            ),
+            Element(
+                ref = "com.android.settings:id/compose", role = ElementRole.EDIT_TEXT, label = "Text message",
+                value = "", pkg = settings, windowId = 370, bounds = Bounds(0, 2000, 800, 2100),
+                actionable = true, focused = true, displayId = display,
+            ),
+        ),
+    )
+
+    @Test
+    fun anEnterAfterTypingActsOnTheFieldTheTextWentInto() = runBlocking {
+        val w = World(recipientEntryScreen())
+        val p = port(w)
+        val snap = p.snapshot()
+        val field = snap.elements.single().ref
+        p.typeText(field, snap.snapshotId, "5551234")
+        // The device shows the typed words; the World's screen follows it (the gate reads this before the key).
+        w.current = w.current.copy(
+            generation = 2,
+            contentVersion = 2,
+            elements = w.current.elements.map { if (it.ref == "com.android.settings:id/search_src_text") it.copy(value = "5551234") else it },
+        )
+        w.afterCommit = { w.current = conversationScreen() }
+
+        val result = p.pressKey(66)
+
+        assertTrue(
+            "the confirmed recipient must not be a failure, was $result; journal=" +
+                w.store.readAll().map { "${it.stage}:${it.detail}" },
+            result is com.wangzan101.mika.core.uistate.ActionResult.Ok,
+        )
+        assertEquals("exactly one editor action, not a bare key", 1, w.prepared.count { it.params is ActionParams.EditorAction })
+        val sent = w.prepared.last()
+        assertEquals(ActionKind.EDITOR_ACTION, sent.params.kind)
+        assertEquals("enter", (sent.params as ActionParams.EditorAction).action)
+        assertEquals("bound to the field the text went into", "com.android.settings:id/search_src_text", sent.target.ref)
+        assertEquals(settings, sent.target.pkg)
+    }
+
+    @Test
+    fun aSubmitKeyWithNoFieldIsRefusedAndNothingIsSent() = runBlocking {
+        val w = World(observation())
+        val p = port(w)
+        p.snapshot()
+        val result = p.pressKey(66)
+        assertEquals(
+            "key_submit_needs_field",
+            (result as com.wangzan101.mika.core.uistate.ActionResult.Failed).reason,
+        )
+        assertEquals(0, w.prepared.size)
+    }
+
+    @Test
+    fun aKeyThatDoesNotSubmitIsStillAKey() = runBlocking {
+        val w = World(observation())
+        val p = port(w)
+        p.snapshot()
+        p.pressKey(4) // KEYCODE_BACK, which submits nothing
+        assertEquals(ActionKind.KEY, w.prepared.single().params.kind)
     }
 
     // ---- item 4: the model's call id --------------------------------------------------------
