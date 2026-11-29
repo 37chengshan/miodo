@@ -70,6 +70,8 @@ public final class Main {
     private static volatile boolean outputBroken = false;
 
     private static volatile VirtualDisplay ownedDisplay = null;
+    private static volatile DisplayAwake displayAwake = null;
+    private static volatile java.util.concurrent.ScheduledExecutorService awakeExecutor = null;
 
     /**
      * Writes one protocol line, and gives the display back if the write fails.
@@ -129,6 +131,22 @@ public final class Main {
 
     /** Gives the display back exactly once, whichever path ends this process. */
     private static synchronized void releaseOwnedDisplay() {
+        DisplayAwake awake = displayAwake;
+        displayAwake = null;
+        if (awake != null) {
+            try {
+                awake.stopAll("released");
+            } catch (Throwable ignored) {
+            }
+        }
+        java.util.concurrent.ScheduledExecutorService exec = awakeExecutor;
+        awakeExecutor = null;
+        if (exec != null) {
+            try {
+                exec.shutdownNow();
+            } catch (Throwable ignored) {
+            }
+        }
         VirtualDisplay display = ownedDisplay;
         ownedDisplay = null;
         if (display != null) {
@@ -264,6 +282,86 @@ public final class Main {
                 set.invoke(wm, displayId, 2 /* DISPLAY_IME_POLICY_HIDE */);
             }
         } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * Reads `DisplayInfo.displayGroupId` (hidden field) via `DisplayManagerGlobal.getDisplayInfo(displayId)`.
+     * Returns null when unavailable; `DisplayAwake.needed` then falls back to the `OWN_DISPLAY_GROUP` flag bit.
+     */
+    private static Integer readDisplayGroupId(Object displayManagerGlobal, int displayId) {
+        try {
+            Object info = displayManagerGlobal.getClass()
+                    .getMethod("getDisplayInfo", int.class)
+                    .invoke(displayManagerGlobal, displayId);
+            if (info == null) return null;
+            return info.getClass().getField("displayGroupId").getInt(info);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * Starts Mika-ported keep-awake (`DisplayAwake`, Apache-2.0) when the virtual display owns its display group.
+     * Logs one line at start and one line at stop under tag `MiodoAwake`.
+     */
+    private static void startDisplayAwakeIfNeeded(Object displayManagerGlobal, int displayId, int usedFlags) {
+        int ownGroupFlag = DisplayFlags.ownDisplayGroupFlag(DisplayFlags.platform());
+        Integer groupId = readDisplayGroupId(displayManagerGlobal, displayId);
+        if (!DisplayAwake.needed(usedFlags, ownGroupFlag, groupId)) {
+            return;
+        }
+        final Object power;
+        final Method userActivity;
+        try {
+            Class<?> serviceManager = Class.forName("android.os.ServiceManager");
+            android.os.IBinder binder = (android.os.IBinder) serviceManager
+                    .getMethod("getService", String.class).invoke(null, "power");
+            power = Class.forName("android.os.IPowerManager$Stub")
+                    .getMethod("asInterface", android.os.IBinder.class).invoke(null, binder);
+            userActivity = power != null ? DisplayAwake.userActivityMethod(power.getClass()) : null;
+            if (power == null || userActivity == null) {
+                android.util.Log.w(DisplayAwake.LOG_TAG,
+                        "unavailable display=" + displayId + " reason=no_per_display_userActivity");
+                return;
+            }
+        } catch (Throwable t) {
+            android.util.Log.w(DisplayAwake.LOG_TAG,
+                    "unavailable display=" + displayId + " reason=" + t.getClass().getSimpleName());
+            return;
+        }
+        java.util.concurrent.ScheduledExecutorService exec =
+                java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                    Thread t = new Thread(r, "pa-display-awake");
+                    t.setDaemon(true);
+                    return t;
+                });
+        DisplayAwake awake = new DisplayAwake(
+                id -> {
+                    try {
+                        userActivity.invoke(power, id, android.os.SystemClock.uptimeMillis(),
+                                DisplayAwake.EVENT_TOUCH, 0);
+                        return true;
+                    } catch (Throwable t) {
+                        android.util.Log.w(DisplayAwake.LOG_TAG,
+                                "poke-failed display=" + id + " cause=" + t.getClass().getSimpleName());
+                        return false;
+                    }
+                },
+                (periodMs, task) -> {
+                    java.util.concurrent.ScheduledFuture<?> f = exec.scheduleWithFixedDelay(
+                            task, 0L, periodMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+                    return () -> f.cancel(false);
+                },
+                DisplayAwake.DEFAULT_PERIOD_MS,
+                msg -> android.util.Log.i(DisplayAwake.LOG_TAG, msg)
+        );
+        awakeExecutor = exec;
+        displayAwake = awake;
+        if (!awake.start(displayId)) {
+            displayAwake = null;
+            awakeExecutor = null;
+            exec.shutdownNow();
         }
     }
 
@@ -425,6 +523,7 @@ public final class Main {
         // launched, and the IME is kept on this display instead of popping up on the owner's screen.
         setFullscreenWindowingMode(displayId);
         hideImeOn(displayId);
+        startDisplayAwakeIfNeeded(global, displayId, usedFlags);
         emit("OK display=" + live.getDisplay().getDisplayId()
                 + " size=" + width + "x" + height + " flags=" + usedFlags);
         if (outputBroken) abandonBecauseOwnerGone("ok-line");
