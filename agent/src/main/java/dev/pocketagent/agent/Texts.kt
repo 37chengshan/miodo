@@ -182,6 +182,12 @@ enum class TextKey {
     /** b16: the display the task was on no longer exists (the helper/pairing went away under it). */
     ReasonDisplayLost,
 
+    /** H8/H18: the app's process is gone (no application window on the task's display). Names the app. */
+    ReasonAppClosed,
+
+    /** H8/H18, V-17: a window with zero nodes, or taps on an unchanged empty screen. Names the app. */
+    ReasonEmptyTree,
+
     /**
      * TOOLS-1124 A1–A3: the screen is readable, but the app in front is not one this task may act on.
      *

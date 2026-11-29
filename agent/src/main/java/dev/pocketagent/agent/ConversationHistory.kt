@@ -102,3 +102,32 @@ internal fun displayTaskGoal(
     append("Owner: ")
     append(ownerText)
 }
+
+/**
+ * C1/C7: the same replayed turns, as Mika's own exchange type.
+ *
+ * [ConversationHistory.recent] already decided *what* may be replayed (the owner's sentences and each task's final
+ * reply, never a step, a thought or an approval payload). Mika's loop takes one `Turn` per exchange, so this only
+ * pairs the two halves the old planner already sends; no new rule about whose words may travel.
+ */
+internal fun mikaTurnsOf(
+    recent: List<ConversationHistory.Turn>,
+): List<com.wangzan101.mika.core.agent.Turn> {
+    val out = ArrayList<com.wangzan101.mika.core.agent.Turn>(recent.size / 2)
+    var owner: String? = null
+    for (turn in recent) {
+        if (turn.owner) {
+            owner = turn.text
+        } else {
+            val said = owner ?: continue
+            out += com.wangzan101.mika.core.agent.Turn(
+                userText = said,
+                outcome = turn.text,
+                // `recent` only appends a reply to an owner sentence, and a finished task's last reply is what it is.
+                status = "succeeded",
+            )
+            owner = null
+        }
+    }
+    return out
+}

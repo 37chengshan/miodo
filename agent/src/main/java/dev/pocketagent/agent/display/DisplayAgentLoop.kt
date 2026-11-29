@@ -129,6 +129,24 @@ enum class LoopHandback {
      */
     DISPLAY_LOST,
 
+    /**
+     * H8/H18: the display is there but the app's process is gone — no application window at all.
+     *
+     * Not [NO_VIEW]: the screen did not go unreadable, the app that should be on it no longer exists. Its own value
+     * so the card can say "the system closed the app" and the owner knows a retry needs the app opened again, while
+     * an unreadable page would send them looking for an accessibility setting that is fine.
+     */
+    APP_CLOSED,
+
+    /**
+     * H8/H18, V-17: a window is there but its accessibility tree has zero nodes, or taps on that unchanged empty
+     * screen changed nothing. A self-drawn app (WeChat) gives the loop nothing to plan against.
+     *
+     * Not [NO_VIEW] for the same reason as [APP_CLOSED]: the screen was captured and has a window; what it lacks is
+     * nodes. Its own value so the card says so, instead of "I could not read the screen" about a screen it read.
+     */
+    EMPTY_TREE,
+
     /** Dispatched but unverified: nothing may be retried, because a retry could repeat a real action. */
     UNCERTAIN,
 
@@ -442,7 +460,7 @@ internal class DisplayAgentLoop(
      * How long one wait may last before the run is handed back. An hour: long enough for a person to find their
      * phone and a code, short enough that a task nobody is watching does not hold a screen forever.
      */
-    private val waitTimeoutMs: Long = DEFAULT_WAIT_MS,
+    private val waitTimeoutMs: Long = OWNER_WAIT_MS,
     /**
      * M02: how long one model call may take before the card says the model is still thinking.
      *
@@ -2183,9 +2201,6 @@ private const val OWNER_HANDLED = "I handled it on the phone. Read the screen ag
 private const val OWNER_SKIPPED_CHECK =
     "I skipped this check without solving it; it may still be on screen. Do not ask me for it again: " +
         "find another way or finish with done and say what blocked you."
-
-/** How long one wait for the owner may last before the run is handed back. One hour. */
-private const val DEFAULT_WAIT_MS = 60L * 60 * 1000
 
 /** A clock that never moves: the loop's budgets are exercised explicitly by the replays. */
 private val FixedClock = object : Clock {

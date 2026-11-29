@@ -1162,6 +1162,12 @@ class EngineSession(
 
         override suspend fun ask(question: String, timeoutMs: Long, choices: List<String>): OwnerAnswer? =
             awaitOwner(null, question, timeoutMs, null, modelQuestion = true, choices = choices)
+
+        override suspend fun takeOver(
+            reason: dev.pocketagent.obstacle.HumanReason?,
+            detail: String?,
+            timeoutMs: Long,
+        ): OwnerAnswer? = awaitOwner(reason, null, timeoutMs, null, detailText = detail)
     }
 
     /** The one wait implementation, with the gate's reason available to name a `Blocked`. */
@@ -1172,6 +1178,8 @@ class EngineSession(
         gateDetail: String?,
         modelQuestion: Boolean = false,
         choices: List<String> = emptyList(),
+        /** Free text a hand-over must show (Mika's `hand_to_user` message), without turning the card into a question. */
+        detailText: String? = null,
     ): OwnerAnswer? {
         val key: Int
         val pending: kotlinx.coroutines.CompletableDeferred<OwnerAnswer?>
@@ -1192,6 +1200,7 @@ class EngineSession(
             // A Blocked wait never has a null detail: the gate's own reason names its class, and an unclassified one
             // still gets the generic sentence rather than an empty card.
             detail = question?.takeIf { it.isNotBlank() }
+                ?: detailText?.takeIf { it.isNotBlank() }
                 ?: reason?.let { reasonText(it) }
                 ?: (if (kind == WaitingForOwner.Kind.Blocked) texts.text(BlockedCopy.key(gateDetail)) else null),
             actions = WaitingForOwner.actionsFor(kind),
@@ -3050,10 +3059,26 @@ class EngineSession(
         requestId: String? = null,
         /** The models `startEngine` froze for this exact run; the factory must not resolve a second snapshot. */
         models: RunModels,
+        /** The live service the task display and the escape watcher belong to. */
+        service: dev.pocketagent.m0c.M0cService,
     ): suspend (String, dev.pocketagent.engine.ApprovalEngine, Int) -> dev.pocketagent.agent.mika.MikaRun.Finished {
         return { userText, engine, displayId ->
             val ledger = dev.pocketagent.agent.runui.TaskRunHold.current()
                 ?: throw IllegalStateException("no card ledger installed")
+            val appLabel = plan.app.ifBlank { plan.pkg }
+            // G3a/C1/C7: the same conversation rows the old planner replays, through Mika's own prior turns. The
+            // owner's current sentence is already in the rows and has no reply yet, so `recent` drops it; the goal
+            // below is that sentence.
+            val priorTurns = dev.pocketagent.agent.mikaTurnsOf(
+                ConversationHistory.recent(state.value.rows, noticeRowIds),
+            )
+            // C4/C6: the whole launcher list, no cap, the same sort/package names as the entry planner. Read once
+            // per run; a package installed mid-run is rare and would change the prompt prefix under a cache anyway.
+            val installed = runCatching {
+                installedAppPairs(
+                    dev.pocketagent.agent.InstalledApps(context.applicationContext).installed(),
+                )
+            }.getOrDefault(emptyList())
             // P1-2: the snapshot `startEngine` froze for this run, not a second read after the display was prepared.
             val snapshots = models.snapshots
             val snapshot = models.snapshot
@@ -3133,6 +3158,38 @@ class EngineSession(
                             takeCaptures = { engine()?.takeTrace().orEmpty() },
                             lease = { leaseId },
                         )
+                    },
+                    // C1/C7: the conversation before this sentence, through Mika's own pinned prior-turns block.
+                    priorTurns = priorTurns,
+                    // C4/C6: the whole launcher list, rendered and passed to the loop.
+                    installedApps = installed,
+                    // b16: the platform's own answer, asked before and after every read by the host guard.
+                    displayExists = { service.displayExists(displayId) },
+                    // VD-1124 §3: the same shell listing and verified move the old loop's watcher uses. A run on
+                    // the owner's own screen has no display to escape from.
+                    listTasks = if (leaseId != null) ({ service.listRootTasks() }) else null,
+                    moveTask = if (leaseId != null) {
+                        { taskId -> service.moveTask(taskId, displayId) }
+                    } else {
+                        null
+                    },
+                    handedOver = { handedOverTask != null },
+                    // W2a/F2/F3: the session's own owner wait, so `hand_to_user` opens the same card the old loop
+                    // does and its answer comes back through `RunInbox`.
+                    waitForOwner = waitForOwner,
+                    hostEndingText = { host ->
+                        when (host) {
+                            dev.pocketagent.agent.mika.MikaHostEnding.DisplayLost ->
+                                texts.text(TextKey.ReasonDisplayLost)
+                            dev.pocketagent.agent.mika.MikaHostEnding.EscapedToMain ->
+                                texts.text(TextKey.ReasonEscapedToMain, appLabel)
+                            dev.pocketagent.agent.mika.MikaHostEnding.AppClosed ->
+                                texts.text(TextKey.ReasonAppClosed, appLabel)
+                            dev.pocketagent.agent.mika.MikaHostEnding.EmptyTree ->
+                                texts.text(TextKey.ReasonEmptyTree, appLabel)
+                            dev.pocketagent.agent.mika.MikaHostEnding.OwnerHandledUnchanged ->
+                                texts.text(TextKey.ReasonStuckMechanical)
+                        }
                     },
                 ),
                 ledger = ledger,
@@ -3445,6 +3502,7 @@ class EngineSession(
                             leaseId = screen.lease?.leaseId,
                             requestId = requestId,
                             models = runModels,
+                            service = service,
                         )
                     } else {
                         null
@@ -3594,11 +3652,20 @@ class EngineSession(
                     result.reason == dev.pocketagent.agent.display.LoopHandback.DISPLAY_LOST
                 val escaped = result is dev.pocketagent.agent.display.LoopResult.HandedBack &&
                     result.reason == dev.pocketagent.agent.display.LoopHandback.ESCAPED_TO_MAIN
-                if (escaped || screenLost) {
+                // H8/H18: the app's process is gone (no application window on the task's display). It is the same
+                // question as a lost display — Auto may ask to continue on the owner's screen, VirtualOnly stops
+                // there — but the cause the card names is the app, not the connection.
+                val appClosed = result is dev.pocketagent.agent.display.LoopResult.HandedBack &&
+                    result.reason == dev.pocketagent.agent.display.LoopHandback.APP_CLOSED
+                if (escaped || screenLost || appClosed) {
                     when (val escape = resolveEscape(
                         runId, mode, result, p,
                         // b16: a lost display asks the same question, with the cause that says the connection went.
-                        cause = if (screenLost) DegradeCause.DISCONNECTED else DegradeCause.ESCAPED_TO_MAIN,
+                        cause = when {
+                            screenLost -> DegradeCause.DISCONNECTED
+                            appClosed -> DegradeCause.APP_CLOSED_BY_SYSTEM
+                            else -> DegradeCause.ESCAPED_TO_MAIN
+                        },
                     )) {
                         dev.pocketagent.agent.display.EscapeOutcome.ContinueOnMain -> {
                             // b10: the owner agreed, so the rest of the task runs on their screen. A second loop is

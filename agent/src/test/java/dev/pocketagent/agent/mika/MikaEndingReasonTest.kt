@@ -91,4 +91,33 @@ class MikaEndingReasonTest {
         val done = mikaEndingOf(ending(MikaTaskState.Succeeded("价格是 ¥4499")))
         assertEquals(LoopResult.Done("价格是 ¥4499"), done)
     }
+
+    /** H8/H18 + b16: a host ending keeps its own reason instead of becoming "the loop gave up". */
+    @Test
+    fun aHostEndingKeepsItsOwnHandback() {
+        val cases = listOf(
+            MikaHostEnding.DisplayLost to LoopHandback.DISPLAY_LOST,
+            MikaHostEnding.EscapedToMain to LoopHandback.ESCAPED_TO_MAIN,
+            MikaHostEnding.AppClosed to LoopHandback.APP_CLOSED,
+            MikaHostEnding.EmptyTree to LoopHandback.EMPTY_TREE,
+            MikaHostEnding.OwnerHandledUnchanged to LoopHandback.STUCK_MECHANICAL,
+        )
+        cases.forEach { (host, expected) ->
+            val result = mikaEndingOf(
+                MikaRun.Finished(
+                    runId = "run-host",
+                    status = MikaTaskState.Failed("host stop", FailKind.Guard),
+                    answer = null,
+                    reason = "host stop",
+                    stoppedAtMs = null,
+                    actions = emptyList(),
+                    hostEnding = host,
+                    hostDetail = "detail",
+                ),
+            ) as LoopResult.HandedBack
+            assertEquals("$host maps to its own reason", expected, result.reason)
+            assertEquals("and its wire rule travels", "detail", result.detail)
+            assertNotEquals("never the generic gave-up code", LoopHandback.LOOP_GAVE_UP, result.reason)
+        }
+    }
 }

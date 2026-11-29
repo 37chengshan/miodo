@@ -507,6 +507,24 @@ internal fun Observation.stamp(): ObservationStamp = ObservationStamp(
  * layer inventing a sentence it does not own.
  */
 internal fun mikaEndingOf(ending: dev.pocketagent.agent.mika.MikaRun.Finished): LoopResult {
+    // A host ending is a fact about the phone, decided before the model could spend its budget. It travels under the
+    // old loop's own reason so EngineSession's existing EscapePolicy question (Auto) / stop (VirtualOnly) runs
+    // unchanged — the Mika path must not invent a second way to ask about the owner's screen.
+    ending.hostEnding?.let { host ->
+        val detail = ending.hostDetail ?: host.name.lowercase()
+        return when (host) {
+            dev.pocketagent.agent.mika.MikaHostEnding.DisplayLost ->
+                LoopResult.HandedBack(dev.pocketagent.agent.display.LoopHandback.DISPLAY_LOST, detail)
+            dev.pocketagent.agent.mika.MikaHostEnding.EscapedToMain ->
+                LoopResult.HandedBack(dev.pocketagent.agent.display.LoopHandback.ESCAPED_TO_MAIN, detail)
+            dev.pocketagent.agent.mika.MikaHostEnding.AppClosed ->
+                LoopResult.HandedBack(dev.pocketagent.agent.display.LoopHandback.APP_CLOSED, detail)
+            dev.pocketagent.agent.mika.MikaHostEnding.EmptyTree ->
+                LoopResult.HandedBack(dev.pocketagent.agent.display.LoopHandback.EMPTY_TREE, detail)
+            dev.pocketagent.agent.mika.MikaHostEnding.OwnerHandledUnchanged ->
+                LoopResult.HandedBack(dev.pocketagent.agent.display.LoopHandback.STUCK_MECHANICAL, detail)
+        }
+    }
     val status = ending.status
     return when (status) {
         is com.wangzan101.mika.core.agent.TaskState.Succeeded -> LoopResult.Done(ending.answer.orEmpty())

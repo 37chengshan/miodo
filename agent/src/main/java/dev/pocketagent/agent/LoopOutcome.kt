@@ -112,6 +112,9 @@ object LoopOutcome {
         LoopHandback.NO_VIEW -> TextKey.ReasonNoView
         // b16: the display is gone, which is a dropped connection — not a screen that went unreadable.
         LoopHandback.DISPLAY_LOST -> TextKey.ReasonDisplayLost
+        // H8/H18: the app's process is gone, and the card names it; the sentence is not "unreadable".
+        LoopHandback.APP_CLOSED -> TextKey.ReasonAppClosed
+        LoopHandback.EMPTY_TREE -> TextKey.ReasonEmptyTree
         // Readable, and not ours. Its own key: the 5560 card claimed it could not read a readable screen.
         LoopHandback.OTHER_APP_IN_FRONT -> TextKey.ReasonOtherApp
         // The retry bound ran out on mechanical refusals: the screen would not move, and nobody was asked.
@@ -175,7 +178,9 @@ object LoopOutcome {
 
     /** The reason for a handback, reading `pkg` only where the sentence names the app. */
     fun reasonArgs(handback: LoopHandback, app: String): List<String> =
-        if (handback == LoopHandback.NO_VIEW || handback == LoopHandback.ESCAPED_TO_MAIN) listOf(app)
+        if (handback == LoopHandback.NO_VIEW || handback == LoopHandback.ESCAPED_TO_MAIN ||
+            handback == LoopHandback.APP_CLOSED || handback == LoopHandback.EMPTY_TREE
+        ) listOf(app)
         else emptyList()
 
     /**
