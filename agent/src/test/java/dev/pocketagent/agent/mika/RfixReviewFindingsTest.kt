@@ -470,7 +470,7 @@ class RfixReviewFindingsTest {
             observe = { w.current },
             latestStamp = { null },
         )
-        val offered = toolDispatcher(port, disabledTools = MikaRun.UNBACKED_PHONE_TOOLS).defs().map { it.name }.toSet()
+        val offered = toolDispatcher(port, disabledTools = MikaRun.UNBACKED_PHONE_TOOLS).offeredNow(all = true).map { it.name }.toSet()
         assertTrue("phone_gesture must be offered to the model", "phone_gesture" in offered)
 
         port.snapshot()
@@ -612,7 +612,7 @@ class RfixReviewFindingsTest {
             latestStamp = { null },
         )
         val offered = toolDispatcher(port, disabledTools = MikaRun.UNBACKED_PHONE_TOOLS)
-            .defs()
+            .offeredNow(all = true)
             .map { it.name }
             .toSet()
 
