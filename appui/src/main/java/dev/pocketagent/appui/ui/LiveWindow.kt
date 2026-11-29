@@ -429,7 +429,14 @@ fun LiveViewer(
     val ground = Color(0xFF0B0C0E)
     var scale by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
-    val zoom = rememberTransformableState { z, p, _ -> scale = (scale * z).coerceIn(1f, 4f); pan = if (scale <= 1f) Offset.Zero else pan + p }
+    var frameSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    // P1-10: the zoomed picture can be dragged only as far as its own edges, never off into the dark.
+    val zoom = rememberTransformableState { z, p, _ ->
+        scale = (scale * z).coerceIn(1f, 4f)
+        val maxX = frameSize.width * (scale - 1f) / 2f
+        val maxY = frameSize.height * (scale - 1f) / 2f
+        pan = if (scale <= 1f) Offset.Zero else (pan + p).let { Offset(it.x.coerceIn(-maxX, maxX), it.y.coerceIn(-maxY, maxY)) }
+    }
     Column(Modifier.fillMaxSize().background(ground).systemBarsPadding()) {
         Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             val close = stringResource(R.string.live_close)
@@ -445,6 +452,7 @@ fun LiveViewer(
             FramePicture(frame, stream = stream, modifier =
                 Modifier.fillMaxHeight().aspectRatio(frameAspect(frame, stream), matchHeightConstraintsFirst = true)
                     .clip(RoundedCornerShape(Radius.card))
+                    .onSizeChanged { frameSize = it }
                     .graphicsLayer { scaleX = scale; scaleY = scale; translationX = pan.x; translationY = pan.y }
                     .transformable(zoom)
                     .pointerInput(Unit) { detectTapGestures(onDoubleTap = { if (scale > 1f) { scale = 1f; pan = Offset.Zero } else scale = 2.5f }) })
