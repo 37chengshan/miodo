@@ -215,6 +215,19 @@ class Safe01GatePortTest {
     }
 
     @Test
+    fun aCompletedActionDoesNotClaimTheScreenChanged() {
+        // A dispatch-accepted tap is not proof of a visible change. The loop's ActionEffect must settle and diff;
+        // a `changed=true` here made a no-op look like `small_change` (set01 20261129-120337).
+        val w = World(display).apply { current = screen() }
+        val p = port(w)
+        val read = kotlinx.coroutines.runBlocking { p.snapshot() }
+        val result = kotlinx.coroutines.runBlocking { p.tapRef("@e1", read.snapshotId) }
+
+        assertTrue("the tap was dispatched: $result", result is MikaActionResult.Ok)
+        assertEquals("the port did not claim a change", null, (result as MikaActionResult.Ok).changed)
+    }
+
+    @Test
     fun aLaunchUsesTheSessionsSeamAndTheAppList() {
         val w = World(display).apply { current = screen() }
         var launched: String? = null
