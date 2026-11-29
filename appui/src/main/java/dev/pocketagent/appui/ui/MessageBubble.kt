@@ -6,6 +6,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.res.stringResource
@@ -169,6 +171,15 @@ internal fun Bubble(
     val densityNow = LocalDensity.current
     val dpPx: (Dp) -> Int = { with(densityNow) { it.roundToPx() } }
     val ctxNow = androidx.compose.ui.platform.LocalContext.current
+    // UIAUDIT P0-4: "select text" opens the text in a selectable card; it used to reply instead.
+    var selecting by remember { mutableStateOf(false) }
+    if (selecting) androidx.compose.ui.window.Dialog(onDismissRequest = { selecting = false }) {
+        androidx.compose.foundation.text.selection.SelectionContainer {
+            BasicText(text, Modifier.clip(RoundedCornerShape(20.dp)).background(tint.card).padding(20.dp)
+                .heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
+                style = TextStyle(color = tint.label, fontSize = IosType.body, lineHeight = IosType.body * 1.35f))
+        }
+    }
     val actions = remember(text, onReply, onAskAgain) {
         BubbleActions(
             reply = onReply,
@@ -176,7 +187,7 @@ internal fun Bubble(
                 clip.setText(AnnotatedString(text))
                 haptics.performHapticFeedback(HapticFeedbackType.Confirm)
             },
-            selectText = onReply,
+            selectText = { selecting = true },
             askAgain = onAskAgain,
             readAloud = if (outgoing) null else ({ ReadAloud.toggle(ctxNow, text) }),
             share = {
@@ -184,7 +195,8 @@ internal fun Bubble(
                     val i = android.content.Intent(android.content.Intent.ACTION_SEND)
                         .setType("text/plain")
                         .putExtra(android.content.Intent.EXTRA_TEXT, text)
-                    ctxStart(i)
+                    // UIAUDIT P0-4: the share row was dead (nothing ever set the launcher it called).
+                    ctxNow.startActivity(android.content.Intent.createChooser(i, null).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
             },
         )
@@ -261,8 +273,6 @@ internal fun Bubble(
     }
 }
 
-private var shareApp: ((android.content.Intent) -> Unit)? = null
-private fun ctxStart(i: android.content.Intent) { shareApp?.invoke(i) }
 
 /** Photos sent with a message, over its bubble on the right: one large, or a row of squares. */
 @Composable

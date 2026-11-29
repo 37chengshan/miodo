@@ -12,6 +12,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -669,7 +671,6 @@ fun Welcome(onDone: () -> Unit, openModel: () -> Unit) {
     val missing = rememberMissing()
     val fix = rememberFixer(openModel)
     val last = pager.currentPage == pages.size
-    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     Column(Modifier.fillMaxSize().background(t.page).statusBarsPadding().navigationBarsPadding()) {
         Box(Modifier.fillMaxWidth().height(52.dp)) {
             if (!last) BasicText(stringResource(R.string.names_skip), Modifier.align(Alignment.CenterEnd).padding(end = Space.s).clip(CircleShape)
@@ -704,7 +705,7 @@ fun Welcome(onDone: () -> Unit, openModel: () -> Unit) {
                         style = TextStyle(color = t.secondaryLabel, fontSize = IosType.body, lineHeight = 22.sp, textAlign = TextAlign.Center))
                 }
             } else {
-                Column(Modifier.fillMaxSize().padding(horizontal = Space.l), verticalArrangement = Arrangement.Center) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = Space.l), verticalArrangement = Arrangement.Center) {
                     BasicText(stringResource(R.string.welcome_4_title), Modifier.padding(horizontal = Space.l),
                         style = TextStyle(color = t.label, fontSize = 22.sp, fontWeight = FontWeight.SemiBold))
                     Spacer(Modifier.height(Space.s))
@@ -721,7 +722,7 @@ fun Welcome(onDone: () -> Unit, openModel: () -> Unit) {
             }
         }
         MainButton(stringResource(if (last) R.string.welcome_start else R.string.welcome_next), Modifier.padding(horizontal = Space.xxl).padding(bottom = Space.m)) {
-            if (last) { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm); onDone() } else scope.launch { pager.animateScrollToPage(pager.currentPage + 1, animationSpec = Physics.page()) }
+            if (last) onDone() else scope.launch { pager.animateScrollToPage(pager.currentPage + 1, animationSpec = Physics.page()) }
         }
     }
 }

@@ -73,6 +73,8 @@ fun SoftField(
     secret: Boolean = false,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     onFocus: (Boolean) -> Unit = {},
+    /** The laid-out line count, each time it changes (the composer grows its button row from it). */
+    onLines: (Int) -> Unit = {},
 ) {
     // A secret (an API key) lives in memory only: rememberTextFieldState is saveable, so a typed key went into the
     // saved-instance bundle in plain text (closeout review P1-6). Non-secret fields keep surviving recreation.
@@ -85,13 +87,14 @@ fun SoftField(
     var reported by remember { mutableStateOf(value) }
     LaunchedEffect(value) { if (value != reported && state.text.toString() != value) { reported = value; state.setTextAndPlaceCursorAtEnd(value) } }
     LaunchedEffect(state) { snapshotFlow { state.text.toString() }.collect { if (it != latest) { reported = it; change(it) } } }
-    SoftFieldCore(state, modifier, hint, hintColor, textStyle, singleLine, maxLines, secret, keyboardOptions, onFocus)
+    SoftFieldCore(state, modifier, hint, hintColor, textStyle, singleLine, maxLines, secret, keyboardOptions, onFocus, onLines)
 }
 
 @Composable
 private fun SoftFieldCore(
     state: TextFieldState, modifier: Modifier, hint: String, hintColor: Color, textStyle: TextStyle,
     singleLine: Boolean, maxLines: Int, secret: Boolean, keyboardOptions: KeyboardOptions, onFocus: (Boolean) -> Unit,
+    onLines: (Int) -> Unit = {},
 ) {
     val t = tint
     val reduce = rememberReducedMotion()
@@ -158,7 +161,7 @@ private fun SoftFieldCore(
         textStyle = textStyle,
         keyboardOptions = keyboardOptions,
         lineLimits = if (singleLine) TextFieldLineLimits.SingleLine else TextFieldLineLimits.MultiLine(1, maxLines),
-        onTextLayout = { get -> layout = get() },
+        onTextLayout = { get -> layout = get(); layout?.let { onLines(it.lineCount) } },
         cursorBrush = SolidColor(Color.Transparent),
         outputTransformation = if (secret) OutputTransformation { for (i in 0 until length) replace(i, i + 1, "•") } else null,
         scrollState = scroll,

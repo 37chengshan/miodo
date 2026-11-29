@@ -66,7 +66,7 @@ fun cloudProviderName(settings: VoiceSettings): String = AsrProviders.spec(setti
  * the on-device model first, so the very take this tap asked for already keeps the audio on the phone.
  */
 @Composable
-fun CloudNoticeCard(onContinue: () -> Unit, onUseOnDevice: () -> Unit) {
+fun CloudNoticeCard(onContinue: () -> Unit, onUseOnDevice: () -> Unit, onCancel: () -> Unit) {
     val theme = tint
     val ctx = LocalContext.current
     val providerName = remember {
@@ -74,7 +74,8 @@ fun CloudNoticeCard(onContinue: () -> Unit, onUseOnDevice: () -> Unit) {
             VoiceSettings(PrefsKeyValueStore(ctx.applicationContext.getSharedPreferences(VoiceSettings.PREFS, Context.MODE_PRIVATE))),
         )
     }
-    androidx.compose.ui.window.Dialog(onDismissRequest = onContinue) {
+    // Back or a tap outside is "not now", never consent to the cloud (UIAUDIT P0-6).
+    androidx.compose.ui.window.Dialog(onDismissRequest = onCancel) {
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(theme.card).padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
