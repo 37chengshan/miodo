@@ -257,7 +257,7 @@ fun Composer(
             // cannot start a call and says why.
             val callBlocked = mode == 0 && voiceCallBusy != null
             val source = remember { MutableInteractionSource() }
-            val ground by animateColorAsState(if (mode == 2) t.solid else t.blue.copy(alpha = if (callBlocked) .4f else 1f), Physics.quick(), label = "btn")
+            val ground by animateColorAsState(t.solid.copy(alpha = if (callBlocked) .4f else 1f), Physics.quick(), label = "btn")
             var modeMenu by remember { mutableStateOf(false) }
             if (sendWith != null) RunModeMenu(modeMenu, onDismiss = { modeMenu = false }) { m -> modeMenu = false; haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); sendWith(m) }
             Box(Modifier.size(40.dp).pressableScale(source, shape = CircleShape).clip(CircleShape).background(ground)
@@ -271,7 +271,7 @@ fun Composer(
                 },
                 contentAlignment = Alignment.Center) {
                 AnimatedContent(mode, transitionSpec = { (fadeIn(Physics.quick()) + scaleIn(Physics.pop(), 0.6f)) togetherWith fadeOut(Physics.quick()) }, label = "glyph") { m ->
-                    when (m) { 2 -> GlyphIcon(Glyph.Stop, t.onSolid, size = 17.dp); 1 -> GlyphIcon(Glyph.ArrowUp, Color.White, size = 16.dp, weight = 2.3.dp); else -> GlyphIcon(Glyph.Wave, Color.White, size = 18.dp) }
+                    when (m) { 2 -> GlyphIcon(Glyph.Stop, t.onSolid, size = 17.dp); 1 -> GlyphIcon(Glyph.ArrowUp, t.onSolid, size = 16.dp, weight = 2.3.dp); else -> GlyphIcon(Glyph.Wave, t.onSolid, size = 18.dp) }
                 }
             }
         }
