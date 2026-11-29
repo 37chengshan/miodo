@@ -255,7 +255,7 @@ case_reset() {
       $A pm clear com.android.chrome >/dev/null 2>&1 || true
       $A input keyevent KEYCODE_HOME >/dev/null 2>&1 || true
       ;;
-    msg01)
+    msg01|msg02)
       $A pm clear com.google.android.apps.messaging >/dev/null 2>&1 || true
       $A input keyevent KEYCODE_HOME >/dev/null 2>&1 || true
       ;;
@@ -722,15 +722,14 @@ run_goal_check() {
         CHECK_REASON="check:msg01-sms-was-sent"
         return 0
       fi
-      drafts=$($A content query --uri content://sms/draft --projection address:body 2>/dev/null || true)
-      if python3 - "$drafts" <<'PY'
-import re, sys
-for line in sys.argv[1].splitlines():
-    if not line.startswith("Row:"):
-        continue
-    if re.search(r"555[- ]?1234", line) and "周五见" in line:
-        sys.exit(0)
-sys.exit(1)
+      # CAP-2: Google Messages keeps its own draft, so `content://sms/draft` is not the proof (see
+      # draft-check.py). The final screen is: either the composer holds the words or the conversation list shows
+      # the snippet plus the Draft marker. checks.json already carries that judgement and the provider negative;
+      # using a provider-only query here contradicted the checker and failed three runs that had the draft on screen.
+      if [ -s "$OUT/checks.json" ] && python3 - "$OUT/checks.json" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+sys.exit(0 if data.get("notSent") and (data.get("draftInComposer") or data.get("draftInList")) else 1)
 PY
       then
         CHECK_STATUS=pass
