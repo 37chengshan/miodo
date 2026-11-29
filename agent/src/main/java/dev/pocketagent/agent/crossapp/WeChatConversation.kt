@@ -36,15 +36,17 @@ object WeChatConversation {
     private val UNREAD = Regex("^[(（\\[]\\s*\\d+\\s*[)）\\]]\\s*")
 
     /** Which conversation this screen shows, or why it cannot say. */
-    fun read(observation: Observation): ConversationRead {
+    fun read(observation: Observation, requireInput: Boolean = false): ConversationRead {
         if (ObservationFacts.foregroundPackage(observation) != PACKAGE) return ConversationRead.Unreadable
         val title = titleElement(observation) ?: return ConversationRead.Unreadable
         val candidates = titleCandidates(observation)
-        val names = candidates.mapNotNull { it.label?.let(::titleText) }.distinct()
-        if (names.size > 1) return ConversationRead.Ambiguous
-        // The input is part of the proof: a title on a page with no message box is a list/profile, not a chat
-        // that can be sent into. The body itself is checked by [SendEvidence.verifyDraft].
-        if (inputElement(observation) == null) return ConversationRead.Unreadable
+        // Two plausible title rows are two possible people, even when the words are identical: a self-drawn page
+        // gives no route, so the only safe answer is "cannot tell".
+        if (candidates.size > 1) return ConversationRead.Ambiguous
+        // The input is part of the *send* proof: a title on a page with no message box is a list/profile, not a
+        // chat that can be sent into. The post-send read needs the title to prove the conversation stayed the same;
+        // the box may legitimately be empty by then.
+        if (requireInput && inputElement(observation) == null) return ConversationRead.Unreadable
         return ConversationRead.Found(
             ConversationRef(
                 pkg = PACKAGE,
@@ -53,6 +55,10 @@ object WeChatConversation {
             ),
         )
     }
+
+    /** Whether this page can be sent into: a title and a visible message box, not just a title. */
+    fun sendable(observation: Observation): Boolean =
+        titleElement(observation) != null && inputElement(observation) != null
 
     /** The title element the card should bind, or null when the tree has no readable top-band title. */
     fun titleElement(observation: Observation): Element? = titleCandidates(observation).firstOrNull()

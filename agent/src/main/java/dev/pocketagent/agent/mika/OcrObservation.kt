@@ -54,34 +54,64 @@ internal object OcrObservation {
 
     /** Build the OCR observation from already-pixel-space lines. Pure, so the shape is a JVM test. */
     fun from(observation: Observation, window: Window, lines: List<OcrLine>): Observation {
+        if (lines.isEmpty()) {
+            return observation.copy(elements = emptyList(), channel = CHANNEL, ocrInput = null, treeProblem = null)
+        }
         // The first text at the top is the chat title. A fixed ref lets `EngineConfig.recipientRef` name it before
         // the read exists, which is what turns a send tap into a card with a recipient and a body.
         val titleIndex = lines.indices.minByOrNull { lines[it].bounds[1] }
-        val inputIndex = inputIndex(lines)
+        val inputs = inputIndexes(lines)
+        val left = lines.minOf { it.bounds[0] }
+        val right = lines.maxOf { it.bounds[2] }
+        val width = (right - left).coerceAtLeast(1)
         val elements = lines.mapIndexed { index, line ->
+            val bounds = bounds(line)
+            val center = (bounds.left + bounds.right) / 2 - left
+            // A chat bubble's side is its alignment. This is the only direction evidence a self-drawn page gives;
+            // a bubble that spans the middle is unknown and never counts as delivery.
+            val direction = when {
+                index == titleIndex || index in inputs -> null
+                center >= width * 3 / 5 -> "out:$REF_PREFIX$index"
+                center <= width * 2 / 5 -> "in:$REF_PREFIX$index"
+                else -> null
+            }
             element(
                 ref = if (index == titleIndex) "${REF_PREFIX}title" else "$REF_PREFIX$index",
                 role = ElementRole.TEXT,
                 label = line.text.trim(),
-                bounds = bounds(line),
+                bounds = bounds,
                 pkg = window.pkg,
                 windowId = window.windowId,
                 displayId = observation.displayId,
                 value = null,
+                chatEvidence = direction,
             )
         }
-        // Every OCR line is a TEXT row, as the picture saw it. The editor is a *second* address for the bottom
-        // line — the thing `SetTextAt` and `ObservationFacts.body` need — rather than a second row the model sees.
-        val input = inputIndex?.let { elements[it] }
+        // Every OCR line is a TEXT row, as the picture saw it. The editor is a *second* address for all bottom
+        // lines — long drafts wrap — rather than a second row the model sees.
+        val inputText = inputs.map { lines[it].text.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
+            .takeIf { it.isNotEmpty() }
+        val inputBounds = inputs.map { bounds(lines[it]) }.reduceOrNull { a, b ->
+            Bounds(minOf(a.left, b.left), minOf(a.top, b.top), maxOf(a.right, b.right), maxOf(a.bottom, b.bottom))
+        }
+        val input = inputText?.let { text ->
+            Element(
+                ref = "${REF_PREFIX}input:${observation.generation}",
+                role = ElementRole.EDIT_TEXT,
+                label = text,
+                value = text,
+                pkg = window.pkg,
+                windowId = window.windowId,
+                bounds = inputBounds ?: error("an input has bounds"),
+                visible = true,
+                actionable = true,
+                displayId = observation.displayId,
+            )
+        }
         return observation.copy(
             elements = elements,
             channel = CHANNEL,
-            ocrInput = input?.copy(
-                ref = "${REF_PREFIX}input:${observation.generation}",
-                role = ElementRole.EDIT_TEXT,
-                value = input.label,
-                actionable = true,
-            ),
+            ocrInput = input,
             treeProblem = null,
         )
     }
@@ -93,8 +123,8 @@ internal object OcrObservation {
      * and labels that are clearly controls (a send word, the voice button) are not it. If two candidates remain, the
      * lower one wins: the input sits below the message list.
      */
-    private fun inputIndex(lines: List<OcrLine>): Int? {
-        if (lines.isEmpty()) return null
+    private fun inputIndexes(lines: List<OcrLine>): Set<Int> {
+        if (lines.isEmpty()) return emptySet()
         val top = lines.minOf { it.bounds[1] }
         val bottom = lines.maxOf { it.bounds[3] }
         val band = top + (bottom - top) * 0.62
@@ -105,7 +135,7 @@ internal object OcrObservation {
                     text !in NOT_INPUT &&
                     lines[index].bounds[1] >= band
             }
-            .maxByOrNull { lines[it].bounds[1] }
+            .toSet()
     }
 
     private fun bounds(line: OcrLine): Bounds =
@@ -121,6 +151,7 @@ internal object OcrObservation {
         windowId: Int,
         displayId: Int,
         value: String?,
+        chatEvidence: String? = null,
     ) = Element(
         ref = ref,
         role = role,
@@ -132,5 +163,6 @@ internal object OcrObservation {
         visible = true,
         actionable = true,
         displayId = displayId,
+        chatEvidence = chatEvidence,
     )
 }
