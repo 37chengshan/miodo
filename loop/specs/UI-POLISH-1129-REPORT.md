@@ -11,7 +11,8 @@
 | 5 | 4437c5ea | D5：`IconSize`/`IconStroke` 统一全应用图标尺寸与粗细；R 段：输入框三按钮重排与 48dp 触控区、全局 `< 48dp` 按钮补齐、`RunProcess` 箭头弹簧动画、`LiveOverlay` 接入 `AppearancePrefs` + `MiodoTheme` 深色模式 |
 
 | 6 | a4a1f758 | 录音条发送键改墨色、波形改中性墨色（D1），录音条按钮 48dp 触控区、去掉录音条多余的上下 4dp，切换时输入框高度不跳 |
-| 7 | (见 git log) | 「关于」页加「导出问题日志」：调后端 `ProblemLogs.shareIntent`（只开放 diagnostics/ 的 FileProvider），系统分享面板发出；还没有任务记录时行内显示「还没有记录」。ProblemLogEntryTest 锁住入口 |
+| 7 | 68ac2e5e | 「关于」页加「导出问题日志」：调后端 `ProblemLogs.shareIntent`（只开放 diagnostics/ 的 FileProvider），系统分享面板发出；还没有任务记录时行内显示「还没有记录」。ProblemLogEntryTest 锁住入口 |
+| 8 | (见 git log) | 按 Gemini UIREVIEW3（.refs/gemini/UIREVIEW3-1129.md）：P0 每轮只留一个转动点阵（状态行转，任务卡当前步改墨色呼吸圈，状态行说「正在做」不复读步骤）、审批卡「按住允许」墨色、连接与权限页可选组不再出第二个实心按钮、外观预览用完成态+「›」并用主题色链接、表格 °  不再孤字换行、行内代码底色可见；P1 次级胶囊/横幅按钮/思考深度选中态去品牌蓝、拉取模型提示可读、运行中副标题 13sp、审批卡/交接卡去猫头和琥珀描边改琥珀圆点、工具名中文、过程摘要用点阵、抽屉头像 48dp、OwnerPill 退场禁点、定时任务「+」墨色 48dp、「备用 0 个」不显示 |
 
 本机复核：批次 5、6 后 `:appui:testDebugUnitTest -Pmiodo.unseeded` 753 项 0 失败。
 
@@ -21,3 +22,9 @@
 - F4 的「检查一次」：截图里被裁掉是 gate 截图高度造成的（页面可滚动），还没在真机上确认
 - 没有在 emulator 上看 release 包，只看了 gate shots
 
+
+## UIREVIEW3 剩余（下一批）
+- 29 处 GlyphIcon 字面量尺寸/粗细换成 IconSize/IconStroke
+- 触控区 < 48dp：首页快捷句 38dp、主题色圆点 34dp、ShortcutsPage 步骤/移动键、定时任务 Pill、思考深度 LevelChip、Tabs、RepeatBar、审批取消、MessageBubble 完成键、TaskCard 36dp 按钮、自检「再查一次」32dp、LiveWindow 40dp
+- ModelSettings 518/849/908 与 LiveWindow 261/390 的 11–12sp 可读文字
+- P2：首页快捷句双重渐隐、回复操作行间距、LiveOverlay 只同步了 blue

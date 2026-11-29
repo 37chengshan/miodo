@@ -207,13 +207,14 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
                 value = models.roles.main?.modelId?.takeIf { modelReady } ?: stringResource(R.string.settings_no_key),
                 valueColor = if (modelReady) null else t.amberInk,
                 valueYields = modelReady,
-                sub = listOf(
+                sub = listOfNotNull(
                     stringResource(R.string.ma_role_vision_is, when (val v = models.roles.vision) {
                         dev.pocketagent.model.RoleChoice.Off -> stringResource(R.string.ma_vision_off)
                         dev.pocketagent.model.RoleChoice.SameAsMain -> stringResource(R.string.ma_vision_same)
                         is dev.pocketagent.model.RoleChoice.Model -> v.ref.modelId
                     }),
-                    pluralStringResource(R.plurals.ma_fallback_count, models.roles.mainFallbacks.size, models.roles.mainFallbacks.size),
+                    // F6: no "0 fallbacks" (UIREVIEW3).
+                    models.roles.mainFallbacks.size.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.ma_fallback_count, it, it) },
                 ).joinToString(" · "),
                 leading = { ProviderTile(mainAccount?.providerId, mainAccount?.name, dim = !modelReady) },
                 last = true,

@@ -404,10 +404,13 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
         Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(0.5.dp).background(t.line))
         // AUDIT B2: only the picture and the gear are buttons; the name between them is a label, not a target.
         val settingsLabel = stringResource(R.string.settings)
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(36.dp).clip(CircleShape).background(t.portrait).clickable(role = Role.Button, onClick = onSettings)
-                .semantics { contentDescription = settingsLabel }) { PocketPicture(MascotState.Idle, 36.dp, still = true) }
-            Spacer(Modifier.width(10.dp))
+        // R (UIREVIEW3): the picture keeps 36dp, the finger gets 48dp; the row's padding gives back the 6dp so nothing moves.
+        Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 16.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(Space.x4).clip(CircleShape).clickable(role = Role.Button, onClick = onSettings)
+                .semantics { contentDescription = settingsLabel }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(36.dp).clip(CircleShape).background(t.portrait)) { PocketPicture(MascotState.Idle, 36.dp, still = true) }
+            }
+            Spacer(Modifier.width(4.dp))
             BasicText(agentName(), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = FontWeight.Medium))
             Box(Modifier.size(Space.x4).clip(CircleShape).clickable(role = Role.Button, onClick = onSettings).semantics { contentDescription = settingsLabel },
                 contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Gear, t.secondaryLabel, size = IconSize.regular, weight = IconStroke.regular) }

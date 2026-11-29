@@ -365,11 +365,12 @@ private fun DepthPage(s: ModelSettingsUiState, role: dev.pocketagent.model.Reaso
 @Composable
 private fun LevelChip(label: String, on: Boolean, onClick: () -> Unit) {
     val t = tint
-    Box(Modifier.clip(RoundedCornerShape(Radius.group)).background(if (on) t.blue else t.tertiaryFill)
+    // D1 (UIREVIEW3): the chosen level is ink, like every other single choice — not a brand-blue pill.
+    Box(Modifier.clip(RoundedCornerShape(Radius.group)).background(if (on) t.solid else t.tertiaryFill)
         .clickable(role = Role.RadioButton, onClick = onClick).semantics { selected = on }
         // At least 40dp tall (Gemini UI P1-5: 34dp was under a thumb's reach).
         .heightIn(min = 40.dp).padding(horizontal = 16.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
-        BasicText(label, style = TextStyle(color = if (on) Color.White else t.label, fontSize = IosType.subheadline,
+        BasicText(label, style = TextStyle(color = if (on) t.onSolid else t.label, fontSize = IosType.subheadline,
             fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal))
     }
 }
@@ -957,7 +958,7 @@ private fun FetchLine(f: ModelFetch, a: ProviderAccount) {
         ModelFetch.Idle -> a.fetchedAtMs?.let { stringResource(R.string.ma_fetched_at, ago(it)) }
     } ?: return
     BasicText(text, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
-        style = TextStyle(color = if (f is ModelFetch.Failed) t.amberInk else t.tertiaryLabel, fontSize = IosType.caption))
+        style = TextStyle(color = if (f is ModelFetch.Failed) t.amberInk else t.secondaryLabel, fontSize = IosType.footnote))
 }
 
 @Composable

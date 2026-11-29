@@ -141,10 +141,10 @@ fun ReadyCard(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = Mod
                     style = TextStyle(color = if (check.ended && check.allPassed) t.secondaryLabel else t.amberInk, fontSize = IosType.footnote, lineHeight = 16.sp),
                 )
                 BasicText(stringResource(if (check.ended) R.string.setup_check_again else R.string.ready_check_now),
-                    Modifier.heightIn(min = 32.dp).clip(CircleShape).background(t.blueSoft)
+                    Modifier.heightIn(min = 32.dp).clip(CircleShape).background(t.tertiaryFill)
                         .clickable(role = Role.Button, enabled = !session.busy) { session.start() }
                         .padding(horizontal = 12.dp, vertical = 6.dp),
-                    style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
+                    style = TextStyle(color = t.label, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
             }
         }
     }

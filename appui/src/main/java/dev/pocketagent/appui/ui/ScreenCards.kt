@@ -255,7 +255,8 @@ fun NameAsk(visible: Boolean, onTell: () -> Unit, onSkip: () -> Unit) {
 private fun StripPill(label: String, primary: Boolean, onClick: () -> Unit) {
     val t = tint
     val source = remember { MutableInteractionSource() }
-    BasicText(label, Modifier.heightIn(min = 44.dp).pressableScale(source, shape = CircleShape).clip(CircleShape).background(if (primary) t.blue else t.blue.copy(alpha = .12f))
+    // D1 (UIREVIEW3): ink for the primary, quiet grey for the other — no brand blue on buttons.
+    BasicText(label, Modifier.heightIn(min = Space.x4).pressableScale(source, shape = CircleShape).clip(CircleShape).background(if (primary) t.solid else t.tertiaryFill)
         .clickable(source, null, role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
-        style = TextStyle(color = if (primary) Color.White else t.blueText, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium))
+        style = TextStyle(color = if (primary) t.onSolid else t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium))
 }

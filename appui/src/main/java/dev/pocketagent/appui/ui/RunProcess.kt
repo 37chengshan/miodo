@@ -151,7 +151,7 @@ internal fun RunProcess(view: ProcessView, running: Boolean, over: Boolean, open
                 key(i) {
                     when (item) {
                         is ProcessLog.Thought -> if (item.text.isNotBlank()) ThoughtRow(item.text, item.startedAt, item.endedAt ?: item.startedAt, expandedByDefault = false, timed = item.timed)
-                        is ProcessLog.Tool -> BasicText(stringResource(item.res, *item.args.toTypedArray()), Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        is ProcessLog.Tool -> BasicText(stringResource(item.res, toolName(item.args.firstOrNull().orEmpty())), Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                             maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
                     }
                 }
@@ -174,7 +174,8 @@ private fun ProcessSummary(view: ProcessView, open: Boolean) {
         view.stepCount.takeIf { it > 0 }?.let { androidx.compose.ui.res.pluralStringResource(R.plurals.process_steps, it, it) },
     )
     Row(Modifier.fillMaxWidth().heightIn(min = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (view.thoughts) GlyphIcon(Glyph.Sparkle, t.tertiaryLabel, Modifier.padding(end = 6.dp), size = IconSize.micro)
+        // The same ball as the status line, at rest (UIREVIEW3: the sparkle was a second sign for "thought").
+        if (view.thoughts) ThinkingDots(t.secondaryLabel, Modifier.padding(end = 6.dp), size = IconSize.small, mode = DotMode.Done)
         BasicText(parts.joinToString(" · "), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, fontFeatureSettings = "tnum"))
         BasicText(stringResource(if (open) R.string.process_hide else R.string.process_view),
@@ -285,7 +286,7 @@ private fun StepMark(state: StepState?, tone: Tone, over: Boolean, inserted: Boo
     SideEffect { prev[0] = state }
     LaunchedEffect(state) { if (k.value < 1f) k.animateTo(1f, spring(0.55f, 420f)) }
     val working = (state == StepState.Current) && !over && tone == Tone.Blue
-    Box(Modifier.size(size).clip(if (working) RoundedCornerShape(3.dp) else CircleShape).background(t.card), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(size).clip(CircleShape).background(t.card), contentAlignment = Alignment.Center) {
         when (state) {
             StepState.Done -> Box(Modifier.fillMaxSize().graphicsLayer { val s = 0.4f + 0.6f * k.value; scaleX = s; scaleY = s }
                 .clip(CircleShape).background(t.green).drawWithContent {
@@ -296,13 +297,13 @@ private fun StepMark(state: StepState?, tone: Tone, over: Boolean, inserted: Boo
                 GlyphIcon(Glyph.Check, Color.White, size = if (inserted) 10.dp else IconSize.micro, weight = IconStroke.bold) }
             StepState.Failed -> Box(Modifier.fillMaxSize().clip(CircleShape).background(t.red), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, Color.White, size = 10.dp, weight = IconStroke.bold) }
             StepState.Current, StepState.Waiting -> if (over) GlyphIcon(Glyph.Stop, t.secondaryLabel, size = IconSize.micro, weight = IconStroke.bold)
-            // The agent working this step: the thinking dot matrix, in the card's accent (tt 11-28).
-            else if (working) ThinkingDots(tint.label, size = size - 2.dp, mode = DotMode.Working)
+            // One turning ball per turn (UIREVIEW3 P0): the status line above the card spins; the step under way
+            // here breathes in ink, so the two no longer turn side by side.
             else {
                 // Breathing ring with inner dot (Poki TaskStepRow geometry); static when reduced motion or covered.
                 val pulse = if (reduce) null else rememberInfiniteTransition(label = "now")
                     .animateFloat(0.45f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "k") // ambient: "now" breathing
-                val c = if (state == StepState.Waiting) t.amber else accent
+                val c = if (state == StepState.Waiting) t.amber else if (working) t.label else accent
                 Canvas(Modifier.fillMaxSize()) {
                     val k = pulse?.value ?: 1f
                     val ringStroke = 1.8.dp.toPx()
@@ -315,3 +316,29 @@ private fun StepMark(state: StepState?, tone: Tone, over: Boolean, inserted: Boo
         }
     }
 }
+
+/** The model's tool names said in the owner's words (UIREVIEW3: "open_app · 已完成" read like a debug log). */
+@Composable
+private fun toolName(raw: String): String = stringResource(when {
+    raw in setOf("phone_launch_app", "open_app", "launch_app") -> R.string.tool_open_app
+    raw in setOf("tap", "click", "double_tap", "long_press", "phone_gesture") -> R.string.tool_tap
+    raw in setOf("type_text", "input_text", "clear_text") -> R.string.tool_type
+    raw in setOf("swipe", "scroll") -> R.string.tool_swipe
+    raw == "back" -> R.string.tool_back
+    raw == "home" -> R.string.tool_home
+    raw == "send" -> R.string.tool_send
+    raw in setOf("wait", "phone_wait") -> R.string.tool_wait
+    raw in setOf("screenshot", "view_past_screens", "view_image", "phone_query", "phone_find", "phone_extract", "phone_collect", "phone_dialog", "phone_event") -> R.string.tool_read
+    raw in setOf("ask_user", "request_confirmation", "hand_to_user", "handle_obstacle") -> R.string.tool_ask
+    raw == "phone_open_link" || raw.startsWith("web_") -> R.string.tool_web
+    raw in setOf("phone_set_alarm", "phone_set_timer", "phone_show_alarms") -> R.string.tool_alarm
+    "calendar" in raw -> R.string.tool_calendar
+    raw == "phone_list_apps" -> R.string.tool_list_apps
+    raw.startsWith("phone_share") || raw == "share_file" -> R.string.tool_share
+    raw == "phone_system_command" -> R.string.tool_system
+    raw.startsWith("memory_") || raw.startsWith("task_memory") || raw == "profile_edit" -> R.string.tool_memory
+    raw.startsWith("knowledge_") || raw.startsWith("skill_") -> R.string.tool_lookup
+    "file" in raw || "director" in raw -> R.string.tool_files
+    raw in setOf("press_key", "enter") -> R.string.tool_key
+    else -> R.string.tool_other
+})

@@ -1,5 +1,6 @@
 package dev.pocketagent.appui.ui
 
+import androidx.compose.ui.text.withStyle
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -203,19 +204,24 @@ private fun AppearancePreview(dark: Boolean, accent: Accent, avatar: AvatarSize)
             PocketPicture(MascotState.Idle, (avatar.dp * 0.4f).dp)
             BasicText(stringResource(R.string.look_preview_name), style = TextStyle(color = t.label, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
         }
-        // F2 (11-29): the chat as it really looks — the owner's line in a quiet white bubble, the reply as plain text
-        // with no bubble; the accent shows where the app uses it (the live status dots), not as a bubble fill.
+        // F2 (11-29): the chat as it really looks — the owner's line in a quiet white bubble, the finished status line,
+        // the reply as plain text with no bubble; the accent shows where the app uses it (a link), not as a fill (UIREVIEW3).
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             BasicText(stringResource(R.string.look_preview_out), Modifier.clip(RoundedCornerShape(Radius.card))
                 .background(t.card).padding(horizontal = Space.m, vertical = Space.s),
                 style = TextStyle(color = t.label, fontSize = IosType.subheadline))
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            ThinkingDots(t.label, Modifier.padding(end = 8.dp), size = 18.dp, mode = DotMode.Thinking)
+            ThinkingDots(t.secondaryLabel, Modifier.padding(end = 8.dp), size = 18.dp, mode = DotMode.Done)
             BasicText(stringResource(R.string.think_done, 2), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+            GlyphIcon(Glyph.Chevron, t.secondaryLabel, Modifier.padding(start = 4.dp), size = IconSize.small, weight = IconStroke.regular)
         }
-        BasicText(stringResource(R.string.look_preview_in, stringResource(characterName(dev.pocketagent.appui.mascot.MascotLook.character))),
-            style = TextStyle(color = t.label, fontSize = IosType.subheadline))
+        val reply = stringResource(R.string.look_preview_in, stringResource(characterName(dev.pocketagent.appui.mascot.MascotLook.character)))
+        val link = stringResource(R.string.look_preview_link)
+        BasicText(androidx.compose.ui.text.buildAnnotatedString {
+            append(reply); append(" ")
+            withStyle(androidx.compose.ui.text.SpanStyle(color = brand, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)) { append(link) }
+        }, style = TextStyle(color = t.label, fontSize = IosType.subheadline))
     }
 }
 
