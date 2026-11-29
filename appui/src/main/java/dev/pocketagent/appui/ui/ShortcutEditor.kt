@@ -62,14 +62,14 @@ fun ShortcutEditor(shortcut: Shortcut, apps: List<Shortcut>, zh: Boolean, backdr
         Column(
             Modifier.align(Alignment.Center).padding(horizontal = 24.dp).fillMaxWidth()
                 .graphicsLayer { alpha = k; scaleX = .94f + .06f * k; scaleY = scaleX }
-                .glassCard(RoundedCornerShape(26.dp), backdrop).padding(20.dp),
+                .glassCard(RoundedCornerShape(Radius.card), backdrop).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             BasicText(stringResource(R.string.shortcut_editor_title), style = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = FontWeight.SemiBold))
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 BasicText(stringResource(R.string.shortcut_sentence), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
                 var focused by remember { mutableStateOf(false) }
-                Box(Modifier.fillMaxWidth().focusRing(focused, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 12.dp)) {
+                Box(Modifier.fillMaxWidth().focusRing(focused, RoundedCornerShape(Radius.row)).padding(horizontal = 14.dp, vertical = 12.dp)) {
                     SoftField(sentence, { s ->
                         sentence = s
                         // Beginning with an app's name picks that app.
@@ -78,7 +78,7 @@ fun ShortcutEditor(shortcut: Shortcut, apps: List<Shortcut>, zh: Boolean, backdr
                 }
             }
             // The app row; opens in place to the choices.
-            Column(Modifier.clip(RoundedCornerShape(14.dp)).background(t.fill)) {
+            Column(Modifier.clip(RoundedCornerShape(Radius.row)).background(t.fill)) {
                 Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { choosing = !choosing }.padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     BasicText(stringResource(R.string.shortcut_app), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.body))

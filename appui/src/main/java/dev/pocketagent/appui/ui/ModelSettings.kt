@@ -365,7 +365,7 @@ private fun DepthPage(s: ModelSettingsUiState, role: dev.pocketagent.model.Reaso
 @Composable
 private fun LevelChip(label: String, on: Boolean, onClick: () -> Unit) {
     val t = tint
-    Box(Modifier.clip(RoundedCornerShape(16.dp)).background(if (on) t.blue else t.tertiaryFill)
+    Box(Modifier.clip(RoundedCornerShape(Radius.group)).background(if (on) t.blue else t.tertiaryFill)
         .clickable(role = Role.RadioButton, onClick = onClick).semantics { selected = on }
         // At least 40dp tall (Gemini UI P1-5: 34dp was under a thumb's reach).
         .heightIn(min = 40.dp).padding(horizontal = 16.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
@@ -377,7 +377,7 @@ private fun LevelChip(label: String, on: Boolean, onClick: () -> Unit) {
 @Composable
 private fun RemovableChip(label: String, removeLabel: String, onRemove: () -> Unit) {
     val t = tint
-    Row(Modifier.clip(RoundedCornerShape(16.dp)).background(t.tertiaryFill)
+    Row(Modifier.clip(RoundedCornerShape(Radius.group)).background(t.tertiaryFill)
         .clickable(role = Role.Button, onClick = onRemove).semantics { contentDescription = removeLabel }
         .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -616,7 +616,7 @@ internal fun ProviderTile(providerId: String?, name: String?, dim: Boolean = fal
     val entry = ProviderCatalog.byId(providerId)
     val brand = entry?.brandColor?.let { runCatching { Color(android.graphics.Color.parseColor(it)) }.getOrNull() } ?: t.secondaryLabel
     val letter = (name ?: entry?.nameEn ?: "?").trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
-    Box(Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(if (dim) t.tertiaryFill else brand).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+    Box(Modifier.size(28.dp).clip(RoundedCornerShape(Radius.icon)).background(if (dim) t.tertiaryFill else brand).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
         BasicText(letter, style = TextStyle(color = if (dim) t.tertiaryLabel else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold))
     }
 }
@@ -635,7 +635,7 @@ private fun AddPage(c: ModelSettingsController, onBack: () -> Unit, go: (MaPage)
         Tabs(listOf(stringResource(R.string.ma_tab_pick), stringResource(R.string.ma_tab_custom)), if (custom) 1 else 0) { custom = it == 1 }
         if (custom) { CustomForm(c, onDone = { replaceTop(MaPage.Detail(it)) }); return@GroupedPage }
         SearchBox(query, { query = it }, stringResource(R.string.ma_search_providers))
-        Row(Modifier.padding(start = 4.dp, top = 6.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) {
+        Row(Modifier.padding(start = 4.dp, top = 6.dp).clip(RoundedCornerShape(Radius.icon)).clickable(role = Role.Button) {
             val key = clip.getText()?.text?.trim().orEmpty()
             val h = c.suggestProvider(key)
             if (h != null) go(MaPage.AddForm(h.providerId, key)) else hint = if (key.isEmpty()) "empty" else "unknown"
@@ -977,7 +977,7 @@ private fun ago(at: Long): String {
 private fun TextAction(label: String, glyph: Glyph?, enabled: Boolean = true, onClick: () -> Unit) {
     val t = tint
     val ink = if (enabled) t.blueText else t.tertiaryLabel
-    Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+    Row(Modifier.clip(RoundedCornerShape(Radius.icon)).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (glyph != null) GlyphIcon(glyph, ink, size = 14.dp, weight = 1.8.dp)
         BasicText(label, style = TextStyle(color = ink, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium))
@@ -987,7 +987,7 @@ private fun TextAction(label: String, glyph: Glyph?, enabled: Boolean = true, on
 @Composable
 private fun SearchBox(value: String, onChange: (String) -> Unit, hint: String) {
     val t = tint
-    Row(Modifier.padding(top = Space.m).fillMaxWidth().height(40.dp).clip(RoundedCornerShape(12.dp)).background(t.tertiaryFill).padding(horizontal = 12.dp),
+    Row(Modifier.padding(top = Space.m).fillMaxWidth().height(40.dp).clip(RoundedCornerShape(Radius.image)).background(t.tertiaryFill).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         GlyphIcon(Glyph.Search, t.tertiaryLabel, size = 16.dp, weight = 1.8.dp)
         Spacer(Modifier.width(8.dp))
@@ -1001,10 +1001,10 @@ private fun SearchBox(value: String, onChange: (String) -> Unit, hint: String) {
 @Composable
 internal fun Tabs(labels: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit) {
     val t = tint
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(t.tertiaryFill).padding(2.dp)) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.image)).background(t.tertiaryFill).padding(2.dp)) {
         labels.forEachIndexed { i, l ->
             val on = i == selectedIndex
-            Box(Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(8.dp)).background(if (on) t.card else Color.Transparent)
+            Box(Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(Radius.icon)).background(if (on) t.card else Color.Transparent)
                 .clickable(role = Role.Tab) { onSelect(i) }.semantics { selected = on }, contentAlignment = Alignment.Center) {
                 BasicText(l, maxLines = 1, style = TextStyle(color = if (on) t.label else t.secondaryLabel, fontSize = IosType.subheadline,
                     fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal))

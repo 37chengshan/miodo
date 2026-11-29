@@ -97,6 +97,8 @@ fun ThoughtRow(
     timed: Boolean = true,
     /** Live only: what the run is doing now (a step under way, a wait), said in place of "thinking" and its sentence. */
     liveLabel: String? = null,
+    /** What the live sphere does (thinking / a step under way / waiting on the owner). */
+    liveMode: DotMode = DotMode.Thinking,
 ) {
     val t = tint
     val live = endedAt == null
@@ -116,7 +118,7 @@ fun ThoughtRow(
     val hiddenLabel = stringResource(R.string.think_close_label)
     val openState = stringResource(R.string.think_state_open)
     val closedState = stringResource(R.string.think_state_closed)
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(Radius.row)
     Column(modifier.fillMaxWidth()) {
         Row(
             Modifier
@@ -135,13 +137,14 @@ fun ThoughtRow(
                 if (l) Row(verticalAlignment = Alignment.CenterVertically) {
                     // tt 11-29 (Grok): no blue in the status line. The verb in grey under a neutral glint, the detail
                     // (step target / newest sentence) in reading ink, regular 15sp; a 16dp ink mark 8dp before it.
-                    ThinkingDots(t.label, Modifier.padding(end = 8.dp), size = 16.dp)
+                    ThinkingDots(t.label, Modifier.padding(end = 8.dp), size = 18.dp, mode = liveMode)
                     val (verb, detail) = StatusWords.split(liveLabel) ?: (stringResource(R.string.think_live) to (if (liveLabel == null) ThinkText.latest(text) else null))
                     BasicText(verb, Modifier.shimmer(t.label), maxLines = 1, style = style.copy(color = t.secondaryLabel))
                     detail?.let { BasicText(it, Modifier.padding(start = 6.dp).weight(1f, fill = false), style = style.copy(color = t.label), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
                     if (timed) BasicText(" · " + stringResource(R.string.think_secs, secs), style = style.copy(color = t.secondaryLabel))
                 } else Row(verticalAlignment = Alignment.CenterVertically) {
-                    GlyphIcon(Glyph.Sparkle, t.secondaryLabel, Modifier.padding(end = 6.dp), size = 15.dp)
+                    // The same ball, gone still (tt 11-29): one mark for the whole life of the line.
+                    ThinkingDots(t.secondaryLabel, Modifier.padding(end = 8.dp), size = 18.dp, mode = DotMode.Done)
                     BasicText(if (timed) stringResource(R.string.think_done, secs) else stringResource(R.string.think_untimed), style = style)
                 }
             }

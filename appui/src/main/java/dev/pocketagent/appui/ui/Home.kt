@@ -230,7 +230,7 @@ private fun PillMenu(menu: Boolean, onDismiss: () -> Unit, edit: () -> Unit, for
             IntOffset(anchor.left.coerceIn(0, (window.width - popup.width).coerceAtLeast(0)), (anchor.top - popup.height - gap).coerceAtLeast(0))
         },
     ) {
-        Column(Modifier.width(200.dp).clip(RoundedCornerShape(18.dp)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f)).padding(vertical = 4.dp)) {
+        Column(Modifier.width(200.dp).clip(RoundedCornerShape(Radius.card)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f)).padding(vertical = 4.dp)) {
             BasicText(androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.shortcut_edit), Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = edit).padding(horizontal = 18.dp, vertical = 12.dp),
                 style = TextStyle(color = t.label, fontSize = IosType.body))
             BasicText(androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.shortcut_forget), Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = forget).padding(horizontal = 18.dp, vertical = 12.dp),

@@ -111,7 +111,7 @@ fun NamesCard(first: Boolean, backdrop: Backdrop, onClose: () -> Unit) {
         Column(
             Modifier.align(Alignment.Center).padding(horizontal = 24.dp).fillMaxWidth()
                 .graphicsLayer { alpha = k; scaleX = .94f + .06f * k; scaleY = scaleX }
-                .glassCard(RoundedCornerShape(26.dp), backdrop)
+                .glassCard(RoundedCornerShape(Radius.card), backdrop)
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -132,7 +132,7 @@ private fun NameField(label: String, value: String, hint: String, ime: ImeAction
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         BasicText(label, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
         var focused by remember { mutableStateOf(false) }
-        Box(Modifier.fillMaxWidth().focusRing(focused, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Box(Modifier.fillMaxWidth().focusRing(focused, RoundedCornerShape(Radius.row)).padding(horizontal = 14.dp, vertical = 12.dp)) {
             SoftField(value, { onValue(it.take(MAX_NAME)) }, Modifier.fillMaxWidth(), hint = hint,
                 textStyle = TextStyle(color = t.label, fontSize = IosType.body), onFocus = { focused = it },
                 keyboardOptions = KeyboardOptions(imeAction = ime))

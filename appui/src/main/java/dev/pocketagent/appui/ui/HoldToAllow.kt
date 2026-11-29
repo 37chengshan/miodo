@@ -87,7 +87,7 @@ private fun HoldBody(
     val fill = remember { Animatable(0f) }
     var pressing by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(if (pressing && !reduce) .97f else 1f, tween(200), label = "hold-scale")
-    val shape = RoundedCornerShape(21.dp)
+    val shape = RoundedCornerShape(Radius.card)
     val wash = ink.copy(alpha = .32f)
     Box(
         modifier.heightIn(min = 48.dp)

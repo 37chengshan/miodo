@@ -340,7 +340,7 @@ fun SwitchDot(on: Boolean, onClickLabel: String? = null, onClick: (() -> Unit)? 
     val k by androidx.compose.animation.core.animateFloatAsState(if (on) 1f else 0f, Physics.press(), label = "switch")
     val track by androidx.compose.animation.animateColorAsState(if (on) t.green else t.tertiaryFill, Physics.quick(), label = "track")
     Box(
-        Modifier.size(width = 44.dp, height = 26.dp).clip(RoundedCornerShape(13.dp))
+        Modifier.size(width = 44.dp, height = 26.dp).clip(RoundedCornerShape(Radius.image))
             .background(track)
             .then(if (onClick != null) Modifier.clickable(role = Role.Button) { onClick() }
                 .semantics { if (onClickLabel != null) { contentDescription = onClickLabel; stateDescription = if (on) "on" else "off" } } else Modifier)

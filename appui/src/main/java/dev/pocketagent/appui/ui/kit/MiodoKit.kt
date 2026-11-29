@@ -236,7 +236,7 @@ fun MiodoEmptyState(
             MiodoButton(
                 text = actionLabel,
                 onClick = onAction,
-                style = MiodoButtonStyle.Tinted,
+                style = MiodoButtonStyle.Prominent, // D1: an empty screen's one action is the primary action
             )
         }
     }

@@ -291,7 +291,7 @@ private fun StepMark(state: StepState?, tone: Tone, over: Boolean, inserted: Boo
             StepState.Failed -> Box(Modifier.fillMaxSize().clip(CircleShape).background(t.red), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, Color.White, size = 10.dp) }
             StepState.Current, StepState.Waiting -> if (over) GlyphIcon(Glyph.Stop, t.secondaryLabel, size = 12.dp, weight = 2.dp)
             // The agent working this step: the thinking dot matrix, in the card's accent (tt 11-28).
-            else if (working) ThinkingDots(tint.label, size = size - 2.dp)
+            else if (working) ThinkingDots(tint.label, size = size - 2.dp, mode = DotMode.Working)
             else {
                 // Breathing ring with inner dot (Poki TaskStepRow geometry); static when reduced motion or covered.
                 val pulse = if (reduce) null else rememberInfiniteTransition(label = "now")

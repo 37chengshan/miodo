@@ -146,7 +146,7 @@ private fun CameraCard(onClose: () -> Unit, onShot: (File, ImageBitmap?) -> Unit
         Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) { close() })
         Box(
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(8.dp).fillMaxWidth().fillMaxHeight(0.52f)
-                .graphicsLayer { translationY = (1f - slide.value) * (size.height + 64.dp.toPx()); shape = RoundedCornerShape(28.dp); clip = true }
+                .graphicsLayer { translationY = (1f - slide.value) * (size.height + 64.dp.toPx()); shape = RoundedCornerShape(Radius.card); clip = true }
                 .background(Color(0xFF0E0E10))
                 .clickable(remember { MutableInteractionSource() }, null) {},
         ) {
