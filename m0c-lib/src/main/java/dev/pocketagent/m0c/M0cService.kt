@@ -1175,18 +1175,46 @@ class M0cService : AccessibilityService() {
                 root.getBoundsInScreen(rootBounds)
                 if (pkg != target.pkg) continue
                 if (target.windowId > 0 && window.id != target.windowId) continue
-                if (target.ref.startsWith("path:")) {
+                if (dev.pocketagent.engine.TargetRefs.isPath(target.ref)) {
                     val parts = target.ref.split(":", limit = 3)
                     if (parts.size == 3 && window.id.toString() != parts[1]) continue
                     resolvePath(root, parts.getOrNull(2).orEmpty())?.let { return@onMain it }
-                } else {
+                } else if (dev.pocketagent.engine.TargetRefs.usableAsViewId(target.ref)) {
                     root.findAccessibilityNodeInfosByViewId(target.ref)
                         .firstOrNull { it.isVisibleToUser }
                         ?.let { return@onMain it }
+                } else {
+                    // CAP-2, Android 17: a bare Compose id ("ContactSearchField"). The platform's finder only
+                    // accepts qualified ids, so match the node's own advertised id; the focused copy wins when
+                    // the id appears more than once (the recipient field is focused by definition).
+                    resolveByAdvertisedId(root, target.ref)?.let { return@onMain it }
                 }
             }
             null
         }
+
+    /**
+     * Walk the window for a node whose own `viewIdResourceName` equals [ref] (CAP-2).
+     *
+     * A Compose app can advertise a bare id that `findAccessibilityNodeInfosByViewId` cannot resolve, and the
+     * collector keeps the platform's string verbatim. Bounded, and the focused match is preferred: the recipient
+     * field on Messages' "New chat" is focused, and a duplicate bare id elsewhere in the window is not it.
+     */
+    private fun resolveByAdvertisedId(root: AccessibilityNodeInfo, ref: String): AccessibilityNodeInfo? {
+        var focused: AccessibilityNodeInfo? = null
+        var found: AccessibilityNodeInfo? = null
+        var budget = 1500
+        fun walk(node: AccessibilityNodeInfo, depth: Int) {
+            if (budget <= 0 || depth > 24 || (focused != null && found != null)) return
+            budget--
+            if (runCatching { node.viewIdResourceName }.getOrNull() == ref && runCatching { node.isVisibleToUser }.getOrDefault(false)) {
+                if (runCatching { node.isFocused }.getOrDefault(false)) focused = node else if (found == null) found = node
+            }
+            for (i in 0 until node.childCount) node.getChild(i)?.let { walk(it, depth + 1) }
+        }
+        walk(root, 0)
+        return focused ?: found
+    }
 
     private fun resolvePath(root: AccessibilityNodeInfo, path: String): AccessibilityNodeInfo? {
         if (path.isEmpty()) return root

@@ -59,6 +59,63 @@ class SettingsNavigationSensitivityTest {
         params = ActionParams.Tap, deadline = Long.MAX_VALUE,
     )
 
+    // ---- CAP-2: a focus tap on a field is not an action -----------------------------------------------
+
+    /**
+     * Android 17's Messages "New chat": an **unlabeled** editable field with an overlapping hint that says
+     * "Type name, phone number, or email". Tapping it is how a person focuses it; nothing is sent by the tap.
+     *
+     * 20261129-134052 (3/3): every such tap was classified `UNKNOWN` (empty label) or overlap-sensitive, the gate
+     * asked for an approval carrying no effect digest, and the port got `effect_unobservable` — the model could
+     * not even focus the recipient box before typing.
+     */
+    private fun fieldTapScreen(): Observation {
+        val field = Element(
+            ref = "ContactSearchField", role = ElementRole.EDIT_TEXT, label = null, value = "",
+            pkg = pkg, windowId = 7, bounds = Bounds(173, 538, 726, 640), actionable = true,
+            displayId = display,
+        )
+        val hint = Element(
+            ref = "path:7:0.1", role = ElementRole.TEXT, label = "Type name, phone number, or email",
+            pkg = pkg, windowId = 7, bounds = Bounds(173, 538, 726, 640), displayId = display,
+        )
+        return screen(listOf(field, hint))
+    }
+
+    @Test
+    fun aTapOnAnUnlabeledEditableFieldIsFocusNotAnApproval() {
+        val observation = fieldTapScreen()
+        val field = observation.elements.first { it.ref == "ContactSearchField" }
+        assertEquals(
+            SensitivityReason.NONE,
+            SensitivityRules.classify(tap(field), observation),
+        )
+    }
+
+    @Test
+    fun aPointTapOnAnEditableFieldIsFocusToo() {
+        val observation = fieldTapScreen()
+        val point = ActionRequest(
+            actionId = "p", toolCallId = "p", observationGeneration = 1,
+            target = ActionTarget(
+                ref = "", pkg = pkg, windowId = 7, windowType = WindowType.APPLICATION,
+                activity = null, displayId = display,
+            ),
+            params = ActionParams.TapAt(400, 600), deadline = Long.MAX_VALUE,
+        )
+        assertEquals(SensitivityReason.NONE, SensitivityRules.classify(point, observation))
+    }
+
+    @Test
+    fun anUnlabeledButtonStillAsks() {
+        // The rule is about fields only: a bare control that could do anything keeps the fail-closed answer.
+        val blank = Element(
+            ref = "blank", role = ElementRole.BUTTON, label = null, pkg = pkg, windowId = 7,
+            bounds = Bounds(0, 300, 200, 400), actionable = true, displayId = display,
+        )
+        assertEquals(SensitivityReason.UNKNOWN, SensitivityRules.classify(tap(blank), screen(listOf(blank))))
+    }
+
     // ---- the shape that must NOT ask the owner -------------------------------------------------------------
 
     @Test

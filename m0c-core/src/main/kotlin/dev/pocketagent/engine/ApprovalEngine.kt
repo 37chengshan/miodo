@@ -437,7 +437,12 @@ class ApprovalEngine(
                 taskId,
                 request.actionId,
                 Stage.HANDOFF,
-                mapOf("reason" to (outcome.result.reason ?: "input_not_dispatched")),
+                buildMap {
+                    put("reason", outcome.result.reason ?: "input_not_dispatched")
+                    // CAP-2: a commit that refused on its own (an occluder, a vanished node) carries the device's
+                    // note; the sensitive path records it, and a non-sensitive tap must name it too.
+                    outcome.result.evidence?.note?.let { put("occluder", it) }
+                },
             )
             state = TaskState.NEEDS_OWNER
             return FlowResult(TaskState.NEEDS_OWNER, outcome.result)
@@ -1071,7 +1076,12 @@ class ApprovalEngine(
             taskId,
             actionId,
             refusal.stage,
-            mapOf("reason" to (refusal.result.reason ?: "refused")),
+            buildMap {
+                put("reason", refusal.result.reason ?: "refused")
+                // CAP-2: a non-sensitive refusal can still carry the device's own explanation (what covered the
+                // tap). The sensitive path records it too; one place is enough and it cannot drift.
+                refusal.result.evidence?.note?.let { put("occluder", it) }
+            },
         )
         state = stateForStage(refusal.stage)
         return FlowResult(state, refusal.result, approval)

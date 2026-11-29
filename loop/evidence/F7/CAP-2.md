@@ -116,3 +116,48 @@ existed ("engine not responding", a11y off in the card). Runs 123705 / 124022 / 
 show it. The debug entry now waits up to 15 s for `M0cService.instance` (and logs `debug-send service=… waitedMs=…`),
 which is in this tree but was not installed before those runs. The lead's migration to the Android-17 AVD (`miodo-37-a`)
 means the full re-run list (msg01 3x, chr01 3x, vd01 cold 3x, set01 1x) still has to run there once the AVD exists.
+
+## 6. Android 17 (emulator-5560, vivo-int @ 8a270e3c) — the re-run list, 2026-11-28 21:40
+
+The integration candidate (8a270e3c, contains 31aac81c) was installed by the lead; the harness is
+`/Users/cc/code/miodo/.wt/vivo-int/loop/f7/run-case.sh` (CAP-2's changes plus G2's case resets and goal checks).
+
+| case | runs | pass | median wall | calls | goal check |
+| --- | --- | --- | --- | --- | --- |
+| msg01 | 3 | **0/3** | — | 18 / 20 / 1 | skipped (Failed) |
+| chr01 | 3 | 3/3 | 199 270 ms (85 051–206 262) | 15 / 9 / 11 | pass ×3 |
+| vd01 | 3 | 3/3 | 57 350 ms (37 247–64 137) | 6 / 5 / 8 | pass ×3 |
+| set01 | 1 | 1/1 | 61 804 ms | 7 | pass |
+
+Deltas against CAP-1's API-34 numbers: chr01 3/3 → 3/3 (its `text_not_landed` is gone; the walls are longer because
+the model takes an extra Enter/suggestion detour and the AVD is slower), vd01 3/3 → 3/3 (cold median 63.0 s → 57.4 s,
+11–27 calls → 5–8), set01 3/3 → 1/1 PASS, msg01 3/3 (CAP-2's own build) → **0/3 on Android 17**.
+
+### msg01's two capability blockers (both fixed on the branch, with a test and a mutation)
+
+1. **`node_missing` on the recipient field.** Android 17's Messages is Compose-based and advertises its ids as bare
+   names: the element's ref is `ContactSearchField`, not `pkg:id/ContactSearchField`.
+   `findAccessibilityNodeInfosByViewId` only resolves qualified ids, so every `phone_type_text` to that field
+   (`intent set_text` → `handoff node_missing`, runs 134052 and 134332) was refused before a byte was written.
+   Fix: `TargetRefs.usableAsViewId` (pure) and `M0cService.resolveByAdvertisedId` — the device layer walks the window
+   for a node whose own `viewIdResourceName` equals the bare ref, preferring the focused one.
+   Tests: `TargetRefsTest`; mutation `usableAsViewId = !isPath(ref)` → 2 tests red; restored → green.
+
+2. **`effect_unobservable` on the tap that focuses the field.** The Compose field is unlabeled and its hint text
+   ("Type name, phone number, or email") overlaps it, so `classifyElementTap` returned `UNKNOWN`; the gate asked for
+   an approval whose effect digest cannot exist (no conversation title/body), and the port got
+   `effect_unobservable` (journal: `intent tap ref=ContactSearchField` → `handoff effect_unobservable`, 3× per run).
+   Fix: a tap whose element is an `EDIT_TEXT` is a **focus** change (`SensitivityReason.NONE`), for both element and
+   point taps; a labeled send button and a credential field keep their rules. Tests:
+   `SettingsNavigationSensitivityTest.aTapOnAnUnlabeledEditableFieldIsFocusNotAnApproval` and
+   `aPointTapOnAnEditableFieldIsFocusToo`; mutation (drop both arms) → those 2 tests red; restored → green.
+
+3. The third msg01 run (134621) never reached a screen turn: the accessibility service did not bind before the
+   debug entry's send (`debug-send service=false waitedMs=15084`), so the run failed "engine not responding". That is
+   the AVD rebind race, not the capability; the 15 s wait is in this build. A harness-side guard (re-write the
+   a11y setting if `dumpsys accessibility` shows no bound service after the launch) is the next cheap hardening.
+
+Two notes for the next round: the integration harness's msg01 goal check reads `content://sms/draft` and requires
+the address + body there — Google Messages keeps drafts in its own store, so that check may be a false negative even
+when the UI shows the Draft (the harness's UI `checks.json` agrees with the UI). And the branch commits below are not
+in 8a270e3c; the msg01 fixes need a rebuilt integration APK before they can be exercised.
