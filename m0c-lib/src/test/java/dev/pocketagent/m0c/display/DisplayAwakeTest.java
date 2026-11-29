@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -136,6 +137,38 @@ public class DisplayAwakeTest {
         assertTrue("must cancel timer even when failure happened synchronously", cancelled.get());
         assertFalse(awake.isRunning(9));
         assertFalse("subsequent start must not retry once unavailable", awake.start(10));
+    }
+
+    // Red-before: a later poke failure (permission revoked, PowerManager restarted) that only set a flag
+    // would leave the repeating task alive, poking the owner's display forever after the policy had given up.
+    @Test
+    public void aLaterPokeFailureCancelsTheTimerAndStopsOnce() {
+        List<String> logs = new ArrayList<>();
+        AtomicReference<Runnable> scheduled = new AtomicReference<>();
+        AtomicBoolean cancelled = new AtomicBoolean(false);
+        AtomicInteger pokes = new AtomicInteger();
+
+        DisplayAwake awake = new DisplayAwake(
+                id -> {
+                    pokes.incrementAndGet();
+                    return false; // the first periodic poke after start fails
+                },
+                (periodMs, task) -> {
+                    scheduled.set(task);
+                    return () -> cancelled.set(true);
+                },
+                DisplayAwake.DEFAULT_PERIOD_MS,
+                logs::add
+        );
+
+        assertTrue(awake.start(11));
+        scheduled.get().run();
+
+        assertTrue("a failed poke marks the policy unavailable", awake.isUnavailable());
+        assertFalse("the timer must be cancelled, not left running", awake.isRunning(11));
+        assertTrue("the cancel handle must run", cancelled.get());
+        assertEquals("one stop line only", 2, logs.size());
+        assertTrue(logs.get(1).contains("stop display=11"));
     }
 
     // Red-before: if userActivityMethod() matched by name alone without checking the 4-arg per-display
