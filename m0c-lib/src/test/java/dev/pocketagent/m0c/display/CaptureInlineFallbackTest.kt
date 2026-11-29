@@ -23,6 +23,8 @@ class CaptureInlineFallbackTest {
         private val inlineError: String? = null,
         private val interleaveHeartbeat: Boolean = true,
         private val answerFileWithError: Boolean = false,
+        private val inlineAtMs: Long? = null,
+        private val inlineSeq: Int? = null,
     ) : AdbShell.LiveShell {
         val inbox = ArrayDeque<String>()
         var fileCommands = 0
@@ -43,7 +45,11 @@ class CaptureInlineFallbackTest {
                         payload == null -> inbox.addLast("NOFRAME\n")
                         else -> {
                             val b64 = Base64.getEncoder().encodeToString(payload)
-                            inbox.addLast("FRAMEB64_BEGIN ${payload.size} 1080x2400\n")
+                            inbox.addLast(
+                                "FRAMEB64_BEGIN ${payload.size} 1080x2400" +
+                                    (inlineAtMs?.let { " at=$it" } ?: "") +
+                                    (inlineSeq?.let { " seq=$it" } ?: "") + "\n",
+                            )
                             var off = 0
                             var chunkIndex = 0
                             while (off < b64.length) {
@@ -269,5 +275,61 @@ class CaptureInlineFallbackTest {
             clock = { 0L },
         )
         assertEquals(HelperProtocol.Reply.Streaming(45123, 60), device.readReply(session, timeoutMs = 1_000))
+    }
+
+    @Test
+    fun inlineHeaderCarriesFreshnessAndLegacyHeadersStayCompatible() {
+        // Red before: the header carried only dimensions, so an old still and a live picture were
+        // indistinguishable. `at` and `seq` are optional so a pre-metadata helper still parses.
+        val timed = HelperProtocol.parse("FRAMEB64_BEGIN 100 10x10 at=900 seq=7")
+        assertTrue(timed is HelperProtocol.Reply.FrameB64Begin)
+        timed as HelperProtocol.Reply.FrameB64Begin
+        assertEquals(900L, timed.capturedAtMs)
+        assertEquals(7, timed.seq)
+
+        val legacy = HelperProtocol.parse("FRAMEB64_BEGIN 100 10x10")
+        assertTrue(legacy is HelperProtocol.Reply.FrameB64Begin)
+        assertNull((legacy as HelperProtocol.Reply.FrameB64Begin).capturedAtMs)
+        assertNull(legacy.seq)
+    }
+
+    @Test
+    fun invalidFreshnessFieldsAreRefusedAndAgeClampsFuture() {
+        assertTrue(HelperProtocol.parse("FRAMEB64_BEGIN 100 10x10 at=nope") is HelperProtocol.Reply.Failed)
+        assertTrue(HelperProtocol.parse("FRAMEB64_BEGIN 100 10x10 seq=-1") is HelperProtocol.Reply.Failed)
+        assertEquals(100L, HelperProtocol.frameAgeMs(900L, 1_000L))
+        assertEquals(0L, HelperProtocol.frameAgeMs(1_100L, 1_000L))
+        assertNull(HelperProtocol.frameAgeMs(null, 1_000L))
+        assertNull(HelperProtocol.frameAgeMs(900L, 0L))
+    }
+
+    @Test
+    fun captureRecordsTheHelpersFrameAgeAndSequence() = runBlocking {
+        // Red before: capture returned bytes but left the app unable to say whether the display had produced
+        // a new picture during a 15 s stays-alive probe.
+        val expected = pngOf(12_000)
+        val live = InlineScriptedLive(inlinePayload = expected, inlineAtMs = 3_000L, inlineSeq = 42)
+        val session = AdbShellSession(live)
+        val device = LeaseVirtualDisplayDevice(
+            transport = object : ShellTransport {
+                override fun exec(command: String, timeoutMs: Int): String = ""
+                override fun pushFile(path: String, bytes: ByteArray, timeoutMs: Int) = Unit
+                override fun readFile(path: String, timeoutMs: Int): ByteArray? = null
+                override fun open(command: String, timeoutMs: Int): ShellSession = session
+            },
+            helperJarPath = "/data/local/tmp/pa-helper.jar",
+            helperJarProvider = { ByteArray(0) },
+            displaySpec = DisplaySpec(1080, 2400, 420),
+            clock = { 5_000L },
+        )
+        val lease = (device.create(DebugConnectionId("c-inline-age"), DisplaySpec(1080, 2400, 420)) as DisplayCreation.Created).lease
+
+        val actual = device.captureInlinePng(lease, timeoutMs = 5_000L)
+
+        assertNotNull(actual)
+        assertArrayEquals(expected, actual)
+        assertEquals("none", device.lastCaptureRefusal)
+        assertEquals(2_000L, device.lastCaptureAgeMs)
+        assertEquals(42, device.lastCaptureSeq)
     }
 }
