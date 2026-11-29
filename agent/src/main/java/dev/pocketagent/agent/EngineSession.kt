@@ -1445,6 +1445,10 @@ class EngineSession(
         // open starts, and re-arming on the way in is what picks up a plan that came due while it was closed.
         TriggerRuntime.host = triggerHost
         runCatching { TriggerRuntime.rearm(context) }
+        // Lane D D2: a plan whose alarm fired while no session existed left a hand-off; this session runs it in its
+        // own window (or, when it is too old, marks the window as needing the owner — never silently dropped).
+        // Posted (not immediate): a drained entry starts a send, which needs the fields declared below this block.
+        scope.launch(Dispatchers.Main) { runCatching { dev.pocketagent.agent.trigger.ColdDispatch.drain(context, triggerHost) } }
         // b11 D4: a previous process's leftovers. A typed line whose chat is gone is deleted (nothing could ever
         // show or run it); a scheduled line belongs to a plan that still exists, so it moves into this conversation
         // and runs here — which also resolves the plan's window instead of leaving it hanging.
