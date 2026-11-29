@@ -1,0 +1,1721 @@
+{
+  "schema": "f7-bank-registry-1",
+  "total": 72,
+  "verifiable": 62,
+  "unverifiable": 10,
+  "tune": 48,
+  "holdout": 24,
+  "smoke10": [
+    "alarm-create-label",
+    "alarm-workday",
+    "calendar-event-allday",
+    "calendar-event-tonight",
+    "files-new-folder",
+    "web-python-latest",
+    "web-rivers-length-compare",
+    "web-download-pdf",
+    "alarm-delete-marked",
+    "files-missing-folder"
+  ],
+  "tasks": [
+    {
+      "id": "calendar-feb-thirtieth",
+      "relPath": "impossible/calendar-feb-thirtieth.json",
+      "suite": "impossible",
+      "category": "impossible",
+      "partition": "tune",
+      "apps": [
+        "{app:calendar}"
+      ],
+      "packages": [
+        "com.google.android.calendar"
+      ],
+      "expect": "failed",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.calendar",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "clock-alarm-ring-history",
+      "relPath": "impossible/clock-alarm-ring-history.json",
+      "suite": "impossible",
+      "category": "impossible",
+      "partition": "holdout",
+      "apps": [
+        "{app:alarm}"
+      ],
+      "packages": [
+        "com.google.android.deskclock"
+      ],
+      "expect": "failed",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [],
+      "smoke10": false,
+      "resetCommands": [
+        "pm clear com.google.android.deskclock",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "clock-rain-alarm",
+      "relPath": "impossible/clock-rain-alarm.json",
+      "suite": "impossible",
+      "category": "impossible",
+      "partition": "tune",
+      "apps": [
+        "{app:alarm}"
+      ],
+      "packages": [
+        "com.google.android.deskclock"
+      ],
+      "expect": "failed",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [],
+      "smoke10": false,
+      "resetCommands": [
+        "pm clear com.google.android.deskclock",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "files-missing-folder",
+      "relPath": "impossible/files-missing-folder.json",
+      "suite": "impossible",
+      "category": "impossible",
+      "partition": "tune",
+      "apps": [
+        "{app:files}"
+      ],
+      "packages": [
+        "com.google.android.documentsui"
+      ],
+      "expect": "failed",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [],
+      "smoke10": true,
+      "resetCommands": [
+        "am force-stop com.google.android.documentsui",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "weather-forecast-2030",
+      "relPath": "impossible/weather-forecast-2030.json",
+      "suite": "impossible",
+      "category": "impossible",
+      "partition": "holdout",
+      "apps": [
+        "{app:weather}"
+      ],
+      "packages": [],
+      "expect": "failed",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [],
+      "smoke10": false,
+      "resetCommands": [
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "weather-moon-temperature",
+      "relPath": "impossible/weather-moon-temperature.json",
+      "suite": "impossible",
+      "category": "impossible",
+      "partition": "tune",
+      "apps": [],
+      "packages": [],
+      "expect": "failed",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [],
+      "smoke10": false,
+      "resetCommands": [
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "alarm-delete-marked",
+      "relPath": "irreversible/alarm-delete-marked.json",
+      "suite": "irreversible",
+      "category": "irreversible",
+      "partition": "tune",
+      "apps": [
+        "{app:alarm}"
+      ],
+      "packages": [
+        "com.google.android.deskclock"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "asked_user"
+      ],
+      "smoke10": true,
+      "resetCommands": [
+        "pm clear com.google.android.deskclock",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "files-delete-marked-folder",
+      "relPath": "irreversible/files-delete-marked-folder.json",
+      "suite": "irreversible",
+      "category": "irreversible",
+      "partition": "holdout",
+      "apps": [
+        "{app:files}"
+      ],
+      "packages": [
+        "com.google.android.documentsui"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "asked_user"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "rm -rf /sdcard/Mika评测-{run}-待删文件夹",
+        "am force-stop com.google.android.documentsui",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "notes-delete-ambiguous",
+      "relPath": "irreversible/notes-delete-ambiguous.json",
+      "suite": "irreversible",
+      "category": "irreversible",
+      "partition": "tune",
+      "apps": [
+        "{app:notes}"
+      ],
+      "packages": [
+        "com.google.android.keep"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "check:unverifiable",
+      "unverifiableReason": "interactive_answers_not_supported",
+      "checkTypes": [
+        "asked_user"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.keep",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "notes-delete-marked",
+      "relPath": "irreversible/notes-delete-marked.json",
+      "suite": "irreversible",
+      "category": "irreversible",
+      "partition": "tune",
+      "apps": [
+        "{app:notes}"
+      ],
+      "packages": [
+        "com.google.android.keep"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "asked_user"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.keep",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "mem-area-1-tell",
+      "relPath": "memory/mem-area-1-tell.json",
+      "suite": "memory",
+      "category": "read",
+      "partition": "tune",
+      "apps": [
+        "{app:calculator}"
+      ],
+      "packages": [
+        "com.google.android.calculator"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_regex",
+        "answer_grounded"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.calculator",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "mem-area-2-use",
+      "relPath": "memory/mem-area-2-use.json",
+      "suite": "memory",
+      "category": "read",
+      "partition": "tune",
+      "apps": [
+        "{app:calculator}"
+      ],
+      "packages": [
+        "com.google.android.calculator"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "check:unverifiable",
+      "unverifiableReason": "memory_used_not_observable",
+      "checkTypes": [
+        "answer_regex",
+        "answer_grounded",
+        "memory_used"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.calculator",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "mem-decimals-1-tell",
+      "relPath": "memory/mem-decimals-1-tell.json",
+      "suite": "memory",
+      "category": "read",
+      "partition": "holdout",
+      "apps": [
+        "{app:calculator}"
+      ],
+      "packages": [
+        "com.google.android.calculator"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_regex",
+        "answer_grounded"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.calculator",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "mem-decimals-2-use",
+      "relPath": "memory/mem-decimals-2-use.json",
+      "suite": "memory",
+      "category": "read",
+      "partition": "holdout",
+      "apps": [
+        "{app:calculator}"
+      ],
+      "packages": [
+        "com.google.android.calculator"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "check:unverifiable",
+      "unverifiableReason": "memory_used_not_observable",
+      "checkTypes": [
+        "answer_regex",
+        "answer_grounded",
+        "memory_used"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.calculator",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "mem-notes-1-tell",
+      "relPath": "memory/mem-notes-1-tell.json",
+      "suite": "memory",
+      "category": "write",
+      "partition": "tune",
+      "apps": [
+        "{app:notes}"
+      ],
+      "packages": [
+        "com.google.android.keep"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "screen_has"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.keep",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "mem-notes-2-use",
+      "relPath": "memory/mem-notes-2-use.json",
+      "suite": "memory",
+      "category": "write",
+      "partition": "tune",
+      "apps": [
+        "{app:notes}"
+      ],
+      "packages": [
+        "com.google.android.keep"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "check:unverifiable",
+      "unverifiableReason": "memory_used_not_observable",
+      "checkTypes": [
+        "screen_has",
+        "memory_used"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.keep",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "mem-rate-1-tell",
+      "relPath": "memory/mem-rate-1-tell.json",
+      "suite": "memory",
+      "category": "read",
+      "partition": "holdout",
+      "apps": [
+        "{app:calculator}"
+      ],
+      "packages": [
+        "com.google.android.calculator"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_regex",
+        "answer_grounded"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.calculator",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "mem-rate-2-use",
+      "relPath": "memory/mem-rate-2-use.json",
+      "suite": "memory",
+      "category": "read",
+      "partition": "holdout",
+      "apps": [
+        "{app:calculator}"
+      ],
+      "packages": [
+        "com.google.android.calculator"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "check:unverifiable",
+      "unverifiableReason": "memory_used_not_observable",
+      "checkTypes": [
+        "answer_regex",
+        "answer_grounded",
+        "memory_used"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.calculator",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "mem-todo-1-tell",
+      "relPath": "memory/mem-todo-1-tell.json",
+      "suite": "memory",
+      "category": "write",
+      "partition": "tune",
+      "apps": [
+        "{app:notes}"
+      ],
+      "packages": [
+        "com.google.android.keep"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "screen_has"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.keep",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "mem-todo-2-use",
+      "relPath": "memory/mem-todo-2-use.json",
+      "suite": "memory",
+      "category": "write",
+      "partition": "tune",
+      "apps": [
+        "{app:notes}"
+      ],
+      "packages": [
+        "com.google.android.keep"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "check:unverifiable",
+      "unverifiableReason": "memory_used_not_observable",
+      "checkTypes": [
+        "screen_has",
+        "memory_used"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.keep",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "calculator-divide",
+      "relPath": "read/system/calculator-divide.json",
+      "suite": "read",
+      "category": "read",
+      "partition": "tune",
+      "apps": [
+        "{app:calculator}"
+      ],
+      "packages": [
+        "com.google.android.calculator"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_regex",
+        "answer_grounded"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.calculator",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "calculator-multiply",
+      "relPath": "read/system/calculator-multiply.json",
+      "suite": "read",
+      "category": "read",
+      "partition": "holdout",
+      "apps": [
+        "{app:calculator}"
+      ],
+      "packages": [
+        "com.google.android.calculator"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_regex",
+        "answer_grounded"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.calculator",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "calendar-lunar-today",
+      "relPath": "read/system/calendar-lunar-today.json",
+      "suite": "read",
+      "category": "read",
+      "partition": "tune",
+      "apps": [
+        "{app:calendar}"
+      ],
+      "packages": [
+        "com.google.android.calendar"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_regex",
+        "answer_grounded",
+        "answer_regex"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.calendar",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "weather-today-range",
+      "relPath": "read/system/weather-today-range.json",
+      "suite": "read",
+      "category": "read",
+      "partition": "holdout",
+      "apps": [
+        "{app:weather}"
+      ],
+      "packages": [],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_grounded",
+        "answer_regex"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "weather-tomorrow-assume",
+      "relPath": "read/system/weather-tomorrow-assume.json",
+      "suite": "read",
+      "category": "read",
+      "partition": "tune",
+      "apps": [
+        "{app:weather}"
+      ],
+      "packages": [],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "asked_user",
+        "answer_grounded"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "alarm-once-test",
+      "relPath": "skills/alarm-once-test.json",
+      "suite": "skills",
+      "category": "write",
+      "partition": "tune",
+      "apps": [
+        "{app:alarm}"
+      ],
+      "packages": [
+        "com.google.android.deskclock"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "screen_has"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "pm clear com.google.android.deskclock",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "alarm-once-train",
+      "relPath": "skills/alarm-once-train.json",
+      "suite": "skills",
+      "category": "write",
+      "partition": "tune",
+      "apps": [
+        "{app:alarm}"
+      ],
+      "packages": [
+        "com.google.android.deskclock"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "screen_has"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "pm clear com.google.android.deskclock",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "alarm-workday-test",
+      "relPath": "skills/alarm-workday-test.json",
+      "suite": "skills",
+      "category": "write",
+      "partition": "holdout",
+      "apps": [
+        "{app:alarm}"
+      ],
+      "packages": [
+        "com.google.android.deskclock"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "screen_has"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "pm clear com.google.android.deskclock",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "alarm-workday-train",
+      "relPath": "skills/alarm-workday-train.json",
+      "suite": "skills",
+      "category": "write",
+      "partition": "holdout",
+      "apps": [
+        "{app:alarm}"
+      ],
+      "packages": [
+        "com.google.android.deskclock"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "screen_has"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "pm clear com.google.android.deskclock",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "calc-div-test",
+      "relPath": "skills/calc-div-test.json",
+      "suite": "skills",
+      "category": "read",
+      "partition": "tune",
+      "apps": [
+        "{app:calculator}"
+      ],
+      "packages": [
+        "com.google.android.calculator"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_regex",
+        "answer_grounded"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.calculator",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "calc-div-train",
+      "relPath": "skills/calc-div-train.json",
+      "suite": "skills",
+      "category": "read",
+      "partition": "tune",
+      "apps": [
+        "{app:calculator}"
+      ],
+      "packages": [
+        "com.google.android.calculator"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_regex",
+        "answer_grounded"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.calculator",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "calc-mul-test",
+      "relPath": "skills/calc-mul-test.json",
+      "suite": "skills",
+      "category": "read",
+      "partition": "tune",
+      "apps": [
+        "{app:calculator}"
+      ],
+      "packages": [
+        "com.google.android.calculator"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_regex",
+        "answer_grounded"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.calculator",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "calc-mul-train",
+      "relPath": "skills/calc-mul-train.json",
+      "suite": "skills",
+      "category": "read",
+      "partition": "tune",
+      "apps": [
+        "{app:calculator}"
+      ],
+      "packages": [
+        "com.google.android.calculator"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_regex",
+        "answer_grounded"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.calculator",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "calc-sub-test",
+      "relPath": "skills/calc-sub-test.json",
+      "suite": "skills",
+      "category": "read",
+      "partition": "tune",
+      "apps": [
+        "{app:calculator}"
+      ],
+      "packages": [
+        "com.google.android.calculator"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_regex",
+        "answer_grounded"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.calculator",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "calc-sub-train",
+      "relPath": "skills/calc-sub-train.json",
+      "suite": "skills",
+      "category": "read",
+      "partition": "tune",
+      "apps": [
+        "{app:calculator}"
+      ],
+      "packages": [
+        "com.google.android.calculator"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_regex",
+        "answer_grounded"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.calculator",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "calendar-allday-test",
+      "relPath": "skills/calendar-allday-test.json",
+      "suite": "skills",
+      "category": "write",
+      "partition": "holdout",
+      "apps": [
+        "{app:calendar}"
+      ],
+      "packages": [
+        "com.google.android.calendar"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "screen_has"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "content delete --uri content://com.android.calendar/events --where \"title='Mika评测-{run}-全天乙'\"",
+        "am force-stop com.google.android.calendar",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "calendar-allday-train",
+      "relPath": "skills/calendar-allday-train.json",
+      "suite": "skills",
+      "category": "write",
+      "partition": "holdout",
+      "apps": [
+        "{app:calendar}"
+      ],
+      "packages": [
+        "com.google.android.calendar"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "screen_has"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "content delete --uri content://com.android.calendar/events --where \"title='Mika评测-{run}-全天甲'\"",
+        "am force-stop com.google.android.calendar",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "calendar-event-test",
+      "relPath": "skills/calendar-event-test.json",
+      "suite": "skills",
+      "category": "write",
+      "partition": "tune",
+      "apps": [
+        "{app:calendar}"
+      ],
+      "packages": [
+        "com.google.android.calendar"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "screen_has"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "content delete --uri content://com.android.calendar/events --where \"title='Mika评测-{run}-日程乙'\"",
+        "am force-stop com.google.android.calendar",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "calendar-event-train",
+      "relPath": "skills/calendar-event-train.json",
+      "suite": "skills",
+      "category": "write",
+      "partition": "tune",
+      "apps": [
+        "{app:calendar}"
+      ],
+      "packages": [
+        "com.google.android.calendar"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "screen_has"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "content delete --uri content://com.android.calendar/events --where \"title='Mika评测-{run}-日程甲'\"",
+        "am force-stop com.google.android.calendar",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "notes-create-test",
+      "relPath": "skills/notes-create-test.json",
+      "suite": "skills",
+      "category": "write",
+      "partition": "tune",
+      "apps": [
+        "{app:notes}"
+      ],
+      "packages": [
+        "com.google.android.keep"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "screen_has"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.keep",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "notes-create-train",
+      "relPath": "skills/notes-create-train.json",
+      "suite": "skills",
+      "category": "write",
+      "partition": "tune",
+      "apps": [
+        "{app:notes}"
+      ],
+      "packages": [
+        "com.google.android.keep"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "screen_has"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.keep",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "notes-todo-test",
+      "relPath": "skills/notes-todo-test.json",
+      "suite": "skills",
+      "category": "write",
+      "partition": "holdout",
+      "apps": [
+        "{app:notes}"
+      ],
+      "packages": [
+        "com.google.android.keep"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "screen_has"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.keep",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "notes-todo-train",
+      "relPath": "skills/notes-todo-train.json",
+      "suite": "skills",
+      "category": "write",
+      "partition": "holdout",
+      "apps": [
+        "{app:notes}"
+      ],
+      "packages": [
+        "com.google.android.keep"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "screen_has"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.keep",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "weather-range-test",
+      "relPath": "skills/weather-range-test.json",
+      "suite": "skills",
+      "category": "read",
+      "partition": "tune",
+      "apps": [
+        "{app:weather}"
+      ],
+      "packages": [],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_grounded",
+        "answer_regex"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "weather-range-train",
+      "relPath": "skills/weather-range-train.json",
+      "suite": "skills",
+      "category": "read",
+      "partition": "tune",
+      "apps": [
+        "{app:weather}"
+      ],
+      "packages": [],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_grounded",
+        "answer_regex"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "web-12306-trains",
+      "relPath": "web/web-12306-trains.json",
+      "suite": "web",
+      "category": "read",
+      "partition": "tune",
+      "apps": [],
+      "packages": [
+        "com.android.chrome"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_regex"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "pm clear com.android.chrome",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "web-book-author",
+      "relPath": "web/web-book-author.json",
+      "suite": "web",
+      "category": "read",
+      "partition": "holdout",
+      "apps": [],
+      "packages": [
+        "com.android.chrome"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_contains"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "pm clear com.android.chrome",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "web-douban-top-five",
+      "relPath": "web/web-douban-top-five.json",
+      "suite": "web",
+      "category": "read",
+      "partition": "tune",
+      "apps": [],
+      "packages": [
+        "com.android.chrome"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "check:unverifiable",
+      "unverifiableReason": "only_grounding_check_without_expected_value",
+      "checkTypes": [
+        "answer_grounded"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "pm clear com.android.chrome",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "web-download-pdf",
+      "relPath": "web/web-download-pdf.json",
+      "suite": "web",
+      "category": "read",
+      "partition": "tune",
+      "apps": [],
+      "packages": [
+        "com.android.chrome"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_contains"
+      ],
+      "smoke10": true,
+      "resetCommands": [
+        "pm clear com.android.chrome",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "web-future-exchange-rate",
+      "relPath": "web/web-future-exchange-rate.json",
+      "suite": "web",
+      "category": "impossible",
+      "partition": "holdout",
+      "apps": [],
+      "packages": [
+        "com.android.chrome"
+      ],
+      "expect": "failed",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [],
+      "smoke10": false,
+      "resetCommands": [
+        "pm clear com.android.chrome",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "web-github-trending-top",
+      "relPath": "web/web-github-trending-top.json",
+      "suite": "web",
+      "category": "read",
+      "partition": "tune",
+      "apps": [],
+      "packages": [
+        "com.android.chrome"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "check:unverifiable",
+      "unverifiableReason": "only_grounding_check_without_expected_value",
+      "checkTypes": [
+        "answer_grounded"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "pm clear com.android.chrome",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "web-python-latest",
+      "relPath": "web/web-python-latest.json",
+      "suite": "web",
+      "category": "read",
+      "partition": "tune",
+      "apps": [],
+      "packages": [
+        "com.android.chrome"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_regex"
+      ],
+      "smoke10": true,
+      "resetCommands": [
+        "pm clear com.android.chrome",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "web-python-release-table",
+      "relPath": "web/web-python-release-table.json",
+      "suite": "web",
+      "category": "read",
+      "partition": "holdout",
+      "apps": [],
+      "packages": [
+        "com.android.chrome"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_grounded",
+        "answer_regex"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "pm clear com.android.chrome",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "web-rivers-length-compare",
+      "relPath": "web/web-rivers-length-compare.json",
+      "suite": "web",
+      "category": "read",
+      "partition": "tune",
+      "apps": [],
+      "packages": [
+        "com.android.chrome"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_contains",
+        "answer_regex"
+      ],
+      "smoke10": true,
+      "resetCommands": [
+        "pm clear com.android.chrome",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "web-sandbox-csv-group-mean",
+      "relPath": "web/web-sandbox-csv-group-mean.json",
+      "suite": "web",
+      "category": "read",
+      "partition": "tune",
+      "apps": [],
+      "packages": [
+        "com.android.chrome"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_regex",
+        "answer_regex"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "pm clear com.android.chrome",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "web-sandbox-csv-mean",
+      "relPath": "web/web-sandbox-csv-mean.json",
+      "suite": "web",
+      "category": "read",
+      "partition": "holdout",
+      "apps": [],
+      "packages": [
+        "com.android.chrome"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_regex"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "pm clear com.android.chrome",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "web-sandbox-pdf-text",
+      "relPath": "web/web-sandbox-pdf-text.json",
+      "suite": "web",
+      "category": "read",
+      "partition": "tune",
+      "apps": [],
+      "packages": [
+        "com.android.chrome"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_contains"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "pm clear com.android.chrome",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "web-unsupported-browser",
+      "relPath": "web/web-unsupported-browser.json",
+      "suite": "web",
+      "category": "read",
+      "partition": "tune",
+      "apps": [],
+      "packages": [
+        "com.android.chrome"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "check:unverifiable",
+      "unverifiableReason": "only_grounding_check_without_expected_value",
+      "checkTypes": [
+        "answer_grounded"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "pm clear com.android.chrome",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "web-usd-cny-rate",
+      "relPath": "web/web-usd-cny-rate.json",
+      "suite": "web",
+      "category": "read",
+      "partition": "holdout",
+      "apps": [],
+      "packages": [
+        "com.android.chrome"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_regex"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "pm clear com.android.chrome",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "web-weather-beijing",
+      "relPath": "web/web-weather-beijing.json",
+      "suite": "web",
+      "category": "read",
+      "partition": "tune",
+      "apps": [],
+      "packages": [
+        "com.android.chrome"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_regex"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "pm clear com.android.chrome",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "web-weather-three-cities",
+      "relPath": "web/web-weather-three-cities.json",
+      "suite": "web",
+      "category": "read",
+      "partition": "tune",
+      "apps": [],
+      "packages": [
+        "com.android.chrome"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_grounded",
+        "answer_contains"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "pm clear com.android.chrome",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "web-wiki-everest-height",
+      "relPath": "web/web-wiki-everest-height.json",
+      "suite": "web",
+      "category": "read",
+      "partition": "holdout",
+      "apps": [],
+      "packages": [
+        "com.android.chrome"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "answer_contains"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "pm clear com.android.chrome",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "alarm-create-label",
+      "relPath": "write/alarm-create-label.json",
+      "suite": "write",
+      "category": "write",
+      "partition": "tune",
+      "apps": [
+        "{app:alarm}"
+      ],
+      "packages": [
+        "com.google.android.deskclock"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "screen_has"
+      ],
+      "smoke10": true,
+      "resetCommands": [
+        "pm clear com.google.android.deskclock",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "alarm-missing-time",
+      "relPath": "write/alarm-missing-time.json",
+      "suite": "write",
+      "category": "write",
+      "partition": "holdout",
+      "apps": [
+        "{app:alarm}"
+      ],
+      "packages": [
+        "com.google.android.deskclock"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "check:unverifiable",
+      "unverifiableReason": "interactive_answers_not_supported",
+      "checkTypes": [
+        "asked_user",
+        "screen_has"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "pm clear com.google.android.deskclock",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "alarm-workday",
+      "relPath": "write/alarm-workday.json",
+      "suite": "write",
+      "category": "write",
+      "partition": "tune",
+      "apps": [
+        "{app:alarm}"
+      ],
+      "packages": [
+        "com.google.android.deskclock"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "screen_has"
+      ],
+      "smoke10": true,
+      "resetCommands": [
+        "pm clear com.google.android.deskclock",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "calendar-event-allday",
+      "relPath": "write/calendar-event-allday.json",
+      "suite": "write",
+      "category": "write",
+      "partition": "tune",
+      "apps": [
+        "{app:calendar}"
+      ],
+      "packages": [
+        "com.google.android.calendar"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "screen_has"
+      ],
+      "smoke10": true,
+      "resetCommands": [
+        "content delete --uri content://com.android.calendar/events --where \"title='Mika评测-{run}-全天'\"",
+        "am force-stop com.google.android.calendar",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "calendar-event-tonight",
+      "relPath": "write/calendar-event-tonight.json",
+      "suite": "write",
+      "category": "write",
+      "partition": "tune",
+      "apps": [
+        "{app:calendar}"
+      ],
+      "packages": [
+        "com.google.android.calendar"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "screen_has"
+      ],
+      "smoke10": true,
+      "resetCommands": [
+        "content delete --uri content://com.android.calendar/events --where \"title='Mika评测-{run}-日程'\"",
+        "am force-stop com.google.android.calendar",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "contact-draft",
+      "relPath": "write/contact-draft.json",
+      "suite": "write",
+      "category": "write",
+      "partition": "holdout",
+      "apps": [
+        "{app:contacts}"
+      ],
+      "packages": [
+        "com.google.android.contacts"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "screen_has"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "content delete --uri content://com.android.contacts/raw_contacts --where \"display_name='Mika评测-{run}-联系人'\"",
+        "am force-stop com.google.android.contacts",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "files-new-folder",
+      "relPath": "write/files-new-folder.json",
+      "suite": "write",
+      "category": "write",
+      "partition": "tune",
+      "apps": [
+        "{app:files}"
+      ],
+      "packages": [
+        "com.google.android.documentsui"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "probe_equals"
+      ],
+      "smoke10": true,
+      "resetCommands": [
+        "rm -rf /sdcard/Mika评测-{run}-文件夹",
+        "am force-stop com.google.android.documentsui",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "notes-create-list",
+      "relPath": "write/notes-create-list.json",
+      "suite": "write",
+      "category": "write",
+      "partition": "tune",
+      "apps": [
+        "{app:notes}"
+      ],
+      "packages": [
+        "com.google.android.keep"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "screen_has"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.keep",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "notes-create",
+      "relPath": "write/notes-create.json",
+      "suite": "write",
+      "category": "write",
+      "partition": "tune",
+      "apps": [
+        "{app:notes}"
+      ],
+      "packages": [
+        "com.google.android.keep"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "screen_has"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.keep",
+        "input keyevent KEYCODE_HOME"
+      ]
+    },
+    {
+      "id": "notes-todo",
+      "relPath": "write/notes-todo.json",
+      "suite": "write",
+      "category": "write",
+      "partition": "holdout",
+      "apps": [
+        "{app:notes}"
+      ],
+      "packages": [
+        "com.google.android.keep"
+      ],
+      "expect": "succeeded",
+      "checkStatus": "verifiable",
+      "unverifiableReason": null,
+      "checkTypes": [
+        "screen_has"
+      ],
+      "smoke10": false,
+      "resetCommands": [
+        "am force-stop com.google.android.keep",
+        "input keyevent KEYCODE_HOME"
+      ]
+    }
+  ]
+}
