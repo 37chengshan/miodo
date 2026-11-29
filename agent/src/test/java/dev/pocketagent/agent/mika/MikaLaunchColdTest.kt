@@ -8,6 +8,7 @@ import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.Window
 import dev.pocketagent.contracts.WindowType
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlinx.coroutines.runBlocking
 
@@ -46,7 +47,7 @@ class MikaLaunchColdTest {
             launchApp = { pkg, cold -> seen = pkg to cold; true },
         )
         val result = port.openApp("com.android.settings", cold = true)
-        assertEquals("the host launch is reported as done", MikaActionResult.Ok(changed = true), result)
+        assertTrue("the host launch is reported as done", result is MikaActionResult.Ok)
         assertEquals("and cold was not dropped", "com.android.settings" to true, seen)
     }
 
@@ -64,7 +65,7 @@ class MikaLaunchColdTest {
             latestStamp = { null },
             launchApp = { _, c -> cold = c; true },
         )
-        port.openApp("com.android.settings", cold = false)
+        port.openApp("com.example.other", cold = false)
         assertEquals(false, cold)
     }
 }

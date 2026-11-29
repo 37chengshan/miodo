@@ -459,7 +459,7 @@ class RfixReviewFindingsTest {
         // Red before: MikaRun.UNBACKED_PHONE_TOOLS included "phone_gesture", hiding GateScreenPort.gesture().
         assertFalse("phone_gesture must not be in UNBACKED_PHONE_TOOLS", "phone_gesture" in MikaRun.UNBACKED_PHONE_TOOLS)
 
-        val screen = obs(listOf(el("e1", "Map")))
+        val screen = obs(listOf(el("e1", "Map", bounds = Bounds(100, 700, 900, 900))))
         val w = World(screen)
         val port = GateScreenPort(
             engine = w.engine,

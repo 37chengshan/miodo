@@ -81,6 +81,19 @@ class MikaSystemActionsTest {
             .let { Json.parseToJsonElement(it).jsonObject }
 
     @Test
+    fun aTimerKeepsItsLengthAndLabelAndAPhoneRefusalIsNotRetried() = runBlocking {
+        var dispatched: SystemIntent? = null
+        val actions = MikaSystemActions { intent ->
+            dispatched = intent
+            SystemActionResult(result = ActionResult.Failed("no_handler", "No clock app takes timers."))
+        }
+        val result = actions.run(SystemAction.SetTimer(seconds = 90, label = "泡茶"))
+        assertEquals("the timer fields survive the mapping", SystemIntent.SetTimer(seconds = 90, label = "泡茶"), dispatched)
+        assertEquals("the host's refusal code is the answer", "no_handler", (result.result as ActionResult.Failed).reason)
+        assertTrue("nothing about that refusal was upgraded", result.result is ActionResult.Failed)
+    }
+
+    @Test
     fun theDecoratorIsWhatMakesTheSystemToolsOffered() {
         val world = world()
         val bare = port(world)
