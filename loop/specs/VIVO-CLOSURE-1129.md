@@ -97,3 +97,16 @@ A1 A2 A4 A5 B1 B3 D1 D2 D3 E1（UI/配对/帧拷贝/诊断）；F4 canTakeScreen
 - Lane C3 bf12cc60（浏览器路线和页面来源）。注意：不能走 SystemIntent.OpenLink / ShareText，它们只会去主屏。
 - Lane D 拿到临时独占授权，正在做 D6：把 D1/D3/B4/C1/C2/C3 的共享文件接线一次接完。
 - 在做：B6 短信发送和提交契约、C4 文档/OCR/附件。
+
+## 11-29 01:25 集成第四批（六模块单测全绿）
+- 合入：
+  - C4 544cf568（附件、排队存储）
+  - D6 部分接线 90eaeb47（D3 记忆进 RunSpec、C1 闹钟回读、C3 浏览器链、沙箱）
+  - B6 8a43cf18（短信证据、PhoneApprovalContract）
+  - B7 73c576ac（msg01 实为检查器误判；msg02 卡住是发送目标 Compose:Draft:Send 不在 byAlias；run-case 两个用例都 pm clear）
+  - C4b/C5 bea8288b（PDF 用 PdfRenderer + OCR 提文字；常用任务录制回放；能力清单）
+  - UI f3547f62 + d21269e0（UIREVIEW2 修复、录音条淡入、抽屉遮罩按绘制读进度、实时画面拖拽限幅）
+- 进行中：D6b（eco 模型新会话，持 EngineSession/MikaRun/M0cService 临时授权），顺序为 D1 导出 → B4 待确认卡 → C3 浏览器在任务屏打开 → C4 附件 → B7 短信接线 → C5 路线。
+- 模拟器分配：A3 用 emulator-5556，B 用 emulator-5560（D6b 落地后重跑 msg01/msg02 各 3 次）。
+- Lane C 已全部完成，待命。
+- Command Code 额度已用完，新 worker 一律用 eco 模型。

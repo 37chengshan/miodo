@@ -174,7 +174,7 @@ fun Composer(
             BasicText(problem.orEmpty(), Modifier.padding(horizontal = 16.dp), style = TextStyle(color = t.red, fontSize = IosType.footnote))
         }
         AnimatedVisibility(attachments.isNotEmpty(), enter = fadeIn(Physics.quick()) + expandVertically(Physics.fold()), exit = fadeOut(Physics.quick()) + shrinkVertically(Physics.fold())) {
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 8.dp, end = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 14.dp, end = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 attachments.forEach { a -> AttachmentTile(a) { onRemove(a) } }
             }
         }
@@ -287,6 +287,11 @@ fun Composer(
                 .pointerInput(barPhase == null) { if (barPhase == null) detectTapGestures { runCatching { field.requestFocus() }; keyboard?.show() } }
                 .padding(4.dp),
         ) {
+            // UIREVIEW2 §3: one branch only (no AnimatedContent); the new content fades in while the glass springs its height.
+            val barOpen = barPhase != null
+            val swapAlpha = remember { Animatable(1f) }
+            LaunchedEffect(barOpen) { if (reducedMotion) swapAlpha.snapTo(1f) else { swapAlpha.snapTo(0f); swapAlpha.animateTo(1f, Physics.quick()) } }
+            Column(Modifier.fillMaxWidth().graphicsLayer { alpha = swapAlpha.value }) { // a Column: the two rows stack, not overlap
             if (barPhase != null) {
                 RecordingBar(
                     phase = barPhase,
@@ -313,6 +318,7 @@ fun Composer(
                     Spacer(Modifier.weight(1f))
                     Row(verticalAlignment = Alignment.CenterVertically) { mic(); main() }
                 }
+            }
             }
         }
     }

@@ -129,7 +129,7 @@ class MikaFolderFilesTest {
     }
 
     /** The folder tools never touch the screen; the dispatcher still needs a port to declare the phone capability. */
-    private class SilentScreen : ScreenPort {
+    internal class SilentScreen : ScreenPort {
         override suspend fun snapshot(): ScreenSnapshot = ScreenSnapshot(
             snapshotId = "s0", packageName = null, elements = emptyList(), width = 1080, height = 2400,
         )

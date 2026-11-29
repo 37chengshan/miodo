@@ -1,0 +1,12 @@
+=== B6 smoke msg01 08:53:03 ===
+case=msg01 mode=main serial=emulator-5554
+/Users/cc/orca/workspaces/miodo/selfcheck/loop/f7/run-case.sh: line 494: 35249 Terminated: 15          adb -s "$SERIAL" logcat -v time > "$OUT/.logcat-raw.txt" 2> /dev/null
+evidence: /Users/cc/orca/workspaces/miodo/selfcheck/loop/evidence/F7/msg01/20261129-165303
+verdict: FAIL
+exit=2
+=== B6 smoke msg02 08:55:01 ===
+case=msg02 mode=main serial=emulator-5554
+/Users/cc/orca/workspaces/miodo/selfcheck/loop/f7/run-case.sh: line 494: 38178 Terminated: 15          adb -s "$SERIAL" logcat -v time > "$OUT/.logcat-raw.txt" 2> /dev/null
+evidence: /Users/cc/orca/workspaces/miodo/selfcheck/loop/evidence/F7/msg02/20261129-165501
+verdict: BLOCKED
+exit=2

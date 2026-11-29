@@ -1,6 +1,10 @@
 package dev.pocketagent.appui
 
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 
 import android.content.Intent
 import androidx.compose.foundation.background
@@ -482,8 +486,8 @@ class MainActivity : ComponentActivity() {
                         val words = lastHint ?: return@AnimatedVisibility
                         // A short line above the composer: "say something first" when there is nothing to
                         // start over (B9), never a silent no-op.
-                        Box(Modifier.fillMaxWidth().imePadding()
-                            .navigationBarsPadding().padding(bottom = 96.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                        Box(Modifier.fillMaxWidth()
+                            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)).padding(bottom = 96.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
                             BasicText(words, Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
                                 .background(t.card).padding(horizontal = 14.dp, vertical = 8.dp),
                                 style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))

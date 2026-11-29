@@ -289,7 +289,8 @@ object SendEvidence {
                 (approved.recipientRef != null &&
                     ObservationFacts.recipient(after, pkg, approved.recipientRef)?.let(::fold) != fold(approved.recipient)) ||
                 (ObservationFacts.inputElement(after, pkg) == null &&
-                    after.channel != dev.pocketagent.agent.mika.OcrObservation.CHANNEL)
+                    after.channel != dev.pocketagent.agent.mika.OcrObservation.CHANNEL &&
+                    !SmsEvidence.isSms(after))
             ) return DeliveryResult.Unknown
         }
         val words = ObservationFacts.body(before, pkg)?.takeIf { it.isNotBlank() }
@@ -501,8 +502,9 @@ class DraftSendGuard(
         if (conversationMatches?.invoke(ref) == false) {
             return SendProblem.WrongConversation
         }
-        // WeChat has no inbox-style route marker. Bind the title element's own ref so the dispatch re-reads the
-        // *same* title, and refuse if that title is not the recipient the card is showing.
+        // SMS has no inbox-style route marker either. Bind the number/contact chip's fixed ref and refuse a page
+        // whose visible recipient is not the one the effect digest names. A title-only page has no chip and is
+        // already Unreadable above.
         var recipientRef: String? = null
         if (approval.action.target.pkg == WeChatConversation.PACKAGE &&
             observation.channel == dev.pocketagent.agent.mika.OcrObservation.CHANNEL
@@ -514,6 +516,13 @@ class DraftSendGuard(
                 return SendProblem.WrongConversation
             }
             recipientRef = title.ref
+        }
+        if (SmsEvidence.isSms(observation)) {
+            val shown = SmsEvidence.recipient(observation) ?: return SendProblem.Unreadable
+            if (WeChatConversation.fold(shown) != WeChatConversation.fold(approval.effectDigest.recipient)) {
+                return SendProblem.WrongConversation
+            }
+            recipientRef = SmsEvidence.RECIPIENT_REF
         }
         val ticket = ApprovedSend(
             runId = approval.taskId,

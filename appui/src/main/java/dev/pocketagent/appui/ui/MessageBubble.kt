@@ -181,9 +181,8 @@ internal fun Bubble(
                     .heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
                     style = TextStyle(color = tint.label, fontSize = IosType.body, lineHeight = IosType.body * 1.35f))
             }
-            val doneView = androidx.compose.ui.platform.LocalView.current
             Box(Modifier.align(Alignment.End).padding(8.dp).heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp))
-                .clickable(role = androidx.compose.ui.semantics.Role.Button) { dev.pocketagent.appui.glass.tick(doneView); selecting = false }
+                .clickable(role = androidx.compose.ui.semantics.Role.Button) { selecting = false } // PressIndication ticks once
                 .padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
                 BasicText(androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.select_text_done),
                     style = TextStyle(color = tint.blue, fontSize = IosType.body))
