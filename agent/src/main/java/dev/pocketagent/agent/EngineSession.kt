@@ -1445,6 +1445,10 @@ class EngineSession(
         // open starts, and re-arming on the way in is what picks up a plan that came due while it was closed.
         TriggerRuntime.host = triggerHost
         runCatching { TriggerRuntime.rearm(context) }
+        // Lane D D2: a plan whose alarm fired while no session existed left a hand-off; this session runs it in its
+        // own window (or, when it is too old, marks the window as needing the owner — never silently dropped).
+        // Posted (not immediate): a drained entry starts a send, which needs the fields declared below this block.
+        scope.launch(Dispatchers.Main) { runCatching { dev.pocketagent.agent.trigger.ColdDispatch.drain(context, triggerHost) } }
         // b11 D4: a previous process's leftovers. A typed line whose chat is gone is deleted (nothing could ever
         // show or run it); a scheduled line belongs to a plan that still exists, so it moves into this conversation
         // and runs here — which also resolves the plan's window instead of leaving it hanging.
@@ -2139,6 +2143,36 @@ class EngineSession(
         plannerJob?.cancel()
         val token = ++sendToken
         plannerJob = scope.launch {
+            // Lane A (BACKEND-PLAN M1, A2): the run service is in the foreground before the planner's first request,
+            // so a backgrounded app is not frozen mid-plan (vivo); a refusal or a timeout ends this send with its cause.
+            // The start is asked for first; the transition is awaited beside the planner (it lands in milliseconds
+            // while the model takes seconds), so planning never waits on it. A platform refusal or a failed
+            // startForeground ends the send with its cause; a slow transition is only logged.
+            val fgsFail: (String) -> Unit = { why ->
+                failDispatch(
+                    texts.text(TextKey.EngineUnreachable),
+                    SessionNoticeKind.PLANNER_UNCONFIGURED,
+                    action = SessionNoticeAction.OPEN_SETTINGS,
+                    reason = why,
+                )
+            }
+            val fgsStart = AgentRunService.start(context)
+            if (fgsStart is AgentRunService.StartResult.Rejected) { fgsFail("fgs_failed:" + fgsStart.reason); return@launch }
+            val thisSend = coroutineContext[Job]
+            // Beside the send, not its child: the send must end when its plan ends, not when the wait does.
+            val fgsWatch = scope.launch {
+                when (val fgs = AgentRunService.awaitForeground()) {
+                    is AgentRunService.ForegroundAwait.Failed -> { fgsFail("fgs_failed:" + fgs.reason); thisSend?.cancel() }
+                    AgentRunService.ForegroundAwait.TimedOut -> android.util.Log.w("MiodoRun", "fgs-await timed out; planning goes on")
+                    AgentRunService.ForegroundAwait.Ready -> Unit
+                }
+            }
+            // A send that ends without starting a run (a chat answer, a refusal, a newer send) gives the service back.
+            // Only this send's own ending, so a newer send's service is never stopped by an older one.
+            coroutineContext[Job]?.invokeOnCompletion {
+                fgsWatch.cancel()
+                scope.launch { if (activeRunId == null && sendToken == token) AgentRunService.stop(context) }
+            }
             val buffer = ThoughtBuffer()
             val thought = LiveThought(token, thoughtId, buffer)
             liveThought = thought

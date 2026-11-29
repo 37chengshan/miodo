@@ -288,7 +288,8 @@ object SendEvidence {
                 after.taskId != approved.runId || after.epoch != approved.epoch ||
                 (approved.recipientRef != null &&
                     ObservationFacts.recipient(after, pkg, approved.recipientRef)?.let(::fold) != fold(approved.recipient)) ||
-                ObservationFacts.inputElement(after, pkg) == null
+                (ObservationFacts.inputElement(after, pkg) == null &&
+                    after.channel != dev.pocketagent.agent.mika.OcrObservation.CHANNEL)
             ) return DeliveryResult.Unknown
         }
         val words = ObservationFacts.body(before, pkg)?.takeIf { it.isNotBlank() }
@@ -507,6 +508,7 @@ class DraftSendGuard(
             observation.channel == dev.pocketagent.agent.mika.OcrObservation.CHANNEL
         ) {
             val title = WeChatConversation.titleElement(observation) ?: return SendProblem.WeChatUnreadable
+            if (!WeChatConversation.sendable(observation)) return SendProblem.WeChatUnreadable
             val titleText = WeChatConversation.titleText(title.label)
             if (WeChatConversation.fold(titleText) != WeChatConversation.fold(approval.effectDigest.recipient)) {
                 return SendProblem.WrongConversation

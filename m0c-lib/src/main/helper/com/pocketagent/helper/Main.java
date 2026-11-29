@@ -535,6 +535,11 @@ public final class Main {
         frameThread.start();
         final android.os.Handler frameHandler = new android.os.Handler(frameThread.getLooper());
         final Bitmap[] latest = new Bitmap[1];
+        // When the newest image arrived and how many images this helper has accepted. `frameb64` sends both so
+        // the app can tell a static page (old frame, sequence unchanged) from a stalled capture pipeline (the same
+        // picture keeps arriving, or no new picture has been accepted since the last probe).
+        final java.util.concurrent.atomic.AtomicLong latestAtMs = new java.util.concurrent.atomic.AtomicLong(0L);
+        final java.util.concurrent.atomic.AtomicInteger latestSeq = new java.util.concurrent.atomic.AtomicInteger(0);
         // The last still written for this display. A capture whose file went missing (a cleanup, a race with the
         // app's own `rm`) can be answered from here instead of spending another five seconds compressing.
         final byte[][] lastStill = new byte[1][];
@@ -608,6 +613,8 @@ public final class Main {
                     if (retired[0] != null) retired[0].recycle();
                     retired[0] = latest[0];
                     latest[0] = bitmap;
+                    latestAtMs.set(System.currentTimeMillis());
+                    latestSeq.incrementAndGet();
                     toDraw = bitmap;
                 }
                 // Outside the lock: this is the slow call, and holding the lock across it stalled every still
@@ -666,11 +673,15 @@ public final class Main {
                     byte[] png = null;
                     int fw = 0;
                     int fh = 0;
+                    long capturedAtMs = 0L;
+                    int seq = 0;
                     Bitmap snapshot = null;
                     synchronized (latest) {
                         Bitmap current = latest[0];
                         if (current != null && !current.isRecycled()) {
                             snapshot = current.copy(Bitmap.Config.ARGB_8888, false);
+                            capturedAtMs = latestAtMs.get();
+                            seq = latestSeq.get();
                         }
                     }
                     if (snapshot != null) {
@@ -708,7 +719,8 @@ public final class Main {
                         return;
                     }
                     String b64 = android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP);
-                    if (!emit("FRAMEB64_BEGIN " + png.length + " " + fw + "x" + fh)) return;
+                    if (!emit("FRAMEB64_BEGIN " + png.length + " " + fw + "x" + fh
+                            + " at=" + capturedAtMs + " seq=" + seq)) return;
                     final int chunkSize = 4096;
                     for (int off = 0; off < b64.length(); off += chunkSize) {
                         int end = Math.min(off + chunkSize, b64.length());
