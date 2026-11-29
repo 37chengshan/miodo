@@ -193,7 +193,7 @@ private fun StepRail(steps: List<ProcessStep>, tone: Tone, over: Boolean, fold: 
     val rows = (if (hidden > 0) 1 else 0) + shown.size
     Column {
         if (hidden > 0) RailRow(first = true, last = rows == 1, reached = true, done = true) {
-            BasicText(androidx.compose.ui.res.pluralStringResource(R.plurals.process_earlier, hidden, hidden), style = TextStyle(color = tint.tertiaryLabel, fontSize = IosType.footnote))
+            BasicText(androidx.compose.ui.res.pluralStringResource(R.plurals.process_earlier, hidden, hidden), style = TextStyle(color = tint.secondaryLabel, fontSize = IosType.footnote))
         }
         shown.forEachIndexed { i, s ->
             val index = i + (if (hidden > 0) 1 else 0)
@@ -258,7 +258,7 @@ private fun StepText(s: ProcessStep, detail: String?, live: Boolean = false) {
             fontSize = if (s.inserted) IosType.footnote else IosType.subheadline,
             fontWeight = if (s.state == StepState.Current || s.state == StepState.Waiting) FontWeight.Medium else FontWeight.Normal,
         ))
-        if (detail != null) BasicText(detail, maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = t.tertiaryLabel, fontSize = IosType.footnote))
+        if (detail != null) BasicText(detail, maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
     }
 }
 
@@ -291,7 +291,7 @@ private fun StepMark(state: StepState?, tone: Tone, over: Boolean, inserted: Boo
             StepState.Failed -> Box(Modifier.fillMaxSize().clip(CircleShape).background(t.red), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, Color.White, size = 10.dp) }
             StepState.Current, StepState.Waiting -> if (over) GlyphIcon(Glyph.Stop, t.secondaryLabel, size = 12.dp, weight = 2.dp)
             // The agent working this step: the thinking dot matrix, in the card's accent (tt 11-28).
-            else if (working) ThinkingDots(accent, size = size - 2.dp)
+            else if (working) ThinkingDots(tint.label, size = size - 2.dp)
             else {
                 // Breathing ring with inner dot (Poki TaskStepRow geometry); static when reduced motion or covered.
                 val pulse = if (reduce) null else rememberInfiniteTransition(label = "now")

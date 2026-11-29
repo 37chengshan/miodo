@@ -83,10 +83,13 @@ fun MiodoTheme(
 
 /** iOS Dynamic Type at the default size, in sp. */
 object IosType {
-    val body = 15.sp
-    val subheadline = 14.sp
-    val footnote = 12.sp
-    val caption = 11.sp
-    val caption2 = 10.sp
+    // D2 (11-29, UI-SYSTEM-1129 §2): one step up across the app. The 10–12 sp grey lines (card subtitles, setting
+    // explanations, schedule meta) were hard to read and made screens look scattered. Reading text 16, secondary
+    // 13–15, 12 only for time stamps and tiny labels.
+    val body = 16.sp
+    val subheadline = 15.sp
+    val footnote = 13.sp
+    val caption = 12.sp
+    val caption2 = 11.sp
     val greeting = 24.sp
 }
