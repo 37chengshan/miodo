@@ -42,6 +42,21 @@ class DisplayReadsTest {
     }
 
     @Test
+    fun aWindowWithoutARootAnswersAtOnceEvenOnALiveDisplay() {
+        // The window is there; the platform withheld its content. Another read cannot hand it a root, so this is
+        // the same "waiting cannot help" case as a gone display — the backend must carry the cause, not sleep.
+        assertEquals(
+            DisplayReads.ReadAction.ReturnEmpty,
+            DisplayReads.onEmptyCapture(
+                displayExists = true,
+                elapsedMs = 0,
+                ceilingMs = 8_000,
+                rootMissing = true,
+            ),
+        )
+    }
+
+    @Test
     fun theGoneLineIsLoggedOncePerDisplay() {
         assertTrue(DisplayReads.shouldLogGone(alreadyLogged = false, displayExists = false))
         assertFalse("not once per read", DisplayReads.shouldLogGone(alreadyLogged = true, displayExists = false))

@@ -73,6 +73,7 @@ class EngineReplyStreamTest {
     private fun session(planner: Planner): EngineSession = EngineSession(
         context, planner, clock = { 1_000L },
         apps = { pkg -> InstalledApps.Result.Ready(LaunchTarget.Resolved(pkg, "$pkg.MainActivity", pkg)) },
+        foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
     ).also { probe = it }
 
     private fun pump() = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()

@@ -43,7 +43,9 @@ class QueueConversationScopeTest {
         val store = MemoryFollowUpQueueStore(
             listOf(QueuedFollowUp("old", "c-gone", "then tell me the balance", 1L, QueuedSource.Explicit)),
         )
-        val session = EngineSession(context, Idle(), clock = { 1_000L }, queue = FollowUpQueue(store))
+        val session = EngineSession(context, Idle(), clock = { 1_000L }, queue = FollowUpQueue(store),
+            foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
+        )
         try {
             assertEquals("nothing of another conversation's is queued here", emptyList<QueuedFollowUp>(), session.queued.value)
         } finally {
@@ -55,7 +57,9 @@ class QueueConversationScopeTest {
     fun aResetStartsANewConversationSoOldLinesCannotRunHere() {
         // The line is in this conversation; reset moves to a new id, so the old one's line is neither shown nor run.
         val store = MemoryFollowUpQueueStore()
-        val session = EngineSession(context, Idle(), clock = { 1_000L }, queue = FollowUpQueue(store))
+        val session = EngineSession(context, Idle(), clock = { 1_000L }, queue = FollowUpQueue(store),
+            foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
+        )
         try {
             assertTrue(FollowUpQueue(store).add(QueuedFollowUp("mine", "c-current", "one more thing", 1L, QueuedSource.Explicit)))
             session.reset()
@@ -69,7 +73,9 @@ class QueueConversationScopeTest {
     fun aDrainedLineShowsItsBubbleOnceAndOnlyWhenItRuns() {
         // Item 5: the row is written when the line starts, not when it is queued — so a cancelled line leaves no
         // trace, and a started one appears exactly once.
-        val session = EngineSession(context, Idle(), clock = { 1_000L })
+        val session = EngineSession(context, Idle(), clock = { 1_000L },
+            foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
+        )
         try {
             val before = session.state.value.rows.count { it is Row.User }
             session.reset()
@@ -90,7 +96,9 @@ class QueueConversationScopeTest {
                 throw dev.pocketagent.agent.PlannerUnavailable("held")
             }
         }
-        val session = EngineSession(context, blocker, clock = { 1_000L })
+        val session = EngineSession(context, blocker, clock = { 1_000L },
+            foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
+        )
         try {
             session.send("第一句")
             Thread.sleep(120)                       // let it become busy
@@ -122,7 +130,9 @@ class QueueConversationScopeTest {
                 throw dev.pocketagent.agent.PlannerUnavailable("held")
             }
         }
-        val session = EngineSession(context, blocker, clock = { 1_000L })
+        val session = EngineSession(context, blocker, clock = { 1_000L },
+            foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
+        )
         try {
             session.send("第一句")
             Thread.sleep(120)
@@ -157,7 +167,9 @@ class QueueConversationScopeTest {
                 ),
             ),
         )
-        val session = EngineSession(context, Idle(), clock = { 1_000L }, queue = FollowUpQueue(store))
+        val session = EngineSession(context, Idle(), clock = { 1_000L }, queue = FollowUpQueue(store),
+            foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
+        )
         try {
             // The plan's line is carried into this conversation and *started* (that is how its window resolves), so
             // it is no longer pending; what must hold is that the typed line is gone and the plan's line is not.
@@ -187,7 +199,9 @@ class QueueConversationScopeTest {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { _, error -> thrown += error }
         try {
-            val session = EngineSession(context, Idle(), clock = { 1_000L })
+            val session = EngineSession(context, Idle(), clock = { 1_000L },
+                foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
+            )
             try {
                 settle()
                 assertEquals("a session shows its own (empty) queue", emptyList<QueuedFollowUp>(), session.queued.value)
@@ -215,7 +229,9 @@ class QueueConversationScopeTest {
     fun aNewConversationKeepsThePlansPendingRun() {
         // Reset drops this conversation's typed lines but must not throw away a plan's pending run.
         val store = MemoryFollowUpQueueStore()
-        val session = EngineSession(context, Idle(), clock = { 1_000L }, queue = FollowUpQueue(store))
+        val session = EngineSession(context, Idle(), clock = { 1_000L }, queue = FollowUpQueue(store),
+            foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
+        )
         try {
             // A plan's line, queued into whichever conversation was showing when it came due. It is read from the
             // store the session owns, so the id is the session's own — the point is that a *reset* must not drop it.

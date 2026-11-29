@@ -16,9 +16,14 @@ class SendSettled {
     @Volatile
     var settled: Boolean = false
         private set
+    @Volatile
+    private var failedSettlement: LoopResult.HandedBack? = null
 
     fun wrap(settle: (String, Observation, Observation?) -> LoopResult): (String, Observation, Observation?) -> LoopResult =
-        { key, before, after -> settle(key, before, after).also { settled = true } }
+        { key, before, after -> settle(key, before, after).also {
+            if (it is LoopResult.HandedBack) failedSettlement = it
+            settled = true
+        } }
 
     /**
      * The run's result, with a model's unsettled "done" downgraded.
@@ -28,10 +33,13 @@ class SendSettled {
      * the loop recorded the model's done before this verdict existed.
      */
     fun verdict(result: LoopResult, sendsMessage: Boolean, onDowngrade: (String) -> Unit = {}): LoopResult =
-        if (sendsMessage && result is LoopResult.Done && !result.ownerFinished && !settled) {
-            onDowngrade(UNCONFIRMED)
-            LoopResult.HandedBack(LoopHandback.UNCERTAIN, UNCONFIRMED)
+        if ((sendsMessage || settled) && result is LoopResult.Done && !result.ownerFinished) {
+            val failure = failedSettlement ?: if (!settled) unconfirmed() else null
+            if (failure != null) onDowngrade(failure.detail ?: UNCONFIRMED)
+            failure ?: result
         } else result
+
+    private fun unconfirmed() = LoopResult.HandedBack(LoopHandback.UNCERTAIN, UNCONFIRMED)
 
     companion object {
         const val UNCONFIRMED = "send_unconfirmed"

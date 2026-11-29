@@ -125,13 +125,23 @@ object SensitivityRules {
         return element.sensitive
     }
 
-    fun targetElement(request: ActionRequest, observation: Observation?): Element? =
-        observation?.elements?.firstOrNull {
+    fun targetElement(request: ActionRequest, observation: Observation?): Element? {
+        val fromElements = observation?.elements?.firstOrNull {
             it.visible &&
                 it.ref == request.target.ref &&
                 it.pkg == request.target.pkg &&
                 (request.target.windowId <= 0 || it.windowId == request.target.windowId)
         }
+        if (fromElements != null) return fromElements
+        // An OCR input is the synthetic editor the OCR adapter names; it is the target of a point write but is not
+        // a row the model taps, so it lives beside the element table rather than in it.
+        return observation?.ocrInput?.takeIf {
+            it.visible &&
+                it.ref == request.target.ref &&
+                it.pkg == request.target.pkg &&
+                (request.target.windowId <= 0 || it.windowId == request.target.windowId)
+        }
+    }
 
     fun classify(
         request: ActionRequest,
@@ -152,7 +162,9 @@ object SensitivityRules {
             }
         }
         // Before anything else about the observation: a credential field is refused, not approved.
-        if (request.params is ActionParams.SetText && observation != null && isCredentialTarget(request, observation)) {
+        if ((request.params is ActionParams.SetText || request.params is ActionParams.SetTextAt) &&
+            observation != null && isCredentialTarget(request, observation)
+        ) {
             return SensitivityReason.SENSITIVE_FIELD
         }
         // A system intent is judged by what it would do, not by what is on screen: there is no screen.
@@ -185,6 +197,14 @@ object SensitivityRules {
             ActionParams.DoubleTap,
             -> classifyElementTap(request, observation, skipObservedSemantics, unknownAsSafe)
             is ActionParams.TapAt -> classifyPointTap(
+                params.x,
+                params.y,
+                observation,
+                skipObservedSemantics,
+                unknownAsSafe,
+                anyHitLabelMakesSafe,
+            )
+            is ActionParams.SetTextAt -> classifyPointTap(
                 params.x,
                 params.y,
                 observation,
@@ -245,6 +265,7 @@ object SensitivityRules {
         // focus tap `UNKNOWN`, the gate asked for an approval with no effect digest, and the run got
         // `effect_unobservable` (msg01 20261129-134052, 3/3 runs). A labeled send button keeps its TERM rule.
         if (element.role == ElementRole.EDIT_TEXT) return SensitivityReason.NONE
+        if (SmsObservationEvidence.isRecipientChoice(element, observation)) return SensitivityReason.NONE
         if (matchesTerm(element.label)) return SensitivityReason.TERM
         if (skipObservedSemantics) return SensitivityReason.NONE
         val overlapsSensitive = observation.elements.any { other ->
@@ -283,6 +304,7 @@ object SensitivityRules {
         if (hit.sensitive) return SensitivityReason.FLAGGED_ELEMENT
         // Same rule as an element tap: landing on an editable field focuses it, nothing else.
         if (hit.role == ElementRole.EDIT_TEXT) return SensitivityReason.NONE
+        if (SmsObservationEvidence.isRecipientChoice(hit, observation)) return SensitivityReason.NONE
         if (matchesTerm(hit.label)) return SensitivityReason.TERM
         if (skipObservedSemantics) return SensitivityReason.NONE
         val overlapsSensitive = observation.elements.any { other ->

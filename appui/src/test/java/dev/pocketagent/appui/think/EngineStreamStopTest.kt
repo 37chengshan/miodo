@@ -140,7 +140,9 @@ class EngineStreamStopTest {
         // The row ends the moment Stop runs; the proof that the call was really cancelled is the
         // server seeing its socket closed while it still had the reply open (THINK-FIX1 item 2).
         val server = HangingSseServer("data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"先想\"}}]}\n\n")
-        val session = EngineSession(context, planner(server.baseUrl), clock = { 1_000L }).also { probe = it }
+        val session = EngineSession(context, planner(server.baseUrl), clock = { 1_000L },
+            foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
+        ).also { probe = it }
         try {
             session.send("给妈妈发消息")
             awaitRows {
@@ -165,7 +167,9 @@ class EngineStreamStopTest {
         // The error envelope quotes reasoning; LlmError.Malformed is copied into an assistant row,
         // which the history file then keeps. Neither may carry the provider's text.
         val server = HangingSseServer("data: {\"error\":{\"message\":\"SECRET-REASONING-中\"}}\n\n")
-        val session = EngineSession(context, planner(server.baseUrl), clock = { 1_000L }).also { probe = it }
+        val session = EngineSession(context, planner(server.baseUrl), clock = { 1_000L },
+            foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
+        ).also { probe = it }
         try {
             session.send("给妈妈发消息")
             // The failure is the app speaking, so it is a notice (ENGINE-1124), not an assistant row. What this test

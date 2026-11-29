@@ -115,6 +115,8 @@ object LoopOutcome {
         // H8/H18: the app's process is gone, and the card names it; the sentence is not "unreadable".
         LoopHandback.APP_CLOSED -> TextKey.ReasonAppClosed
         LoopHandback.EMPTY_TREE -> TextKey.ReasonEmptyTree
+        // WeChat's own accessibility mode is off; the sentence names the setting instead of blaming the phone.
+        LoopHandback.WECHAT_TREE -> TextKey.ReasonWeChatTree
         // A question the owner skipped or never answered is not a phone refusal; each has its own sentence.
         LoopHandback.OWNER_SKIPPED -> TextKey.ReasonOwnerSkipped
         LoopHandback.OWNER_TIMEOUT -> TextKey.ReasonOwnerTimeout
@@ -182,7 +184,8 @@ object LoopOutcome {
     /** The reason for a handback, reading `pkg` only where the sentence names the app. */
     fun reasonArgs(handback: LoopHandback, app: String): List<String> =
         if (handback == LoopHandback.NO_VIEW || handback == LoopHandback.ESCAPED_TO_MAIN ||
-            handback == LoopHandback.APP_CLOSED || handback == LoopHandback.EMPTY_TREE
+            handback == LoopHandback.APP_CLOSED || handback == LoopHandback.EMPTY_TREE ||
+            handback == LoopHandback.WECHAT_TREE
         ) listOf(app)
         else emptyList()
 

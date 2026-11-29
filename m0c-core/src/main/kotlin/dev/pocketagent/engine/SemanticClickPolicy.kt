@@ -29,9 +29,10 @@ data class SemanticIdentity(
  * node and is rejected rather than falling back to a coordinate gesture.
  */
 object SemanticClickPolicy {
-    fun primitiveFor(sensitive: Boolean, params: ActionParams): TapPrimitive = when {
+    fun primitiveFor(sensitive: Boolean, params: ActionParams, approvedPixelSend: Boolean = false): TapPrimitive = when {
         !sensitive && (params is ActionParams.Tap || params is ActionParams.TapAt) -> TapPrimitive.COORDINATE_TAP
         sensitive && params is ActionParams.Tap -> TapPrimitive.SEMANTIC_CLICK
+        sensitive && params is ActionParams.TapAt && approvedPixelSend -> TapPrimitive.COORDINATE_TAP
         sensitive && params is ActionParams.TapAt -> TapPrimitive.NONE
         else -> TapPrimitive.NONE
     }

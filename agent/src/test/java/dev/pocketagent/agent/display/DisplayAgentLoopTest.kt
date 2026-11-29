@@ -337,9 +337,9 @@ class DisplayAgentLoopTest {
         var now = 0L
         val result = loop(List(MAX_BLIND_READS_CEILING + 1) { blank }, planner, gate, now = { now += 500; now }).run("check wifi")
 
-        // A window with no nodes at all ends on the cold-start allowance, and the detail says which case it was
-        // (G5b): the reason is still NO_VIEW, and the sentence the owner reads is the same.
-        assertEquals(LoopResult.HandedBack(LoopHandback.NO_VIEW, detail = "empty_window"), result)
+        // A window with no nodes at all ends on the cold-start allowance. The reason is EMPTY_TREE: the screen
+        // was read, it just has no nodes, which is different from a screen that could not be read.
+        assertEquals(LoopResult.HandedBack(LoopHandback.EMPTY_TREE, detail = "empty_window"), result)
         assertTrue(gate.submissions.isEmpty())
     }
 
@@ -400,8 +400,8 @@ class DisplayAgentLoopTest {
         assertTrue("and within three virtual seconds, not at the final allowance", wait!!.first <= 3_000)
         assertEquals("the budget ends the run once", 1, seen.count { it.second.phase == RunPhase.Finished })
         assertEquals(
-            "a page with no usable nodes still ends as NO_VIEW, and names the empty-window case",
-            LoopResult.HandedBack(LoopHandback.NO_VIEW, detail = "empty_window"),
+            "a page with no usable nodes ends as an empty tree, and names the empty-window case",
+            LoopResult.HandedBack(LoopHandback.EMPTY_TREE, detail = "empty_window"),
             result,
         )
         assertEquals("no model call is needed to say the page is loading", 0, modelCalls)

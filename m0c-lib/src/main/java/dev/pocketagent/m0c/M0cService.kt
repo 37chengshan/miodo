@@ -803,10 +803,22 @@ class M0cService : AccessibilityService() {
     var lastCaptureNote: String = ""
         private set
 
+    /**
+     * Whether the last capture met a content window whose root the service was not handed.
+     *
+     * Kept apart from [lastCaptureNote] because the backend needs a boolean to decide whether waiting can help.
+     * `wNNN=no_root` is the platform saying "the window exists, its content is withheld"; that is a cause, not an
+     * empty display, and the eight-second empty-capture wait cannot change it.
+     */
+    @Volatile
+    var lastCaptureRootless: Boolean = false
+        private set
+
     private fun captureFrom(all: List<android.view.accessibility.AccessibilityWindowInfo>, displayId: Int): List<CapturedWindow> =
         onMain {
             val result = mutableListOf<CapturedWindow>()
             val skipped = mutableListOf<String>()
+            lastCaptureRootless = false
             // F2: the raw side of this read, when this build records it. One trace per capture, and only while a debug
             // build is writing them: `traceEnabled` is false in a release build, so nothing below is allocated.
             val tracing = observeTrace.enabled
@@ -866,6 +878,7 @@ class M0cService : AccessibilityService() {
                 )
             }
             lastCaptureNote = if (skipped.isEmpty()) "ok" else skipped.joinToString(",")
+            lastCaptureRootless = skipped.any { it.endsWith("=no_root") }
             if (reads != null) {
                 // The note and the inventory are facts about the whole read, so they are filled in once it is done.
                 pendingTrace.set(
@@ -1479,6 +1492,27 @@ class M0cService : AccessibilityService() {
             val showing = runCatching { fresh.isShowingHintText }.getOrDefault(false)
             dev.pocketagent.engine.TextLanded.fieldText(text, hint, showing)
         }
+
+    /**
+     * Type [text] into a field that has no accessibility node: tap its point, put the text on the clipboard, and
+     * send PASTE.
+     *
+     * This is the typing path for an OCR-only screen (WeChat's self-drawn chat page). `ACTION_SET_TEXT` needs a
+     * node, and the platform has none; the focused editor after the tap is the only handle. The clipboard is the
+     * mechanism that carries Chinese text (shell `input text` cannot). The caller reads the frame back and the
+     * send proof refuses unless the draft is visible.
+     */
+    fun pasteTextAt(x: Float, y: Float, text: String, displayId: Int): Boolean {
+        val clipboard = runCatching { getSystemService(android.content.ClipboardManager::class.java) }.getOrNull()
+            ?: return false
+        runCatching { clipboard.setPrimaryClip(android.content.ClipData.newPlainText("pocket-agent", text)) }
+            .getOrElse { return false }
+        val gestureId = dispatchGestureAt(x, y, displayId)
+        if (gestureId < 0L || !awaitGesture("ocr_text_tap", gestureId)) return false
+        // Let the tap move focus and the IME become ready; PASTE has nowhere to go before that.
+        Thread.sleep(180)
+        return pressKeyOnDisplay(android.view.KeyEvent.KEYCODE_PASTE, displayId)
+    }
 
     fun setText(node: AccessibilityNodeInfo, text: String): Boolean {
         val args = Bundle().apply {
@@ -2101,6 +2135,12 @@ class M0cService : AccessibilityService() {
      * virtual display — and a tap on an OCR point then landed somewhere else entirely. Both `choose` and the origin
      * come from this one function so they cannot describe different lists.
      */
+    /** Exact observed app bounds, excluding the IME, for pixel-derived input regions. */
+    fun observedWindowBounds(displayId: Int, windowId: Int): dev.pocketagent.contracts.Bounds? =
+        liveWindows(displayId).firstOrNull { it.windowId == windowId && it.isApplication }?.bounds?.let {
+            dev.pocketagent.contracts.Bounds(it.left, it.top, it.right, it.bottom)
+        }
+
     private fun liveWindows(displayId: Int): List<dev.pocketagent.m0c.display.CaptureWindow.Candidate> = onMain {
         val windows = if (displayId == MAIN_DISPLAY_ID) {
             runCatching { windows }.getOrNull().orEmpty()
@@ -2834,6 +2874,95 @@ class M0cService : AccessibilityService() {
     fun launchOnTaskDisplay(pkg: String, activity: String): Boolean = launchOnTaskDisplay(pkg, activity, taskDisplayId())
 
     /**
+     * V-04 / H17: the app's own `ActivityOptions.setLaunchDisplayId` attempt.
+     *
+     * The measured OriginOS failure was a background start that was refused here, or accepted and then landed the
+     * task on display 0. This method only asks the platform; the caller proves the landing
+     * ([waitForTaskOnDisplay]) and falls back to the lease shell before it reports a blocked launch. A throw is
+     * a refusal, not a crash: on most Android versions an app uid may not set another display at all.
+     */
+    fun startActivityOnTaskDisplayFromApp(
+        pkg: String,
+        activity: String,
+        display: Int,
+        cold: Boolean = false,
+    ): Boolean {
+        lastLaunchRefusal = null
+        if (display == MAIN_DISPLAY_ID) {
+            lastLaunchRefusal = "main_display"
+            return false
+        }
+        val lease = displayLeases[display]
+        if (lease == null || lease.binding.displayId != display) {
+            lastLaunchRefusal = "no_lease"
+            Log.w(TAG, "launch-app-options refused display=$display reason=no_lease")
+            return false
+        }
+        val intent = android.content.Intent(android.content.Intent.ACTION_MAIN)
+            .setClassName(pkg, activity)
+            .addFlags(
+                android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                    android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                    (if (cold) android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK else 0),
+            )
+        val options = android.app.ActivityOptions.makeBasic().apply {
+            setLaunchDisplayId(display)
+        }
+        return runCatching {
+            startActivity(intent, options.toBundle())
+            Log.i(TAG, "launch-app-options display=$display pkg=$pkg accepted")
+            true
+        }.getOrElse { e ->
+            lastLaunchRefusal = "app_options_refused"
+            Log.w(TAG, "launch-app-options display=$display pkg=$pkg refused ${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    /**
+     * Waits until the launched package has a root task on [display], or proves it is on the owner's screen.
+     *
+     * This is the landing proof for the app-options way. A task that went to display 0 is not a success — that is
+     * exactly the silent main-screen run this fix forbids — and returns false immediately once the listing shows it
+     * there. Without a shell the observation backend is asked instead.
+     */
+    fun waitForTaskOnDisplay(
+        display: Int,
+        pkg: String,
+        timeoutMs: Long = LANDING_DEADLINE_MS,
+    ): Boolean {
+        if (display == MAIN_DISPLAY_ID) return false
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val roots = listRootTasks()
+            if (roots != null) {
+                if (roots.any { it.displayId == display && it.pkg == pkg }) return true
+                if (roots.any { it.displayId == MAIN_DISPLAY_ID && it.pkg == pkg }) {
+                    lastLaunchRefusal = "landed_on_main"
+                    Log.w(TAG, "launch landing display=$display pkg=$pkg result=main")
+                    return false
+                }
+            } else if (frontPackageOnDisplay(display) == pkg) {
+                return true
+            }
+            Thread.sleep(LANDING_POLL_MS)
+        }
+        val front = frontPackageOnDisplay(display)
+        if (front == pkg) return true
+        lastLaunchRefusal = if (front == null) "landing_unknown" else "landed_elsewhere"
+        Log.w(TAG, "launch landing display=$display pkg=$pkg result=missing front=$front")
+        return false
+    }
+
+    /** The lease shell's `am start --display <id> -n <component>`, without the atms helper ahead of it. */
+    fun launchOnTaskDisplayShell(
+        pkg: String,
+        activity: String,
+        display: Int,
+        expectedLeaseId: String? = null,
+    ): Boolean = launchOnTaskDisplay(pkg, activity, display, expectedLeaseId, viaAtms = false)
+
+    /**
      * b17 item 5: the same launch on the display the caller was given, not "the smallest registered one".
      *
      * A staged run is bound to the display `startTaskDisplay` handed it. Re-resolving `taskDisplayId()` at launch time
@@ -2846,6 +2975,8 @@ class M0cService : AccessibilityService() {
         activity: String,
         display: Int,
         expectedLeaseId: String? = null,
+        /** True keeps the old atms-helper-then-shell order; false runs the lease shell's `am start` directly. */
+        viaAtms: Boolean = true,
     ): Boolean {
         lastLaunchRefusal = null
         if (display == MAIN_DISPLAY_ID) return false
@@ -2890,48 +3021,52 @@ class M0cService : AccessibilityService() {
         }
         // atms first: `am start --display` exits 0 on some builds while printing "Error:", and on vivo a cold
         // launch through it landed on the owner's screen. The helper prints exactly one LAUNCH line.
-        val helperPath = runCatching { ensureLaunchHelper(transport) }.getOrNull()
-        val viaAtms = if (helperPath == null) null else runCatching {
-            transport.exec(
-                dev.pocketagent.m0c.display.LeaseLaunch.atmsCommand(display, pkg, activity, helperPath),
-                20_000,
-            )
-        }.getOrNull()
-        if (viaAtms != null && viaAtms.contains("LAUNCH result=")) {
-            val code = viaAtms.substringAfter("LAUNCH result=").takeWhile { it.isDigit() || it == '-' }.toIntOrNull()
-            Log.i(TAG, "launch display=$display via=atms code=$code pkg=$pkg")
-            recorder.record("launch", mapOf("display" to display, "via" to "atms", "code" to code))
-            // §2 review: a non-negative atms code is the platform *accepting* the intent, not proof the task landed
-            // here. Only the screen's own front window is proof — the same check the launch verifier already makes
-            // for `am start`. A task that went to display 0 instead is the escape case (§3), not a success.
-            if (code != null && code >= 0) {
-                // §3 review: one 600 ms sample is too short for a cold start (Taobao's welcome page), and the old
-                // fall-through then ran `am start` again — a second launch of the same app. Poll to a deadline
-                // instead. When the platform's own report says the task landed on display 0, that is the escape case
-                // (§3), not a reason to launch again: report it and stop.
-                val landing = pollLanding(transport, display, pkg)
-                recorder.record(
-                    "launch",
-                    mapOf("display" to display, "via" to "atms", "landing" to landing.toString()),
+        if (viaAtms) {
+            val helperPath = runCatching { ensureLaunchHelper(transport) }.getOrNull()
+            val atmsOutput = if (helperPath == null) null else runCatching {
+                transport.exec(
+                    dev.pocketagent.m0c.display.LeaseLaunch.atmsCommand(display, pkg, activity, helperPath),
+                    20_000,
                 )
-                when (landing) {
-                    Landing.Visible -> return true
-                    Landing.OnMain -> {
-                        Log.w(TAG, "launch display=$display atms landed on the owner's screen; not relaunching")
-                        recorder.record("launch-refused", mapOf("display" to display, "reason" to "landed_on_main"))
-                        return false
-                    }
-                    // The deadline passed with nothing to read: never relaunch (the app is probably opening), and
-                    // let the caller's read decide — the escape watcher (§3) is what names a task that went away.
-                    Landing.Unknown -> {
-                        Log.w(TAG, "launch display=$display atms unconfirmed before deadline; not relaunching")
-                        recorder.record("launch", mapOf("display" to display, "via" to "atms", "landing" to "unconfirmed"))
-                        return true
+            }.getOrNull()
+            if (atmsOutput != null && atmsOutput.contains("LAUNCH result=")) {
+                val code = atmsOutput.substringAfter("LAUNCH result=").takeWhile { it.isDigit() || it == '-' }.toIntOrNull()
+                Log.i(TAG, "launch display=$display via=atms code=$code pkg=$pkg")
+                recorder.record("launch", mapOf("display" to display, "via" to "atms", "code" to code))
+                // §2 review: a non-negative atms code is the platform *accepting* the intent, not proof the task landed
+                // here. Only the screen's own front window is proof — the same check the launch verifier already makes
+                // for `am start`. A task that went to display 0 instead is the escape case (§3), not a success.
+                if (code != null && code >= 0) {
+                    // §3 review: one 600 ms sample is too short for a cold start (Taobao's welcome page), and the old
+                    // fall-through then ran `am start` again — a second launch of the same app. Poll to a deadline
+                    // instead. When the platform's own report says the task landed on display 0, that is the escape case
+                    // (§3), not a reason to launch again: report it and stop.
+                    val landing = pollLanding(transport, display, pkg)
+                    recorder.record(
+                        "launch",
+                        mapOf("display" to display, "via" to "atms", "landing" to landing.toString()),
+                    )
+                    when (landing) {
+                        Landing.Visible -> return true
+                        Landing.OnMain -> {
+                            Log.w(TAG, "launch display=$display atms landed on the owner's screen; not relaunching")
+                            recorder.record("launch-refused", mapOf("display" to display, "reason" to "landed_on_main"))
+                            return false
+                        }
+                        // The deadline passed with nothing to read: never relaunch (the app is probably opening), and
+                        // let the caller's read decide — the escape watcher (§3) is what names a task that went away.
+                        Landing.Unknown -> {
+                            Log.w(TAG, "launch display=$display atms unconfirmed before deadline; not relaunching")
+                            recorder.record("launch", mapOf("display" to display, "via" to "atms", "landing" to "unconfirmed"))
+                            return true
+                        }
                     }
                 }
+            } else {
+                Log.i(TAG, "launch display=$display via=atms unavailable ${atmsOutput?.take(120)?.replace('\n', ' ')}")
             }
         } else {
-            Log.i(TAG, "launch display=$display via=atms unavailable ${viaAtms?.take(120)?.replace('\n', ' ')}")
+            Log.i(TAG, "launch display=$display via=atms skipped (shell_only)")
         }
         val output = runCatching {
             dev.pocketagent.m0c.display.ShellRetry.run({ displayExists(display) }) { transport.exec(command, timeoutMs = 20_000) }
@@ -3017,10 +3152,28 @@ class M0cService : AccessibilityService() {
     }
 
     /** The backend for the display the task is bound to, or null for the hands-off path. */
-    private fun observationBackendFor(displayId: Int): ObservationBackend =
-        displayId.takeIf { it != dev.pocketagent.contracts.MAIN_DISPLAY_ID }
+    private fun observationBackendFor(displayId: Int, pkg: String = targetPackage): ObservationBackend {
+        val base = displayId.takeIf { it != dev.pocketagent.contracts.MAIN_DISPLAY_ID }
             ?.let { displayLeases[it]?.backend }
-            ?: DeviceObservationBackend(this, targetPackage, waitForTarget = true)
+            ?: DeviceObservationBackend(this, pkg, waitForTarget = true)
+        // B6/B7: the gate's own backend is where `DraftSendGuard` reads the recipient and body. Android Messages'
+        // tree has no conversation route and puts the To field first, so without this the send card is built from
+        // the composer text (`recipient=周五见, body=""`). The model's copy is enriched in GateScreenPort already;
+        // this makes the gate and the model read the same evidence.
+        return if (pkg == dev.pocketagent.engine.SmsObservationEvidence.PACKAGE) {
+            SmsEvidenceObservationBackend(base)
+        } else {
+            base
+        }
+    }
+
+    /** Delegates every backend member, wrapping [observe] with the SMS recipient/body evidence. */
+    private class SmsEvidenceObservationBackend(
+        private val delegate: ObservationBackend,
+    ) : ObservationBackend by delegate {
+        override fun observe(taskId: String, epoch: Long): Observation =
+            dev.pocketagent.engine.SmsObservationEvidence.withEvidence(delegate.observe(taskId, epoch))
+    }
 
     /**
      * The conversation-title ref this app's engine asks for (M08b).
@@ -3028,7 +3181,16 @@ class M0cService : AccessibilityService() {
      * The approval event carries it so the send guard can re-read "the same conversation" from a fresh screen;
      * one accessor, so the engine's config and the event cannot drift.
      */
-    fun recipientRef(): String? = "$targetPackage:id/title"
+    fun recipientRef(): String? = recipientRefFor(targetPackage)
+
+    /**
+     * The ref the engine uses to re-read a conversation title.
+     *
+     * WeChat's page has no platform nodes; its OCR adapter gives the top line the fixed ref `ocr:title`, so the
+     * same accessor can name it without knowing the current OCR generation.
+     */
+    private fun recipientRefFor(pkg: String): String? =
+        if (pkg == "com.tencent.mm") "ocr:title" else "$pkg:id/title"
 
     fun newEngine(
         taskId: String,
@@ -3056,7 +3218,12 @@ class M0cService : AccessibilityService() {
             targetPackage = stageTarget,
             epoch = 1L,
             approvalTtlMillis = 120_000L,
-            recipientRef = "$stageTarget:id/title",
+            recipientRef = when (stageTarget) {
+                dev.pocketagent.engine.SmsObservationEvidence.PACKAGE ->
+                    dev.pocketagent.engine.SmsObservationEvidence.RECIPIENT_REF
+                "com.tencent.mm" -> "ocr:title"
+                else -> "$stageTarget:id/title"
+            },
             targetActivity = if (stageTarget == packageName) inboxComponent() else null,
             serviceSessionId = serviceSessionId,
             displayBindings = displayBindings,
@@ -3074,7 +3241,7 @@ class M0cService : AccessibilityService() {
         if (agentPackage == null) agentPackage = packageName
         return ApprovalEngine(
             config = config,
-            observationBackend = observationBackendFor(displayId),
+            observationBackend = observationBackendFor(displayId, stageTarget),
             inputBackend = DeviceInputBackend(this),
             authenticator = authenticator,
             clock = WallClock,

@@ -84,6 +84,7 @@ class ReasoningSettingsTest {
         // The real port: the whole point is that the store the page writes is the one the sentence reaches.
         settingsPort = AppSettingsPort(context, canDrawOverlays = { true }),
         apps = { pkg -> InstalledApps.Result.Ready(LaunchTarget.Resolved(pkg, "$pkg.MainActivity", pkg)) },
+        foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
     ).also { session = it }
 
     @After

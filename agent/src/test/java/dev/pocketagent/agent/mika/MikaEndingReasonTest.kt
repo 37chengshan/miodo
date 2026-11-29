@@ -100,6 +100,7 @@ class MikaEndingReasonTest {
             MikaHostEnding.EscapedToMain to LoopHandback.ESCAPED_TO_MAIN,
             MikaHostEnding.AppClosed to LoopHandback.APP_CLOSED,
             MikaHostEnding.EmptyTree to LoopHandback.EMPTY_TREE,
+            MikaHostEnding.WeChatTree to LoopHandback.WECHAT_TREE,
             MikaHostEnding.OwnerHandledUnchanged to LoopHandback.STUCK_MECHANICAL,
             MikaHostEnding.OwnerSkipped to LoopHandback.OWNER_SKIPPED,
             MikaHostEnding.OwnerTimeout to LoopHandback.OWNER_TIMEOUT,

@@ -123,6 +123,7 @@
     <string name="agent_send_refused_already_pending">我没有点发送：这段话可能已经发出去了，未确认前我不会重发，请先去那个会话看一眼</string>
     <string name="agent_send_refused_ledger_unavailable">我没有点发送：发件记录没能保存下来，没记录就发出去可能会重复，请重新确认一次</string>
     <string name="agent_send_refused_unrecognised_control">我没有点：认不出这个按钮是不是「发送」，所以什么都没发。你可以自己点发送</string>
+    <string name="agent_send_refused_we_chat_unreadable">我没有点发送：微信画面读不到，认不出会话标题或输入框。等画面稳定、打开正确的会话后再确认</string>
     <string name="agent_trigger_reminder_title">提醒</string>
     <string name="agent_trigger_not_started">这条定时任务没能开始：%1$s</string>
     <string name="agent_trigger_finished">定时任务已完成。</string>
@@ -286,8 +287,10 @@
     <string name="agent_approval_timed_out">一直没等到你的确认，我什么都没发，先停在这里。</string>
     <string name="agent_reason_escaped_to_main">%1$s 跳到了你的主屏，我拉不回来——你先接手，或者把它关掉再让我试一次</string>
     <string name="agent_reason_display_lost">虚拟屏断开了，没法继续</string>
+    <string name="agent_launch_blocked_by_system">%1$s 被系统拦住，没能开到虚拟屏</string>
     <string name="agent_reason_app_closed">%1$s 被系统关掉了</string>
     <string name="agent_reason_empty_tree">%1$s 自己画界面，屏幕上没有任何可读的控件，任务没法继续</string>
+    <string name="agent_reason_we_chat_tree">%1$s 画面读不到：这一页没有可读的控件，画面里也没认出文字。等画面稳定后再试，或先把微信开在悬浮窗里</string>
     <string name="agent_reason_owner_skipped">你跳过了这个问题，我就停在这里</string>
     <string name="agent_reason_owner_timeout">你没有回答，我就停在这里；要我继续，再发一次</string>
     <string name="agent_confirm_ask">确认要花 %3$s，买「%2$s」（%1$s）吗？</string>
@@ -299,4 +302,9 @@
     <string name="thinking_depth_saved">已更新思考深度。</string>
     <string name="thinking_depth_failed">无法保存思考深度。</string>
     <string name="attachment_resend">排队时添加的附件已不可用，请重新选择后发送。</string>
+    <string name="agent_send_recovery_pending">上一次有一条消息可能已经发出，但没能确认。先看看那个对话，再决定要不要重发。</string>
+    <string name="agent_send_recovery_confirmed">画面回来后我看过了：那条消息确实已经发出。</string>
+    <string name="agent_send_recovery_not_sent">画面回来后我看过了：那条消息没有发出去。</string>
+    <string name="agent_send_recovery_unknown">画面回来了，但我还是无法确认那条消息有没有发出去。请先看对话。</string>
+    <string name="agent_attachment_problem">附件「%1$s」这次没能读取（%2$s）。</string>
 </resources>

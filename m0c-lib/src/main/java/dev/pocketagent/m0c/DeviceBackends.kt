@@ -352,6 +352,16 @@ private data class TextPreparation(
     override val description: String = "text:${request.actionId}"
 }
 
+/** A write into an OCR-only editor: tap the point, then paste the clipboard. No accessibility node exists. */
+private data class OcrTextPreparation(
+    val request: ActionRequest,
+    val x: Int,
+    val y: Int,
+    val text: String,
+) : AndroidPreparation() {
+    override val description: String = "text_at:${request.actionId}"
+}
+
 private data class ScrollPreparation(
     val request: ActionRequest,
     val node: AccessibilityNodeInfo,
@@ -391,7 +401,7 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                     TapPrimitive.COORDINATE_TAP -> prepareTap(request, sensitive, cancelled)
                     TapPrimitive.NONE -> failed("tap_primitive_unavailable")
                 }
-                is ActionParams.TapAt -> when (SemanticClickPolicy.primitiveFor(sensitive, params)) {
+                is ActionParams.TapAt -> when (SemanticClickPolicy.primitiveFor(sensitive, params, policy.approvedPixelSend)) {
                     TapPrimitive.SEMANTIC_CLICK -> failed("sensitive_point_has_no_node")
                     TapPrimitive.COORDINATE_TAP -> prepareTapAt(request, sensitive, params.x, params.y, cancelled)
                     TapPrimitive.NONE -> failed("sensitive_point_requires_semantic_target")
@@ -400,6 +410,11 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                     val node = service.resolveNode(request.target)
                         ?: return failed("node_missing")
                     InputPreparationResult.Ready(TextPreparation(request, node, params.text))
+                }
+                // OCR-only editors have no node: the point is the handle, and the clipboard paste is the injection.
+                is ActionParams.SetTextAt -> {
+                    if (!service.isPointOnScreen(params.x, params.y)) return failed("point_offscreen")
+                    InputPreparationResult.Ready(OcrTextPreparation(request, params.x, params.y, params.text))
                 }
 
                 // A long press is the same coordinate path as a tap (same hit test, same occlusion refusal, same
@@ -470,6 +485,10 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
     ): InputPreparationResult {
         return when (val prep = preparation as AndroidPreparation) {
             is TextPreparation -> {
+                val target = findObserved(prep.request, finalObservation)
+                if (target == null) failed("target_missing_at_rebind") else InputPreparationResult.Ready(prep)
+            }
+            is OcrTextPreparation -> {
                 val target = findObserved(prep.request, finalObservation)
                 if (target == null) failed("target_missing_at_rebind") else InputPreparationResult.Ready(prep)
             }
@@ -891,6 +910,7 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
             is SemanticPreparation -> androidPreparation.request.actionId
             is GesturePreparation -> androidPreparation.request.actionId
             is TextPreparation -> androidPreparation.request.actionId
+            is OcrTextPreparation -> androidPreparation.request.actionId
             is ScrollPreparation -> androidPreparation.request.actionId
             is BackPreparation -> androidPreparation.request.actionId
             is IntentPreparation -> androidPreparation.request.actionId
@@ -956,6 +976,15 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                             ),
                         ),
                     )
+                }
+            }
+            is OcrTextPreparation -> {
+                val sent = service.pasteTextAt(prep.x.toFloat(), prep.y.toFloat(), prep.text, prep.request.target.displayId)
+                if (sent) {
+                    service.recordPhysicalEvent(prep.request, "ocr_paste", sensitive = false)
+                    ImmediateCommit(ActionResult(ActionStatus.COMPLETED, "ocr_paste"))
+                } else {
+                    ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "ocr_paste_failed"))
                 }
             }
 
@@ -1290,10 +1319,11 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         if (displayId != dev.pocketagent.contracts.MAIN_DISPLAY_ID) return commitIntentOnDisplay(prep, built, displayId)
         // Who would receive it, before anything is started: an intent this app built must not be handed to a
         // third-party clock, calendar or settings app, and a handler in another profile's screens is not one this
-        // task can see. The engine refused what it could see before asking the owner; this is the same judgement
-        // again at the layer that launches, which is what makes it a guarantee rather than a convention.
+        // task can see. V-28: `handlerOf` also prefers a system handler among duplicates and pins `built` to it,
+        // so OriginOS's chooser or a vivo duplicate cannot take the intent.
+        val handlerAnswer = SystemIntentsAndroid.handlerOf(service, built)
         dev.pocketagent.sysintent.SystemIntents
-            .handlerRefusal(SystemIntentsAndroid.handlerOf(service, built))
+            .handlerRefusal(handlerAnswer)
             ?.let { refusal ->
                 recordIntent(
                     prep,
@@ -1339,9 +1369,12 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         displayId: Int,
     ): InputCommit {
         // The same handler check as the owner's-screen path, made before the command exists: `am start` resolves on
-        // whoever owns that display, and asking here is what keeps a third-party clock app out of it.
+        // whoever owns that display, and asking here is what keeps a third-party clock app out of it. V-28: the
+        // chosen handler is also passed into the command as `-n pkg/class`, so no chooser is possible on the shell
+        // path either.
+        val handlerAnswer = SystemIntentsAndroid.handlerOf(service, built)
         dev.pocketagent.sysintent.SystemIntents
-            .handlerRefusal(SystemIntentsAndroid.handlerOf(service, built))
+            .handlerRefusal(handlerAnswer)
             ?.let { refusal ->
                 recordIntent(
                     prep,
@@ -1351,11 +1384,13 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                 )
                 return ImmediateCommit(notDispatched(refusal))
             }
+        val handler = (handlerAnswer as? dev.pocketagent.sysintent.IntentHandlerAnswer.Found)?.handler
         val command = runCatching {
             dev.pocketagent.sysintent.IntentCommand.forDisplay(
                 prep.intent,
                 displayId,
                 ownPackage = service.packageName,
+                handler = handler,
             )
         }.getOrNull()
         if (command == null) {

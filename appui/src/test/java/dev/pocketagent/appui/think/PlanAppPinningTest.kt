@@ -97,6 +97,7 @@ class PlanAppPinningTest {
         },
         clock = { 1_700_000_000_000L },
         apps = { pkg -> installed(pkg) },
+        foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
     )
 
     private fun session(planner: FirstPlanBlocks) = EngineSession(
@@ -104,6 +105,7 @@ class PlanAppPinningTest {
         planner,
         clock = { 1_700_000_000_000L },
         apps = { pkg -> installed(pkg) },
+        foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
     )
 
     /** Starts a run the test keeps alive, and returns once the planner is inside it. */

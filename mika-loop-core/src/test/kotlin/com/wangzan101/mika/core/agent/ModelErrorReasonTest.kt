@@ -11,7 +11,22 @@ class ModelErrorReasonTest {
         val failure = StopRules.modelFailed(ModelError.RateLimited(null))
         assertEquals(FailKind.Model, failure.kind)
         assertEquals(FailureCode.ModelRateLimited, failure.code)
-        assertEquals(null, StopRules.modelFailed(ModelError.Network()).code)
+    }
+
+    /** V-28: each provider failure names its own next step; the session shows a different sentence for each. */
+    @Test fun providerFailuresHaveDistinctCodes() {
+        assertEquals(FailureCode.ModelAuth, StopRules.modelFailed(ModelError.Auth()).code)
+        assertEquals(FailureCode.ModelUnreachable, StopRules.modelFailed(ModelError.Network()).code)
+        assertEquals(FailureCode.ModelUnreachable, StopRules.modelFailed(ModelError.StreamCut()).code)
+        assertEquals(FailureCode.ModelServer, StopRules.modelFailed(ModelError.Server(503)).code)
+        assertEquals(FailureCode.ModelRateLimited, StopRules.modelFailed(ModelError.RateLimited(1_000)).code)
+        // 400 with a body is the provider's side but not a 5xx; it keeps the generic model sentence.
+        assertEquals(null, StopRules.modelFailed(ModelError.Server(400)).code)
+        // A chain keeps the first/primary cause, not a generic failure.
+        assertEquals(
+            FailureCode.ModelUnreachable,
+            StopRules.modelFailed(ModelError.ChainFailed(ModelError.Network(), emptyList())).code,
+        )
     }
 
     /** 找不到模型:知道模型名时说清是哪个、去哪改、模型名大概长什么样;不知道时退回一般的说法。 */

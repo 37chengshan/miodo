@@ -87,7 +87,7 @@ class ScreenUnreadableDiagnosisTest {
         assertEquals("display_lost", check.takeoverReason)
         assertTrue("cause should mention disconnected display: ${check.cause}", check.cause?.contains("virtual display", ignoreCase = true) == true)
 
-        val keyRes = port.pressKey(66) as MikaActionResult.Failed
+        val keyRes = port.pressKey(4) as MikaActionResult.Failed
         assertEquals("display_lost", keyRes.reason)
         assertNotNull(keyRes.hint)
     }
@@ -110,7 +110,7 @@ class ScreenUnreadableDiagnosisTest {
         assertFalse(check.needsHuman)
         assertTrue("cause should mention closed/killed process: ${check.cause}", check.cause?.contains("process", ignoreCase = true) == true)
 
-        val keyRes = port.pressKey(66) as MikaActionResult.Failed
+        val keyRes = port.pressKey(4) as MikaActionResult.Failed
         assertEquals("app_process_gone", keyRes.reason)
         assertNotNull(keyRes.hint)
         assertTrue(keyRes.hint!!.contains("phone_launch_app"))

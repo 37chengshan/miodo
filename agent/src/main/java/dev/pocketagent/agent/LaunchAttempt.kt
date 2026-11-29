@@ -24,6 +24,15 @@ sealed interface LaunchAttempt {
         /** A lease owns the task, but the shell could not open the target on it. */
         LEASE_REFUSED,
 
+        /**
+         * V-04 / H17: both the app's `ActivityOptions` way and the lease shell's `am start` failed (or the task
+         * landed on display 0), so the system refused to put the app on the task's display.
+         *
+         * Its own cause so the card can say which ending happened instead of "the phone would not do this step", and
+         * so the run never pretends a main-screen start was the task's screen.
+         */
+        LAUNCH_BLOCKED_BY_SYSTEM,
+
         /** A lease exists and the task did not resolve to a display: opening would move a task that is somewhere. */
         DISPLAY_UNRESOLVED,
 

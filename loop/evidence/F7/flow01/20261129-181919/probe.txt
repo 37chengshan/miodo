@@ -1,0 +1,7 @@
+STATE=Done
+WAITING=none
+CROSS_APP=state=Approved(approvedPkgs=[com.android.settings, com.android.chrome])
+LAST_REJECTED=none
+Done 打开设置
+Done 打开 Chrome
+Done 回到设置首页

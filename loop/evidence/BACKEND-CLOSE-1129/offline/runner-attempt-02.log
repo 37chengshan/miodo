@@ -1,0 +1,3 @@
+ok   msg01 default body is unchanged
+ok   msg02 default body is unchanged
+loop/f7/run-case.test.sh: line 44: custom_body�: unbound variable

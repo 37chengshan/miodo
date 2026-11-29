@@ -35,6 +35,11 @@ import dev.pocketagent.agent.runui.ToolOutcome
 import dev.pocketagent.contracts.ActionStatus
 import dev.pocketagent.engine.EvidenceLedger
 import dev.pocketagent.engine.ObservationFacts
+import dev.pocketagent.engine.ApprovalEngine
+import dev.pocketagent.contracts.Approval
+import dev.pocketagent.contracts.Observation
+import dev.pocketagent.agent.SendSettled
+import dev.pocketagent.agent.display.LoopResult
 import dev.pocketagent.m0c.display.TaskMove
 import dev.pocketagent.obstacle.HumanReason
 import kotlinx.coroutines.CancellationException
@@ -94,6 +99,8 @@ internal class MikaRun(
         val approvals: String,
         val taskRowId: Long,
         val model: com.wangzan101.mika.core.model.ChatModel,
+        val expectsSend: Boolean = false,
+        val settleSend: ((Approval, Observation, Observation?) -> LoopResult)? = null,
         val capabilities: Capabilities,
         val observe: () -> dev.pocketagent.contracts.Observation,
         val bindsTo: (dev.pocketagent.contracts.Observation) -> Boolean,
@@ -106,7 +113,7 @@ internal class MikaRun(
         /** The gate this run submits through; the session's own engine for this app and display. */
         val engine: dev.pocketagent.engine.ApprovalEngine,
         /** The session's launcher; it applies the blocklist, the approved set and the installed check. */
-        val launchApp: (packageName: String, cold: Boolean) -> Boolean = { _, _ -> false },
+        val launchApp: (suspend (packageName: String, cold: Boolean) -> Boolean) = { _, _ -> false },
         /** The installed-app list for `phone_list_apps`; the session supplies its own app-scope view. */
         val listApps: () -> List<Pair<String, String>> = { emptyList() },
         /** The backend's stamp right now, for the submit-time staleness check. */
@@ -189,6 +196,65 @@ internal class MikaRun(
         val confirmationQuestion: ((ConfirmationRequest) -> Pair<String, List<String>>)? = null,
         /** Lightweight single-snapshot read (no stability loop) used by `phone_wait` appear/disappear polls. */
         val observeLight: (() -> dev.pocketagent.contracts.Observation)? = null,
+        /**
+         * Review #3 (c): builds the gate for the app `open_app` moved this run to.
+         *
+         * A switch launches a different package, but the engine still carries the old `targetPackage` and the old
+         * conversation's `recipientRef` — a send in the new app would be judged against the app it left. The
+         * session's `rebuildEngineFor` settles the old approval and builds the new engine; this run then submits
+         * through it and reads the new display's backend. Null means a host that cannot rebind (tests, replays).
+         */
+        val rebuildEngineFor: (suspend (String) -> dev.pocketagent.engine.ApprovalEngine?)? = null,
+        /**
+         * V-04: the host's launch seam for `phone_launch_app` (the session's `openAppDuringRun`).
+         *
+         * Null keeps the old typed refusal for a host with no device layer. On the device it is the one launch path
+         * that knows this task's display and the ordered app-options/shell attempts, so the model's launch tool and
+         * the planned target's launch cannot take two different routes.
+         */
+        val openApp: (suspend (String, Boolean) -> Boolean)? = null,
+        /**
+         * D6/D3: the host's memory block for this run, rendered by the app's own live source at run start (the
+         * `MikaMemoryForRun` seam). It becomes the loop's `ContextKind.Memory` context; null injects nothing.
+         */
+        val memory: String? = null,
+        /**
+         * C4: the host's attachment parts for this run's first user message.
+         *
+         * Built once by the session with the frozen main model's vision flag and the local OCR/PDF extractors, so a
+         * picture goes as an image only to a model that declared vision; everything else arrives as text or as an
+         * [dev.pocketagent.agent.mika.capabilities.AttachmentFailure] the session turned into a notice. Empty means
+         * the owner sent no attachment.
+         */
+        val attachmentParts: List<com.wangzan101.mika.core.model.Part> = emptyList(),
+        /**
+         * C5: where a clean success writes its route, and the two switches read frozen for this run.
+         *
+         * The host owns the directory (`File(filesDir, "routes")`); this run only records or matches in it. A run
+         * with no store records and replays nothing, exactly as before C5.
+         */
+        val routeStore: com.wangzan101.mika.core.replay.RouteStore? = null,
+        /** Read once when this run starts; a switch flipped mid-run cannot change what the run may record. */
+        val routeRecordEnabled: Boolean = false,
+        /** Only a replay-enabled run gets a matcher; a record-only run still captures route targets. */
+        val routeReplayEnabled: Boolean = false,
+        /**
+         * D6/C4: the Lane C sandbox port. Offered to the loop's sandbox tools only while the backend says it is
+         * usable; null keeps every sandbox tool out of the model's list.
+         */
+        val sandbox: com.wangzan101.mika.core.cap.sandbox.SandboxPort? = null,
+        /**
+         * D6/C1: the host's alarm readback. The tool-facing port fills `nextAlarmBefore/After` only where the gated
+         * V-28 result left them null, so the tool's AlarmCheck can say "unconfirmed" honestly; the run's own
+         * Stop/observations keep the raw port.
+         */
+        val readNextAlarm: (() -> Long?)? = null,
+        /**
+         * D6/C3: the host's gated task-display browser open — `Ok` only after the named package really has the URL
+         * in front. Null keeps `phone_open_link` unadvertised; this is not `SystemIntent.OpenLink`, which routes to
+         * the owner's main display on purpose. Share stays null until the approved task-display share path exists.
+         */
+        val browserOpen: (suspend (String, String) -> com.wangzan101.mika.core.uistate.ActionResult)? = null,
     )
 
     /** What a finished run tells the session. [status] is the loop's own ending, not a sentence. */
@@ -203,6 +269,8 @@ internal class MikaRun(
         val hostEnding: MikaHostEnding? = null,
         /** The host's wire-level rule (`display_lost`, `vd-escape`, `app_closed_by_system`, `empty_tree_no_effect`). */
         val hostDetail: String? = null,
+        /** D6/C3: the browser pages this run really showed (URL-bar reads), so the card can cite what opened. */
+        val browserSources: List<dev.pocketagent.agent.mika.capabilities.BrowserSource> = emptyList(),
     )
 
     /** A run in flight, as the session holds it. */
@@ -243,6 +311,7 @@ internal class MikaRun(
 
     private val started = AtomicBoolean(false)
     private val stopping = AtomicBoolean(false)
+    private val sendSettlement = SendSettled()
 
     /**
      * F5C item 6: the last observation the port was handed, for the observe trace.
@@ -256,6 +325,18 @@ internal class MikaRun(
 
     /** F5C item 6: writes this run's observation rows, one per read whose tool result reaches the bridge. */
     private val observeTrace = MikaObserveTrace(options.observeTrace)
+
+    /** D6/C3: the tool-facing browser port for this run, so its recorded URL-bar sources reach [Finished]. */
+    private var browserPort: dev.pocketagent.agent.mika.capabilities.BrowserScreenPort? = null
+
+    /**
+     * Review #3 (c): the engine a successful `open_app` switch moved this run to, or null before any switch.
+     *
+     * Every later read and submit uses this engine's backend and gate, not the one that was built for the app the
+     * run left. Null is the ordinary first segment and every test without a rebind seam.
+     */
+    @Volatile
+    private var boundEngine: dev.pocketagent.engine.ApprovalEngine? = null
 
     /** F12: the last tool the model called, including tools that never reach the port (end_not_done, hand_to_user). */
     @Volatile
@@ -315,6 +396,14 @@ internal class MikaRun(
      * for its reads; the small holder breaks that cycle without a second observation path.
      */
     private fun createPort(): GateScreenPort {
+        fun bindPixels(engine: ApprovalEngine) {
+            engine.installPixelObservationEnricher { raw ->
+                kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                    OcrObservation.enrich(raw, options.media) ?: raw
+                }
+            }
+        }
+        bindPixels(options.engine)
         val holder = arrayOfNulls<GateScreenPort>(1)
         val guard = MikaHostGuard(
             displayId = options.displayId,
@@ -323,10 +412,13 @@ internal class MikaRun(
             handedOver = options.handedOver,
             listTasks = options.listTasks,
             moveTask = options.moveTask,
-            observe = { boundObservation(options) },
+            observe = { observationForRun() },
             clock = options.clock,
             actions = { holder[0]?.actions?.toList().orEmpty() },
             log = { line -> DisplayPlanningView.logger(line) },
+            // An empty tree is the OCR fallback's input, not an ending: the port names the reason if the picture
+            // has no text either.
+            ocrFallback = true,
         )
         val port = GateScreenPort(
             engine = options.engine,
@@ -335,14 +427,46 @@ internal class MikaRun(
             runId = options.runId,
             clock = options.clock,
             observe = { guard.read().also { lastRead = it; observeTrace.read(it) } },
-            latestStamp = { options.latestStamp() },
+            latestStamp = { latestStampForRun() },
             onAction = { action -> publishAction(action) },
             waiter = ScreenQuietWaiter(contentVersion = options.contentVersion),
-            launchApp = options.launchApp,
+            // One launch seam: MSP's cancellable, cold-aware launcher when the host gives one (else CAP-3's), then the
+            // review #3 (c) rebind so a send in the new app is judged by that app's engine, never the one it left.
+            launchApp = { pkg: String, cold: Boolean ->
+                val opened = options.openApp?.invoke(pkg, cold) ?: options.launchApp(pkg, cold)
+                val rebuild = options.rebuildEngineFor
+                when {
+                    !opened -> false
+                    rebuild == null -> true
+                    else -> {
+                        val next = runCatching { rebuild(pkg) }.getOrNull()
+                        if (next == null) {
+                            DisplayPlanningView.logger("mika-launch rebind failed pkg=$pkg")
+                            false
+                        } else {
+                            bindPixels(next)
+                            boundEngine = next
+                            holder[0]?.rebind(next, pkg)
+                            DisplayPlanningView.logger("mika-launch rebind pkg=$pkg engine=ok")
+                            true
+                        }
+                    }
+                }
+            },
             // CAP-3's live list when the host gives one, else MSP's list captured at task start: one source for the model.
             installedApps = { options.listApps().ifEmpty { options.installedApps } },
             media = options.media,
             observeLight = options.observeLight ?: { guard.read() },
+            // The frame's OCR becomes the read only when the tree has no elements; a real tree always wins.
+            enrich = { obs -> OcrObservation.enrich(obs, options.media) },
+            ocrFallback = true,
+            settleSend = options.settleSend?.let { callback ->
+                { approval: Approval, before: Observation, after: Observation? ->
+                    sendSettlement.wrap { _, start, end -> callback(approval, start, end) }(
+                        approval.approvalId, before, after,
+                    )
+                }
+            },
         )
         holder[0] = port
         return port
@@ -382,23 +506,101 @@ internal class MikaRun(
         options.plan.forEachIndexed { i, _ ->
             publish(RunUiEvent.Step(options.runId, nextSeq(), startedAt, i, dev.pocketagent.agent.runui.StepUiState.Pending))
         }
+        // D6/C1: the model-facing port is the gated V-28 action plus the AlarmManager readback; the run's own port
+        // stays raw for Stop and the observation guards. C4: the sandbox port comes from the session's options.
+        val toolScreen: com.wangzan101.mika.core.uistate.ScreenPort =
+            options.readNextAlarm?.let { read -> AlarmReadbackPort(port, read) } ?: port
+        // D6/C3: the browser App route rides the same one chain; the open callback is the host's task-display launch
+        // (not SystemIntent.OpenLink), and the URLs the browser really showed are recorded from its URL bar.
+        val browserActions = options.browserOpen?.let { open ->
+            dev.pocketagent.agent.mika.capabilities.MikaBrowserActions(
+                open = { url, pkg ->
+                    val result = open(url, pkg)
+                    // A browser that is really in front is a different app for the gate: the approval snapshot,
+                    // target package and conversation ref must follow it, exactly as `open_app` does. Opening the
+                    // page without this leaves the next tap judged against the app the run left.
+                    val rebuild = options.rebuildEngineFor
+                    if (result is com.wangzan101.mika.core.uistate.ActionResult.Ok && rebuild != null) {
+                        val next = runCatching { rebuild(pkg) }.getOrNull()
+                        if (next == null) {
+                            com.wangzan101.mika.core.uistate.ActionResult.Failed(
+                                "rebind_failed",
+                                "$pkg is in front but the gate could not be rebound to it; observe the screen before acting.",
+                            )
+                        } else {
+                            port.rebind(next, pkg)
+                            result
+                        }
+                    } else {
+                        result
+                    }
+                },
+                clock = options.clock,
+            )
+        }
+        val dispatchScreen: com.wangzan101.mika.core.uistate.ScreenPort = browserActions
+            ?.let { actions ->
+                dev.pocketagent.agent.mika.capabilities.BrowserScreenPort(toolScreen, actions)
+                    .also { browserPort = it }
+            }
+            ?: toolScreen
         val tools = toolDispatcher(
-            port,
+            dispatchScreen,
             inlineScreen = options.flags.inlineScreen,
             disabledTools = options.disabledTools,
+            sandbox = options.sandbox,
+            deepLinks = options.flags.deepLinks,
         )
+        // C5: one learning sink per run over the session's route store, composed with the card/evidence bridge so
+        // both see the same events. The matcher is only built for a replay-enabled run; record-only runs do not
+        // offer a route back.
+        val bridgeSink = EventBridge()
+        val routeLearning = options.routeStore?.let { store ->
+            dev.pocketagent.agent.mika.capabilities.MikaRouteLearning(
+                goal = options.goal,
+                runId = options.runId,
+                store = store,
+                tools = tools.index,
+                clock = options.clock,
+                recordEnabled = { options.routeRecordEnabled },
+            )
+        }
+        val runSink: com.wangzan101.mika.core.record.RunSink = if (routeLearning == null) {
+            bridgeSink
+        } else {
+            object : com.wangzan101.mika.core.record.RunSink {
+                override fun event(e: com.wangzan101.mika.core.record.RunEvent) {
+                    // Learning first: it owns nothing but the event list, and the bridge publishes to the card.
+                    routeLearning.event(e)
+                    bridgeSink.event(e)
+                }
+
+                override fun media(mediaId: Int, png: ByteArray) = bridgeSink.media(mediaId, png)
+            }
+        }
+        val routes = if (options.routeReplayEnabled && routeLearning != null) {
+            routeLearning.matcher(options.model)
+        } else {
+            null
+        }
         // F5C item 4: the model's call id, not the target ref, is what an action is recorded under. The dispatcher
         // knows it as it starts each call; the port reads it when it builds the request, which is inside that call.
         tools.onCallId = { id -> port.currentCallId = id }
+        val smsDraft = SmsDraftCompletion(options.goal, options.pkg, options.observe) { port.back() }
         val loop = AgentLoop(
             model = options.model,
             tools = tools,
             basePrompt = basePromptWithApps(),
+            beforeAccept = { smsDraft.check() },
             // A step budget is the host's, not the loop's default: a screen loop that never ends is a run the owner
             // has to kill, and Mika's own default is meant for a supervised agent.
             maxSteps = options.maxSteps,
-            sink = EventBridge(),
-            retry = RetryPolicy(),
+            sink = runSink,
+            // C5: a replay-enabled run gets the matcher; `flags.replay` also makes the loop capture route targets.
+            routes = routes,
+            // A single transient failure (a network timeout, one 5xx) gets one retry; a provider that keeps failing
+            // must not spend the task's whole wall budget on backoff. Non-transient answers are not retried (RetryPolicy.transient).
+            retry = RetryPolicy(maxRetries = 1),
             flags = options.flags,
             clock = options.clock,
             // C4/C6: the same installed list the old planner puts in its prompt, for Mika's knowledge matching and
@@ -436,15 +638,27 @@ internal class MikaRun(
                 // RunSpec carries the conversation's earlier turns into Mika's own pinned context block (G3a), so
                 // "现在再试一下" resolves against what this conversation already said; the goal itself is the task
                 // message and is never compressed away.
-                loop.run(
+                val result = loop.run(
                     RunSpec(
                         id = RunId(options.runId),
                         goal = options.goal,
                         threadId = options.runId,
                         priorTurns = options.priorTurns,
+                        memory = options.memory,
+                        attachmentParts = options.attachmentParts,
                     ),
                     inbox,
                 )
+                // Mika's last-step conclusion deliberately skips beforeAccept; it still cannot turn a missing
+                // persisted SMS draft into Done when its step budget is exhausted.
+                val receipt = if (result is MikaTaskState.Succeeded) {
+                    sendSettlement.verdict(LoopResult.Done(result.answer), options.expectsSend)
+                } else null
+                if (result is MikaTaskState.Succeeded && smsDraft.check() is com.wangzan101.mika.core.agent.BeforeAccept.Continue) {
+                    MikaTaskState.Failed("sms_draft_not_saved", FailKind.Guard)
+                } else if (receipt is LoopResult.HandedBack) {
+                    MikaTaskState.Failed(receipt.detail ?: SendSettled.UNCONFIRMED, FailKind.Guard)
+                } else result
             } catch (e: CancellationException) {
                 ownerWatcher?.cancel()
                 // A host fact carried as cancellation is not the owner's Stop: it has its own ending and reason.
@@ -462,6 +676,21 @@ internal class MikaRun(
             if (host != null) {
                 finish(host, startedAt, port)
             } else {
+                // C5: only a clean success is Done; a doubtful answer or one with unconfirmed claims is Partial, and
+                // the learning gate decides the rest from the ending itself.
+                routeLearning?.finish(
+                    ending,
+                    when {
+                        ending is com.wangzan101.mika.core.agent.TaskState.Succeeded &&
+                            !ending.doubtful && ending.unconfirmed.isEmpty() ->
+                            com.wangzan101.mika.core.agent.RunOutcome.Done
+                        ending is com.wangzan101.mika.core.agent.TaskState.Succeeded ->
+                            com.wangzan101.mika.core.agent.RunOutcome.Partial
+                        ending is com.wangzan101.mika.core.agent.TaskState.Cancelled ->
+                            com.wangzan101.mika.core.agent.RunOutcome.Unknown
+                        else -> com.wangzan101.mika.core.agent.RunOutcome.NotPossible
+                    },
+                )
                 finish(ending, answerOf(ending), reasonOf(ending), startedAt, port)
             }
         }
@@ -751,6 +980,7 @@ internal class MikaRun(
             actions = (port as? GateScreenPort)?.actions.orEmpty(),
             hostEnding = hostEnding,
             hostDetail = hostDetail,
+            browserSources = browserPort?.sources.orEmpty(),
         )
         finished = record
         options.onFinished(record)
@@ -813,8 +1043,25 @@ internal class MikaRun(
      * screen this run is looking at", and handing it to the loop would let a model act on a picture of somewhere
      * else. A blank frame is the honest answer — Mika's loop already treats an unreadable screen as a reason to wait.
      */
-    private fun boundObservation(options: Options): dev.pocketagent.contracts.Observation {
-        val obs = options.observe()
+    /** The observation for this read: the rebound engine's backend after a switch, the session's before it. */
+    private fun observationForRun(): dev.pocketagent.contracts.Observation {
+        val engine = boundEngine
+        return if (engine == null) boundObservation(options) else boundObservationOf(options, engine.observeForLoop())
+    }
+
+    /** The stamp the submit-time check reads, from the engine this run currently submits through. */
+    private fun latestStampForRun(): dev.pocketagent.contracts.ObservationStamp? {
+        val engine = boundEngine
+        return if (engine == null) options.latestStamp() else engine.latestStampForRun()
+    }
+
+    private fun boundObservation(options: Options): dev.pocketagent.contracts.Observation =
+        boundObservationOf(options, options.observe())
+
+    private fun boundObservationOf(
+        options: Options,
+        obs: dev.pocketagent.contracts.Observation,
+    ): dev.pocketagent.contracts.Observation {
         // A frame from another display, another app or an older generation is not "the screen this run is looking
         // at". The honest answer is a blank frame: Mika's loop treats an unreadable screen as a reason to wait, and
         // the host guard's empty-tree rules decide when waiting is over. Returning the foreign frame itself is how a
@@ -939,3 +1186,29 @@ internal const val MIKA_BASE_PROMPT =
         "When you have the answer, reply to the owner in plain text with no tool call — that reply is what " +
         "finishes the task and is shown as its result. Do not call end_not_done to report a finished task: " +
         "it means the task could not be done."
+
+/**
+ * D6/C1: the tool-facing screen port. The gated action path is the delegate's own V-28 `systemAction` — exactly one
+ * dispatch route, never a second one — and this wrapper only adds the AlarmManager readback into the fields the
+ * gated result left null, so the alarm tools' `AlarmCheck` reads the phone rather than a claim. The run keeps the
+ * raw port for Stop, the observation guards and everything else.
+ */
+internal class AlarmReadbackPort(
+    private val delegate: com.wangzan101.mika.core.uistate.ScreenPort,
+    private val readNextAlarm: () -> Long?,
+) : com.wangzan101.mika.core.uistate.ScreenPort by delegate {
+    override val supportsSystemActions: Boolean get() = true
+
+    override suspend fun systemAction(
+        action: com.wangzan101.mika.core.uistate.SystemAction,
+    ): com.wangzan101.mika.core.uistate.SystemActionResult {
+        val before = runCatching { readNextAlarm() }.getOrNull()
+        val result = delegate.systemAction(action)
+        val after = runCatching { readNextAlarm() }.getOrNull()
+        return result.copy(
+            nextAlarmBefore = result.nextAlarmBefore ?: before,
+            nextAlarmAfter = result.nextAlarmAfter ?: after,
+            alarmReadable = result.alarmReadable || after != null || before != null,
+        )
+    }
+}

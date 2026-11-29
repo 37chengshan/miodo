@@ -41,8 +41,21 @@ object HelperProtocol {
         /** `FRAME <path> <w>x<h>` — a PNG still was written. */
         data class Frame(val path: String, val width: Int, val height: Int) : Reply
 
-        /** `FRAMEB64_BEGIN <bytes> <w>x<h>` — start of an inline Base64 PNG transfer over stdout. */
-        data class FrameB64Begin(val byteCount: Int, val width: Int, val height: Int) : Reply
+        /**
+         * `FRAMEB64_BEGIN <bytes> <w>x<h> at=<wallMs> seq=<n>` — start of an inline Base64 PNG transfer.
+         *
+         * `at`/`seq` were added after vivo froze on one picture for 15 s: a static page and a stopped
+         * capture pipeline produced the same bytes. The helper records when it last accepted a new image,
+         * so a caller can tell "this is the newest frame, it is old" from "the capture path is stalled".
+         * Older helpers omit both fields, and [capturedAtMs]/[seq] stay null.
+         */
+        data class FrameB64Begin(
+            val byteCount: Int,
+            val width: Int,
+            val height: Int,
+            val capturedAtMs: Long? = null,
+            val seq: Int? = null,
+        ) : Reply
 
         /** `FRAMEB64_DATA <chunk>` — one Base64 slice of an inline PNG transfer. */
         data class FrameB64Data(val chunk: String) : Reply
@@ -111,10 +124,26 @@ object HelperProtocol {
             val size = parts.getOrNull(2).orEmpty().split('x')
             val w = size.getOrNull(0)?.toIntOrNull()
             val h = size.getOrNull(1)?.toIntOrNull()
+            var capturedAtMs: Long? = null
+            var seq: Int? = null
+            for (extra in parts.drop(3)) {
+                when {
+                    extra.startsWith("at=") -> {
+                        capturedAtMs = extra.removePrefix("at=").toLongOrNull()
+                        if (capturedAtMs == null || capturedAtMs < 0) return Reply.Failed("bad_frameb64_begin")
+                    }
+                    extra.startsWith("seq=") -> {
+                        seq = extra.removePrefix("seq=").toIntOrNull()
+                        if (seq == null || seq < 0) return Reply.Failed("bad_frameb64_begin")
+                    }
+                    // New helper fields must not break an older parser; unknown extras are ignored.
+                    else -> Unit
+                }
+            }
             return if (byteCount == null || byteCount !in 1..MAX_INLINE_PNG_BYTES || w == null || h == null || w <= 0 || h <= 0) {
                 Reply.Failed("bad_frameb64_begin")
             } else {
-                Reply.FrameB64Begin(byteCount, w, h)
+                Reply.FrameB64Begin(byteCount, w, h, capturedAtMs, seq)
             }
         }
         if (text.startsWith("NOTE ")) return Reply.Note(text.removePrefix("NOTE "))
@@ -158,6 +187,17 @@ object HelperProtocol {
             return Reply.Failed(text)
         }
         return Reply.Unexpected(text)
+    }
+
+    /**
+     * Age of the inline frame at [nowMs], or null when the helper did not send `at=`.
+     *
+     * Production uses the wall clock on both sides. A future timestamp is clamped to zero rather than surfaced
+     * as a negative age, which would make every log line look stalled.
+     */
+    fun frameAgeMs(capturedAtMs: Long?, nowMs: Long): Long? {
+        if (capturedAtMs == null || capturedAtMs <= 0L || nowMs <= 0L) return null
+        return (nowMs - capturedAtMs).coerceAtLeast(0L)
     }
 
     /** The commands the app may send. Anything else must be refused before it leaves the app. */

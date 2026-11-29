@@ -1,0 +1,54 @@
+--------- beginning of main
+11-29 02:40:52.450  1792  1792 I M0C     : svc-connected pkg=dev.pocketagent.appui.proto pid=1792 canRetrieve=true flags=83
+11-29 02:40:57.025  1792  1792 I M0C     : fg-event pkg=com.android.systemui cls=android.app.Dialog
+11-29 02:40:57.136  1792  1792 I M0C     : fg-event pkg=com.android.systemui cls=android.app.Dialog
+11-29 02:40:57.179  1792  1792 I M0C     : fg-event pkg=com.google.android.apps.nexuslauncher cls=android.widget.FrameLayout
+11-29 02:41:01.087  2645  2645 I M0C     : svc-connected pkg=dev.pocketagent.appui.proto pid=2645 canRetrieve=true flags=83
+11-29 02:41:08.974  2645  2645 I M0C     : fg-event pkg=dev.pocketagent.appui.proto cls=android.widget.FrameLayout
+11-29 02:41:14.815  2645  2645 I M0C     : fg-event pkg=com.android.systemui cls=android.widget.FrameLayout
+11-29 02:41:14.816  2645  2645 I M0C     : fg-event pkg=com.android.systemui cls=android.widget.FrameLayout
+11-29 02:41:15.033  2645  2645 I M0C     : fg-event pkg=com.android.systemui cls=android.widget.FrameLayout
+11-29 02:41:15.036  2645  2645 I M0C     : fg-event pkg=com.android.systemui cls=android.widget.FrameLayout
+11-29 02:41:15.046  2645  2645 I M0C     : fg-event pkg=dev.pocketagent.appui.proto cls=dev.pocketagent.appui.MainActivity
+11-29 02:41:15.075  2645  2645 I M0C     : fg-event pkg=com.android.systemui cls=android.widget.FrameLayout
+11-29 02:41:15.235  2645  2645 I M0C     : fg-event pkg=dev.pocketagent.appui.proto cls=dev.pocketagent.appui.MainActivity
+11-29 02:42:05.240  2645  2645 I M0C     : fg-event pkg=com.google.android.inputmethod.latin cls=android.widget.LinearLayout
+11-29 02:42:06.348  2645  2645 I M0C     : fg-event pkg=com.google.android.inputmethod.latin cls=android.inputmethodservice.SoftInputWindow
+11-29 02:43:46.869  2645  2645 I M0C     : fg-event pkg=dev.pocketagent.appui.proto cls=android.view.ViewGroup
+11-29 02:43:46.936  2645  2645 I M0C     : fg-event pkg=dev.pocketagent.appui.proto cls=android.view.ViewGroup
+11-29 02:44:00.395  2645  2645 I M0C     : fg-event pkg=com.google.android.inputmethod.latin cls=android.widget.LinearLayout
+11-29 03:02:01.591  4548  4548 I M0C     : svc-connected pkg=dev.pocketagent.appui.proto pid=4548 canRetrieve=true flags=83
+11-29 03:02:01.844  4548  4548 I M0C     : fg-event pkg=dev.pocketagent.appui.proto cls=dev.pocketagent.appui.MainActivity
+11-29 03:02:02.353  4548  4548 I M0C     : fg-event pkg=dev.pocketagent.appui.proto cls=dev.pocketagent.appui.MainActivity
+11-29 03:04:37.769  4769  4769 I M0C     : svc-connected pkg=dev.pocketagent.appui.proto pid=4769 canRetrieve=true flags=83
+11-29 03:04:39.706  4769  4769 I M0C     : fg-event pkg=dev.pocketagent.appui.proto cls=dev.pocketagent.appui.MainActivity
+11-29 03:04:41.479  4769  4769 I M0C     : fg-event pkg=dev.pocketagent.appui.proto cls=dev.pocketagent.appui.MainActivity
+11-29 03:04:46.875  4769  4769 I M0C     : cmd-received command=transport-arm
+11-29 03:04:55.696  4769  4843 W M0C     : transport-arm refused reason=no_adb_port
+11-29 03:05:41.508  4769  4769 I M0C     : fg-event pkg=com.android.settings cls=android.widget.FrameLayout
+11-29 03:06:12.700  4769  4769 I M0C     : fg-event pkg=com.android.settings cls=com.android.settings.Settings$DevelopmentSettingsActivity
+11-29 03:06:13.840  4769  4769 I M0C     : fg-event pkg=com.android.settings cls=com.android.settings.Settings$DevelopmentSettingsActivity
+11-29 03:09:16.368  4769  4769 I M0C     : fg-event pkg=dev.pocketagent.appui.proto cls=dev.pocketagent.appui.MainActivity
+11-29 03:09:16.417  4769  4769 I M0C     : fg-event pkg=com.android.settings cls=android.widget.FrameLayout
+11-29 03:09:20.543  4769  4769 I M0C     : fg-event pkg=com.android.settings cls=com.android.settings.Settings$DevelopmentSettingsActivity
+11-29 03:09:22.272  4769  4769 I M0C     : fg-event pkg=com.android.settings cls=com.android.settings.Settings$DevelopmentSettingsActivity
+11-29 03:10:22.456  4769  4769 I M0C     : fg-event pkg=com.android.settings cls=com.android.settings.SubSettings
+11-29 03:10:22.576  4769  4769 I M0C     : fg-event pkg=com.android.settings cls=com.android.settings.SubSettings
+11-29 03:10:42.895  4769  4769 I M0C     : fg-event pkg=com.android.systemui cls=android.app.Dialog
+11-29 03:10:42.895  4769  4769 I M0C     : fg-event pkg=com.android.systemui cls=android.app.Dialog
+11-29 03:11:05.830  4769  4769 I M0C     : fg-event pkg=com.android.settings cls=com.android.settings.SubSettings
+11-29 03:11:51.470  4769  4769 I M0C     : fg-event pkg=com.android.settings cls=com.android.settings.development.AdbWirelessDialog
+11-29 03:11:52.132  4769  4769 I M0C     : fg-event pkg=com.android.settings cls=com.android.settings.development.AdbWirelessDialog
+11-29 03:12:40.959  4769  4769 I M0C     : cmd-received command=pair
+11-29 03:12:46.577  4769  5597 I M0C     : pair ok=true port=40343 detail=配对成功，type=1 设备信息=adb-EMULATOR37X2X12X0-k6RrHM
+11-29 03:12:52.620  4769  4769 I M0C     : fg-event pkg=com.android.settings cls=com.android.settings.SubSettings
+11-29 03:12:56.984  4769  4769 I M0C     : cmd-received command=transport-arm
+11-29 03:12:57.387  4769  5610 I M0C     : adb-port source=mdns port=37409
+11-29 03:12:59.275  4769  5610 I M0C     : transport-arm ok port=37409
+11-29 03:15:26.550  4769  4769 I M0C     : cmd-received command=vd-pair-state
+11-29 03:17:16.335  4769  4769 I M0C     : fg-event pkg=dev.pocketagent.appui.proto cls=android.widget.FrameLayout
+11-29 03:17:16.335  4769  4769 I M0C     : fg-event pkg=dev.pocketagent.appui.proto cls=dev.pocketagent.appui.MainActivity
+11-29 03:17:17.083  4769  4769 I M0C     : fg-event pkg=dev.pocketagent.appui.proto cls=dev.pocketagent.appui.MainActivity
+11-29 03:17:42.728  5861  5861 I M0C     : svc-connected pkg=dev.pocketagent.appui.proto pid=5861 canRetrieve=true flags=83
+11-29 03:17:43.274  5861  5861 I M0C     : fg-event pkg=dev.pocketagent.appui.proto cls=dev.pocketagent.appui.MainActivity
+11-29 03:17:43.389  5861  5861 I M0C     : fg-event pkg=dev.pocketagent.appui.proto cls=dev.pocketagent.appui.MainActivity

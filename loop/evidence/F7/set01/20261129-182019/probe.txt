@@ -1,0 +1,5 @@
+STATE=Done
+WAITING=none
+CROSS_APP=none
+LAST_REJECTED=none
+Done 打开设置

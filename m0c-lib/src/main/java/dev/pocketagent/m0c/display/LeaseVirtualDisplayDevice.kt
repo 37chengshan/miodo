@@ -103,8 +103,26 @@ class LeaseVirtualDisplayDevice(
     var lastCaptureRefusal: String = "none"
         private set
 
+    /**
+     * The age of the last successful inline frame, when the helper reported it.
+     *
+     * A static page leaves this growing while the sequence stays put; a dead display or a stalled helper makes
+     * the capture fail instead. Diagnostic only: an old still is still a valid picture of a page that did not
+     * change, so the capture path does not turn it into an error.
+     */
+    @Volatile
+    var lastCaptureAgeMs: Long? = null
+        private set
+
+    /** The helper's monotonically increasing accepted-image count from the last successful inline capture. */
+    @Volatile
+    var lastCaptureSeq: Int? = null
+        private set
+
     private fun refuseCapture(reason: String, tag: String): ByteArray? {
         lastCaptureRefusal = reason
+        lastCaptureAgeMs = null
+        lastCaptureSeq = null
         return null
     }
 
@@ -431,6 +449,8 @@ class LeaseVirtualDisplayDevice(
             var expectedBytes = -1
             var width = 0
             var height = 0
+            var capturedAtMs: Long? = null
+            var seq: Int? = null
             var b64: StringBuilder? = null
             val maxB64Chars = (HelperProtocol.MAX_INLINE_PNG_BYTES * 4) / 3 + 64
             while (clock() < deadline) {
@@ -453,6 +473,8 @@ class LeaseVirtualDisplayDevice(
                         expectedBytes = reply.byteCount
                         width = reply.width
                         height = reply.height
+                        capturedAtMs = reply.capturedAtMs
+                        seq = reply.seq
                         b64 = StringBuilder((reply.byteCount * 4) / 3 + 16)
                     }
                     is HelperProtocol.Reply.FrameB64Data -> {
@@ -476,8 +498,17 @@ class LeaseVirtualDisplayDevice(
                             log("frame-inline-refused why=not_a_whole_png size=${decoded.size}")
                             return refuseCapture("not_a_whole_png", "inline")
                         }
+                        val ageMs = HelperProtocol.frameAgeMs(capturedAtMs, clock())
                         lastCaptureRefusal = "none"
-                        log("frame-inline-ok bytes=${decoded.size} expected=$expectedBytes dims=${width}x${height}")
+                        lastCaptureAgeMs = ageMs
+                        lastCaptureSeq = seq
+                        log("frame-inline-ok bytes=${decoded.size} expected=$expectedBytes dims=${width}x${height} " +
+                            "at=${capturedAtMs ?: "unknown"} ageMs=${ageMs ?: "unknown"} seq=${seq ?: "unknown"}")
+                        if (ageMs != null && ageMs >= STALE_FRAME_LOG_MS) {
+                            // A diagnostic, not a refusal: the newest accepted frame is old. If the page is moving,
+                            // this plus an unchanged sequence is the capture-stall signal; a static page is not a bug.
+                            log("frame-inline-stale ageMs=$ageMs seq=${seq ?: "unknown"}")
+                        }
                         return decoded
                     }
                     else -> Unit
@@ -493,16 +524,26 @@ class LeaseVirtualDisplayDevice(
     suspend fun captureAnyPng(lease: VirtualDisplayLease, timeoutMs: Long = 2_000): ByteArray? {
         // vivo 11-28: the helper writes the file and replies FRAME, yet the app's `stat` over the paired shell reads
         // nothing (file_never_appeared). The inline channel needs no file, so it answers whenever the file path fails.
-        if (!preferInlineCapture) {
+        val fileFirst = !preferInlineCapture
+        if (fileFirst) {
             captureThrough(lease, timeoutMs = timeoutMs, minBytes = 64, tag = "live-frame")?.let { return it }
+            // A helper with no picture at all will not grow one by switching channels.
             if (lastCaptureRefusal == "helper_noframe") return null
         }
         val inline = captureInlinePng(lease, timeoutMs = maxOf(timeoutMs, 3_000), minBytes = 64)
-        if (inline != null && !preferInlineCapture) {
-            preferInlineCapture = true
-            log("frame-inline-promoted why=live-frame bytes=${inline.size}")
+        if (inline != null) {
+            if (!preferInlineCapture) {
+                preferInlineCapture = true
+                log("frame-inline-promoted why=live-frame bytes=${inline.size}")
+            }
+            return inline
         }
-        return inline
+        if (lastCaptureRefusal == "helper_noframe") return null
+        // Inline-first must not turn an unsupported/slow `frameb64` into "the display never drew": a helper
+        // that rejected or timed out on the inline command may still have written the file. This was M01c's
+        // first small blank PNG; the file-first branch already paid for that attempt, so do not repeat it.
+        if (fileFirst) return null
+        return captureThrough(lease, timeoutMs = timeoutMs, minBytes = 64, tag = "live-frame")
     }
 
     /** The one capture path: judge the lease, ask the helper, then wait for a whole PNG in the file. */
@@ -660,6 +701,9 @@ class LeaseVirtualDisplayDevice(
          * not" without being a size the layout can drift under.
          */
         const val MIN_FRAME_BYTES = 8_192L
+
+        /** The vivo stays-alive probe's 15 s: a successful frame this old gets a `frame-inline-stale` line. */
+        const val STALE_FRAME_LOG_MS = 15_000L
 
         /** 45 s of real waiting, at ~150 ms a poll. The backstop for a clock that does not advance. */
         const val MAX_FRAME_POLLS = 320

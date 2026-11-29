@@ -66,8 +66,10 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.ReasonUncertain -> R.string.agent_reason_uncertain
         TextKey.ReasonNoView -> R.string.agent_reason_no_view
         TextKey.ReasonDisplayLost -> R.string.agent_reason_display_lost
+        TextKey.LaunchBlockedBySystem -> R.string.agent_launch_blocked_by_system
         TextKey.ReasonAppClosed -> R.string.agent_reason_app_closed
         TextKey.ReasonEmptyTree -> R.string.agent_reason_empty_tree
+        TextKey.ReasonWeChatTree -> R.string.agent_reason_we_chat_tree
         TextKey.ReasonOwnerSkipped -> R.string.agent_reason_owner_skipped
         TextKey.ReasonOwnerTimeout -> R.string.agent_reason_owner_timeout
         TextKey.ConfirmAsk -> R.string.agent_confirm_ask
@@ -173,6 +175,11 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.SendUnknown -> R.string.agent_send_unknown
         TextKey.SendNotSent -> R.string.agent_send_not_sent
         TextKey.SendUnconfirmed -> R.string.agent_send_unconfirmed
+        TextKey.SendRecoveryPending -> R.string.agent_send_recovery_pending
+        TextKey.SendRecoveryConfirmed -> R.string.agent_send_recovery_confirmed
+        TextKey.SendRecoveryNotSent -> R.string.agent_send_recovery_not_sent
+        TextKey.SendRecoveryUnknown -> R.string.agent_send_recovery_unknown
+        TextKey.AttachmentProblem -> R.string.agent_attachment_problem
         TextKey.SendRefusedWrongApp -> R.string.agent_send_refused_wrong_app
         TextKey.SendRefusedWrongConversation -> R.string.agent_send_refused_wrong_conversation
         TextKey.SendRefusedBodyChanged -> R.string.agent_send_refused_body_changed
@@ -183,6 +190,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.SendRefusedAlreadyPending -> R.string.agent_send_refused_already_pending
         TextKey.SendRefusedLedgerUnavailable -> R.string.agent_send_refused_ledger_unavailable
         TextKey.SendRefusedUnrecognisedControl -> R.string.agent_send_refused_unrecognised_control
+        TextKey.SendRefusedWeChatUnreadable -> R.string.agent_send_refused_we_chat_unreadable
         TextKey.TriggerReminderTitle -> R.string.agent_trigger_reminder_title
         TextKey.TriggerNotStarted -> R.string.agent_trigger_not_started
         TextKey.TriggerFinished -> R.string.agent_trigger_finished

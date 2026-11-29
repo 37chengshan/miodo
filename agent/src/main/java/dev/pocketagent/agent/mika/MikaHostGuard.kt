@@ -30,6 +30,14 @@ internal enum class MikaHostEnding {
     EmptyTree,
 
     /**
+     * WeChat's tree was empty and the frame's OCR had no words either.
+     *
+     * Its own ending so the card says the WeChat picture is unreadable instead of sending the owner to a switch the
+     * app does not have (V2405A, WeChat 8.0.80, 11-28).
+     */
+    WeChatTree,
+
+    /**
      * The owner pressed "handled it" on the same screen again and again; no reading will change, so no step can.
      * Reuses the mechanical-stuck handback.
      */
@@ -94,6 +102,13 @@ internal class MikaHostGuard(
     private val maxEmptyReads: Int = MAX_EMPTY_READS,
     /** Taps on one unchanged empty screen before the run stops trying to hit something that is not there. */
     private val maxNoEffectTaps: Int = MAX_NO_EFFECT_TAPS,
+    /**
+     * True when an empty tree is expected to be reconstructed from the frame's OCR (WeChat's self-drawn pages).
+     *
+     * The empty-page allowance must not end the run before the OCR read has had its chance; the port ends it with
+     * its own reason when the picture also has no readable text.
+     */
+    private val ocrFallback: Boolean = false,
 ) {
 
     private val escape = if (listTasks != null && moveTask != null) {
@@ -183,6 +198,12 @@ internal class MikaHostGuard(
         }
         if (obs.elements.isNotEmpty()) {
             firstViewSeen = true
+            resetEmpty()
+            return
+        }
+        // The OCR fallback is the read for this app: an empty tree is the input to it, not the ending. The port
+        // throws its own empty reason if the picture has no words either.
+        if (ocrFallback && obs.windows.any { it.type == WindowType.APPLICATION && !it.ownedByUs }) {
             resetEmpty()
             return
         }

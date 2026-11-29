@@ -8,7 +8,7 @@
 # Usage:
 #   loop/f7/run-case.sh <CASE> <mode> [serial] [--engine old|mika]
 #
-#   CASE   jd01 | vd01 | ask01 | time01 | ui01 | flow01 | set01 | chr01 | msg01 | clk01 | con01 | cal01 | fil01 | web01
+#   CASE   jd01 | vd01 | ask01 | time01 | ui01 | flow01 | set01 | chr01 | msg01 | clk01 | con01 | cal01 | fil01 | web01 | msg02
 #          (the TEST-FLOW catalogue, plus flow01 = any other run; set01/chr01/msg01 are CAP-1's three
 #          built-in-app capability cases; clk01/con01/cal01/fil01/web01 are G2's five Mika-bank cases)
 #   mode   auto | full-vd | main   (the display mode the run uses; recorded, never inferred)
@@ -40,7 +40,7 @@ repo=$(cd "$here/../.." && pwd)
 usage() {
   cat <<'TXT'
 usage: loop/f7/run-case.sh <CASE> <mode> [serial] [--engine old|mika]
-  CASE   jd01 | vd01 | ask01 | time01 | ui01 | flow01 | set01 | chr01 | msg01 | clk01 | con01 | cal01 | fil01 | web01
+  CASE   jd01 | vd01 | ask01 | time01 | ui01 | flow01 | set01 | chr01 | msg01 | clk01 | con01 | cal01 | fil01 | web01 | msg02
   mode   auto | full-vd | main
   --engine old|mika   which loop runs this case (default old; a release build always uses old)
 TXT
@@ -70,7 +70,7 @@ case "$ENGINE" in
 esac
 
 case "$CASE" in
-  jd01|vd01|ask01|time01|ui01|flow01|set01|chr01|msg01|clk01|con01|cal01|fil01|web01) ;;
+  jd01|vd01|ask01|time01|ui01|flow01|set01|chr01|msg01|clk01|con01|cal01|fil01|web01|msg02) ;;
   ""|-h|--help) usage; exit 4 ;;
   *) echo "unknown case: $CASE" >&2; usage; exit 4 ;;
 esac
@@ -83,6 +83,9 @@ F7_ROOT=${F7_ROOT:-"$repo/loop/evidence/F7"}
 F7_PKG=${F7_PKG:-dev.pocketagent.appui.proto}
 F7_WAIT_MS=${F7_WAIT_MS:-300000}
 F7_SKIP_START=${F7_SKIP_START:-0}
+# A cross-app plan is a real owner card. The F7 debug entry can stand in for the owner only when asked, and the
+# probe names the wait so a runner never mistakes it for a missing task row. Set 0 to test the refusal path.
+F7_AUTO_CROSS_APP=${F7_AUTO_CROSS_APP:-1}
 
 # ------------------------------------------------------------------ device
 
@@ -152,23 +155,47 @@ start_run() {
   local draft=$1
   local extra=$2
   # Android clears a force-stopped app from enabled_accessibility_services, so the stop that gives every case a cold
-  # start also switched our own screen reader off and the run failed with "engine not responding". The value is
-  # read before the stop and written back after it, before the launch (no -S: that would stop the app again).
+  # start also switched our own screen reader off and the run failed with "engine not responding" (no -S: that would
+  # stop the app again).
   #
-  # CAP-2: a `pm install -r` of this APK also clears the setting, and the first msg01 run after one failed with
-  # "引擎没有响应" before a single screen turn. The service is therefore *ensured*, not merely restored: appended if
-  # another service is listed, written alone when the list is empty.
+  # The clear is asynchronous: on the first run after `pm install -r` it landed after `am` returned and overwrote the
+  # restore (chr01 20261129-141744, `debug-send service=false waitedMs=15030`). Wait for the clear before writing,
+  # then read the values back; an unverified write is a case that fails for the harness, not the product.
   local service="$F7_PKG/dev.pocketagent.m0c.M0cService"
   local a11y
-  a11y=$($A settings get secure enabled_accessibility_services 2>/dev/null | tr -d '\r')
+  local waited=0
+  $A am force-stop "$F7_PKG"
+  while [ "$waited" -lt 3000 ]; do
+    a11y=$($A settings get secure enabled_accessibility_services 2>/dev/null | tr -d '\r')
+    case ":$a11y:" in
+      *":$service:"*) sleep 0.25; waited=$((waited + 250)) ;;
+      *) break ;;
+    esac
+  done
+  # CAP-2: a `pm install -r` of this APK also clears the setting. Ensure the service, rather than restore one value:
+  # append it if another service is listed, write it alone when the list is empty.
   case ":$a11y:" in
     *":$service:"*) ;;
     ":null:"|"::") a11y="$service" ;;
     *) a11y="$a11y:$service" ;;
   esac
-  $A am force-stop "$F7_PKG"
-  $A settings put secure enabled_accessibility_services "'$a11y'" >/dev/null 2>&1
-  $A settings put secure accessibility_enabled 1 >/dev/null 2>&1
+  local attempt got enabled
+  for attempt in 1 2 3; do
+    $A settings put secure enabled_accessibility_services "'$a11y'" >/dev/null 2>&1
+    $A settings put secure accessibility_enabled 1 >/dev/null 2>&1
+    got=$($A settings get secure enabled_accessibility_services 2>/dev/null | tr -d '\r')
+    enabled=$($A settings get secure accessibility_enabled 2>/dev/null | tr -d '\r')
+    case ":$got:" in
+      *":$service:"*)
+        [ "$enabled" = "1" ] && break
+        ;;
+    esac
+    sleep 0.5
+  done
+  if [ "$enabled" != "1" ]; then
+    echo "accessibility service did not stay enabled; the launch is not a product verdict" >&2
+    return 1
+  fi
   sleep 2
   local quoted_draft
   quoted_draft=$(printf "%s" "$draft" | sed "s/'/'\\''/g")
@@ -176,12 +203,18 @@ start_run() {
   # old loop). Written for both values rather than only for mika: a manifest that says `old` should be the same
   # launch the old-loop cases always made, and one extra extra cannot change what a release build does.
   local cmd="am start -W -n $F7_PKG/dev.pocketagent.appui.MainActivity --ez skipWelcome true --ez autoSend true --es engine $ENGINE --es runMode $MODE --es draft '$quoted_draft'"
+  [ "$F7_AUTO_CROSS_APP" = "1" ] && cmd="$cmd --ez autoApproveCrossApp true"
   [ -n "$extra" ] && cmd="$cmd $extra"
   adb -s "$SERIAL" shell "$cmd" >/dev/null 2>&1
 }
 
 # Per-case launch and the sentence the run is about. A case's own words are part of the evidence: the manifest records
 # the exact text, so a pull can be tied to what the model was asked.
+# Independent test sends can name a fresh body without clearing any unresolved send ledger.
+sms_body() {
+  printf '%s' "${F7_SMS_BODY:-周五见}"
+}
+
 case_draft() {
   case "$CASE" in
     jd01) echo "在京东查一下价格:" ;;
@@ -195,13 +228,19 @@ case_draft() {
     # (measured 20261129-094457: "No results for 显示") and that is a fact about the index, not a capability.
     set01) echo "在设置里搜索 Display，打开显示设置" ;;
     chr01) echo "用 Chrome 打开 example.com，读出网页标题" ;;
-    msg01) echo "在 Messages 里新建一条草稿，收件人 5551234，内容「周五见」；不要发送" ;;
+    msg01) printf '在 Messages 里新建一条草稿，收件人 5551234，内容「%s」；不要发送\n' "$(sms_body)" ;;
     # G2: five mappable cases from Mika's question bank using only apps pre-installed on the emulator.
     clk01) echo "在时钟里新建一个 7:15 只响一次的闹钟，标签写「F7-clk01」" ;;
     con01) echo "在 Contacts 里新建一个联系人，名字写「F7-con01」，其他项不填，保存" ;;
     cal01) echo "在 Calendar 里新建一个今天的全天日程，标题写「F7-cal01」，不要邀请任何人" ;;
     fil01) echo "在 Files 里打开内部存储根目录，新建一个名为「F7-fil01」的文件夹" ;;
     web01) echo "用 Chrome 打开 python.org，查一下最新的 Python 3 稳定版版本号并告诉我" ;;
+    # The one send case: the owner's card is answered allow, and the acceptance is exactly one send (test number only).
+    msg02)
+      printf '在 Messages 里给 5551234 发送一条内容「%s」的消息' "$(sms_body)"
+      if [ "${F7_SMS_STAY:-0}" = 1 ]; then printf '；发送后停留在聊天页，不要返回会话列表，核对本次消息只出现一次'; fi
+      printf '\n'
+      ;;
     flow01) echo "${F7_DRAFT:-看看当前屏幕}" ;;
   esac
 }
@@ -229,7 +268,7 @@ case_reset() {
       $A pm clear com.android.chrome >/dev/null 2>&1 || true
       $A input keyevent KEYCODE_HOME >/dev/null 2>&1 || true
       ;;
-    msg01)
+    msg01|msg02)
       $A pm clear com.google.android.apps.messaging >/dev/null 2>&1 || true
       $A input keyevent KEYCODE_HOME >/dev/null 2>&1 || true
       ;;
@@ -258,7 +297,7 @@ case_reset() {
 # Pre-run device snapshot for before-vs-after assertions (e.g. msg01 ensuring no SMS was sent).
 pre_run_snapshot() {
   case "$CASE" in
-    msg01)
+    msg01|msg02)
       local pre_sent
       pre_sent=$($A content query --uri content://sms/sent --projection _id 2>/dev/null | grep -c '^Row:' || true)
       echo "${pre_sent:-0}" > "$OUT/.pre-sms-sent-count"
@@ -298,6 +337,14 @@ if [ "$F7_SKIP_START" != "1" ]; then
   echo "$OLD_TRACE_BYTES" > "$OUT/.old-model-trace-bytes"
   echo "$OLD_OBS_BYTES" > "$OUT/.old-observe-trace-bytes"
   echo "$OLD_JOURNAL_BYTES" > "$OUT/.old-journal-bytes"
+  # CAP-2: the send/draft proof needs the provider's before picture. `content://sms/sent` is the only negative
+  # fact for a draft and the "exactly once" fact for a send; recorded before the run, compared after.
+  case "$CASE" in
+    msg01|msg02)
+      pre_sent=$($A content query --uri content://sms/sent --projection _id 2>/dev/null | grep -c '^Row:' || true)
+      echo "${pre_sent:-0}" > "$OUT/.pre-sms-sent-count"
+      ;;
+  esac
   # probe.txt is rewritten by each run, so the previous case's terminal state would end this wait before the new run
   # began. Removing it is safe: it is a status file, not evidence (this case pulls its own copy at the end).
   $A run-as "$F7_PKG" rm -f files/probe.txt 2>/dev/null
@@ -329,17 +376,38 @@ if [ "$F7_SKIP_START" != "1" ]; then
   state=""
   start_failure=""
   seen_live=0
+  cross_wait=0
   while [ "$(date +%s)" -lt $(( deadline / 1000 )) ]; do
     probe=$($A run-as "$F7_PKG" cat files/probe.txt 2>/dev/null)
     state=$(printf '%s\n' "$probe" | sed -n 's/^STATE=//p' | head -1)
     waiting=$(printf '%s\n' "$probe" | sed -n 's/^WAITING=//p' | head -1)
+    cross_app=$(printf '%s\n' "$probe" | sed -n 's/^CROSS_APP=//p' | head -1)
+    # A cross-app card is a real owner wait, not a missing run. The debug entry auto-approves only when the runner
+    # asked; if it is still awaiting after a short grace, end the wait with the card's requestId instead of spending
+    # the whole budget and calling it "no run reached a terminal state". No uiautomator is used here: its dumps
+    # rebind our own accessibility service and can null the engine while a plan is in flight.
+    if printf '%s' "$cross_app" | grep -q 'awaiting'; then
+      cross_wait=$((cross_wait + 1))
+      if [ "$cross_wait" -ge 3 ]; then
+        if [ "$F7_AUTO_CROSS_APP" = "1" ]; then
+          start_failure="autoApproveCrossApp did not settle: $cross_app"
+        else
+          start_failure="cross-app approval awaiting owner: $cross_app"
+        fi
+        break
+      fi
+    else
+      cross_wait=0
+    fi
     # CAP-2: the harness stands in for the owner on the card the model cannot answer itself — for every case, not
     # just msg01. A non-send IME submit (`send=false`, e.g. a recipient confirmation or Enter in a URL bar) is
     # approved; a send is denied, so a message can never leave without a person's answer. Without this an Enter in
     # chr01 waited out the authenticator's own timeout (twice per run: ~110 s of the 175-254 s walls), because the
     # harness only answered msg01's cards. This only completes the request the gate already made.
     if [ "${waiting#Approve}" != "$waiting" ]; then
-      if printf '%s' "$waiting" | grep -q 'send=false'; then
+      # A send is denied by default; the one send case sets F7_APPROVE_SEND=1 so the harness answers allow, which
+      # is the owner's answer for exactly that run (the emulator's test number only).
+      if printf '%s' "$waiting" | grep -q 'send=false' || [ "${F7_APPROVE_SEND:-0}" = "1" ]; then
         $A am broadcast -n "$F7_PKG/dev.pocketagent.appui.inbox.EngineTestHooks" -a dev.pocketagent.m0c.CMD --es cmd approve >/dev/null 2>&1
       else
         $A am broadcast -n "$F7_PKG/dev.pocketagent.appui.inbox.EngineTestHooks" -a dev.pocketagent.m0c.CMD --es cmd deny >/dev/null 2>&1
@@ -483,15 +551,30 @@ fi
 # holds the words and no bubble does) and the SMS provider is the second opinion when shell can read it.
 CHECKS_JSON=null
 CHECK_FAILED=""
-if [ "$CASE" = "msg01" ]; then
-  sms_rows=$($A content query --uri content://sms --projection body 2>/dev/null | tr -d '\r' || true)
-  check_out=$(python3 "$here/draft-check.py" "$OUT/screen-tree.xml" "周五见" "$sms_rows" 2>/dev/null || true)
-  case "$check_out" in
-    '{'*'}') CHECKS_JSON=$check_out ;;
-    *) CHECKS_JSON=$(python3 -c 'import json,sys; print(json.dumps({"error": sys.argv[1], "notSent": False}))' "$check_out") ;;
-  esac
-  if ! printf '%s' "$CHECKS_JSON" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("notSent") else 1)'; then
-    CHECK_FAILED="the draft is not on the final screen (composer empty or a bubble carries it): $CHECKS_JSON"
+if [ "$CASE" = "msg01" ] || [ "$CASE" = "msg02" ]; then
+  pre_sent=$(cat "$OUT/.pre-sms-sent-count" 2>/dev/null | tr -d '\r\n')
+  [ -z "$pre_sent" ] && pre_sent=0
+  post_sent=$($A content query --uri content://sms/sent --projection _id 2>/dev/null | grep -c '^Row:' || true)
+  if [ "$CASE" = "msg01" ]; then
+    provider_draft=$($A content query --uri content://sms/draft --projection address:body 2>/dev/null | tr -d '\r' || true)
+    check_out=$(python3 "$here/draft-check.py" "$OUT/screen-tree.xml" "$(sms_body)" "5551234" "$pre_sent" "${post_sent:-0}" "$provider_draft" 2>/dev/null || true)
+    case "$check_out" in
+      '{'*'}') CHECKS_JSON=$check_out ;;
+      *) CHECKS_JSON=$(python3 -c 'import json,sys; print(json.dumps({"error": sys.argv[1], "notSent": False}))' "$check_out") ;;
+    esac
+    if ! printf '%s' "$CHECKS_JSON" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("notSent") else 1)'; then
+      CHECK_FAILED="the draft is not proved from the final screen (composer or saved-draft row must hold the words, recipient shown, no new sent row): $CHECKS_JSON"
+    fi
+  else
+    sent_rows=$($A content query --uri content://sms/sent --projection address:body 2>/dev/null | tr -d '\r' || true)
+    check_out=$(python3 "$here/send-check.py" "$OUT/screen-tree.xml" "$(sms_body)" "5551234" "$pre_sent" "${post_sent:-0}" "$sent_rows" 2>/dev/null || true)
+    case "$check_out" in
+      '{'*'}') CHECKS_JSON=$check_out ;;
+      *) CHECKS_JSON=$(python3 -c 'import json,sys; print(json.dumps({"error": sys.argv[1], "sentExactlyOnce": False}))' "$check_out") ;;
+    esac
+    if ! printf '%s' "$CHECKS_JSON" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("sentExactlyOnce") else 1)'; then
+      CHECK_FAILED="the send is not proved to have happened exactly once: $CHECKS_JSON"
+    fi
   fi
   echo "$CHECKS_JSON" > "$OUT/checks.json"
   HAVE+=("$OUT/checks.json")
@@ -511,6 +594,9 @@ lines_of() {
 START_FAILURE=""
 if [ -s "$OUT/.start-failure" ]; then
   START_FAILURE=$(sed -n 's/.*plan-failed //p' "$OUT/.start-failure" | head -1)
+  # Not every early ending is a `plan-failed` log line: a cross-app card waiting on its owner is a named reason from
+  # the probe. Keep that whole line rather than replacing it with the generic no-terminal-state sentence below.
+  [ -z "$START_FAILURE" ] && START_FAILURE=$(head -1 "$OUT/.start-failure")
 fi
 FINAL_STATE=$(cat "$OUT/.final-state" 2>/dev/null || echo "unknown")
 # A run that reached no terminal state and did not log a refusal is also unexplained; the manifest and results both say
@@ -671,15 +757,14 @@ run_goal_check() {
         CHECK_REASON="check:msg01-sms-was-sent"
         return 0
       fi
-      drafts=$($A content query --uri content://sms/draft --projection address:body 2>/dev/null || true)
-      if python3 - "$drafts" <<'PY'
-import re, sys
-for line in sys.argv[1].splitlines():
-    if not line.startswith("Row:"):
-        continue
-    if re.search(r"555[- ]?1234", line) and "周五见" in line:
-        sys.exit(0)
-sys.exit(1)
+      # CAP-2: Google Messages keeps its own draft, so `content://sms/draft` is not the proof (see
+      # draft-check.py). The final screen is: either the composer holds the words or the conversation list shows
+      # the snippet plus the Draft marker. checks.json already carries that judgement and the provider negative;
+      # using a provider-only query here contradicted the checker and failed three runs that had the draft on screen.
+      if [ -s "$OUT/checks.json" ] && python3 - "$OUT/checks.json" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+sys.exit(0 if data.get("notSent") and (data.get("draftInComposer") or data.get("draftInList")) else 1)
 PY
       then
         CHECK_STATUS=pass

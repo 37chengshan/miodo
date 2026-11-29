@@ -1,0 +1,213 @@
+> Task :m0c-core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :m0c-core:compileKotlin UP-TO-DATE
+> Task :m0c-core:compileJava NO-SOURCE
+> Task :m0c-core:processResources NO-SOURCE
+> Task :m0c-core:classes UP-TO-DATE
+> Task :m0c-core:jar UP-TO-DATE
+> Task :mika-loop-core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :mika-loop-core:compileKotlin UP-TO-DATE
+> Task :mika-loop-core:compileJava NO-SOURCE
+> Task :mika-loop-core:knowledgeIndex UP-TO-DATE
+> Task :mika-loop-core:processResources UP-TO-DATE
+> Task :mika-loop-core:classes UP-TO-DATE
+> Task :mika-loop-core:jar UP-TO-DATE
+> Task :agent:preBuild UP-TO-DATE
+> Task :agent:preDebugBuild UP-TO-DATE
+> Task :agent:generateDebugBuildConfig UP-TO-DATE
+> Task :agent:generateDebugResources UP-TO-DATE
+> Task :agent:packageDebugResources UP-TO-DATE
+> Task :agent:processDebugNavigationResources UP-TO-DATE
+> Task :agent:parseDebugLocalResources UP-TO-DATE
+> Task :agent:generateDebugRFile UP-TO-DATE
+> Task :m0c-lib:preBuild UP-TO-DATE
+> Task :m0c-lib:preDebugBuild UP-TO-DATE
+> Task :m0c-lib:generateDebugBuildConfig UP-TO-DATE
+> Task :m0c-lib:buildHelperDex UP-TO-DATE
+> Task :m0c-lib:generateDebugResources UP-TO-DATE
+> Task :m0c-lib:packageDebugResources UP-TO-DATE
+> Task :m0c-lib:processDebugNavigationResources UP-TO-DATE
+> Task :m0c-lib:parseDebugLocalResources UP-TO-DATE
+> Task :m0c-lib:generateDebugRFile UP-TO-DATE
+> Task :m0c-lib:compileDebugKotlin UP-TO-DATE
+> Task :m0c-lib:javaPreCompileDebug UP-TO-DATE
+> Task :m0c-lib:compileDebugJavaWithJavac UP-TO-DATE
+> Task :m0c-lib:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :agent:compileDebugKotlin UP-TO-DATE
+> Task :agent:javaPreCompileDebug UP-TO-DATE
+> Task :agent:compileDebugJavaWithJavac UP-TO-DATE
+> Task :agent:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :agent:preDebugUnitTestBuild UP-TO-DATE
+> Task :agent:generateDebugUnitTestStubRFile UP-TO-DATE
+> Task :agent:bundleLibRuntimeToJarDebug
+> Task :agent:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :agent:processDebugJavaRes UP-TO-DATE
+> Task :m0c-lib:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :m0c-lib:processDebugJavaRes UP-TO-DATE
+> Task :mika-loop-core:compileTestKotlin UP-TO-DATE
+> Task :mika-loop-core:compileTestJava NO-SOURCE
+> Task :mika-loop-core:processTestResources UP-TO-DATE
+> Task :mika-loop-core:testClasses UP-TO-DATE
+> Task :mika-loop-core:test UP-TO-DATE
+> Task :m0c-core:compileTestKotlin UP-TO-DATE
+> Task :m0c-core:compileTestJava NO-SOURCE
+> Task :m0c-core:processTestResources NO-SOURCE
+> Task :m0c-core:testClasses UP-TO-DATE
+> Task :m0c-core:test UP-TO-DATE
+> Task :m0c-lib:preDebugUnitTestBuild UP-TO-DATE
+> Task :m0c-lib:generateDebugUnitTestStubRFile UP-TO-DATE
+> Task :m0c-lib:compileDebugUnitTestKotlin UP-TO-DATE
+> Task :m0c-lib:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :m0c-lib:compileDebugUnitTestJavaWithJavac UP-TO-DATE
+> Task :m0c-lib:processDebugUnitTestJavaRes UP-TO-DATE
+> Task :m0c-lib:testDebugUnitTest UP-TO-DATE
+> Task :appui:preBuild UP-TO-DATE
+> Task :appui:preDebugBuild UP-TO-DATE
+> Task :appui:generateDebugBuildConfig UP-TO-DATE
+> Task :appui:generateDebugResources UP-TO-DATE
+> Task :appui:packageDebugResources UP-TO-DATE
+> Task :voice:preBuild UP-TO-DATE
+> Task :voice:preDebugBuild UP-TO-DATE
+> Task :voice:processDebugNavigationResources UP-TO-DATE
+> Task :appui:processDebugNavigationResources UP-TO-DATE
+> Task :appui:parseDebugLocalResources UP-TO-DATE
+> Task :appui:generateDebugRFile UP-TO-DATE
+> Task :voice:generateDebugResources UP-TO-DATE
+> Task :voice:packageDebugResources UP-TO-DATE
+> Task :voice:parseDebugLocalResources UP-TO-DATE
+> Task :voice:generateDebugRFile UP-TO-DATE
+> Task :voice:javaPreCompileDebug UP-TO-DATE
+> Task :appui:javaPreCompileDebug UP-TO-DATE
+> Task :agent:mapDebugSourceSetPaths UP-TO-DATE
+> Task :agent:compileDebugLibraryResources UP-TO-DATE
+> Task :agent:writeDebugAarMetadata UP-TO-DATE
+> Task :m0c-lib:writeDebugAarMetadata UP-TO-DATE
+> Task :voice:writeDebugAarMetadata UP-TO-DATE
+> Task :appui:checkDebugAarMetadata UP-TO-DATE
+> Task :appui:mapDebugSourceSetPaths UP-TO-DATE
+> Task :appui:compileDebugNavigationResources UP-TO-DATE
+> Task :appui:mergeDebugResources UP-TO-DATE
+> Task :appui:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :agent:extractDeepLinksDebug UP-TO-DATE
+> Task :agent:processDebugManifest UP-TO-DATE
+> Task :appui:extractDeepLinksDebug UP-TO-DATE
+> Task :m0c-lib:extractDeepLinksDebug UP-TO-DATE
+> Task :m0c-lib:processDebugManifest UP-TO-DATE
+> Task :voice:extractDeepLinksDebug UP-TO-DATE
+> Task :voice:processDebugManifest UP-TO-DATE
+> Task :appui:processDebugMainManifest UP-TO-DATE
+> Task :appui:processDebugManifest UP-TO-DATE
+> Task :appui:processDebugManifestForPackage UP-TO-DATE
+> Task :m0c-lib:mapDebugSourceSetPaths UP-TO-DATE
+> Task :m0c-lib:compileDebugLibraryResources UP-TO-DATE
+> Task :voice:mapDebugSourceSetPaths UP-TO-DATE
+> Task :voice:compileDebugLibraryResources UP-TO-DATE
+> Task :voice:compileDebugKotlin
+> Task :appui:processDebugResources UP-TO-DATE
+> Task :voice:compileDebugJavaWithJavac NO-SOURCE
+> Task :voice:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :appui:preDebugUnitTestBuild UP-TO-DATE
+> Task :appui:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :agent:generateDebugAssets UP-TO-DATE
+> Task :agent:mergeDebugAssets UP-TO-DATE
+> Task :appui:generateDebugAssets UP-TO-DATE
+> Task :m0c-lib:generateDebugAssets UP-TO-DATE
+> Task :m0c-lib:mergeDebugAssets UP-TO-DATE
+> Task :voice:generateDebugAssets UP-TO-DATE
+> Task :voice:mergeDebugAssets UP-TO-DATE
+> Task :appui:mergeDebugAssets UP-TO-DATE
+> Task :appui:packageDebugUnitTestForUnitTest UP-TO-DATE
+> Task :appui:processDebugUnitTestManifest UP-TO-DATE
+> Task :appui:generateDebugUnitTestConfig UP-TO-DATE
+> Task :voice:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :voice:processDebugJavaRes UP-TO-DATE
+> Task :appui:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :appui:compressDebugAssets UP-TO-DATE
+> Task :appui:generateDebugGlobalSynthetics UP-TO-DATE
+> Task :appui:checkDebugDuplicateClasses UP-TO-DATE
+> Task :appui:desugarDebugFileDependencies UP-TO-DATE
+> Task :appui:mergeExtDexDebug UP-TO-DATE
+> Task :voice:bundleLibRuntimeToDirDebug UP-TO-DATE
+> Task :m0c-lib:bundleLibRuntimeToDirDebug UP-TO-DATE
+> Task :agent:mergeDebugJniLibFolders UP-TO-DATE
+> Task :agent:mergeDebugNativeLibs NO-SOURCE
+> Task :agent:copyDebugJniLibsProjectOnly UP-TO-DATE
+> Task :appui:mergeDebugJniLibFolders UP-TO-DATE
+> Task :m0c-lib:mergeDebugJniLibFolders UP-TO-DATE
+> Task :m0c-lib:mergeDebugNativeLibs NO-SOURCE
+> Task :m0c-lib:copyDebugJniLibsProjectOnly UP-TO-DATE
+> Task :voice:mergeDebugJniLibFolders UP-TO-DATE
+> Task :voice:mergeDebugNativeLibs NO-SOURCE
+> Task :voice:copyDebugJniLibsProjectOnly UP-TO-DATE
+> Task :appui:mergeDebugNativeLibs UP-TO-DATE
+> Task :appui:stripDebugDebugSymbols UP-TO-DATE
+> Task :appui:validateSigningDebug UP-TO-DATE
+> Task :appui:writeDebugAppMetadata UP-TO-DATE
+> Task :appui:writeDebugSigningConfigVersions UP-TO-DATE
+> Task :agent:bundleLibRuntimeToDirDebug
+
+> Task :appui:compileDebugKotlin
+w: file:///Users/cc/code/miodo/.wt/backend-close/appui/src/main/java/dev/pocketagent/appui/MainActivity.kt:501:148 No cast needed.
+
+> Task :appui:compileDebugJavaWithJavac UP-TO-DATE
+> Task :appui:bundleDebugClassesToRuntimeJar UP-TO-DATE
+> Task :appui:bundleDebugClassesToCompileJar UP-TO-DATE
+> Task :appui:processDebugJavaRes UP-TO-DATE
+> Task :appui:dexBuilderDebug UP-TO-DATE
+> Task :appui:mergeProjectDexDebug UP-TO-DATE
+> Task :appui:mergeDebugJavaResource
+
+> Task :appui:compileDebugUnitTestKotlin
+w: file:///Users/cc/code/miodo/.wt/backend-close/appui/src/test/java/dev/pocketagent/appui/closeout/CrossAppRequestCountingTest.kt:144:73 Unnecessary non-null assertion (!!) on a non-null receiver of type 'Pair<String, String>'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/appui/src/test/java/dev/pocketagent/appui/think/RunModeLeakTest.kt:32:45 The corresponding parameter in the supertype 'Planner' is named 'context'. This may cause problems when calling this function with named arguments.
+
+> Task :appui:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :appui:processDebugUnitTestJavaRes UP-TO-DATE
+
+> Task :agent:compileDebugUnitTestKotlin
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/MikaFrozenSnapshotTest.kt:178:74 Unnecessary non-null assertion (!!) on a non-null receiver of type 'ModelSettings'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/MikaFrozenSnapshotTest.kt:179:81 Unnecessary non-null assertion (!!) on a non-null receiver of type 'ModelSettings'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/RunSnapshotOwnershipTest.kt:160:75 Unnecessary non-null assertion (!!) on a non-null receiver of type 'ModelSettings'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/crossapp/fixture/DualAppFixture.kt:422:51 Unnecessary safe call on a non-null receiver of type 'SendProblem'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/crossapp/fixture/DualAppFixture.kt:446:40 Unnecessary safe call on a non-null receiver of type 'SendProblem'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/crossapp/fixture/DualAppFixture.kt:469:98 Unnecessary safe call on a non-null receiver of type 'SendProblem'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/crossapp/fixture/DualAppFixture.kt:570:51 Unnecessary safe call on a non-null receiver of type 'SendProblem'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/crossapp/fixture/DualAppFixture.kt:596:48 Unnecessary safe call on a non-null receiver of type 'SendProblem'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/ActionEffectInLoopTest.kt:216:29 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/BlindBudgetTest.kt:137:29 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/CrossPackageLoopTest.kt:127:29 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/CrossPackageLoopTest.kt:314:21 No cast needed.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/DisplayLostLoopTest.kt:113:21 No cast needed.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/EscapeReadTest.kt:54:29 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/LoadingPageTest.kt:129:29 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/LoopRobustTest.kt:57:29 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/MechanicalRetryLoopTest.kt:47:29 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/ModelFailureTest.kt:215:29 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/OcrFallbackTest.kt:345:25 No cast needed.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/OpenAppSwapTest.kt:200:17 Condition is always 'true'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/OwnerHandoverReasonTest.kt:69:29 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/PopupDismissInLoopTest.kt:196:29 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/ScrollReviewTest.kt:61:29 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/ScrollSearchLoopTest.kt:72:29 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/display/StallWatchTest.kt:187:29 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/mika/MikaRefContractTest.kt:140:31 Unnecessary non-null assertion (!!) on a non-null receiver of type 'Bounds'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/mika/SmsSendTargetTest.kt:201:53 No cast needed.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/mika/SmsSendTargetTest.kt:238:53 No cast needed.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/vision/VisionRoleAccessTest.kt:337:29 No cast needed.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/llm/anthropic/AnthropicChatClientTest.kt:93:36 Unnecessary non-null assertion (!!) on a non-null receiver of type 'Usage'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/llm/anthropic/AnthropicChatClientTest.kt:94:36 Unnecessary non-null assertion (!!) on a non-null receiver of type 'Usage'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/llm/gemini/GeminiChatClientTest.kt:96:36 Unnecessary non-null assertion (!!) on a non-null receiver of type 'Usage'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/llm/gemini/GeminiChatClientTest.kt:97:36 Unnecessary non-null assertion (!!) on a non-null receiver of type 'Usage'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/llm/gemini/GeminiChatClientTest.kt:98:36 Unnecessary non-null assertion (!!) on a non-null receiver of type 'Usage'.
+
+> Task :appui:testDebugUnitTest
+> Task :agent:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :agent:processDebugUnitTestJavaRes UP-TO-DATE
+> Task :agent:testDebugUnitTest
+> Task :appui:mergeLibDexDebug
+> Task :appui:packageDebug
+> Task :appui:createDebugApkListingFileRedirect UP-TO-DATE
+> Task :appui:assembleDebug
+
+BUILD SUCCESSFUL in 3m 37s
+131 actionable tasks: 11 executed, 120 up-to-date
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.5.0/userguide/configuration_cache_enabling.html

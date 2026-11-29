@@ -127,6 +127,8 @@ interface InputBackend {
 /** Test-only injection behavior; production defaults are safe. */
 data class InputPolicy(
     val allowReinjectOnMissingAck: Boolean = false,
+    /** Set only by DispatchGate from a fresh OCR send target and successful owner approval. */
+    val approvedPixelSend: Boolean = false,
 )
 
 /**

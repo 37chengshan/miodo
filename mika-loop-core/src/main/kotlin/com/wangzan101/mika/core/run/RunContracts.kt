@@ -2,6 +2,7 @@ package com.wangzan101.mika.core.run
 
 import com.wangzan101.mika.core.action.ConfirmChoice
 import com.wangzan101.mika.core.agent.Turn
+import com.wangzan101.mika.core.model.Part
 
 @JvmInline value class RunId(val value: String) {
     init { require(value.isNotBlank()) }
@@ -14,6 +15,16 @@ data class RunSpec(
     val goal: String,
     val threadId: String,
     val priorTurns: List<Turn> = emptyList(),
+    /**
+     * D6: the host's memory block for this run, rendered by the app's own live source (it becomes the
+     * `ContextKind.Memory` context). Null means the host injected nothing; the loop's own store is a separate path.
+     */
+    val memory: String? = null,
+    /**
+     * C4: attachment parts the host read for this run's first user message (text extracts, OCR, or an image for a
+     * vision model). Prepended after the task text as user-authored parts; empty means no attachment.
+     */
+    val attachmentParts: List<Part> = emptyList(),
     val provenance: RunProvenance = RunProvenance(),
     /** null 表示默认能力；子 Run 可给严格子集。 */
     val capabilities: Set<String>? = null,

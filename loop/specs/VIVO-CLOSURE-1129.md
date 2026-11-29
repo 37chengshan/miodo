@@ -50,3 +50,76 @@ A1 A2 A4 A5 B1 B3 D1 D2 D3 E1（UI/配对/帧拷贝/诊断）；F4 canTakeScreen
 - 微信 8.0.80：没有任何无障碍树 → 只能走截图 + OCR + 坐标点击（SC 车道）。
 - tt 11-29：基础功能确认没问题。后端完整计划交给 GPT（BACKEND-PLAN-1129.md），前端由我和 Gemini 负责。
 - CI 待处理：RfixReviewFindingsTest 编译失败（defs()），CaptureInlineFallbackTest 2 个失败 → 已交给 Gemini G2（RFIX2）。
+
+## 11-29 00:05 集成（37chengshan/vivo-int，六模块单测全绿）
+- 已合入：
+  - Gemini RFIX2 734a885e
+  - MSP fecc2b31（launch 两条路、V-28 系统 intent、模型失败原因细分、review #3）。冲突已解，统一成一条启动通道：GateScreenPort.launchApp（suspend），内部先走 MSP 的 openApp，再做 rebind；失败统一为 launch_blocked_by_system，并附提示。
+  - CAP-3 d165ada7（无障碍清理竞态）
+  - CAP-1 6bd87fdeb7（msg01 草稿检查、msg02 用例）
+  - SC fb5734f6（微信 OCR B1–B3：无树页面 → OCR 元素、坐标点击、粘贴后回读、发送前核对标题和草稿）
+  - Lane D D1 e33a4ac1a0（vivo-run.sh、run-summary 判定契约、DiagnosticExport）
+  - UI 1b5cdb9c + f68d1e4d（UIAUDIT P0/P1：紧凑输入框、VIRTUAL_KEY 震动、头像淡出、引用条折叠、分享/选择文本、Sheet 回弹、云端提示取消、草稿可保存、开关滑动动画、麦克风折叠）
+- 计划：BACKEND-PLAN-1129.md（GPT）。车道分配：
+  - A → CAP-3 终端（ctx_1dc9d1a7ee11）
+  - B → SC（ctx_df21e0158b72，做 B4/B5）
+  - C → MSP 终端（ctx_9facc901f608）
+  - D → CAP-1 终端（做 D2）
+- 主控待办：
+  - DiagnosticSource 适配器和两个调用点（EngineSession 运行结束时、UI 的导出按钮）
+  - 等 Gemini 审完 UI 两批后做下一批（审批卡 / OwnerCard / NoticeStrips 退场、触控区域 ≥44dp、MenuScrim 淡入淡出）
+- 需上 vivo 才能验证：VIRTUAL_KEY 是否真的震、DisplayAwake 保活、微信 OCR 读和发、输入框真机尺寸。
+
+## 11-29 00:38 集成第二批（六模块单测全绿）
+- 合入：
+  - Lane A a8579f0f（A1 帧新鲜度 at/seq、frameAgeMs；A2 AgentRunService 启动结果和前台等待）。
+    - 主控接线 e1abab81：规划前先 start；startForeground 被拒或失败时，本次发送带原因结束；等待在发送旁边跑，不阻塞规划；没起任务的发送会把服务交还。
+  - Lane B 01d6aac5（B4 发送状态跨进程保留；断链后 Unknown 永不自动重发）+ 1d15ef0c（B5 无树页面矩阵）。B6 已派：短信发送动作 + 给 C 用的审批/提交契约 + API 37 跑 msg01/msg02。
+  - Lane C 9fd3526c（C1 MikaSystemActions 装饰器、C2 MikaFolderFiles）。冲突保留集成侧（SC OCR enrich、MSP openApp、V-28 systemAction）。
+  - Lane D：D1 已合；D2 冷启动闹钟交接（主控接线 9aff1448：session 建好后 drain）；D3 记忆接口 + 排队附件持久化；D4 语音测试补齐。D5 已派。
+- 主控待接线：
+  - B4 `sendRecovery.pending()`：任务卡显示"可能已发、未确认"
+  - C1 SystemActionScreenPort + 宿主 AlarmManager 回读（目前走 V-28 门禁直发，没有闹钟回读）
+  - C2 sandbox 注入 MikaRun.Options
+  - D1 DiagnosticSource 适配器
+  - D3 记忆块进 Mika RunSpec
+  - D2 冷进程里起 EngineSession（目前闹钟在无 Activity 时只记交接，下次开 app 才跑；超过 10 分钟标"需要你"）
+- 未在设备上验证：A2 前台等待、D2 冷链、B4 进程被杀矩阵、C1 日历（宿主 AddEvent 走主屏，适配器会如实拒绝）。
+
+## 11-29 00:55 集成第三批（六模块单测全绿，42ac3bc3）
+- UI 3bedd926（按 Gemini UIREVIEW-1129）：
+  - 输入框边界：清空后行数复位；grown 跨旋转保持；麦克风间距随它一起折叠
+  - 隐形头像不再能被戳；三张底部卡片先折叠再移除；遮罩淡入淡出
+  - 返回键能关闭 NamesCard 和 ShortcutEditor；hint 避让键盘
+  - 滚轮改用 CLOCK_TICK，相机快门去掉双震
+  - 未做：a1-3 槽位重建、a1-5 录音条交叉淡化（AnimatedContent 让 ComposerGateTest 挂掉，已撤回）、热区补齐剩余部分
+  - Gemini 正在复审，结论会写到 UIREVIEW2-1129.md
+- Lane C3 bf12cc60（浏览器路线和页面来源）。注意：不能走 SystemIntent.OpenLink / ShareText，它们只会去主屏。
+- Lane D 拿到临时独占授权，正在做 D6：把 D1/D3/B4/C1/C2/C3 的共享文件接线一次接完。
+- 在做：B6 短信发送和提交契约、C4 文档/OCR/附件。
+
+## 11-29 01:25 集成第四批（六模块单测全绿）
+- 合入：
+  - C4 544cf568（附件、排队存储）
+  - D6 部分接线 90eaeb47（D3 记忆进 RunSpec、C1 闹钟回读、C3 浏览器链、沙箱）
+  - B6 8a43cf18（短信证据、PhoneApprovalContract）
+  - B7 73c576ac（msg01 实为检查器误判；msg02 卡住是发送目标 Compose:Draft:Send 不在 byAlias；run-case 两个用例都 pm clear）
+  - C4b/C5 bea8288b（PDF 用 PdfRenderer + OCR 提文字；常用任务录制回放；能力清单）
+  - UI f3547f62 + d21269e0（UIREVIEW2 修复、录音条淡入、抽屉遮罩按绘制读进度、实时画面拖拽限幅）
+- 进行中：D6b（eco 模型新会话，持 EngineSession/MikaRun/M0cService 临时授权），顺序为 D1 导出 → B4 待确认卡 → C3 浏览器在任务屏打开 → C4 附件 → B7 短信接线 → C5 路线。
+- 模拟器分配：A3 用 emulator-5556，B 用 emulator-5560（D6b 落地后重跑 msg01/msg02 各 3 次）。
+- Lane C 已全部完成，待命。
+- Command Code 额度已用完，新 worker 一律用 eco 模型。
+
+
+## 03:15 (11-29) — release walk + Grok reply style; vivo build ready
+
+- Release walk (emulator-5558, unseeded release of vivo-int): home, composer one→two rows→one, drawer, a finished task conversation. Fixes on ui-1129:
+  - Shortcut pills fade while a draft is typed (layout fixed, taps ignored), and the ready card steps aside on home while the keyboard is up (b85b6087).
+  - "1 steps" is now a plural.
+- tt 11-29 asked for the Grok look: no bubble on replies, a tight gap under the thinking line, a dynamic status. Done:
+  - 77b89f94: replies are text on the page. The thinking row is one line: the dot matrix, a shimmering "Thinking · Ns", and its newest sentence; when done it reads "Thought for Ns ›" and opens the reasoning. No gap under it.
+  - ca78d2ed: reading type is 16/26sp in soft black. Headings and strong are Bold, and the reply spans the full width. Your own message sits on a white bubble.
+- Lane A A4 446f2391 merged. All six module suites green on vivo-int 888cc2ca (pushed).
+- Seeded release APK for the morning vivo pass: scratchpad/vivo-1129/miodo-release-888cc2ca.apk (chmod 600, not shared).
+- emulator-5558 is handed to Lane A for A4. Lane B's msg01/msg02 3x rerun is still pending.

@@ -43,9 +43,26 @@ internal object StopRules {
         is ModelError.TaskBudgetExceeded -> TaskState.Failed(userReason(e), FailKind.TokenLimit)
         is ModelError.DailyBudgetExceeded -> TaskState.Failed(userReason(e), FailKind.TokenLimit)
         is ModelError.ProactiveBudgetExceeded -> TaskState.Failed(userReason(e), FailKind.TokenLimit)
-        is ModelError.RateLimited -> TaskState.Failed(userReason(e), FailKind.Model, FailureCode.ModelRateLimited)
-        is ModelError -> TaskState.Failed(userReason(e), FailKind.Model)
+        is ModelError -> TaskState.Failed(userReason(e), FailKind.Model, modelCode(e))
         else -> TaskState.Failed("模型调用异常:${e.message ?: e::class.simpleName}", FailKind.Model)
+    }
+
+    /**
+     * The machine-readable half of a model failure: the session shows a different sentence and a different next step
+     * for each. Null is a genuine "the model said something unusable", which has no provider cause to name.
+     */
+    private fun modelCode(e: ModelError): FailureCode? = when (e) {
+        is ModelError.RateLimited -> FailureCode.ModelRateLimited
+        is ModelError.Auth, is ModelError.IllegalHeader -> FailureCode.ModelAuth
+        is ModelError.Network, is ModelError.StreamCut -> FailureCode.ModelUnreachable
+        is ModelError.Proxy -> if (e.failure == com.wangzan101.mika.core.net.ProxyFailure.Unreachable) {
+            FailureCode.ModelUnreachable
+        } else {
+            FailureCode.ModelAuth
+        }
+        is ModelError.Server -> if (e.status in 500..599) FailureCode.ModelServer else null
+        is ModelError.ChainFailed -> modelCode(e.primary)
+        else -> null
     }
 
     fun guard(v: GuardVerdict): TaskState.Failed {

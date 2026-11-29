@@ -1,0 +1,418 @@
+11-29 06:41:12.979 I/adbd    (  508): adbd service requested 'shell,v2,TERM=dumb,raw:settings put secure enabled_accessibility_services 'dev.pocketagent.appui.proto/dev.pocketagent.m0c.M0cService''
+11-29 06:41:12.996 V/SettingsShellCmd(  672): putForUser(userId=0, table=secure, key=enabled_accessibility_services, value=dev.pocketagent.appui.proto/dev.pocketagent.m0c.M0cService, tag=null, makeDefault=false, overrideableByRestore=false)
+11-29 06:41:13.032 I/ActivityManager(  672): Start proc 11883:dev.pocketagent.appui.proto/u0a231 for bound-service {dev.pocketagent.appui.proto/dev.pocketagent.m0c.M0cService}
+11-29 06:41:13.613 I/M0C     (11883): svc-connected pkg=dev.pocketagent.appui.proto pid=11883 canRetrieve=true flags=83
+11-29 06:41:13.656 I/M0C-VD-LINK(11883): arm skipped: no pairing key
+11-29 06:41:15.608 I/M0C     (11883): debug-send service=true waitedMs=0
+11-29 06:41:16.868 I/M0C     (11883): fg-event pkg=dev.pocketagent.appui.proto cls=android.widget.FrameLayout
+11-29 06:41:17.136 I/M0C     (11883): fg-event pkg=dev.pocketagent.appui.proto cls=dev.pocketagent.appui.MainActivity
+11-29 06:41:17.427 I/M0C     (11883): fg-event pkg=dev.pocketagent.appui.proto cls=dev.pocketagent.appui.MainActivity
+11-29 06:41:24.770 I/M0C     (11883): plan-ok ms=7029 thought=1128 wrote=169 quiet=2416 at=0 end=28
+11-29 06:41:25.030 I/M0C     (11883): mute outcome=NoTransport pkg=com.google.android.apps.messaging exit=- why=NoTransport
+11-29 06:41:25.035 I/M0C     (11883): task-display skipped mode=Foreground
+11-29 06:41:25.039 I/EngineSession(11883): target-launch-decision service=true display=0 anyVd=false pkg=com.google.android.apps.messaging
+11-29 06:41:25.039 W/EngineSession(11883): launch-main-display-path pkg=com.google.android.apps.messaging activity=com.google.android.apps.messaging.ui.ConversationListActivity
+11-29 06:41:25.617 I/M0C     (11883): fg-event pkg=com.google.android.apps.messaging cls=android.widget.FrameLayout
+11-29 06:41:25.702 I/M0C     (11883): main-capture source=windows windows= chosen=null/null note=ok flags=83 connected=12089ms
+11-29 06:41:25.704 I/M0C     (11883): main-wait rootOnScreen=false verdict=NONE stable=false admitted=false bounds=null screen=1080x2400 pkg=null want=dev.pocketagent.appui.proto
+11-29 06:41:25.813 I/M0C     (11883): main-capture source=windows windows= chosen=null/null note=ok flags=83 connected=12200ms
+11-29 06:41:25.939 I/M0C     (11883): main-capture source=windows windows= chosen=null/null note=ok flags=83 connected=12325ms
+11-29 06:41:26.153 I/M0C     (11883): fg-event pkg=com.google.android.apps.messaging cls=com.google.android.apps.messaging.main.MainActivity
+11-29 06:41:26.155 I/M0C     (11883): fg-event pkg=com.google.android.apps.messaging cls=com.google.android.apps.messaging.main.MainActivity
+11-29 06:41:26.418 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:3* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=12804ms
+11-29 06:41:26.439 I/M0C     (11883): fg-event pkg=dev.pocketagent.appui.proto cls=androidx.compose.ui.platform.ComposeView
+11-29 06:41:26.493 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:4* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=12880ms
+11-29 06:41:26.494 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=dev.pocketagent.appui.proto
+11-29 06:41:26.545 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:4* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=12932ms
+11-29 06:41:26.816 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:5* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=13203ms
+11-29 06:41:26.886 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=13273ms
+11-29 06:41:26.917 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=13303ms
+11-29 06:41:27.115 I/M0C     (11883): main-capture source=windows windows= chosen=null/null note=w838=no_root flags=83 connected=13502ms
+11-29 06:41:27.274 I/M0C     (11883): fg-event pkg=com.google.android.apps.messaging cls=android.view.ViewGroup
+11-29 06:41:27.276 I/M0C     (11883): fg-event pkg=com.google.android.apps.messaging cls=android.view.ViewGroup
+11-29 06:41:27.276 I/M0C     (11883): fg-event pkg=com.google.android.apps.messaging cls=com.google.android.apps.messaging.gaia.expresssignin.BugleExpressSignInActivity
+11-29 06:41:27.277 I/M0C     (11883): fg-event pkg=com.google.android.apps.messaging cls=android.view.ViewGroup
+11-29 06:41:27.279 I/M0C     (11883): fg-event pkg=com.google.android.apps.messaging cls=android.view.ViewGroup
+11-29 06:41:27.462 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:10* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=13848ms
+11-29 06:41:27.463 I/M0C     (11883): fg-event pkg=com.google.android.apps.messaging cls=com.google.android.apps.messaging.gaia.expresssignin.BugleExpressSignInActivity
+11-29 06:41:27.638 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=14025ms
+11-29 06:41:27.730 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=14117ms
+11-29 06:41:27.821 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=14208ms
+11-29 06:41:27.888 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=14275ms
+11-29 06:41:27.920 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=dev.pocketagent.appui.proto
+11-29 06:41:27.922 I/M0C     (11883): observation inc=9cbd7346 gen=1 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=9
+11-29 06:41:27.954 I/M0C     (11883): mute outcome=SkippedOwnerUsing pkg=com.google.android.apps.messaging exit=- why=-
+11-29 06:41:31.061 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=17448ms
+11-29 06:41:31.065 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:31.098 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=17484ms
+11-29 06:41:31.132 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=17519ms
+11-29 06:41:31.133 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:31.134 I/M0C     (11883): observation inc=8445e58f gen=1 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=9
+11-29 06:41:31.158 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=17545ms
+11-29 06:41:31.163 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:31.194 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=17581ms
+11-29 06:41:31.229 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=17616ms
+11-29 06:41:31.231 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:31.232 I/M0C     (11883): observation inc=8445e58f gen=2 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=9
+11-29 06:41:31.239 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=17626ms
+11-29 06:41:31.240 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:31.270 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=17657ms
+11-29 06:41:31.302 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=17689ms
+11-29 06:41:31.303 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:31.304 I/M0C     (11883): observation inc=8445e58f gen=3 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=9
+11-29 06:41:31.820 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=18207ms
+11-29 06:41:31.822 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:31.853 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=18240ms
+11-29 06:41:31.884 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=18271ms
+11-29 06:41:31.885 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:31.886 I/M0C     (11883): observation inc=8445e58f gen=4 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=9
+11-29 06:41:35.846 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=22233ms
+11-29 06:41:35.849 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:35.880 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=22267ms
+11-29 06:41:35.914 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=22301ms
+11-29 06:41:35.915 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:35.916 I/M0C     (11883): observation inc=8445e58f gen=5 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=9
+11-29 06:41:35.927 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=22314ms
+11-29 06:41:35.929 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:35.966 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=22353ms
+11-29 06:41:35.997 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=22383ms
+11-29 06:41:35.997 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:35.998 I/M0C     (11883): observation inc=8445e58f gen=6 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=9
+11-29 06:41:36.004 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=22390ms
+11-29 06:41:36.004 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:36.037 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=22424ms
+11-29 06:41:36.071 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=22458ms
+11-29 06:41:36.076 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:36.077 I/M0C     (11883): observation inc=8445e58f gen=7 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=9
+11-29 06:41:36.271 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=22658ms
+11-29 06:41:36.272 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:36.302 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=22689ms
+11-29 06:41:36.332 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=22719ms
+11-29 06:41:36.333 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:36.334 I/M0C     (11883): observation inc=8445e58f gen=8 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=9
+11-29 06:41:36.339 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=22726ms
+11-29 06:41:36.339 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:36.369 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=22756ms
+11-29 06:41:36.403 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=22790ms
+11-29 06:41:36.405 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:36.405 I/M0C     (11883): observation inc=8445e58f gen=9 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=9
+11-29 06:41:36.414 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=22800ms
+11-29 06:41:36.414 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:36.445 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=22832ms
+11-29 06:41:36.481 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=22868ms
+11-29 06:41:36.483 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:36.484 I/M0C     (11883): observation inc=8445e58f gen=10 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=9
+11-29 06:41:36.846 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=23232ms
+11-29 06:41:36.847 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:36.882 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=23269ms
+11-29 06:41:36.915 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/840:9* chosen=com.google.android.apps.messaging/840 note=ok flags=83 connected=23301ms
+11-29 06:41:36.915 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:36.916 I/M0C     (11883): observation inc=8445e58f gen=11 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=9
+11-29 06:41:36.999 I/M0C     (11883): physical-event request=m1-25b9fa92-call_00_o5i9u6isagjdc8t57vodth4l-1795963296334 kind=accessibility_click sensitive=false
+11-29 06:41:37.179 I/M0C     (11883): fg-event pkg=com.google.android.apps.messaging cls=com.google.android.apps.messaging.main.MainActivity
+11-29 06:41:37.197 I/M0C     (11883): fg-event pkg=com.google.android.apps.messaging cls=com.google.android.apps.messaging.main.MainActivity
+11-29 06:41:37.328 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=23714ms
+11-29 06:41:37.335 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:37.367 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=23754ms
+11-29 06:41:37.400 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=23787ms
+11-29 06:41:37.433 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=23820ms
+11-29 06:41:37.464 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=23851ms
+11-29 06:41:37.465 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:37.465 I/M0C     (11883): observation inc=8445e58f gen=12 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=7
+11-29 06:41:38.134 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=24521ms
+11-29 06:41:38.137 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:38.167 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=24554ms
+11-29 06:41:38.203 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=24589ms
+11-29 06:41:38.203 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:38.204 I/M0C     (11883): observation inc=8445e58f gen=13 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=7
+11-29 06:41:38.215 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=24602ms
+11-29 06:41:38.216 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:38.250 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=24637ms
+11-29 06:41:38.281 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=24668ms
+11-29 06:41:38.282 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:38.283 I/M0C     (11883): observation inc=8445e58f gen=14 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=7
+11-29 06:41:42.388 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=28775ms
+11-29 06:41:42.389 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:42.419 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=28805ms
+11-29 06:41:42.450 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=28837ms
+11-29 06:41:42.450 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:42.451 I/M0C     (11883): observation inc=8445e58f gen=15 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=7
+11-29 06:41:42.458 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=28845ms
+11-29 06:41:42.460 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:42.491 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=28878ms
+11-29 06:41:42.525 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=28912ms
+11-29 06:41:42.527 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:42.528 I/M0C     (11883): observation inc=8445e58f gen=16 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=7
+11-29 06:41:42.533 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=28919ms
+11-29 06:41:42.533 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:42.563 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=28950ms
+11-29 06:41:42.595 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=28982ms
+11-29 06:41:42.597 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:42.598 I/M0C     (11883): observation inc=8445e58f gen=17 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=7
+11-29 06:41:42.777 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=29163ms
+11-29 06:41:42.779 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:42.814 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=29201ms
+11-29 06:41:42.848 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=29235ms
+11-29 06:41:42.850 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:42.851 I/M0C     (11883): observation inc=8445e58f gen=18 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=7
+11-29 06:41:42.857 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=29244ms
+11-29 06:41:42.860 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:42.891 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=29277ms
+11-29 06:41:42.931 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=29318ms
+11-29 06:41:42.933 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:42.934 I/M0C     (11883): observation inc=8445e58f gen=19 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=7
+11-29 06:41:42.940 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=29327ms
+11-29 06:41:42.944 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:42.976 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=29363ms
+11-29 06:41:43.011 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=29398ms
+11-29 06:41:43.013 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:43.014 I/M0C     (11883): observation inc=8445e58f gen=20 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=7
+11-29 06:41:43.353 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=29739ms
+11-29 06:41:43.353 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:43.383 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=29770ms
+11-29 06:41:43.415 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:7* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=29802ms
+11-29 06:41:43.416 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:43.418 I/M0C     (11883): observation inc=8445e58f gen=21 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=7
+11-29 06:41:43.566 I/M0C     (11883): physical-event request=m1-25b9fa92-call_00_drin5fzh9cw0gpmv3aul72fl-1795963302852 kind=accessibility_click sensitive=false
+11-29 06:41:43.973 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=30360ms
+11-29 06:41:44.150 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=30537ms
+11-29 06:41:44.156 I/M0C     (11883): fg-event pkg=com.google.android.inputmethod.latin cls=android.inputmethodservice.SoftInputWindow
+11-29 06:41:44.156 I/M0C     (11883): fg-event pkg=com.google.android.inputmethod.latin cls=android.widget.LinearLayout
+11-29 06:41:44.300 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=30687ms
+11-29 06:41:44.388 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:44.430 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=30817ms
+11-29 06:41:44.545 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=30932ms
+11-29 06:41:44.588 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=30975ms
+11-29 06:41:44.593 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:44.593 I/M0C     (11883): observation inc=8445e58f gen=22 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=8
+11-29 06:41:45.105 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=31492ms
+11-29 06:41:45.110 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:45.142 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=31529ms
+11-29 06:41:45.180 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=31567ms
+11-29 06:41:45.184 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:45.186 I/M0C     (11883): observation inc=8445e58f gen=23 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=8
+11-29 06:41:45.199 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=31586ms
+11-29 06:41:45.202 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:45.233 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=31620ms
+11-29 06:41:45.269 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=31656ms
+11-29 06:41:45.276 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:45.278 I/M0C     (11883): observation inc=8445e58f gen=24 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=8
+11-29 06:41:49.286 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=35673ms
+11-29 06:41:49.291 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:49.322 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=35709ms
+11-29 06:41:49.362 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=35749ms
+11-29 06:41:49.366 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:49.367 I/M0C     (11883): observation inc=8445e58f gen=25 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=8
+11-29 06:41:49.373 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=35760ms
+11-29 06:41:49.378 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:49.411 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=35798ms
+11-29 06:41:49.448 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=35835ms
+11-29 06:41:49.455 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:49.456 I/M0C     (11883): observation inc=8445e58f gen=26 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=8
+11-29 06:41:49.640 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=36026ms
+11-29 06:41:49.644 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:49.677 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=36064ms
+11-29 06:41:49.713 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=36100ms
+11-29 06:41:49.716 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:49.717 I/M0C     (11883): observation inc=8445e58f gen=27 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=8
+11-29 06:41:49.728 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=36115ms
+11-29 06:41:49.731 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:49.767 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=36154ms
+11-29 06:41:49.803 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=36190ms
+11-29 06:41:49.806 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:49.809 I/M0C     (11883): observation inc=8445e58f gen=28 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=8
+11-29 06:41:49.868 I/M0C     (11883): physical-event request=m1-25b9fa92-call_00_k0jdhhjdmfa6kkfz7p535qcx-1795963309634 kind=set_text sensitive=false
+11-29 06:41:49.902 I/M0C     (11883): fg-event pkg=com.google.android.apps.messaging cls=android.view.View
+11-29 06:41:50.542 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=36928ms
+11-29 06:41:50.636 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:50.670 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=37057ms
+11-29 06:41:50.793 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=37180ms
+11-29 06:41:50.831 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=37218ms
+11-29 06:41:50.866 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=37253ms
+11-29 06:41:50.869 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:50.871 I/M0C     (11883): observation inc=8445e58f gen=29 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=8
+11-29 06:41:50.883 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=37270ms
+11-29 06:41:50.886 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:50.916 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=37302ms
+11-29 06:41:50.949 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=37335ms
+11-29 06:41:50.952 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:50.953 I/M0C     (11883): observation inc=8445e58f gen=30 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=8
+11-29 06:41:54.882 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=41268ms
+11-29 06:41:54.888 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:54.919 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=41306ms
+11-29 06:41:54.961 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=41348ms
+11-29 06:41:54.968 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:54.970 I/M0C     (11883): observation inc=8445e58f gen=31 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=8
+11-29 06:41:54.982 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=41369ms
+11-29 06:41:54.986 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:55.020 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=41407ms
+11-29 06:41:55.061 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=41448ms
+11-29 06:41:55.065 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:55.066 I/M0C     (11883): observation inc=8445e58f gen=32 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=8
+11-29 06:41:55.075 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=41462ms
+11-29 06:41:55.080 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:55.118 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=41505ms
+11-29 06:41:55.156 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=41543ms
+11-29 06:41:55.161 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:55.162 I/M0C     (11883): observation inc=8445e58f gen=33 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=8
+11-29 06:41:55.368 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=41755ms
+11-29 06:41:55.371 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:55.414 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=41801ms
+11-29 06:41:55.450 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=41837ms
+11-29 06:41:55.452 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:55.453 I/M0C     (11883): observation inc=8445e58f gen=34 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=8
+11-29 06:41:55.458 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=41845ms
+11-29 06:41:55.464 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:55.495 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=41882ms
+11-29 06:41:55.533 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=41920ms
+11-29 06:41:55.536 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:55.537 I/M0C     (11883): observation inc=8445e58f gen=35 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=8
+11-29 06:41:55.545 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=41932ms
+11-29 06:41:55.549 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:55.580 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=41967ms
+11-29 06:41:55.615 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=42002ms
+11-29 06:41:55.618 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:55.618 I/M0C     (11883): observation inc=8445e58f gen=36 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=8
+11-29 06:41:55.956 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=42342ms
+11-29 06:41:55.962 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:55.998 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=42384ms
+11-29 06:41:56.035 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=42422ms
+11-29 06:41:56.038 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:56.038 I/M0C     (11883): observation inc=8445e58f gen=37 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=8
+11-29 06:41:56.120 I/M0C     (11883): physical-event request=m1-25b9fa92-call_00_4023qedatgizjub4w47z8me0-1795963315453 kind=accessibility_click sensitive=false
+11-29 06:41:56.188 I/M0C     (11883): fg-event pkg=com.google.android.apps.messaging cls=android.view.View
+11-29 06:41:56.484 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=42870ms
+11-29 06:41:56.615 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:56.781 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:8* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=43168ms
+11-29 06:41:57.446 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:14* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=43833ms
+11-29 06:41:57.511 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:20* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=43898ms
+11-29 06:41:57.551 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:20* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=43938ms
+11-29 06:41:57.591 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:20* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=43978ms
+11-29 06:41:57.595 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:57.597 I/M0C     (11883): observation inc=8445e58f gen=38 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=20
+11-29 06:41:58.107 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:20* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=44494ms
+11-29 06:41:58.110 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:58.143 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:20* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=44530ms
+11-29 06:41:58.179 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:20* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=44566ms
+11-29 06:41:58.181 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:58.182 I/M0C     (11883): observation inc=8445e58f gen=39 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=20
+11-29 06:41:58.198 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:20* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=44585ms
+11-29 06:41:58.200 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:58.238 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:20* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=44625ms
+11-29 06:41:58.282 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:20* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=44669ms
+11-29 06:41:58.285 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:41:58.286 I/M0C     (11883): observation inc=8445e58f gen=40 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=20
+11-29 06:41:58.417 I/M0C     (11883): fg-event pkg=com.google.android.inputmethod.latin cls=android.widget.LinearLayout
+11-29 06:41:59.456 I/NetworkScheduler.Stats( 1567): Task com.google.android.gms/com.google.android.gms.gcm.gmsproc.GcmInGmsTaskService started execution. cause:4 exec_start_elapsed_seconds: 35221 [CONTEXT service_id=218 ]
+11-29 06:41:59.467 I/NetworkScheduler.Stats( 1567): Task com.google.android.gms/com.google.android.gms.gcm.gmsproc.GcmInGmsTaskService finished executing. cause:4 result: 1 elapsed_millis: 38 uptime_millis: 38 exec_start_elapsed_seconds: 35221 [CONTEXT service_id=218 ]
+11-29 06:41:59.494 I/NetworkScheduler.Stats( 1567): Task com.google.android.gms/com.google.android.gms.constellation.checker.RefreshGcmTaskService started execution. cause:5 exec_start_elapsed_seconds: 35221 [CONTEXT service_id=218 ]
+11-29 06:41:59.503 I/NetworkScheduler.Stats( 1567): Task com.google.android.gms/com.google.android.gms.constellation.checker.RefreshGcmTaskService finished executing. cause:5 result: 1 elapsed_millis: 17 uptime_millis: 17 exec_start_elapsed_seconds: 35221 [CONTEXT service_id=218 ]
+11-29 06:42:02.833 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:20* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=49219ms
+11-29 06:42:02.835 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:02.868 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:20* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=49255ms
+11-29 06:42:02.903 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:20* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=49289ms
+11-29 06:42:02.904 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:02.905 I/M0C     (11883): observation inc=8445e58f gen=41 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=20
+11-29 06:42:02.917 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:20* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=49304ms
+11-29 06:42:02.917 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:02.950 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:20* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=49337ms
+11-29 06:42:02.982 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:20* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=49369ms
+11-29 06:42:02.983 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:02.984 I/M0C     (11883): observation inc=8445e58f gen=42 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=20
+11-29 06:42:03.169 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:20* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=49556ms
+11-29 06:42:03.170 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:03.205 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:20* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=49591ms
+11-29 06:42:03.238 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:20* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=49625ms
+11-29 06:42:03.243 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:03.244 I/M0C     (11883): observation inc=8445e58f gen=43 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=20
+11-29 06:42:03.258 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:20* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=49644ms
+11-29 06:42:03.261 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:03.294 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:20* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=49681ms
+11-29 06:42:03.334 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:20* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=49721ms
+11-29 06:42:03.335 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:03.336 I/M0C     (11883): observation inc=8445e58f gen=44 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=20
+11-29 06:42:03.462 I/M0C     (11883): physical-event request=m1-25b9fa92-call_00_jh8rjaah7j59zoaap3glzq25-1795963323162 kind=set_text sensitive=false
+11-29 06:42:04.394 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:18* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=50781ms
+11-29 06:42:04.397 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:04.431 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:18* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=50817ms
+11-29 06:42:04.467 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:18* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=50854ms
+11-29 06:42:04.468 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:04.469 I/M0C     (11883): observation inc=8445e58f gen=45 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=18
+11-29 06:42:04.489 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:18* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=50876ms
+11-29 06:42:04.490 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:04.523 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:18* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=50910ms
+11-29 06:42:04.557 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:18* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=50944ms
+11-29 06:42:04.560 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:04.561 I/M0C     (11883): observation inc=8445e58f gen=46 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=18
+11-29 06:42:09.492 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:18* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=55879ms
+11-29 06:42:09.494 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:09.533 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:18* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=55920ms
+11-29 06:42:09.578 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:18* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=55965ms
+11-29 06:42:09.580 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:09.581 I/M0C     (11883): observation inc=8445e58f gen=47 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=18
+11-29 06:42:09.592 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:18* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=55979ms
+11-29 06:42:09.595 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:09.634 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:18* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=56021ms
+11-29 06:42:09.666 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:18* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=56053ms
+11-29 06:42:09.667 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:09.669 I/M0C     (11883): observation inc=8445e58f gen=48 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=18
+11-29 06:42:09.848 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:18* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=56235ms
+11-29 06:42:09.851 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:09.885 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:18* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=56272ms
+11-29 06:42:09.926 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:18* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=56313ms
+11-29 06:42:09.928 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:09.929 I/M0C     (11883): observation inc=8445e58f gen=49 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=18
+11-29 06:42:09.940 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:18* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=56327ms
+11-29 06:42:09.941 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:09.974 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:18* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=56361ms
+11-29 06:42:10.014 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:18* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=56401ms
+11-29 06:42:10.018 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:10.021 I/M0C     (11883): observation inc=8445e58f gen=50 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=18
+11-29 06:42:10.033 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:18* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=56420ms
+11-29 06:42:10.036 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:10.071 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:18* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=56458ms
+11-29 06:42:10.105 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:18* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=56492ms
+11-29 06:42:10.106 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:10.107 I/M0C     (11883): observation inc=8445e58f gen=51 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=18
+11-29 06:42:10.126 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:18* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=56513ms
+11-29 06:42:10.129 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:10.312 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:4* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=56699ms
+11-29 06:42:10.394 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:6* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=56781ms
+11-29 06:42:10.612 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:15* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=56999ms
+11-29 06:42:10.727 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:15* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=57114ms
+11-29 06:42:10.770 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:15* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=57157ms
+11-29 06:42:10.815 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:15* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=57202ms
+11-29 06:42:10.847 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:15* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=57234ms
+11-29 06:42:10.881 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:15* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=57268ms
+11-29 06:42:10.882 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:10.883 I/M0C     (11883): observation inc=8445e58f gen=52 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=15
+11-29 06:42:11.390 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:15* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=57777ms
+11-29 06:42:11.393 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:11.428 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:15* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=57815ms
+11-29 06:42:11.465 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:15* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=57852ms
+11-29 06:42:11.466 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:11.467 I/M0C     (11883): observation inc=8445e58f gen=53 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=15
+11-29 06:42:11.479 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:15* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=57866ms
+11-29 06:42:11.482 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:11.519 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:15* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=57905ms
+11-29 06:42:11.549 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:15* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=57936ms
+11-29 06:42:11.549 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:11.550 I/M0C     (11883): observation inc=8445e58f gen=54 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=15
+11-29 06:42:18.955 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:15* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=65342ms
+11-29 06:42:18.956 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:18.986 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:15* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=65373ms
+11-29 06:42:19.016 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:15* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=65403ms
+11-29 06:42:19.017 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:19.018 I/M0C     (11883): observation inc=8445e58f gen=55 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=15
+11-29 06:42:19.132 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:15* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=65518ms
+11-29 06:42:19.133 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:19.163 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:15* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=65550ms
+11-29 06:42:19.197 I/M0C     (11883): main-capture source=windows windows=com.google.android.apps.messaging/838:15* chosen=com.google.android.apps.messaging/838 note=ok flags=83 connected=65584ms
+11-29 06:42:19.199 I/M0C     (11883): main-wait rootOnScreen=true verdict=ADMITTED stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.google.android.apps.messaging want=com.google.android.apps.messaging
+11-29 06:42:19.200 I/M0C     (11883): observation inc=8445e58f gen=56 active=com.google.android.apps.messaging blocked=false windows=com.google.android.apps.messaging elements=15
+11-29 06:42:19.201 I/M0C     (11883): mika-end run=m1-25b9fa92 ending=done engineReason=none rule=none lastTool=call_00_ufbhlpq3co5dr8zlgtwoaye5/phone_back lastAction=call_00_ufbhlpq3co5dr8zlgtwoaye5/back lastStatus=COMPLETED display=0
+11-29 06:42:19.210 I/M0C     (11883): engine-ended task=m1-25b9fa92
+11-29 06:42:19.718 I/M0C     (11883): fg-event pkg=com.android.systemui cls=android.widget.FrameLayout
+11-29 06:42:19.718 I/M0C     (11883): fg-event pkg=com.android.systemui cls=android.widget.FrameLayout
+11-29 06:42:20.721 I/adbd    (  508): adbd service requested 'shell,v2,TERM=dumb,raw:run-as dev.pocketagent.appui.proto cat files/observe-trace.jsonl'
+11-29 06:42:20.791 I/adbd    (  508): adbd service requested 'shell,v2,TERM=dumb,raw:run-as dev.pocketagent.appui.proto cat files/observe-trace.jsonl.1'

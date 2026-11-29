@@ -45,6 +45,7 @@ class RunModeLeakTest {
                 preference
             },
             engineProbe = { null },
+            foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
         )
 
     @Test
@@ -59,6 +60,7 @@ class RunModeLeakTest {
             clock = { 1_000L },
             runModePreference = { reads += preference; preference },
             engineProbe = { null },
+            foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
         )
         try {
             session.send("first", RunOptions(RunMode.Foreground))

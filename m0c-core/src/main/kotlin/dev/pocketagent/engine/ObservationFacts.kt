@@ -9,6 +9,7 @@ import dev.pocketagent.contracts.ElementRole
 import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.Window
 import dev.pocketagent.contracts.WindowType
+import dev.pocketagent.contracts.observedElement
 
 /**
  * Reads approval/verification facts out of an [Observation]. The conversation
@@ -58,9 +59,10 @@ object ObservationFacts {
         inputElement(observation, pkg)?.value
 
     fun inputElement(observation: Observation, pkg: String): Element? =
-        observation.elements.firstOrNull {
-            it.pkg == pkg && it.role == ElementRole.EDIT_TEXT && it.visible
-        }
+        observation.ocrInput?.takeIf { it.pkg == pkg && it.visible }
+            ?: observation.elements.firstOrNull {
+                it.pkg == pkg && it.role == ElementRole.EDIT_TEXT && it.visible
+            }
 
     fun effect(observation: Observation, pkg: String, recipientRef: String?): EffectDigest? {
         val recipient = recipient(observation, pkg, recipientRef) ?: return null
@@ -102,6 +104,8 @@ object ObservationFacts {
 
     fun observedTarget(request: dev.pocketagent.contracts.ActionRequest, observation: Observation): Element? {
         return when (val params = request.params) {
+            // A point write names the OCR row it will replace; the row itself is the observed target.
+            is dev.pocketagent.contracts.ActionParams.SetTextAt -> observation.observedElement(request.target)
             // A hold resolves the element under it the same way a tap does: it is a coordinate gesture at the
             // element's centre, so the element it acted on is the element at that point.
             dev.pocketagent.contracts.ActionParams.Tap,

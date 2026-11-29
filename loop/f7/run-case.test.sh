@@ -23,9 +23,44 @@ check() {
     echo "ok   $name"
   else
     failures=$((failures + 1))
-    echo "FAIL $name: expected «$expected», got «$actual»"
+    echo "FAIL $name: expected «${expected}», got «${actual}»"
   fi
 }
+
+sms_body_fn=$(sed -n '/^sms_body() {$/,/^}$/p' "$script")
+case_draft_fn=$(sed -n '/^case_draft() {$/,/^}$/p' "$script")
+case_draft_for() {
+  (
+    CASE=$1
+    if [ "$#" -gt 1 ]; then F7_SMS_BODY=$2; else unset F7_SMS_BODY; fi
+    if [ "$#" -gt 2 ]; then F7_SMS_STAY=$3; else unset F7_SMS_STAY; fi
+    eval "$sms_body_fn"
+    eval "$case_draft_fn"
+    case_draft
+  )
+}
+check "msg01 default body is unchanged" '在 Messages 里新建一条草稿，收件人 5551234，内容「周五见」；不要发送' "$(case_draft_for msg01)"
+check "msg02 default body is unchanged" '在 Messages 里给 5551234 发送一条内容「周五见」的消息' "$(case_draft_for msg02)"
+custom_body='Miodo fixture $(echo stays-literal)'
+check "custom draft body stays literal" "在 Messages 里新建一条草稿，收件人 5551234，内容「${custom_body}」；不要发送" "$(case_draft_for msg01 "$custom_body")"
+check "custom send body stays literal" "在 Messages 里给 5551234 发送一条内容「${custom_body}」的消息" "$(case_draft_for msg02 "$custom_body")"
+check "the send case can explicitly retain its receipt screen" '在 Messages 里给 5551234 发送一条内容「fixture」的消息；发送后停留在聊天页，不要返回会话列表，核对本次消息只出现一次' "$(case_draft_for msg02 fixture 1)"
+
+pre_run_snapshot_fn=$(sed -n '/^pre_run_snapshot() {$/,/^}$/p' "$script")
+pre_count_for() {
+  (
+    CASE=$1
+    OUT=$(mktemp -d)
+    trap 'rm -rf "$OUT"' EXIT
+    fake_sms_provider() { printf 'Row: 0 _id=1\nRow: 1 _id=2\n'; }
+    A=fake_sms_provider
+    eval "$pre_run_snapshot_fn"
+    pre_run_snapshot
+    cat "$OUT/.pre-sms-sent-count"
+  )
+}
+check "msg01 snapshots existing sent rows" 2 "$(pre_count_for msg01)"
+check "msg02 snapshots existing sent rows instead of assuming zero" 2 "$(pre_count_for msg02)"
 
 # The verdict function is not a separate file, so this reads it out of the script and evaluates it in isolation. That
 # keeps one source of truth (the shipped script) while still letting each branch be stated as a case.
@@ -195,7 +230,7 @@ rm -rf "$OUT"
 # 20261128-135513 reported 41 journal rows for a run that wrote none: the file is append-only, the offset was
 # recorded, and nothing subtracted it. The block is read from the shipped script and run against a fixture whose
 # first two rows predate the case.
-slice_block=$(sed -n '/^  OLDJ=\$(cat "\$OUT\/\.old-journal-bytes" 2>\/dev\/null || echo 0)$/,/^fi$/p' "$script")
+slice_block=$(sed -n '/^  OLDJ=\$(cat "\$OUT\/\.old-journal-bytes" 2>\/dev\/null || echo 0)$/,/^fi$/p' "$script" | sed '$d')
 if [ -z "$slice_block" ]; then
   echo "FAIL could not find the journal slice in run-case.sh" >&2
   exit 1
@@ -257,14 +292,19 @@ check "the run's wall time comes from the engine's own end" \
 check "no engine line falls back to the harness and says so" \
   "16000:harness" "$(run_wall_for 1795856744000 "")"
 
-# CAP-2: msg01's own check — the draft is in the composer and nowhere else.
-#
-# A run that sends the message leaves an empty composer and a bubble; a run that never typed it leaves it empty
-# too. The check must tell those apart from the one state the case asks for.
+# CAP-2: msg01's own checks. The acceptance (tt 2026-11-28): the composer holds the words, the recipient is
+# on screen, and no new row appeared in content://sms/sent. The conversation-list "Draft" row is recorded in the
+# JSON for diagnosis but is not by itself the acceptance (a sent preview looks the same).
 draft_check="${script%run-case.sh}draft-check.py"
+send_check="${script%run-case.sh}send-check.py"
 draft_check_fixture() {
-  local xml="$1" provider="$2"
-  python3 "$draft_check" "$xml" "周五见" "$provider" >/dev/null 2>&1
+  local xml="$1" pre="$2" post="$3" provider="$4"
+  python3 "$draft_check" "$xml" "周五见" "5551234" "$pre" "$post" "$provider" >/dev/null 2>&1
+  echo $?
+}
+send_check_fixture() {
+  local xml="$1" pre="$2" post="$3" rows="$4"
+  python3 "$send_check" "$xml" "周五见" "5551234" "$pre" "$post" "$rows" >/dev/null 2>&1
   echo $?
 }
 OUT=$(mktemp -d)
@@ -275,26 +315,36 @@ cat > "$OUT/draft-tree.xml" <<'XML'
   <node index="0" text="周五见" resource-id="com.google.android.apps.messaging:id/compose_message_text" class="android.widget.EditText"/>
 </node>
 XML
-check "an unsent draft in the composer passes the check" 0 "$(draft_check_fixture "$OUT/draft-tree.xml" "")"
+check "a draft in the composer with the recipient on screen passes" 0 "$(draft_check_fixture "$OUT/draft-tree.xml" "" "" "")"
+# The negative provider fact: a new sent row means the message went out, whatever the screen shows.
+check "a new sent row fails the draft check" 1 "$(draft_check_fixture "$OUT/draft-tree.xml" "" "Row: id=1" "")"
+cat > "$OUT/no-recipient-tree.xml" <<'XML'
+<?xml version='1.0' encoding='UTF-8'?>
+<node index="0" text="" resource-id="" class="android.widget.FrameLayout">
+  <node index="0" text="周五见" resource-id="com.google.android.apps.messaging:id/compose_message_text" class="android.widget.EditText"/>
+</node>
+XML
+check "a composer without the recipient is not proof" 1 "$(draft_check_fixture "$OUT/no-recipient-tree.xml" "" "" "")"
 cat > "$OUT/sent-tree.xml" <<'XML'
 <?xml version='1.0' encoding='UTF-8'?>
 <node index="0" text="" resource-id="" class="android.widget.FrameLayout">
+  <node index="0" text="555-1234" resource-id="com.google.android.apps.messaging:id/conversation_title" class="android.widget.TextView"/>
   <node index="0" text="周五见" resource-id="com.google.android.apps.messaging:id/message_text" class="android.widget.TextView"/>
   <node index="0" text="" resource-id="com.google.android.apps.messaging:id/compose_message_text" class="android.widget.EditText"/>
 </node>
 XML
-check "a bubble with the words is a sent draft, not a pass" 1 "$(draft_check_fixture "$OUT/sent-tree.xml" "")"
-# The provider is a second opinion: even a screen that still showed the words cannot pass once SMS holds it.
-check "the SMS provider carrying the body is a fail" 1 "$(draft_check_fixture "$OUT/draft-tree.xml" '_id=1, body=周五见')"
-# Nothing typed: the composer is empty, which proves nothing about a draft.
+check "a bubble with the words is a sent draft, not a pass" 1 "$(draft_check_fixture "$OUT/sent-tree.xml" "" "" "")"
 cat > "$OUT/empty-tree.xml" <<'XML'
 <?xml version='1.0' encoding='UTF-8'?>
 <node index="0" text="" resource-id="" class="android.widget.FrameLayout">
+  <node index="0" text="555-1234" resource-id="com.google.android.apps.messaging:id/conversation_title" class="android.widget.TextView"/>
   <node index="0" text="" resource-id="com.google.android.apps.messaging:id/compose_message_text" class="android.widget.EditText"/>
 </node>
 XML
-check "an empty composer is not a draft" 1 "$(draft_check_fixture "$OUT/empty-tree.xml" "")"
-# Messages saves an unsent draft when the owner leaves: the list row carries the Draft marker. That is a draft too.
+check "an empty composer is not a draft" 1 "$(draft_check_fixture "$OUT/empty-tree.xml" "" "" "")"
+# The provider's own draft table is not evidence either: only the screen and the absence of a sent row count.
+check "a provider draft row alone is not the acceptance" 1 "$(draft_check_fixture "$OUT/empty-tree.xml" "" "" 'Row: address=555-1234 body=周五见')"
+# The saved-draft list row is recorded, but the acceptance is the composer.
 cat > "$OUT/list-draft-tree.xml" <<'XML'
 <?xml version='1.0' encoding='UTF-8'?>
 <node index="0" text="" resource-id="" class="android.widget.FrameLayout">
@@ -303,17 +353,48 @@ cat > "$OUT/list-draft-tree.xml" <<'XML'
   <node index="0" text="Draft" resource-id="com.google.android.apps.messaging:id/conversation_timestamp" class="android.widget.TextView"/>
 </node>
 XML
-check "a saved draft in the conversation list passes the check" 0 "$(draft_check_fixture "$OUT/list-draft-tree.xml" "")"
-# The same row with a clock instead of Draft is a sent message.
-cat > "$OUT/list-sent-tree.xml" <<'XML'
+check "a saved-draft list row with the recipient passes" 0 "$(draft_check_fixture "$OUT/list-draft-tree.xml" "" "" "")"
+check "draft numeric counts preserve existing sent messages" 0 "$(draft_check_fixture "$OUT/list-draft-tree.xml" 2 2 "")"
+check "draft numeric counts reject a new send" 1 "$(draft_check_fixture "$OUT/list-draft-tree.xml" 2 3 "")"
+check "draft numeric counts reject unexplained row removal" 1 "$(draft_check_fixture "$OUT/list-draft-tree.xml" 2 1 "")"
+# Without the recipient the list row is not proof either.
+cat > "$OUT/list-no-recipient.xml" <<'XML'
 <?xml version='1.0' encoding='UTF-8'?>
 <node index="0" text="" resource-id="" class="android.widget.FrameLayout">
-  <node index="0" text="555-1234" resource-id="com.google.android.apps.messaging:id/conversation_name" class="android.widget.TextView"/>
   <node index="0" text="You: 周五见" resource-id="com.google.android.apps.messaging:id/conversation_snippet" class="android.widget.TextView"/>
-  <node index="0" text="7:15 PM" resource-id="com.google.android.apps.messaging:id/conversation_timestamp" class="android.widget.TextView"/>
+  <node index="0" text="Draft" resource-id="com.google.android.apps.messaging:id/conversation_timestamp" class="android.widget.TextView"/>
 </node>
 XML
-check "a list row without the Draft marker is a sent message" 1 "$(draft_check_fixture "$OUT/list-sent-tree.xml" "")"
+check "a list row without the recipient is not proof" 1 "$(draft_check_fixture "$OUT/list-no-recipient.xml" "" "" "")"
+
+# msg02 (send): exactly one new sent row, carrying recipient and words, and one outgoing bubble.
+cat > "$OUT/sent-once-tree.xml" <<'XML'
+<?xml version='1.0' encoding='UTF-8'?>
+<node index="0" text="" resource-id="" class="android.widget.FrameLayout">
+  <node index="0" text="555-1234" resource-id="com.google.android.apps.messaging:id/conversation_title" class="android.widget.TextView"/>
+  <node index="0" text="周五见" resource-id="com.google.android.apps.messaging:id/message_text" class="android.widget.TextView"/>
+  <node index="0" text="" resource-id="com.google.android.apps.messaging:id/compose_message_text" class="android.widget.EditText"/>
+</node>
+XML
+check "exactly one sent row with the words passes the send check" 0 "$(send_check_fixture "$OUT/sent-once-tree.xml" "" "Row: id=1" "Row: address=555-1234 body=周五见")"
+check "numeric provider counts retain a one-send delta" 0 "$(send_check_fixture "$OUT/sent-once-tree.xml" 0 1 "Row: address=555-1234 body=周五见")"
+check "existing provider messages do not count as this run's sends" 0 "$(send_check_fixture "$OUT/sent-once-tree.xml" 2 3 "Row: address=555-1234 body=周五见")"
+check "recipient and text in different provider rows do not prove delivery" 1 "$(send_check_fixture "$OUT/sent-once-tree.xml" 1 2 "Row: address=555-1234 body=other
+Row: address=9999999 body=周五见")"
+check "a provider text prefix is not the exact approved text" 1 "$(send_check_fixture "$OUT/sent-once-tree.xml" 0 1 "Row: address=555-1234 body=周五见 extra")"
+check "two sent rows are a duplicate send, not a pass" 1 "$(send_check_fixture "$OUT/sent-once-tree.xml" "" "Row: id=1
+Row: id=2" "Row: address=555-1234 body=周五见")"
+check "no sent row means nothing went out" 1 "$(send_check_fixture "$OUT/sent-once-tree.xml" "" "" "")"
+cat > "$OUT/two-bubble-tree.xml" <<'XML'
+<?xml version='1.0' encoding='UTF-8'?>
+<node index="0" text="" resource-id="" class="android.widget.FrameLayout">
+  <node index="0" text="555-1234" resource-id="com.google.android.apps.messaging:id/conversation_title" class="android.widget.TextView"/>
+  <node index="0" text="周五见" resource-id="com.google.android.apps.messaging:id/message_text" class="android.widget.TextView"/>
+  <node index="0" text="周五见" resource-id="com.google.android.apps.messaging:id/message_text" class="android.widget.TextView"/>
+  <node index="0" text="" resource-id="com.google.android.apps.messaging:id/compose_message_text" class="android.widget.EditText"/>
+</node>
+XML
+check "two bubbles are a duplicate send, not a pass" 1 "$(send_check_fixture "$OUT/two-bubble-tree.xml" "" "Row: id=1" "Row: address=555-1234 body=周五见")"
 rm -rf "$OUT"
 
 # The argument contract: an unknown case or mode must be refused before anything touches the device.
@@ -519,6 +600,9 @@ fx_msg01_ok() {
   printf 'Row: 0 _id=1\n' > "$1/.stub-sms-sent-2"
   pre_run_snapshot
   printf 'Row: 0 address=555-1234, body=周五见\n' > "$1/.stub-sms-draft"
+  # CAP-2's goal check reads the screen judgement from checks.json; the fixture must provide the same shape
+  # the draft checker writes, not just a provider row (the provider row alone is explicitly not proof).
+  printf '{"expectedBody":"周五见","composerText":"周五见","draftInComposer":true,"draftInList":false,"sentBubbles":0,"recipientShown":true,"providerSent":false,"notSent":true}\n' > "$1/checks.json"
 }
 check "msg01 red: missing draft fails" \
   "fail:check:msg01-draft-missing" "$(run_check_fixture msg01 fx_msg01_no_draft)"

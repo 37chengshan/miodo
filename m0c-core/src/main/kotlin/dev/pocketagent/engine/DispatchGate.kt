@@ -4,6 +4,7 @@ import dev.pocketagent.contracts.ActionRequest
 import dev.pocketagent.contracts.ActionResult
 import dev.pocketagent.contracts.ActionStatus
 import dev.pocketagent.contracts.Approval
+import dev.pocketagent.contracts.AuthResult
 import dev.pocketagent.contracts.Clock
 import dev.pocketagent.contracts.EffectDigest
 import dev.pocketagent.contracts.InputBackend
@@ -200,7 +201,18 @@ internal class DispatchGate(
             return GateOutcome(refusal.result, dispatched = false, refusal = refusal)
         }
 
-        val policy = InputPolicy(allowReinjectOnMissingAck = mutations.allowReinjectOnMissingAck)
+        val pixel = request.params as? dev.pocketagent.contracts.ActionParams.TapAt
+        val pixelTarget = SensitivityRules.targetElement(request, fallbackObservation)
+        val policy = InputPolicy(
+            allowReinjectOnMissingAck = mutations.allowReinjectOnMissingAck,
+            // This exception is for a proven WeChat send on a virtual display, not arbitrary sensitive points.
+            // The ordinary send guard, owner approval, final identity/effect checks and ledger all still apply.
+            approvedPixelSend = sendIsAuthorised && approval?.authResult == AuthResult.SUCCESS &&
+                request.target.pkg == "com.tencent.mm" && request.target.displayId > 0 &&
+                fallbackObservation.channel == "ocr" && pixelTarget != null && pixelTarget.ref.startsWith("ocr:") &&
+                pixel != null && pixel.x >= pixelTarget.bounds.left && pixel.x < pixelTarget.bounds.right &&
+                pixel.y >= pixelTarget.bounds.top && pixel.y < pixelTarget.bounds.bottom,
+        )
         try {
             journal.record(
                 taskId = capturedOwner.taskId,
@@ -231,17 +243,6 @@ internal class DispatchGate(
                 }
             }
 
-            // M08c: the send is authorised and about to become physical. The guard writes its "may have executed"
-            // record here — after every check, before anything could reach the screen — so a crash from this point
-            // on leaves evidence that the send might have gone, never a silent gap. The answer is executed, not
-            // swallowed: a record that could not be made durable, or a duplicate the guard saw here, refuses the
-            // barrier instead of dispatching without a record.
-            if (sendIsAuthorised) {
-                config.sendGuard.onDispatchAuthorized(request, approval)?.let { problem ->
-                    val refusal = GateRefusal(refuse(problem.wire), Stage.REJECTED)
-                    return GateOutcome(refusal.result, dispatched = false, refusal = refusal)
-                }
-            }
             val prepared = inputBackend.prepare(
                 request = request,
                 sensitive = sensitive,
@@ -419,6 +420,17 @@ internal class DispatchGate(
                                         (approval.taskId == live.taskId && approval.epoch == live.epoch)
                                 }))
                 }
+                // Preparation/rebind can fail without submitting anything. Reserve only after those checks,
+                // under the commit lock and immediately before physical input; a crash after this point still
+                // leaves the durable "may have executed" record and never permits an automatic resend.
+                if (sendIsAuthorised) {
+                    config.sendGuard.onDispatchAuthorized(request, approval)?.let { problem ->
+                        val refusal = GateRefusal(refuse(problem.wire), Stage.REJECTED)
+                        return@withCommitLock FinalOutcome.Refuse(
+                            GateOutcome(refusal.result, dispatched = false, refusal = refusal),
+                        )
+                    }
+                }
                 try {
                     FinalOutcome.Commit(inputBackend.commit(preparation, policy, physicalGuard))
                 } catch (t: Throwable) {
@@ -513,7 +525,9 @@ internal class DispatchGate(
 
     /** A SetText aimed at a password or one-time-code field: refused, never dispatched. */
     private fun credentialRefusal(request: ActionRequest, observation: Observation): GateRefusal? {
-        if (request.params !is dev.pocketagent.contracts.ActionParams.SetText) return null
+        if (request.params !is dev.pocketagent.contracts.ActionParams.SetText &&
+            request.params !is dev.pocketagent.contracts.ActionParams.SetTextAt
+        ) return null
         if (!SensitivityRules.isCredentialTarget(request, observation)) return null
         return GateRefusal(refuse("sensitive_field"), Stage.REJECTED)
     }

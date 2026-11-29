@@ -123,6 +123,7 @@
     <string name="agent_send_refused_already_pending">I did not send: these words to this conversation may already have gone, and I will not repeat them unconfirmed. Check the conversation first.</string>
     <string name="agent_send_refused_ledger_unavailable">I did not send: I could not save the send record, and an unrecorded send could go twice. Please confirm again.</string>
     <string name="agent_send_refused_unrecognised_control">I did not tap it: I could not tell that this button is Send, so nothing was sent. You can tap Send yourself.</string>
+    <string name="agent_send_refused_we_chat_unreadable">I did not send: I cannot read the WeChat screen, so I cannot confirm the chat title or the input box. Wait for it to settle, open the right chat, and confirm again.</string>
     <string name="agent_trigger_reminder_title">Reminder</string>
     <string name="agent_trigger_not_started">This scheduled task did not start: %1$s</string>
     <string name="agent_trigger_finished">Scheduled task finished.</string>
@@ -285,8 +286,10 @@
     <string name="agent_approval_timed_out">No answer came, so I sent nothing and stopped here.</string>
     <string name="agent_reason_escaped_to_main">%1$s jumped to your own screen and I could not bring it back — take over, or close it and let me try again</string>
     <string name="agent_reason_display_lost">the virtual screen was disconnected</string>
+    <string name="agent_launch_blocked_by_system">the system blocked %1$s from opening on the hidden screen</string>
     <string name="agent_reason_app_closed">the system closed %1$s</string>
     <string name="agent_reason_empty_tree">%1$s draws its own screen and has no readable controls, so the task cannot go on</string>
+    <string name="agent_reason_we_chat_tree">I cannot read the %1$s screen: this page has no readable controls and its picture had no recognized text. Wait for it to settle, or open it in the floating window first.</string>
     <string name="agent_reason_owner_skipped">you skipped the question, so I stopped here</string>
     <string name="agent_reason_owner_timeout">you did not answer in time, so I stopped here</string>
     <string name="agent_confirm_ask">Allow spending %3$s on “%2$s” (%1$s)?</string>
@@ -298,4 +301,9 @@
     <string name="thinking_depth_saved">Thinking depth updated.</string>
     <string name="thinking_depth_failed">Could not save thinking depth.</string>
     <string name="attachment_resend">The queued attachments are no longer available. Select them again and resend.</string>
+    <string name="agent_send_recovery_pending">A message from an earlier run may already have gone out and could not be confirmed. Check that conversation before sending again.</string>
+    <string name="agent_send_recovery_confirmed">When the screen came back I checked: the message did go out.</string>
+    <string name="agent_send_recovery_not_sent">When the screen came back I checked: the message was not sent.</string>
+    <string name="agent_send_recovery_unknown">The screen came back, but I still cannot tell whether the message went out. Check the conversation.</string>
+    <string name="agent_attachment_problem">The attachment “%1$s” could not be read by this run (%2$s).</string>
 </resources>

@@ -335,4 +335,24 @@ class FileFollowUpStoreTest {
             QueueDrain.runOptions(plain).resolveMode(dev.pocketagent.agent.RunMode.Auto),
         )
     }
+
+    @Test
+    fun attachmentsTravelWithTheQueuedLineAcrossARestart() = withTempDir { dir ->
+        val file = dir.resolve("followups.json")
+        val shot = QueuedAttachment("content://media/external/images/1", "image/png", "screenshot.png")
+        val queue = FollowUpQueue(FileFollowUpQueueStore(file))
+        queue.add(item("a1").copy(hasAttachments = true, attachments = listOf(shot)))
+        val reopened = FollowUpQueue(FileFollowUpQueueStore(file)).changes.value.single()
+        assertEquals(listOf(shot), reopened.attachments)
+        assertTrue(reopened.hasAttachments)
+    }
+
+    @Test
+    fun aFileWrittenBeforeAttachmentsLoadsWithTheFlagAndNoUris() = withTempDir { dir ->
+        val file = dir.resolve("followups.json")
+        file.writeText("""[{"id":"a1","conversationId":"c","text":"看图","hasAttachments":true}]""")
+        val loaded = FollowUpQueue(FileFollowUpQueueStore(file)).changes.value.single()
+        assertTrue(loaded.hasAttachments)
+        assertTrue(loaded.attachments.isEmpty())
+    }
 }

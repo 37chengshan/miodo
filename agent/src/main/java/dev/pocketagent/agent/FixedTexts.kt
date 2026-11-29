@@ -41,9 +41,14 @@ object FixedTexts : Texts {
         TextKey.ReasonEngine -> "the phone would not carry out the step"
         TextKey.ReasonUncertain -> "I could not tell whether the last step happened, so I did not repeat it"
         TextKey.ReasonDisplayLost -> "the virtual screen was disconnected"
+        TextKey.LaunchBlockedBySystem ->
+            "the system blocked ${args.getOrNull(0) ?: "the app"} from opening on the hidden screen"
         TextKey.ReasonAppClosed -> "the system closed ${args.getOrNull(0) ?: "the app"}"
         TextKey.ReasonEmptyTree ->
             "${args.getOrNull(0) ?: "the app"} draws its own screen and has no readable controls, so the task cannot go on"
+        TextKey.ReasonWeChatTree ->
+            "I cannot read the ${args.getOrNull(0) ?: "app"} screen: this page has no readable controls and its " +
+                "picture had no recognized text. Wait for it to settle, or open it in the floating window first."
         TextKey.ReasonOwnerSkipped -> "you skipped the question, so I stopped here"
         TextKey.ReasonOwnerTimeout -> "you did not answer in time, so I stopped here"
         TextKey.ConfirmAsk ->
@@ -169,6 +174,11 @@ object FixedTexts : Texts {
         TextKey.SendUnknown -> "I tapped send but couldn't confirm it arrived — please check."
         TextKey.SendNotSent -> "Not sent — the draft is still there, and I didn't retry."
         TextKey.SendUnconfirmed -> "I didn't see the message go out, so I'm not calling it sent — please check the conversation."
+        TextKey.SendRecoveryPending -> "A message from an earlier run may already have gone out and could not be confirmed. Check that conversation before sending again."
+        TextKey.SendRecoveryConfirmed -> "When the screen came back I checked: the message did go out."
+        TextKey.SendRecoveryNotSent -> "When the screen came back I checked: the message was not sent."
+        TextKey.SendRecoveryUnknown -> "The screen came back, but I still cannot tell whether the message went out. Check the conversation."
+        TextKey.AttachmentProblem -> "The attachment “${args.getOrNull(0)}” could not be read by this run (${args.getOrNull(1)})."
         TextKey.SendRefusedWrongApp -> "I did not send: the screen is a different app now. Confirm again."
         TextKey.SendRefusedWrongConversation -> "I did not send: another conversation is open. Confirm again with the right one."
         TextKey.SendRefusedBodyChanged -> "I did not send: the text on screen is not the text you approved. Confirm the new text."
@@ -179,6 +189,9 @@ object FixedTexts : Texts {
         TextKey.SendRefusedAlreadyPending -> "I did not send: these words to this conversation may already have gone, and I will not repeat them unconfirmed. Check the conversation first."
         TextKey.SendRefusedLedgerUnavailable -> "I did not send: I could not save the send record, and an unrecorded send could go twice. Please confirm again."
         TextKey.SendRefusedUnrecognisedControl -> "I did not tap it: I could not tell that this button is Send, so nothing was sent. You can tap Send yourself."
+        TextKey.SendRefusedWeChatUnreadable ->
+            "I did not send: I cannot read the WeChat screen, so I cannot confirm the chat title or the input " +
+                "box. Wait for it to settle, open the right chat, and confirm again."
         TextKey.TriggerReminderTitle -> "Reminder"
         TextKey.TriggerNotStarted -> "This scheduled task did not start: ${args.getOrNull(0)}"
         TextKey.TriggerFinished -> "Scheduled task finished."

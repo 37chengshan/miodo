@@ -65,6 +65,14 @@ enum class SendProblem(val wire: String) {
      * before the card (11-22).
      */
     UnrecognisedControl("send_unrecognised_control"),
+
+    /**
+     * WeChat's chat page has no readable tree, so neither its title nor its draft can be confirmed.
+     *
+     * Its own code so the card can say "turn on WeChat's accessibility mode" rather than "I cannot read the
+     * screen", which sends the owner to our accessibility toggle — the wrong switch.
+     */
+    WeChatUnreadable("send_wechat_unreadable"),
 }
 
 interface SendGuard {

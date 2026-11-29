@@ -20,9 +20,11 @@ internal fun engineSession(
     engineChoice: dev.pocketagent.agent.EngineChoice = dev.pocketagent.agent.EngineChoice.Old,
     /** F5-B: the card's ledger. Installed process-wide so a run can publish without the session knowing the UI. */
     runLedger: dev.pocketagent.agent.runui.TaskRunLedger? = null,
+    foregroundStart: (suspend () -> dev.pocketagent.agent.AgentRunService.ForegroundAwait)? = null,
 ): EngineSession = EngineSession(
     app,
     planner,
+    foregroundStart = foregroundStart ?: { dev.pocketagent.agent.AgentRunService.startAndAwait(app) },
     // Auto / virtual only / foreground. Left out, the engine defaults to Auto and the switch changes nothing.
     runModePreference = { RunModePref.get(app) },
     // Run records (W3b): one file per run, newest 50 kept, in the app's own storage.

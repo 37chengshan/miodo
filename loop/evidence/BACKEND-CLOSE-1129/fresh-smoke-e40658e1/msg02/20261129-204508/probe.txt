@@ -1,0 +1,5 @@
+STATE=Failed
+WAITING=none
+CROSS_APP=none
+LAST_REJECTED=none
+Failed Open Messages

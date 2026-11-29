@@ -288,7 +288,9 @@ object SendEvidence {
                 after.taskId != approved.runId || after.epoch != approved.epoch ||
                 (approved.recipientRef != null &&
                     ObservationFacts.recipient(after, pkg, approved.recipientRef)?.let(::fold) != fold(approved.recipient)) ||
-                ObservationFacts.inputElement(after, pkg) == null
+                (ObservationFacts.inputElement(after, pkg) == null &&
+                    after.channel != dev.pocketagent.agent.mika.OcrObservation.CHANNEL &&
+                    !SmsEvidence.isSms(after))
             ) return DeliveryResult.Unknown
         }
         val words = ObservationFacts.body(before, pkg)?.takeIf { it.isNotBlank() }
@@ -316,13 +318,24 @@ object SendEvidence {
     fun isSendClass(request: ActionRequest, observation: Observation): Boolean {
         val params = request.params
         if (params is ActionParams.EditorAction) {
-            return params.action.trim().lowercase() in SEND_ACTIONS
+            val action = params.action.trim().lowercase()
+            if (action in SEND_ACTIONS) return true
+            if (action != "enter") return false
+            val field = dev.pocketagent.engine.SensitivityRules.targetElement(request, observation) ?: return false
+            // Enter in the recipient/search field commits navigation; Enter in a message composer may send.
+            return (SmsEvidence.isSms(observation) &&
+                (field.ref.contains("compose_message_text") || field.ref.contains("message_input"))) ||
+                (field.pkg == WeChatConversation.PACKAGE &&
+                    WeChatConversation.inputElement(observation)?.ref == field.ref)
         }
         // A tap resolves through the same fact reader the gate uses, so the guard and the risk classifier agree
         // about which element the press hits.
         val target = ObservationFacts.observedTarget(request, observation) ?: return false
         if (target.role == dev.pocketagent.contracts.ElementRole.EDIT_TEXT) return false
         val label = target.label ?: return false
+        // "Send to 555-1234" is Messages' recipient-suggestion row, not the send control. RiskLabels sees the
+        // verb "Send" and would otherwise put an owner card on merely choosing who the conversation is with.
+        if (RECIPIENT_SUGGESTION.containsMatchIn(label)) return false
         return RiskLabels.find(label)?.category == RiskCategory.SEND
     }
 
@@ -385,6 +398,9 @@ object SendEvidence {
 
     /** `send` and the IME's own submit actions. A `search` action commits a query, not a message. */
     val SEND_ACTIONS = setOf("send", "send_message", "ime_action_send", "submit")
+
+    /** Messages labels the recipient result "Send to 555-1234"; that row only chooses the conversation. */
+    private val RECIPIENT_SUGGESTION = Regex("^send\\s+to\\b", RegexOption.IGNORE_CASE)
 
     private fun fold(text: String): String = text.trim().replace(Regex("\\s+"), " ")
 }
@@ -454,7 +470,17 @@ class DraftSendGuard(
             SendCheck.Passed -> null
             is SendCheck.Refused -> check.problem
         }
-        if (verdict != null) return verdict
+        if (verdict != null) {
+            // A WeChat page with no tree is its own switch, not our accessibility service: the card must name the
+            // setting inside WeChat. Other pages keep the general "cannot read the screen" sentence.
+            return if (verdict == SendProblem.Unreadable && draft.pkg == WeChatConversation.PACKAGE &&
+            fresh.channel == dev.pocketagent.agent.mika.OcrObservation.CHANNEL
+        ) {
+                SendProblem.WeChatUnreadable
+            } else {
+                verdict
+            }
+        }
         // M08c: the words to this conversation may already have gone under another action id, an automatic
         // continuation or a resume. The question is asked of the content, not of the ticket that asks it.
         return if (ledger?.conflicts(draft, draft.ledgerKey) == true) SendProblem.AlreadyPending else null
@@ -473,7 +499,15 @@ class DraftSendGuard(
         var ref: ConversationRef? = null
         when (read) {
             ConversationRead.Ambiguous -> if (requireProvenConversation) return SendProblem.AmbiguousConversation
-            ConversationRead.Unreadable -> if (requireProvenConversation) return SendProblem.Unreadable
+            ConversationRead.Unreadable -> if (requireProvenConversation) {
+                return if (request.target.pkg == WeChatConversation.PACKAGE &&
+                    observation.channel == dev.pocketagent.agent.mika.OcrObservation.CHANNEL
+                ) {
+                    SendProblem.WeChatUnreadable
+                } else {
+                    SendProblem.Unreadable
+                }
+            }
             is ConversationRead.Found -> ref = read.ref
         }
         // VD-1124 a15: a send stage's pre-check confirmed one conversation; the card must be for that one. A
@@ -482,12 +516,34 @@ class DraftSendGuard(
         if (conversationMatches?.invoke(ref) == false) {
             return SendProblem.WrongConversation
         }
+        // SMS has no inbox-style route marker either. Bind the number/contact chip's fixed ref and refuse a page
+        // whose visible recipient is not the one the effect digest names. A title-only page has no chip and is
+        // already Unreadable above.
+        var recipientRef: String? = null
+        if (approval.action.target.pkg == WeChatConversation.PACKAGE &&
+            observation.channel == dev.pocketagent.agent.mika.OcrObservation.CHANNEL
+        ) {
+            val title = WeChatConversation.titleElement(observation) ?: return SendProblem.WeChatUnreadable
+            if (!WeChatConversation.sendable(observation)) return SendProblem.WeChatUnreadable
+            val titleText = WeChatConversation.titleText(title.label)
+            if (WeChatConversation.fold(titleText) != WeChatConversation.fold(approval.effectDigest.recipient)) {
+                return SendProblem.WrongConversation
+            }
+            recipientRef = title.ref
+        }
+        if (SmsEvidence.isSms(observation)) {
+            val shown = SmsEvidence.recipient(observation) ?: return SendProblem.Unreadable
+            if (WeChatConversation.fold(shown) != WeChatConversation.fold(approval.effectDigest.recipient)) {
+                return SendProblem.WrongConversation
+            }
+            recipientRef = SmsEvidence.RECIPIENT_REF
+        }
         val ticket = ApprovedSend(
             runId = approval.taskId,
             approvalId = approval.approvalId,
             epoch = approval.epoch,
             pkg = approval.action.target.pkg,
-            recipientRef = null,
+            recipientRef = recipientRef,
             recipient = approval.effectDigest.recipient,
             body = approval.effectDigest.body,
             screenSourced = approval.requiresHumanConfirmation,

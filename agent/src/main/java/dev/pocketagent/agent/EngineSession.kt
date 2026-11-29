@@ -102,6 +102,104 @@ internal suspend fun releaseDisplayRegardlessOfCancellation(
 }
 
 /**
+ * D6/C3: the URL open the browser App route uses, on the **task's display**, never the owner's.
+ *
+ * `SystemIntent.OpenLink` is deliberately not this: it routes to the owner's display, and a task on a hidden
+ * display must not put its page in front of the owner. On a virtual display the only channel that can start an
+ * activity is the lease shell, and the URL travels inside single quotes. That is safe here because [url] rejects
+ * every string that could end the quote or split the argument (a quote, a backslash, whitespace or a control
+ * character) and every scheme but http(s); a model-supplied URL never reaches the shell unchecked.
+ *
+ * Pure so the validator and the command shape are testable without a device; the session owns the launch and the
+ * front-window proof.
+ */
+internal object TaskDisplayBrowser {
+    private const val MAX_URL_CHARS = 2_000
+
+    /** The URL as it may be handed to the shell, or null when it is not a plain http(s) address. */
+    fun url(raw: String): String? {
+        val value = raw.trim()
+        if (value.isEmpty() || value.length > MAX_URL_CHARS) return null
+        if (value.any { it == '\'' || it == '\\' || it.isWhitespace() || it.code < 0x20 || it.code == 0x7f }) return null
+        val parsed = runCatching { android.net.Uri.parse(value) }.getOrNull() ?: return null
+        if (parsed.scheme?.lowercase() !in setOf("http", "https")) return null
+        if (parsed.host.isNullOrBlank()) return null
+        return value
+    }
+
+    /** The lease shell's `am start --display N` with the URL as one quoted argument and the package pinned. */
+    fun command(displayId: Int, url: String, pkg: String): String =
+        "am start --display $displayId -a android.intent.action.VIEW -d '$url' -p ${safePackage(pkg)}"
+
+    /** What `am` printed means nobody will show the page; null is "no shell to ask". */
+    fun refused(output: String?): Boolean {
+        if (output == null) return true
+        val text = output.lowercase()
+        return "error:" in text || "exception" in text ||
+            "unable to resolve" in text || "permission denial" in text
+    }
+
+    /** A package id is letters, digits, dots and underscores; anything else is dropped, never passed through. */
+    fun safePackage(pkg: String): String = pkg.filter { it.isLetterOrDigit() || it == '.' || it == '_' }
+}
+
+/**
+ * B4: the send a run tapped but could not read, and its one chance to be settled by a returning screen.
+ *
+ * The session calls [noteUnknown] from `finishSend` when the gate reported an unknown action and the settled screen
+ * is null — the display link dropped before anything could be read. When the run's screen comes back (a
+ * continuation on the owner's display), the session reads it once and calls [settleFromReturningScreen], which
+ * delegates to `SendLedger.reconcile`: read-only, and null when the record was already settled.
+ *
+ * Deliberately a value, not a coroutine: the rule is "never send from this path", and a class with no send method
+ * is what makes that checkable rather than a promise in a comment.
+ */
+internal class PendingSendRescue(
+    private val recovery: dev.pocketagent.agent.crossapp.PendingSendRecovery,
+    private val bubbles: dev.pocketagent.agent.crossapp.BubbleReader,
+) {
+    /** One attempt: the ledger key, the screen before the tap, and the approved words (for the conversation proof). */
+    data class Attempt(
+        val key: String,
+        val before: dev.pocketagent.contracts.Observation,
+        val approved: dev.pocketagent.agent.crossapp.ApprovedSend?,
+    )
+
+    @Volatile
+    var attempt: Attempt? = null
+        private set
+
+    /** Remembers the send the screen could not settle. Called only when the tap was reserved and the after-read failed. */
+    fun noteUnknown(
+        key: String,
+        before: dev.pocketagent.contracts.Observation,
+        approved: dev.pocketagent.agent.crossapp.ApprovedSend?,
+    ) {
+        attempt = Attempt(key, before, approved)
+    }
+
+    /** A settled key is no longer this rescue's to watch; a later attempt with another key replaces it. */
+    fun settled(key: String) {
+        if (attempt?.key == key) attempt = null
+    }
+
+    /**
+     * Settle from the screen that came back. Null when there was nothing to attempt or the record was already
+     * settled; the reservation keeps blocking either way. The outcome does not rewrite a settled record.
+     */
+    fun settleFromReturningScreen(
+        after: dev.pocketagent.contracts.Observation,
+    ): dev.pocketagent.agent.crossapp.DeliveryResult? {
+        val pending = attempt ?: return null
+        val result = runCatching {
+            recovery.settleFromScreen(pending.key, pending.before, after, pending.approved, bubbles)
+        }.getOrNull() ?: return null
+        if (result != dev.pocketagent.agent.crossapp.DeliveryResult.Unknown) attempt = null
+        return result
+    }
+}
+
+/**
  * The bundled app guides, loaded once per process.
  *
  * Knowledge is an enhancement: any failure here answers null, and the task runs exactly as it did before the
@@ -288,6 +386,8 @@ class EngineSession(
      * cannot run the accessibility service's main-thread bridge sets false.
      */
     private val confirmTargetLaunch: Boolean = true,
+    /** The platform foreground transition; tests can hold it without pretending a service is already running. */
+    private val foregroundStart: suspend () -> AgentRunService.ForegroundAwait = { AgentRunService.startAndAwait(context) },
     /**
      * W1d: the device-care facade (wake locks, the unlock gate, the mute ledger).
      *
@@ -378,6 +478,22 @@ class EngineSession(
         )
     }
 
+    /** B4: the one adapter over the durable ledger; it exposes no send, only what may be settled read-only. */
+    private val sendRecovery by lazy {
+        dev.pocketagent.agent.crossapp.PendingSendRecovery(sendLedger)
+    }
+
+    /**
+     * B4: a send whose screen went away before it could be read.
+     *
+     * The attempt (its key and the screen before the tap) is remembered by [finishSend] and settled when the run's
+     * screen comes back — a continuation on the owner's display after a display loss. It is a value with one
+     * read-only operation; nothing here can send.
+     */
+    private val pendingSendRescue by lazy {
+        PendingSendRescue(sendRecovery, sendBubbles)
+    }
+
     /**
      * M08b: the guard the engine is built with.
      *
@@ -385,21 +501,68 @@ class EngineSession(
      * cached answer is how a screen-sourced draft would slip through a mode that was still "every" when the run
      * started.
      */
-    private val sendConversations = ConversationReader.byEvidence { it.chatEvidence }
-    private val sendBubbles = BubbleReader.byEvidence { it.chatEvidence }
+    private val inboxConversations = ConversationReader.byEvidence { it.chatEvidence }
+    /**
+     * The production conversation reader: WeChat has no inbox route marker, so its title and input box are the
+     * evidence; every other app keeps the existing `chatEvidence` route.
+     */
+    private val sendConversations = ConversationReader { observation ->
+        when (dev.pocketagent.engine.ObservationFacts.foregroundPackage(observation)) {
+            dev.pocketagent.agent.crossapp.WeChatConversation.PACKAGE ->
+                dev.pocketagent.agent.crossapp.WeChatConversation.read(observation)
+            // B6/B7: Messages has no `conv:` marker; the To field/header was turned into one by the evidence
+            // adapter, so the reader sees the same route the gate's backend and the card were built from.
+            dev.pocketagent.engine.SmsObservationEvidence.PACKAGE ->
+                // A stage screen read is raw; the evidence adapter is applied here so the reader sees the To-field
+                // route the gate's own backend will also produce.
+                dev.pocketagent.agent.crossapp.SmsEvidence.conversations()
+                    .of(dev.pocketagent.agent.crossapp.SmsEvidence.withEvidence(observation))
+            else -> inboxConversations.of(observation)
+        }
+    }
+
+    /**
+     * B6/B7: an SMS bubble's direction comes from the id/geometry the evidence adapter added, not from the raw
+     * element (Messages' rows carry no `chatEvidence` until [SmsObservationEvidence] runs).
+     */
+    private val sendBubbles = BubbleReader { element ->
+        if (element.pkg == dev.pocketagent.engine.SmsObservationEvidence.PACKAGE) {
+            dev.pocketagent.agent.crossapp.SmsEvidence.bubbles().of(element)
+        } else {
+            dev.pocketagent.agent.crossapp.BubbleReader.byEvidence { it.chatEvidence }.of(element)
+        }
+    }
+    /** 完全放手: read at every check, never cached (a mid-run switch must apply to the next send). */
+    private fun handsOffNow(): Boolean =
+        runCatching { settingsPort?.read(setOf(SettingId.ApprovalMode))?.get(SettingId.ApprovalMode) }
+            .getOrNull() == "hands_off"
+
+    /** Who answered a card: the one fact only the authenticator knows. */
+    private val sendOwnerAuth = OwnerAuth { approval ->
+        if (engine()?.authenticator?.confirmedByOwner(approval) == true) ApprovalOrigin.Owner
+        else ApprovalOrigin.Unknown
+    }
+
+    /**
+     * B6/B7: Lane B's phone contract over the same durable book and ledger. The SMS send stage uses it so an SMS send
+     * is one card on the production gate, not a second approval path.
+     */
+    private val phoneApproval by lazy {
+        dev.pocketagent.agent.crossapp.PhoneApprovalContract(
+            drafts = sendDrafts,
+            ledger = sendLedger,
+            ownerAuth = sendOwnerAuth,
+            handsOff = { handsOffNow() },
+        )
+    }
+
     private val sendGuard: dev.pocketagent.engine.SendGuard by lazy {
         SendWiring.guard(sendDrafts, SendWiring.SendGuardOptions(
-            handsOff = {
-                runCatching { settingsPort?.read(setOf(SettingId.ApprovalMode))?.get(SettingId.ApprovalMode) }
-                    .getOrNull() == "hands_off"
-            },
+            handsOff = { handsOffNow() },
             ledger = sendLedger,
             conversations = sendConversations,
             bubbles = sendBubbles,
-            ownerAuth = OwnerAuth { approval ->
-                if (engine()?.authenticator?.confirmedByOwner(approval) == true) ApprovalOrigin.Owner
-                else ApprovalOrigin.Unknown
-            },
+            ownerAuth = sendOwnerAuth,
             requireProvenConversation = true,
             // VD-1124 a15: when a cross-app send stage has confirmed a conversation, the card must be for that one.
             // A single-app run never calls confirmConversation, so this answers true and nothing changes for it.
@@ -739,7 +902,53 @@ class EngineSession(
      * production value is the app's own file.
      */
     private val followUps = queue ?: FollowUpQueue(FileFollowUpQueueStore(File(context.filesDir, "followups.json")))
-    private val queuedAttachments = mutableMapOf<String, List<OutgoingAttachment>>()
+
+    /**
+     * C4: the queued line's attachment bytes, one directory per conversation.
+     *
+     * The queue file carries the text and a `hasAttachments` flag; a process restart used to find the flag and not
+     * the file, so the line had to be sent again. This store writes the bytes atomically before the queue entry, and
+     * refuses to hand a line's file to a different conversation.
+     */
+    private fun queuedAttachmentStore(
+        conversation: String,
+    ): dev.pocketagent.agent.mika.capabilities.MikaQueuedAttachments =
+        dev.pocketagent.agent.mika.capabilities.MikaQueuedAttachments(
+            dir = File(File(context.filesDir, QUEUED_ATTACHMENT_DIR), safeConversationDir(conversation)),
+            conversationId = conversation,
+        )
+
+    /** A conversation id is generated here, but a directory name still never takes a path separator from input. */
+    private fun safeConversationDir(id: String): String =
+        id.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.takeIf { it.isNotEmpty() }
+            ?: id.hashCode().toString()
+
+    /**
+     * C4: a line that moves into another conversation keeps its bytes.
+     *
+     * `carryOver` moves only the queue entries (a plan's line is not the chat's), and items of a dropped conversation
+     * can never run again. This moves the former and deletes the latter, so a carried scheduled line still has its
+     * attachment and no orphan file outlives its line.
+     */
+    private fun carryQueuedAttachments(
+        carried: List<QueuedFollowUp>,
+        previousOwners: Map<String, String>,
+        keptIds: Set<String>,
+    ) {
+        (previousOwners.keys - keptIds).forEach { id ->
+            previousOwners[id]?.let { owner -> queuedAttachmentStore(owner).remove(id) }
+        }
+        carried.forEach { item ->
+            val old = previousOwners[item.id] ?: return@forEach
+            if (old == item.conversationId) return@forEach
+            val found = queuedAttachmentStore(old).take(item.id)
+            if (found is dev.pocketagent.agent.mika.capabilities.QueuedAttachmentLookup.Found) {
+                if (queuedAttachmentStore(item.conversationId).put(item.id, found.attachments)) {
+                    queuedAttachmentStore(old).remove(item.id)
+                }
+            }
+        }
+    }
     private var activeModelTrace: ModelTrace? = null
     private var crossAppAttachments: Pair<String, List<OutgoingAttachment>>? = null
 
@@ -810,6 +1019,9 @@ class EngineSession(
     /** b17 item 2: the set the owner approved for this staged task; null for a single-app plan (no card). */
     @Volatile private var approvedPackagesForThisRun: dev.pocketagent.agent.AllowedApps? = null
 
+    /** Review #3 (b): the sentence that started this run, for "the owner named the other app" in a single-app plan. */
+    @Volatile private var ownerTextForRun: String? = null
+
     /** The window key of the run in flight when it came from a scheduled task, so its outcome can be recorded. */
     private var activeWindowKey: String? = null
 
@@ -874,6 +1086,15 @@ class EngineSession(
         recorder = routineRecorder,
         settings = ::routineSettings,
     )
+
+    /**
+     * C5: Mika's own routes, one session, in Mika's own format.
+     *
+     * Deliberately not the old `routines` directory: `RouteMatcher`/`RouteReplay` read [RouteCodec] files, and
+     * pointing them at the legacy `RoutineRepository` format would be a reader for a file nobody writes.
+     */
+    private val mikaRouteStore =
+        dev.pocketagent.agent.mika.capabilities.MikaRouteStore(File(context.filesDir, "routes"))
 
     /**
      * The two W4b switches, read from the same preferences file appui writes (`"app"`).
@@ -959,6 +1180,42 @@ class EngineSession(
     private var activeRequestId: String? = null
 
     /**
+     * D1: the run whose release summary is being collected, and the engine it was frozen on.
+     *
+     * The export is written from facts this session already holds (the task row and its clock, the usage book, the
+     * gate's journal, the calls the adapter reported) precisely because the debug model trace is unavailable in a
+     * release build — the case the export exists for. See [buildRunDiagnostic].
+     */
+    private data class RunExport(
+        val runId: String,
+        val engine: String,
+        val startedAtMs: Long,
+        val taskText: String,
+    )
+
+    @Volatile
+    private var exportingRun: RunExport? = null
+
+    /** The model calls reported for a run, in arrival order. Per run id: a late ending cannot read the next run's. */
+    private val exportTurns =
+        java.util.concurrent.ConcurrentHashMap<String, MutableList<dev.pocketagent.agent.mika.MikaTraceEvent>>()
+
+    /** What the gate journaled for a run, captured before [engine]'s handle is ended. */
+    private val exportJournal =
+        java.util.concurrent.ConcurrentHashMap<String, List<dev.pocketagent.contracts.JournalEvent>>()
+
+    /** What the Mika port recorded for its run (action + status), handed over by `MikaRun.Finished`. */
+    private val exportActions =
+        java.util.concurrent.ConcurrentHashMap<String, List<dev.pocketagent.agent.mika.GateScreenPort.GateAction>>()
+
+    /** The newest run's built summary; [exportProblemLog] writes it, and the run-end hook has already written it. */
+    @Volatile
+    private var lastRunDiagnostic: dev.pocketagent.agent.usage.RunDiagnostic? = null
+
+    /** One export per run: finish, Stop and the release finally all funnel through [completeRunDiagnostic]. */
+    private val exportedRuns = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+
+    /**
      * Every run's frozen models, **by its own id**. There is no shared "current" slot a stale thread could write.
      *
      * R4 P1: Stop cancels the old job but does not wait for its thread. A thread that reached a later lookup could
@@ -969,6 +1226,8 @@ class EngineSession(
 
     /** The request id of each frozen run, so a continuation/stage of run A cannot inherit run B's message id. */
     private val requestIdByRun = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val preparedAttachmentsByRun = java.util.concurrent.ConcurrentHashMap<String,
+        dev.pocketagent.agent.mika.capabilities.AttachmentParts>()
 
     /**
      * Freezes [runId]'s models now, before any screen step or picture can resolve one for itself.
@@ -999,6 +1258,7 @@ class EngineSession(
     private fun clearRunState(runId: String) {
         runModelsById.remove(runId)
         requestIdByRun.remove(runId)
+        preparedAttachmentsByRun.remove(runId)
     }
 
     /**
@@ -1015,6 +1275,290 @@ class EngineSession(
 
     /** The usage book, for a host that shows a summary (the settings page's usage row). */
     fun usageBook(): dev.pocketagent.agent.usage.UsageBook = usage
+
+    /**
+     * D1: the UI's "export problem log".
+     *
+     * Writes the latest run's sanitized summary (never the task text, unless a caller asks for content) to the app's
+     * external `diagnostics/` directory, where `adb pull` reaches it without run-as. Every run already writes one
+     * when it ends; this returns the same facts for an owner-initiated copy, or null when no run has happened.
+     */
+    fun exportProblemLog(): java.io.File? {
+        val run = latestRunDiagnostic() ?: return null
+        return runCatching {
+            dev.pocketagent.agent.usage.DiagnosticExport.write(context.applicationContext, run, includeContent = false)
+        }.getOrNull()
+    }
+
+    /** D1: the summary the exporter would write right now (the newest run, even while it is still ending). */
+    internal fun latestRunDiagnostic(): dev.pocketagent.agent.usage.RunDiagnostic? =
+        lastRunDiagnostic ?: exportingRun?.let { run ->
+            buildRunDiagnostic(
+                run = run,
+                endedAtMs = clock(),
+                finalState = taskRowOf()?.state?.name ?: "Unknown",
+                endReason = taskRowOf()?.reason,
+                startFailure = null,
+                journal = exportJournal[run.runId].orEmpty(),
+                actions = exportActions[run.runId].orEmpty(),
+                turns = turnsOf(run.runId),
+            )
+        }
+
+    /** D1: starts collecting one run's export facts. Called where the run id becomes the live one. */
+    private fun beginRunExport(runId: String, taskText: String) {
+        exportingRun = RunExport(
+            runId = runId,
+            engine = activeEngine.name.lowercase(),
+            startedAtMs = clock(),
+            taskText = taskText,
+        )
+        exportTurns.remove(runId)
+        exportActions.remove(runId)
+        exportJournal.remove(runId)
+    }
+
+    /** D1: one model call reported by the Mika adapter, regardless of whether the debug trace exists. */
+    private fun noteExportTurn(event: dev.pocketagent.agent.mika.MikaTraceEvent) {
+        val runId = event.runId.ifEmpty { exportingRun?.runId ?: activeRunId ?: return }
+        val list = exportTurns.computeIfAbsent(runId) {
+            java.util.Collections.synchronizedList(mutableListOf())
+        }
+        synchronized(list) {
+            if (list.size < EXPORT_TURNS_CAP) list += event
+        }
+    }
+
+    /** D1: the Mika port's own actions, handed over once when the run finishes. */
+    private fun noteExportActions(finished: dev.pocketagent.agent.mika.MikaRun.Finished) {
+        exportActions[finished.runId] = finished.actions
+    }
+
+    /** D1: the gate's journal, read before the engine handle for this run is ended. Idempotent per run. */
+    private fun captureExportJournal(runId: String) {
+        if (exportJournal.containsKey(runId)) return
+        val events = runCatching { engine()?.currentEngine?.journalEvents }.getOrNull().orEmpty()
+        if (events.isNotEmpty()) exportJournal.putIfAbsent(runId, events)
+    }
+
+    /**
+     * D1: one run ended — write its release summary.
+     *
+     * Idempotent by run id, because three funnels can reach it: the normal ending ([finishRun]), the owner's
+     * [stop], and the release `finally` (which also catches a run that never returned a `LoopResult`). The write
+     * is on the IO lane: it creates a directory and a file, and none of that belongs on Main.
+     */
+    private fun completeRunDiagnostic(
+        runId: String,
+        finalState: String? = null,
+        endReason: String? = null,
+        startFailure: String? = null,
+    ) {
+        if (!exportedRuns.add(runId)) return
+        val run = exportingRun?.takeIf { it.runId == runId }
+        if (run == null) {
+            // A send that never became a run has no task row, no usage and no journal; there is nothing to export.
+            exportedRuns.remove(runId)
+            return
+        }
+        captureExportJournal(runId)
+        val row = taskRowOf()
+        val diagnostic = buildRunDiagnostic(
+            run = run,
+            endedAtMs = clock(),
+            finalState = finalState ?: row?.state?.name ?: "Unknown",
+            endReason = endReason ?: row?.reason,
+            startFailure = startFailure,
+            journal = exportJournal[runId].orEmpty(),
+            actions = exportActions[runId].orEmpty(),
+            turns = turnsOf(runId),
+        )
+        lastRunDiagnostic = diagnostic
+        // The per-run lists are only needed until this summary exists; a stopped run kept for fifteen seconds must
+        // not pin a long turn list for the life of the session.
+        exportTurns.remove(runId)
+        exportActions.remove(runId)
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                dev.pocketagent.agent.usage.DiagnosticExport.write(
+                    context.applicationContext,
+                    diagnostic,
+                    includeContent = false,
+                )
+            }.onFailure { Log.w("EngineSession", "diagnostic export failed (${it.javaClass.simpleName})") }
+        }
+    }
+
+    /** The last task row: the card the ended run left, which carries its final state and reason. */
+    private fun taskRowOf(): Row.Task? =
+        state.value.rows.lastOrNull { it is Row.Task } as? Row.Task
+
+    private fun turnsOf(runId: String): List<dev.pocketagent.agent.mika.MikaTraceEvent> =
+        exportTurns[runId]?.let { list -> synchronized(list) { list.toList() } }.orEmpty()
+
+    /**
+     * D1: the export document's facts, built from what this session already holds.
+     *
+     * Turns and errors come from the adapter's reported calls (available with no debug trace); actions from the Mika
+     * port or the old loop's record; approvals from the gate's journal. Only ids, names, wire words and durations —
+     * the task text is present in the object (the exporter drops it unless `includeContent`) and no message body or
+     * recipient ever leaves the journal into this summary.
+     */
+    private fun buildRunDiagnostic(
+        run: RunExport,
+        endedAtMs: Long,
+        finalState: String,
+        endReason: String?,
+        startFailure: String?,
+        journal: List<dev.pocketagent.contracts.JournalEvent>,
+        actions: List<dev.pocketagent.agent.mika.GateScreenPort.GateAction>,
+        turns: List<dev.pocketagent.agent.mika.MikaTraceEvent>,
+    ): dev.pocketagent.agent.usage.RunDiagnostic {
+        val usage = runCatching { usage.runUsage(run.runId) }.getOrNull()
+        val timeline = runCatching { runObserver?.timeline().orEmpty() }.getOrDefault(emptyList())
+        val turnRows = if (turns.isNotEmpty()) {
+            turns.map { event ->
+                dev.pocketagent.agent.usage.TurnDiagnostic(
+                    turn = event.turn,
+                    phase = event.phase,
+                    model = event.model,
+                    firstTokenMs = event.firstTokenMs,
+                    durationMs = event.durationMs,
+                    // The trace names the call the model emitted; whether the gate ran it is the action row's fact.
+                    toolCalls = event.toolCalls.map { call ->
+                        dev.pocketagent.agent.usage.ToolCallDiagnostic(call.name, "proposed")
+                    },
+                )
+            }
+        } else {
+            // The old loop reports model calls through the run record rather than through the Mika adapter.
+            timeline.mapNotNull { step ->
+                step.modelCall?.let { call ->
+                    dev.pocketagent.agent.usage.TurnDiagnostic(
+                        turn = step.index,
+                        phase = step.action,
+                        model = call.model,
+                        firstTokenMs = null,
+                        durationMs = call.latencyMs,
+                    )
+                }
+            }
+        }
+        val actionRows = if (actions.isNotEmpty()) {
+            actions.map { action ->
+                dev.pocketagent.agent.usage.ActionDiagnostic(
+                    actionId = action.toolCallId,
+                    kind = action.kind,
+                    state = action.status.name.lowercase(),
+                )
+            }
+        } else {
+            timeline.filter { it.action != "observe" }.map { step ->
+                dev.pocketagent.agent.usage.ActionDiagnostic(
+                    actionId = "${step.index}",
+                    kind = step.action,
+                    state = step.effect ?: "recorded",
+                    durationMs = step.durationMs,
+                )
+            }
+        }
+        val errors = turns.mapNotNull { event ->
+            event.error?.let { error ->
+                dev.pocketagent.agent.usage.ErrorDiagnostic(
+                    phase = event.phase,
+                    category = error,
+                    message = null,
+                )
+            }
+        }
+        val approvals = approvalsOf(journal)
+        return dev.pocketagent.agent.usage.RunDiagnostic(
+            runId = run.runId,
+            engine = run.engine,
+            startedAtUtc = utcOf(run.startedAtMs),
+            endedAtUtc = utcOf(endedAtMs),
+            wallMs = (endedAtMs - run.startedAtMs).coerceAtLeast(0),
+            firstTokenMs = turns.mapNotNull { it.firstTokenMs }.minOrNull(),
+            finalState = finalState,
+            endReason = endReason,
+            startFailure = startFailure,
+            turns = turnRows,
+            actions = actionRows,
+            approvals = approvals,
+            usage = usage?.let { spend ->
+                dev.pocketagent.agent.usage.UsageDiagnostic(
+                    inputTokens = spend.cost.inputTokens,
+                    outputTokens = spend.cost.outputTokens,
+                    cachedInputTokens = spend.cost.cachedInputTokens,
+                    reasoningTokens = spend.cost.reasoningTokens,
+                    calls = spend.cost.calls,
+                    callsWithoutUsage = spend.cost.callsWithoutUsage,
+                )
+            },
+            errors = errors,
+            evidence = dev.pocketagent.agent.usage.EvidenceDiagnostic(
+                // The debug trace's presence is the build's fact, not this run's: release builds have none by design.
+                modelTrace = runCatching { ModelTrace.forRun(context.applicationContext, run.runId) != null }.getOrDefault(false),
+                observeTrace = runCatching { engine()?.observeTrace?.enabled == true }.getOrDefault(false),
+                journal = journal.isNotEmpty(),
+            ),
+        )
+    }
+
+    /**
+     * D1: one card per journaled approval, read from the gate's own stages.
+     *
+     * The journal is the durable record of whether a person was asked; the summary keeps only the card's id, the
+     * kind of effect (a draft was shown or not), its outcome and who decided. Recipient and body stay in the journal.
+     */
+    private fun approvalsOf(
+        journal: List<dev.pocketagent.contracts.JournalEvent>,
+    ): List<dev.pocketagent.agent.usage.ApprovalDiagnostic> =
+        journal.filter { it.actionId != null &&
+            it.stage in setOf(
+                dev.pocketagent.contracts.Stage.APPROVAL_REQUESTED,
+                dev.pocketagent.contracts.Stage.APPROVAL_AUTO,
+                dev.pocketagent.contracts.Stage.AUTHORIZED,
+                dev.pocketagent.contracts.Stage.DENIED,
+                dev.pocketagent.contracts.Stage.EXPIRED,
+                dev.pocketagent.contracts.Stage.STOPPED,
+            )
+        }.groupBy { it.actionId!! }.map { (actionId, events) ->
+            val asked = events.firstOrNull {
+                it.stage == dev.pocketagent.contracts.Stage.APPROVAL_REQUESTED ||
+                    it.stage == dev.pocketagent.contracts.Stage.APPROVAL_AUTO
+            }
+            val outcome = events.lastOrNull {
+                it.stage == dev.pocketagent.contracts.Stage.AUTHORIZED ||
+                    it.stage == dev.pocketagent.contracts.Stage.DENIED ||
+                    it.stage == dev.pocketagent.contracts.Stage.EXPIRED ||
+                    it.stage == dev.pocketagent.contracts.Stage.STOPPED
+            }
+            dev.pocketagent.agent.usage.ApprovalDiagnostic(
+                actionId = actionId,
+                // A card with a body was a drafted message or an outward intent; the journal keeps the words, this keeps the class.
+                isSend = asked?.detail?.containsKey("body") == true,
+                result = when (outcome?.stage) {
+                    dev.pocketagent.contracts.Stage.AUTHORIZED -> "allowed"
+                    dev.pocketagent.contracts.Stage.DENIED -> "denied"
+                    dev.pocketagent.contracts.Stage.EXPIRED -> "expired"
+                    dev.pocketagent.contracts.Stage.STOPPED -> "stopped"
+                    else -> if (asked?.stage == dev.pocketagent.contracts.Stage.APPROVAL_AUTO) "auto" else "requested"
+                },
+                origin = when {
+                    asked?.stage == dev.pocketagent.contracts.Stage.APPROVAL_AUTO -> "auto"
+                    outcome?.stage == dev.pocketagent.contracts.Stage.AUTHORIZED -> "owner"
+                    else -> "unknown"
+                },
+            )
+        }
+
+    /** D1: the export's UTC stamp, the same form [DiagnosticExport] writes. */
+    private fun utcOf(atMs: Long): String =
+        java.time.Instant.ofEpochMilli(atMs)
+            .atZone(java.time.ZoneOffset.UTC)
+            .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'"))
+
 
     /**
      * Records one old-engine call.
@@ -1429,10 +1973,19 @@ class EngineSession(
         // open starts, and re-arming on the way in is what picks up a plan that came due while it was closed.
         TriggerRuntime.host = triggerHost
         runCatching { TriggerRuntime.rearm(context) }
+        // Lane D D2: a plan whose alarm fired while no session existed left a hand-off; this session runs it in its
+        // own window (or, when it is too old, marks the window as needing the owner — never silently dropped).
+        // Posted (not immediate): a drained entry starts a send, which needs the fields declared below this block.
+        scope.launch(Dispatchers.Main) { runCatching { dev.pocketagent.agent.trigger.ColdDispatch.drain(context, triggerHost) } }
         // b11 D4: a previous process's leftovers. A typed line whose chat is gone is deleted (nothing could ever
         // show or run it); a scheduled line belongs to a plan that still exists, so it moves into this conversation
         // and runs here — which also resolves the plan's window instead of leaving it hanging.
+        val queuedOwnersBeforeCarry = followUps.changes.value.associate { it.id to it.conversationId }
         val carried = runCatching { followUps.carryOver(conversationId) }.getOrDefault(emptyList())
+        // C4: a scheduled line moved here keeps its attachment bytes; a dropped chat line's file goes with it.
+        runCatching {
+            carryQueuedAttachments(carried, queuedOwnersBeforeCarry, followUps.changes.value.map { it.id }.toSet())
+        }.onFailure { Log.w("EngineSession", "queued attachment carry-over failed", it) }
         // Refresh once, now, so the strip is right from the first frame.
         publishQueued(followUps.changes.value)
         if (carried.isNotEmpty()) {
@@ -1444,6 +1997,9 @@ class EngineSession(
         // A checkpoint with no ending is a process that died mid-run. Marking it here — before anything can resume —
         // is what keeps "interrupted" honest: a run is never left looking alive after the app is restarted.
         runCatching { markInterruptedRuns() }
+        // B4: a send the previous process reserved and never confirmed is a card, not a retry. Posted because the
+        // notice panel lives on Main and the constructor can run before the UI's first frame.
+        scope.launch(Dispatchers.Main) { runCatching { publishPendingSendRecovery() } }
         // The screen lock follows the task's state, in one place rather than at every state write: the callers that
         // end a run are many (done, ask, handback, stop, an engine that never answered), and a lock released by
         // hand at each of them is a lock somebody will forget.
@@ -1512,10 +2068,15 @@ class EngineSession(
             modeOverride = options.modeOverride.takeIf { source == QueuedSource.Explicit },
             hasAttachments = options.attachments.isNotEmpty(),
         )
+        // C4: the bytes are written before the line is durable, so a restart finds both or neither.
+        val bytesStored = !item.hasAttachments || queuedAttachmentStore(item.conversationId).put(item.id, options.attachments)
+        if (item.hasAttachments && !bytesStored) {
+            notice(SessionNoticeKind.TERMINAL_FAILED, context.getString(R.string.attachment_resend))
+            return
+        }
         if (followUps.add(item)) {
             // Synchronous, so a caller that enqueued (or the plans page right after startScheduled) already sees it.
             publishQueued(followUps.changes.value)
-            if (item.hasAttachments) queuedAttachments[item.id] = options.attachments
             // b10 item 5: a line the owner typed while a task was running says what it is in **one** place — the
             // queue strip — and reaches the chat when it actually starts (drainQueue's own send adds the row then).
             // Adding it here made the same sentence appear three times: a bubble, the strip, and a notice. A
@@ -1528,6 +2089,7 @@ class EngineSession(
                 )
             }
         } else {
+            if (bytesStored && item.hasAttachments) queuedAttachmentStore(item.conversationId).remove(item.id)
             notice(
                 SessionNoticeKind.COMMAND_NOT_DELIVERED,
                 texts.text(TextKey.CommandNotDelivered),
@@ -1537,15 +2099,21 @@ class EngineSession(
         }
     }
 
-    override fun cancelQueued(id: String): Boolean =
-        (followUps.cancel(id) != null).also { removed ->
-            if (removed) queuedAttachments.remove(id)
-            publishQueued(followUps.changes.value)
-        }
+    override fun cancelQueued(id: String): Boolean {
+        val cancelled = followUps.cancel(id)
+        if (cancelled != null) queuedAttachmentStore(cancelled.conversationId).remove(id)
+        publishQueued(followUps.changes.value)
+        return cancelled != null
+    }
 
     override fun clearQueue() {
-        followUps.changes.value.filter { it.conversationId == conversationId }.forEach { queuedAttachments.remove(it.id) }
+        followUps.changes.value.filter { it.conversationId == conversationId }.forEach {
+            queuedAttachmentStore(it.conversationId).remove(it.id)
+        }
         followUps.dropConversation(conversationId)
+        // Any queued file of this conversation that no line names any more goes too; other conversations' files
+        // are in their own directories and are untouched.
+        queuedAttachmentStore(conversationId).clear()
         publishQueued(followUps.changes.value)
     }
 
@@ -1563,7 +2131,10 @@ class EngineSession(
         // window key (for a scheduled line) travels with the run instead of the queue entry.
         followUps.remove(next.id)
         publishQueued(followUps.changes.value)
-        val outgoing = queuedAttachments.remove(next.id)
+        val lookup = queuedAttachmentStore(next.conversationId).take(next.id)
+        val outgoing = (lookup as? dev.pocketagent.agent.mika.capabilities.QueuedAttachmentLookup.Found)
+            ?.attachments
+            ?.also { queuedAttachmentStore(next.conversationId).remove(next.id) }
         if (next.hasAttachments && outgoing == null) {
             notice(SessionNoticeKind.TERMINAL_FAILED, context.getString(R.string.attachment_resend))
             scope.launch { drainQueue() }
@@ -1703,9 +2274,14 @@ class EngineSession(
         mutable.update { AgentLogic.engineAbsentState(it, clock()) }
         endTaskWithReason(reason, state = state)
         plan = null
+        val failedRun = activeRunId
         activeRunId?.let { id -> clearRunState(id) }
         activeRunId = null
         AgentRunService.stop(context)
+        // D1: a run that existed and could not be dispatched still gets its summary, with the start failure named.
+        failedRun?.let {
+            completeRunDiagnostic(it, finalState = state.name, endReason = reason, startFailure = message)
+        }
         notice(kind, message, action = action)
         // The queue is not the failed task's: the next line still gets its turn.
         drainQueue()
@@ -2087,16 +2663,29 @@ class EngineSession(
         // Only a picture needs the snapshot read: it is both the gate and the planner's dispatch source, so a
         // settings edit cannot judge one main model and send to another (review R6 P1-3). A text-only line lets the
         // planner resolve its own reader, which keeps injected planners (legacy config, tests) working.
-        val attachmentSnapshot = options.attachments.takeIf { list -> list.any { it.isImage } }
-            ?.let { snapshotsFactory(context).snapshot() }
-        val attachments = attachmentsForModel(options.attachments, attachmentSnapshot)
-        if (text.isBlank() && attachments.isEmpty()) return
-        val prompt = plannerInput.ifBlank { context.getString(R.string.attachment_only_prompt) }
         // Only a line that starts something: an answer or a queued line must not move the run that is planning.
         activeRunMode = options.resolveMode(preferredRunMode())
         // F5-B: the loop is frozen here, next to the mode and for the same reason. A preference changed while this
-        // task runs cannot move it to the other engine: the decision is this line, once.
+        // task runs cannot move it to the other engine: the decision is this line, once. Read before the attachment
+        // gate because the two engines need different things from a picture: the old planner drops it for a model
+        // without vision, while the Mika run OCRs it to text (C4).
         chooseEngine()
+        // Only a picture needs the snapshot read: it is both the gate and the planner's dispatch source, so a
+        // settings edit cannot judge one main model and send to another (review R6 P1-3). A text-only line lets the
+        // planner resolve its own reader, which keeps injected planners (legacy config, tests) working.
+        val attachmentSnapshot = options.attachments.takeIf { list ->
+            list.any { it.isImage } || (activeEngine == EngineChoice.Mika && list.isNotEmpty())
+        }
+            ?.let { snapshotsFactory(context).snapshot() }
+        val attachments = if (activeEngine == EngineChoice.Mika) {
+            // C4 owns the outcome: image-as-image for a vision model, local OCR text otherwise, a typed failure
+            // when neither is possible. The old filter here would remove the image before that adapter saw it.
+            options.attachments
+        } else {
+            attachmentsForModel(options.attachments, attachmentSnapshot)
+        }
+        if (text.isBlank() && attachments.isEmpty()) return
+        val prompt = plannerInput.ifBlank { context.getString(R.string.attachment_only_prompt) }
         runStartedByOwner = origin == OwnerInputOrigin.Owner
         // W4a: "记住…" and "忘掉…" are answered here, before the model is asked. They are not tasks — nothing is
         // opened and no screen is read — and asking the planner first would cost a call and then have to undo
@@ -2123,6 +2712,34 @@ class EngineSession(
         plannerJob?.cancel()
         val token = ++sendToken
         plannerJob = scope.launch {
+            // Lane A (BACKEND-PLAN M1, A2): the run service is in the foreground before the planner's first request,
+            // so a backgrounded app is not frozen mid-plan (vivo); a refusal or a timeout ends this send with its cause.
+            // Acceptance of startForegroundService is not proof that startForeground succeeded. Await the actual
+            // transition before the planner or any attachment work, and fail this send on a bounded timeout.
+            val fgsFail: (String) -> Unit = { why ->
+                beginRunExport(runId, text)
+                completeRunDiagnostic(runId, finalState = TaskState.Failed.name, endReason = why, startFailure = why)
+                mutable.update { it.copy(rows = ThoughtRows.end(it.rows, thoughtId, clock())) }
+                failDispatch(
+                    texts.text(TextKey.EngineUnreachable),
+                    SessionNoticeKind.PLANNER_UNCONFIGURED,
+                    action = SessionNoticeAction.OPEN_SETTINGS,
+                    reason = why,
+                )
+            }
+            // A send that ends without starting a run (a chat answer, a refusal, a newer send) gives the service back.
+            // Only this send's own ending, so a newer send's service is never stopped by an older one.
+            coroutineContext[Job]?.invokeOnCompletion {
+                if (activeRunId != runId) preparedAttachmentsByRun.remove(runId)
+                scope.launch { if (activeRunId == null && sendToken == token) AgentRunService.stop(context) }
+            }
+            val foreground = foregroundStart()
+            if (sendToken != token) return@launch
+            when (foreground) {
+                is AgentRunService.ForegroundAwait.Failed -> { fgsFail("fgs_failed:" + foreground.reason); return@launch }
+                AgentRunService.ForegroundAwait.TimedOut -> { fgsFail("fgs_timeout"); return@launch }
+                AgentRunService.ForegroundAwait.Ready -> Unit
+            }
             val buffer = ThoughtBuffer()
             val thought = LiveThought(token, thoughtId, buffer)
             liveThought = thought
@@ -2138,6 +2755,11 @@ class EngineSession(
                 knowledge to memory
             }
             val recent = ConversationHistory.recent(mutable.value.rows, noticeRowIds)
+            val plannerAttachments = if (activeEngine == EngineChoice.Mika && attachments.isNotEmpty()) {
+                prepareMikaAttachments(runId, attachments,
+                    (attachmentSnapshot?.main as? dev.pocketagent.model.RoleBinding.Ready)?.vision == true)
+                    .also { preparedAttachmentsByRun[runId] = it }.plannerAttachments()
+            } else attachments
             val planContext = PlanContext(
                 // The language the UI actually renders with: the first locale, mapped onto the two
                 // resource sets the app ships (a French phone shows Chinese, so it reasons in Chinese).
@@ -2159,7 +2781,7 @@ class EngineSession(
                 // acts in Notion instead of asking which app. A screen a run is driving is not "open for carry on":
                 // the loop reads that one step by step.
                 openOnAgentScreen = lingering.state.value?.let { held -> "${held.label} = ${held.pkg}" },
-                attachments = attachments,
+                attachments = plannerAttachments,
                 modelTrace = trace,
                 modelSnapshot = attachmentSnapshot,
                 requestId = requestId,
@@ -3060,6 +3682,41 @@ class EngineSession(
      * own `Stopped` ending and rethrows. A run started with a job of its own would need a second handle kept in step
      * with the first, and the two could disagree about whether the task was still going.
      */
+    private suspend fun prepareMikaAttachments(
+        runId: String, attachments: List<OutgoingAttachment>, vision: Boolean,
+    ): dev.pocketagent.agent.mika.capabilities.AttachmentParts {
+        return if (attachments.isEmpty()) {
+            dev.pocketagent.agent.mika.capabilities.AttachmentParts(emptyList(), emptyList())
+        } else {
+            val ocr = dev.pocketagent.m0c.display.MlKitOcr()
+            withContext(Dispatchers.IO) {
+                dev.pocketagent.agent.mika.capabilities.MikaAttachments(
+                    vision = vision,
+                    ocr = ocr,
+                    // C4b: the platform's PDF renderer plus the same local OCR; a failed page is a typed failure,
+                    // never an empty prompt.
+                    pdfText = { attachment ->
+                        dev.pocketagent.agent.mika.capabilities.MikaPdfTextExtractor(ocr).extract(attachment)
+                    },
+                ).parts(attachments)
+            }.also { parts ->
+                if (parts.failures.isNotEmpty()) {
+                    // The owner's own files are news when they cannot be read; the code is the adapter's stable
+                    // word, and the notice is keyed per file so a retry does not stack duplicates.
+                    withContext(Dispatchers.Main.immediate) {
+                        parts.failures.forEach { failure ->
+                            notice(
+                                SessionNoticeKind.ATTACHMENT_PROBLEM,
+                                texts.text(TextKey.AttachmentProblem, failure.name, failure.code),
+                                dedupeKey = "attachment:${runId}:${failure.name}:${failure.code}",
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun mikaRunFactory(
         runId: String,
         plan: AgentPlan,
@@ -3072,6 +3729,9 @@ class EngineSession(
         models: RunModels,
         /** The live service the task display and the escape watcher belong to. */
         service: dev.pocketagent.m0c.M0cService,
+        /** C4: the owner's attachment bytes for this run; the first user message carries what they become. */
+        attachments: List<OutgoingAttachment>,
+        sendOutcome: (String, dev.pocketagent.contracts.Observation, dev.pocketagent.contracts.Observation?) -> dev.pocketagent.agent.display.LoopResult,
     ): suspend (String, dev.pocketagent.engine.ApprovalEngine, Int) -> dev.pocketagent.agent.mika.MikaRun.Finished {
         return { userText, engine, displayId ->
             val ledger = dev.pocketagent.agent.runui.TaskRunHold.current()
@@ -3096,6 +3756,13 @@ class EngineSession(
             if (snapshot.main !is dev.pocketagent.model.RoleBinding.Ready) {
                 throw IllegalStateException("model settings are not usable: ${snapshot.blockedBy}")
             }
+            // C4: the frozen main model's vision decides whether a picture travels as an image or as local OCR. The
+            // adapter is built once per run; a picture for a model that declared vision would otherwise be replaced
+            // by "[screenshot omitted]" at the transport, and a PDF would arrive as binary noise.
+            val mainVision = (snapshot.main as dev.pocketagent.model.RoleBinding.Ready).vision == true
+            val runCaps = dev.pocketagent.agent.mika.MIKA_CAPABILITIES.copy(vision = mainVision)
+            val attachmentParts = preparedAttachmentsByRun[runId]
+                ?: prepareMikaAttachments(runId, attachments, mainVision)
             // One recorder per run: the set is process-wide inside, so the write still happens once.
             val verification = snapshots.verified
             // F5C item 5: the trace's `turn` is the loop's real step, not a constant. The model is built before the
@@ -3112,7 +3779,7 @@ class EngineSession(
             val model = dev.pocketagent.agent.mika.MikaModelChain.build(
                 snapshot = snapshot,
                 credentialOf = { binding -> snapshots.credentialOf(binding) },
-                caps = dev.pocketagent.agent.mika.MIKA_CAPABILITIES,
+                caps = runCaps,
                 redact = { key -> activeModelTrace?.redactCredential(key) },
                 context = { turns.context() },
                 // The turning model's own words; reasoning has its own channel (the card's reasoning activity).
@@ -3122,6 +3789,7 @@ class EngineSession(
                 // once per (account, model) per process.
                 onEvent = { member, event ->
                     activeModelTrace?.mika("call", event)
+                    noteExportTurn(event)
                     if (event.error == null && (event.reply?.isNotEmpty() == true || event.toolCalls.isNotEmpty())) {
                         runCatching { verification.note(member) }
                     }
@@ -3137,6 +3805,9 @@ class EngineSession(
                     )
                 },
             )
+            // C5: the two route switches, read once here for this run. Recording uses its own switch; the matcher
+            // is only offered when replay is on, while `flags.replay` also turns on the loop's target capture.
+            val routeSettings = routineSettings()
             val run = dev.pocketagent.agent.mika.MikaRun(
                 options = dev.pocketagent.agent.mika.MikaRun.Options(
                     runId = runId,
@@ -3148,7 +3819,18 @@ class EngineSession(
                     approvals = "",
                     taskRowId = taskRowFor(runId),
                     model = model,
-                    capabilities = dev.pocketagent.agent.mika.MIKA_CAPABILITIES,
+                    expectsSend = plan.sendsMessage,
+                    settleSend = { approval, before, after ->
+                        val ticket = sendDrafts.current()?.takeIf {
+                            it.runId == runId && it.approvalId == approval.approvalId
+                        }
+                        if (ticket == null) dev.pocketagent.agent.display.LoopResult.HandedBack(
+                            dev.pocketagent.agent.display.LoopHandback.UNCERTAIN, "send_ticket_missing",
+                        ) else sendOutcome(ticket.ledgerKey, before, after)
+                    },
+                    capabilities = runCaps,
+                    // C4: what the adapter read joins this run's first user message; its failures are notices above.
+                    attachmentParts = attachmentParts.parts,
                     // The observation the old loop reads: the engine's own backend for this display. The binding
                     // check is the run's, on every frame.
                     observe = { engine.observeForLoop() },
@@ -3158,7 +3840,7 @@ class EngineSession(
                     plan = plan.steps,
                     stopped = { activeRunId != runId },
                     engine = engine,
-                    launchApp = { pkg, _ -> openAppDuringRun(pkg) },
+                    launchApp = { pkg, cold -> openAppDuringRunCancellable(pkg, cold) },
                     listApps = { appsForNaming?.installed()?.map { it.pkg to it.label }.orEmpty() },
                     latestStamp = { engine.latestStampForRun() },
                     turnSource = turns,
@@ -3205,6 +3887,8 @@ class EngineSession(
                                 texts.text(TextKey.ReasonAppClosed, appLabel)
                             dev.pocketagent.agent.mika.MikaHostEnding.EmptyTree ->
                                 texts.text(TextKey.ReasonEmptyTree, appLabel)
+                            dev.pocketagent.agent.mika.MikaHostEnding.WeChatTree ->
+                                texts.text(TextKey.ReasonWeChatTree, appLabel)
                             dev.pocketagent.agent.mika.MikaHostEnding.OwnerHandledUnchanged ->
                                 texts.text(TextKey.ReasonStuckMechanical)
                             dev.pocketagent.agent.mika.MikaHostEnding.OwnerSkipped ->
@@ -3226,6 +3910,28 @@ class EngineSession(
                             texts.text(TextKey.ConfirmAskNo),
                         )
                     },
+                    // Review #3: cold is carried through, the poll is cancellable, and a switch rebinds the gate.
+                    rebuildEngineFor = { target ->
+                        runCatching { rebuildEngineFor(target, service, displayId, runId) }.getOrNull()
+                    },
+                    // D1: the port's own actions (call ids and statuses, never words) go into the release summary.
+                    onFinished = { finished -> noteExportActions(finished) },
+                    // D6/C3: `phone_open_link` opens on this task's display and only claims Ok once the package is
+                    // in front. Share stays null (unadvertised) until an approved task-display share path exists.
+                    browserOpen = { url, target -> openBrowserLinkOnRunDisplay(url, target) },
+                    // D6/C3: deepLinks is what offers `phone_open_link` at all; the other flags are the gate-safe set.
+                    flags = com.wangzan101.mika.core.agent.SpeedFlags(
+                        inlineScreen = true,
+                        batchSteps = false,
+                        tablesAtBirth = true,
+                        deepLinks = true,
+                        // C5: a record-only run still has to capture what the route needs; a replay run reads its
+                        // matcher for the same reason.
+                        replay = routeSettings.recordEnabled || routeSettings.replayEnabled,
+                    ),
+                    routeStore = mikaRouteStore,
+                    routeRecordEnabled = routeSettings.recordEnabled,
+                    routeReplayEnabled = routeSettings.replayEnabled,
                 ),
                 ledger = ledger,
             )
@@ -3261,6 +3967,8 @@ class EngineSession(
         }
         activeRunId = runId
         activeRequestId = requestId
+        ownerTextForRun = userText
+        beginRunExport(runId, userText)
         // R4 P1: one immutable object for this run, stored under its id. Every consumer (Old, Mika, vision, same-run
         // continuations) is handed this object or looks it up by this run's id; none re-reads or republishes.
         val runModels = freezeRunModels(runId)
@@ -3307,7 +4015,10 @@ class EngineSession(
             AgentRunService.stop(context)
             updateTask(TaskState.Failed, ended = true)
             mutable.update { it.copy(mood = Mood.Tripped, thinking = false) }
-            notice(SessionNoticeKind.PLANNER_UNCONFIGURED, texts.text(TextKey.PlannerUnconfigured),
+            val why = texts.text(TextKey.PlannerUnconfigured)
+            // D1: the run existed (the row and the display attempt did) and never got a planner; its summary says so.
+            completeRunDiagnostic(runId, finalState = TaskState.Failed.name, endReason = why, startFailure = why)
+            notice(SessionNoticeKind.PLANNER_UNCONFIGURED, why,
                 action = SessionNoticeAction.OPEN_MODEL_SETTINGS)
             return
         }
@@ -3449,7 +4160,26 @@ class EngineSession(
                 // One launch, on the task's display, before the loop reads anything (TargetLaunch owns the decision).
                 // It runs here and not on Main: a virtual-display launch is a round trip through the lease shell (up
                 // to its 20 s timeout), and on Main that froze the app into an ANR before the first step.
-                launchTargetFromForeground(p, confirm = confirmTargetLaunch)
+                val launchAttempt = launchTargetFromForeground(p, confirm = confirmTargetLaunch)
+                if (activeEngine == EngineChoice.Mika &&
+                    launchAttempt is dev.pocketagent.agent.LaunchAttempt.Refused &&
+                    launchAttempt.reason == dev.pocketagent.agent.LaunchAttempt.Cause.LAUNCH_BLOCKED_BY_SYSTEM
+                ) {
+                    // V-04/H17: the system refused both ways. Do not start reading the wrong screen: say the specific
+                    // ending on the card and stop this run.
+                    val line = texts.text(TextKey.LaunchBlockedBySystem, appLabelOf(p))
+                    Log.w("MiodoLaunch", "run-ending=launch_blocked_by_system pkg=${p.pkg} detail=${launchAttempt.detail}")
+                    scope.launch {
+                        if (activeRunId == runId) {
+                            failDispatch(
+                                line,
+                                SessionNoticeKind.LAUNCH_REFUSED,
+                                reason = line,
+                            )
+                        }
+                    }
+                    return@launch
+                }
                 runCare?.muted(p.pkg)
                 val displayId = service.currentTaskDisplay()
                 val engineHandle = runCatching {
@@ -3538,6 +4268,8 @@ class EngineSession(
                             requestId = requestId,
                             models = runModels,
                             service = service,
+                            attachments = attachments,
+                            sendOutcome = settlement.wrap(::finishSend),
                         )
                     } else {
                         null
@@ -3774,7 +4506,11 @@ class EngineSession(
                 withContext(kotlinx.coroutines.NonCancellable) { runCare?.close() }
                 // A loop that returned on a refusal (no finishRun) must not leave its objects behind; for every other
                 // ending this is a no-op because stop/finish already removed them.
+                captureExportJournal(runId)
                 clearRunState(runId)
+                // D1: the release funnel. `finishRun` is already posted to Main from above, so this lands after it and
+                // the run id guard makes a second write impossible; a cancelled or thrown run still gets a summary.
+                scope.launch { completeRunDiagnostic(runId) }
             }
         }
     }
@@ -4201,6 +4937,8 @@ class EngineSession(
             ?: return dev.pocketagent.agent.display.LoopResult.HandedBack(
                 dev.pocketagent.agent.display.LoopHandback.ENGINE, "continuation_planner",
             )
+        // B4: the screen that just came back is the first new evidence about a send whose tap outlived its screen.
+        settleSendFromReturningScreen(service, displayId, runId)
         publishProgress(RunProgress(runId, RunPhase.OpeningTarget, app = runAppLabel, sinceMs = clock()))
         val observer = dev.pocketagent.agent.display.RunObserver(
             store = recordStore,
@@ -4654,6 +5392,40 @@ class EngineSession(
     internal fun takePendingOpen(): String? = pendingOpenPkg.also { pendingOpenPkg = null }
 
     /**
+     * Review #3 (b): whether this run may start [pkg] through `open_app`.
+     *
+     * The approved card wins when it exists. A single-app plan is not "any app": only its own package, an app a
+     * subtask names, or an app the owner named in the sentence. The label scan is how a person names an app
+     * ("open WeChat") while the plan carries a package.
+     */
+    private fun openAppAllowed(pkg: String, plan: AgentPlan): Boolean {
+        val decision = OpenAppPolicy.decide(
+            pkg = pkg,
+            planPkg = plan.pkg,
+            subtaskPkgs = plan.subtasks.map { it.pkg }.toSet(),
+            approved = approvedPackagesForThisRun,
+            ownerNamed = ownerNamedApp(pkg),
+        )
+        if (decision is OpenAppPolicy.Decision.Refuse) {
+            Log.w("EngineSession", "open_app refused pkg=$pkg reason=${decision.reason}")
+            return false
+        }
+        return true
+    }
+
+    /** Whether the current sentence names [pkg] by its package or by the launcher label the owner sees. */
+    private fun ownerNamedApp(pkg: String): Boolean {
+        val text = ownerTextForRun ?: return false
+        if (text.contains(pkg, ignoreCase = true)) return true
+        val labels = runCatching {
+            InstalledApps(context.applicationContext).installed()
+                .filter { it.pkg == pkg }
+                .map { it.label }
+        }.getOrDefault(emptyList())
+        return labels.any { it.isNotBlank() && text.contains(it, ignoreCase = true) }
+    }
+
+    /**
      * `open_app` mid-run (c13 / c13c K2, K5).
      *
      * Returns true only once [pkg] is really in front on this run's display. The launch is asynchronous — a cold
@@ -4661,23 +5433,26 @@ class EngineSession(
      * there yet" for an app that is about to open, and the old code turned that into a permanent refusal ("Do not
      * retry"). It polls instead, with a bound, and stops polling when the owner presses Stop.
      *
+     * Review #3 (a): a caller's `cold` is honoured by the app-options way (`FLAG_ACTIVITY_CLEAR_TASK`) and by the
+     * lease shell's existing `--activity-clear-task`.
+     *
      * K2: a true answer also tells the allowed set to *expect* this package, because the loop's own adoption rule
      * asks for evidence of a switch caused by a physical action, and this is not one (it is a tool call inside a
      * model turn, and the evidence window is two seconds).
+     *
+     * This is the synchronous seam the old planner calls. The Mika path uses [openAppDuringRunCancellable], where
+     * the wait is a suspending pause instead of `Thread.sleep` (review #3 (d)).
      */
-    private fun openAppDuringRun(pkg: String): Boolean {
-        if (pkg.isBlank()) return false
+    private fun openAppDuringRun(pkg: String, cold: Boolean = false): Boolean {
         val plan = plan ?: return false
-        // b17 item 2: a staged task may only open what the owner approved. Otherwise `open_app` was a way for the
-        // model to put an unapproved app in front of the owner — the card's set is the authorisation, and this is
-        // the path that has to honour it. Null (a single-app plan) has no card and keeps the old behaviour.
-        val approved = approvedPackagesForThisRun
-        if (approved != null && !approved.allows(pkg)) {
-            Log.w("EngineSession", "open_app refused pkg=$pkg reason=not_approved")
-            return false
-        }
+        if (!openAppAllowed(pkg, plan)) return false
         val display = runDisplay
-        val attempt = launchTargetFromForeground(plan.copy(pkg = pkg), expectedDisplay = display, confirm = false)
+        val attempt = launchTargetFromForeground(
+            plan.copy(pkg = pkg),
+            expectedDisplay = display,
+            confirm = false,
+            cold = cold,
+        )
         // b17 item 1: `open_app` starts an app without ever calling `engine.submit`, so the loop's own
         // "may have had an effect" flag missed it. A launch that was asked for counts — fail-closed like any other.
         if (attempt is dev.pocketagent.agent.LaunchAttempt.Launched) openAppLaunchedThisRun = true
@@ -4704,6 +5479,142 @@ class EngineSession(
         }
         Log.i("EngineSession", "open_app pkg=$pkg display=$display front=$front inFront=false waited=${OPEN_APP_WAIT_MS}ms")
         return false
+    }
+
+    /**
+     * Review #3 (d): the Mika `phone_launch_app` seam, with a cancellable front poll.
+     *
+     * Stop cancels the loop job; `delay` and the liveness check end this wait at once instead of keeping a loop
+     * thread asleep. The host switch itself (launch + engine rebind) is the same code the planned target uses.
+     */
+    private suspend fun openAppDuringRunCancellable(pkg: String, cold: Boolean): Boolean {
+        val plan = plan ?: return false
+        if (!openAppAllowed(pkg, plan)) return false
+        val display = runDisplay
+        val attempt = launchTargetFromForeground(
+            plan.copy(pkg = pkg),
+            expectedDisplay = display,
+            confirm = false,
+            cold = cold,
+        )
+        if (attempt is dev.pocketagent.agent.LaunchAttempt.Launched) openAppLaunchedThisRun = true
+        if (attempt is dev.pocketagent.agent.LaunchAttempt.Refused) {
+            Log.w("EngineSession", "open_app refused pkg=$pkg cause=${attempt.reason} detail=${attempt.detail}")
+            return false
+        }
+        val deadline = clock() + OPEN_APP_WAIT_MS
+        val alive = kotlinx.coroutines.currentCoroutineContext().isActive
+        val front = LaunchPoll.awaitFront(
+            pkg = pkg,
+            deadline = deadline,
+            now = clock,
+            front = { runCatching { engine()?.frontPackageOnDisplay(display) }.getOrNull() },
+            continueWaiting = { busy && alive },
+        )
+        if (front == pkg) {
+            pendingOpenPkg = pkg
+            Log.i("EngineSession", "open_app pkg=$pkg display=$display inFront=true")
+            return true
+        }
+        Log.i(
+            "EngineSession",
+            "open_app pkg=$pkg display=$display front=$front inFront=false " +
+                "waited=${OPEN_APP_WAIT_MS}ms cancelled=${!busy}",
+        )
+        return false
+    }
+
+    /**
+     * D6/C3: opens a web page in [pkg] on this run's own display, and returns Ok only once [pkg] is really in front.
+     *
+     * The app is first brought onto the run's display through the same launch path `open_app` uses (the blocklist,
+     * installed check, app-options/shell order and the lease), then the URL is delivered: through the app's own
+     * startActivity on the owner's screen, or through the lease shell's `am start --display N` on a hidden one.
+     * The front-window poll is the proof; [TaskDisplayBrowser] owns the URL validation and the shell shape.
+     */
+    private suspend fun openBrowserLinkOnRunDisplay(
+        rawUrl: String,
+        pkg: String,
+    ): com.wangzan101.mika.core.uistate.ActionResult {
+        val url = TaskDisplayBrowser.url(rawUrl)
+            ?: return com.wangzan101.mika.core.uistate.ActionResult.Failed(
+                "invalid_link",
+                "A web link needs a plain http(s) URL without quotes, spaces or control characters.",
+            )
+        val plan = plan
+            ?: return com.wangzan101.mika.core.uistate.ActionResult.Failed(
+                "no_task", "No task is running, so there is no display to open the link on.",
+            )
+        if (!openAppAllowed(pkg, plan)) {
+            return com.wangzan101.mika.core.uistate.ActionResult.Failed(
+                "not_allowed",
+                "$pkg is not in this task's scope, so the link was not opened.",
+            )
+        }
+        val display = runDisplay
+        // The app goes on the task's display first; the URL must not land on a screen nobody owns.
+        if (!openAppDuringRunCancellable(pkg, cold = false)) {
+            return com.wangzan101.mika.core.uistate.ActionResult.Failed(
+                "launch_failed",
+                "$pkg could not be opened on this task's display.",
+            )
+        }
+        val delivered = if (display == dev.pocketagent.contracts.MAIN_DISPLAY_ID) {
+            // The owner's screen: this process may start an activity there, and the package is pinned so no chooser
+            // can hand the URL to another app.
+            runCatching {
+                launcher(
+                    Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                        .setPackage(pkg)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+                )
+                true
+            }.getOrDefault(false)
+        } else {
+            val service = engine()
+                ?: return com.wangzan101.mika.core.uistate.ActionResult.Failed(
+                    "no_engine", "The device layer is not reachable, so the link was not opened.",
+                )
+            if (service.currentTaskDisplay() != display) {
+                // The lease book now names a different task display: opening there would be another task's screen.
+                return com.wangzan101.mika.core.uistate.ActionResult.Failed(
+                    "display_changed",
+                    "This task's display changed; observe the screen before opening the link again.",
+                )
+            }
+            val output = service.runOnTaskDisplay(
+                TaskDisplayBrowser.command(display, url, pkg),
+                timeoutMs = 20_000,
+            )
+            !TaskDisplayBrowser.refused(output)
+        }
+        if (!delivered) {
+            Log.w("EngineSession", "browser-open pkg=$pkg display=$display refused by the display")
+            return com.wangzan101.mika.core.uistate.ActionResult.Failed(
+                "open_failed", "$pkg did not accept the link on this task's display.",
+            )
+        }
+        val front = LaunchPoll.awaitFront(
+            pkg = pkg,
+            deadline = clock() + OPEN_APP_WAIT_MS,
+            now = clock,
+            front = { runCatching { engine()?.frontPackageOnDisplay(display) }.getOrNull() },
+            // The pause is a suspending delay: Stop cancels this coroutine there, so the loop needs only the
+            // session's own busy latch as a non-suspending check.
+            continueWaiting = { busy },
+        )
+        if (front != pkg) {
+            Log.i("EngineSession", "browser-open pkg=$pkg display=$display front=$front inFront=false")
+            return com.wangzan101.mika.core.uistate.ActionResult.Failed(
+                "opened_elsewhere",
+                "$pkg was asked to open the link but is not in front on display $display; observe the screen before using it.",
+            )
+        }
+        Log.i("EngineSession", "browser-open pkg=$pkg display=$display inFront=true")
+        return com.wangzan101.mika.core.uistate.ActionResult.Ok(
+            changed = true,
+            hint = "opened the link in $pkg on this task's display",
+        )
     }
 
     /** One line for how the run ended, from [LoopOutcome] so both languages have it. */
@@ -4737,6 +5648,8 @@ class EngineSession(
         // M9: the run this process was charging planning calls to is over; a later chat send has none.
         dev.pocketagent.agent.usage.UsageScope.exit()
         AgentRunService.stop(context)
+        // D1: the journal is the gate's record of who was asked; read it before the handle that holds it goes.
+        captureExportJournal(runId)
         // FIX1 P1-7: the engine belongs to this run; leaving it behind would let a later task reuse the
         // observation backend and the pending approval of a finished one. The display lease is not ours to
         // close — it outlives a task and is released by the helper or by unregistering.
@@ -4801,6 +5714,12 @@ class EngineSession(
                 answer = (result as? dev.pocketagent.agent.display.LoopResult.Done)?.answer,
             )
         }
+        // D1: the normal ending writes the release summary, before the queue can start the next run.
+        completeRunDiagnostic(
+            runId,
+            finalState = taskRowOf()?.state?.name,
+            endReason = taskRowOf()?.reason,
+        )
         reportWindowOutcome(result)
         drainQueue()
     }
@@ -4995,6 +5914,59 @@ class EngineSession(
         else -> texts.text(TextKey.MemoryNothingToForget)
     }
 
+    /** B4: the session-start card for sends that may have reached the screen without proof. */
+    private fun publishPendingSendRecovery() {
+        sendRecovery.pending().forEach { key ->
+            // RESULT_UNKNOWN is the panel's own "must not be lost" kind and survives a conversation change; the
+            // action is "look at the app", never a retry, because the tap may already have happened.
+            notice(
+                SessionNoticeKind.RESULT_UNKNOWN,
+                texts.text(TextKey.SendRecoveryPending),
+                action = SessionNoticeAction.OPEN_APP,
+                dedupeKey = "recovery:$key",
+            )
+        }
+    }
+
+    /**
+     * B4: the run's screen came back after a link drop.
+     *
+     * Reads the returning screen once and asks the ledger to settle the send that may have gone. That call is
+     * read-only ([PendingSendRecovery.settleFromScreen] -> `SendLedger.reconcile`): an outgoing bubble proves
+     * delivery, the same words still in the box prove not sent, anything else stays Unknown and keeps blocking.
+     * A null answer means the record was already settled. This path never sends.
+     */
+    private fun settleSendFromReturningScreen(
+        service: dev.pocketagent.m0c.M0cService,
+        displayId: Int,
+        runId: String,
+    ) {
+        val attempt = pendingSendRescue.attempt ?: return
+        val after = runCatching { service.observeStageDisplay(displayId, runId, 1L) }.getOrNull() ?: return
+        val result = pendingSendRescue.settleFromReturningScreen(after) ?: return
+        val key = attempt.key
+        when (result) {
+            dev.pocketagent.agent.crossapp.DeliveryResult.Delivered ->
+                notice(
+                    SessionNoticeKind.SEND_RECOVERED,
+                    texts.text(TextKey.SendRecoveryConfirmed),
+                    dedupeKey = "recovered:$key",
+                )
+            dev.pocketagent.agent.crossapp.DeliveryResult.NotSent ->
+                notice(
+                    SessionNoticeKind.SEND_RECOVERED,
+                    texts.text(TextKey.SendRecoveryNotSent),
+                    dedupeKey = "recovered:$key",
+                )
+            dev.pocketagent.agent.crossapp.DeliveryResult.Unknown ->
+                notice(
+                    SessionNoticeKind.SEND_RECOVERED,
+                    texts.text(TextKey.SendRecoveryUnknown),
+                    dedupeKey = "recovered-unknown:$key",
+                )
+        }
+    }
+
     private fun finishSend(
         key: String,
         before: dev.pocketagent.contracts.Observation,
@@ -5010,9 +5982,16 @@ class EngineSession(
             SendEvidence.classifyPostSend(before, after, approved, sendBubbles, sendConversations)
         } else DeliveryResult.Unknown
         val delivery = if (pending && !sendLedger.record(key, observed, approved)) DeliveryResult.Unknown else observed
+        // B4: a tap whose screen went away is kept for the screen that comes back. Any other outcome settles the
+        // ledger already, so the remembered attempt is dropped.
+        if (pending && after == null) {
+            pendingSendRescue.noteUnknown(key, before, approved)
+        } else {
+            pendingSendRescue.settled(key)
+        }
         // Ids and booleans only: why a send settled as it did, without its words or its recipient.
-        Log.i("EngineSession", "send-settle pending=$pending after=${after != null} approvedConv=${approved?.conversation} " +
-            "afterConv=${afterConversation?.ref} same=${afterConversation?.ref == approved?.conversation} " +
+        Log.i("EngineSession", "send-settle run=${approved?.runId ?: "unknown"} pending=$pending after=${after != null} approvedConv=${approved?.conversation != null} " +
+            "afterConv=${afterConversation != null} same=${afterConversation?.ref == approved?.conversation} " +
             "newOut=${approved != null && after != null && hasNewOutgoingMessage(before, after, approved.pkg, approved.body)} " +
             "inputBlank=${after?.let { dev.pocketagent.engine.ObservationFacts.body(it, approved?.pkg ?: "") }.isNullOrBlank()} result=$delivery")
         return when (delivery) {
@@ -5030,12 +6009,9 @@ class EngineSession(
 
     /** An existing bubble relaid by the app, or an identical inbound bubble, cannot prove a send. */
     private fun hasNewOutgoingMessage(before: Observation, after: Observation, pkg: String, body: String): Boolean {
-        fun messages(screen: Observation) = screen.elements.filter { element ->
-            element.pkg == pkg && element.visible && !element.sensitive &&
-                element.chatEvidence?.startsWith("out:") == true
-        }
-        val known = messages(before).map { it.chatEvidence }.toSet()
-        return messages(after).any { it.chatEvidence !in known && it.label == body }
+        // Messages reuses the bare message_text id for every row. Compare matching outgoing occurrences,
+        // not resource ids; the receipt classifier uses this same definition of "new".
+        return SendEvidence.bubblesBetween(before, after, pkg, body, sendBubbles).newOutgoing > 0
     }
 
     private fun actionOutcomeKey(detail: String?): TextKey? = when (detail) {
@@ -5221,6 +6197,7 @@ class EngineSession(
         }
         activeRunId = runId
         activeRequestId = requestId
+        beginRunExport(runId, userText)
         // R4 P1: the same one immutable object every stage of this run uses, by its id.
         freezeRunModels(runId)
         requestIdByRun[runId] = requestId
@@ -5506,7 +6483,9 @@ class EngineSession(
             dev.pocketagent.agent.display.LoopHandback.ENGINE, "cross_app_stage_unverified",
         )
         val screen = runCatching { service.observeStageDisplay(displayId, runId, 1L) }.getOrNull()
-        val pkg = when (val d = dev.pocketagent.agent.crossapp.CrossAppSendStage.decide(plan, sendDrafts.composition(), screen)) {
+        val pkg = when (val d = dev.pocketagent.agent.crossapp.CrossAppSendStage.decide(
+            plan, sendDrafts.composition(), screen, conversations = sendConversations,
+        )) {
             is dev.pocketagent.agent.crossapp.CrossAppSendStage.Decision.Go -> {
                 // VD-1124 a15: what the pre-check confirmed is fixed now, before the card exists. Between this and
                 // the card the app can move to another chat with the same words typed; the card would then bind
@@ -5526,11 +6505,18 @@ class EngineSession(
         // virtual one. The proof the owner's screen still needs is the same one every other send needs: the guard's
         // fresh `check`, which runs at dispatch.
         val planner = runCatching { modelDisplayPlanner(pkg, runId = runId) }.getOrElse { return unverified }
+        // B6/B7: Messages' send stage uses Lane B's phone contract over the same book/ledger; every other stage
+        // keeps the ordinary send guard. Neither is a second gate — both submit through this ApprovalEngine.
+        val stageGuard = if (pkg == dev.pocketagent.engine.SmsObservationEvidence.PACKAGE) {
+            phoneApproval.sendGuard()
+        } else {
+            sendStageGuard
+        }
         val engineHandle = runCatching {
             service.newEngine(
                 taskId = runId,
                 displayId = displayId,
-                sendGuard = sendStageGuard,
+                sendGuard = stageGuard,
                 targetPackageOverride = pkg,
             )
         }.getOrNull() ?: return unverified
@@ -5673,6 +6659,9 @@ class EngineSession(
         liveFrames.end(runId)
         runCatching { giveBack() }
         runDisplay = dev.pocketagent.contracts.MAIN_DISPLAY_ID
+        // B4: a link that dropped mid-send left an unconfirmed reservation; the owner's screen is where it gets its
+        // one read-only chance to settle before the stages go on.
+        settleSendFromReturningScreen(service, dev.pocketagent.contracts.MAIN_DISPLAY_ID, runId)
         crossAppState = staged
         if (!staged.resumeOn(
                 dev.pocketagent.contracts.MAIN_DISPLAY_ID,
@@ -5985,6 +6974,41 @@ class EngineSession(
      * `open_app` reported success no matter what. It returns [LaunchAttempt] now; [expectedDisplay] is where the
      * caller believes the app should land, and a launch is only "verified" when the screen agrees.
      */
+    /**
+     * V-04/H17: the Mika launch order for an app on the task's virtual display.
+     *
+     * The app's `ActivityOptions.setLaunchDisplayId` way is tried first (OriginOS sometimes accepts it where the
+     * shell's `am start` is refused), then the lease shell's `am start --display <id> -n <component>`. Each way is
+     * accepted only when the task is observed on the requested display; a start that landed on display 0 is a
+     * failure, not a success. One `MiodoLaunch` line is logged per attempt by [LaunchWays].
+     */
+    private fun launchOnLeaseDisplayMika(
+        service: dev.pocketagent.m0c.M0cService,
+        pkg: String,
+        activity: String,
+        display: Int,
+        cold: Boolean,
+    ): Boolean {
+        val outcome = LaunchWays.run(
+            displayId = display,
+            appOptions = {
+                service.startActivityOnTaskDisplayFromApp(pkg, activity, display, cold) &&
+                    service.waitForTaskOnDisplay(display, pkg, APP_OPTIONS_LANDING_MS)
+            },
+            shellAmStart = {
+                service.launchOnTaskDisplayShell(pkg, activity, display) &&
+                    service.waitForTaskOnDisplay(display, pkg)
+            },
+            log = { line -> Log.i("MiodoLaunch", line) },
+        )
+        Log.i(
+            "MiodoLaunch",
+            "launch display=$display pkg=$pkg launched=${outcome.launched} " +
+                "way=${outcome.successfulWay?.wire ?: "none"} refusal=${service.launchRefusal() ?: "none"}",
+        )
+        return outcome.launched
+    }
+
     private fun launchTargetFromForeground(
         p: AgentPlan,
         runId: String = activeRunId.orEmpty(),
@@ -5992,6 +7016,8 @@ class EngineSession(
         expectedDisplay: Int? = null,
         /** Skip the pre-launch sleep and the confirmation read: a caller that will verify itself. */
         confirm: Boolean = true,
+        /** Review #3 (a): a cold start clears the app's existing task instead of bringing it to the front. */
+        cold: Boolean = false,
     ): LaunchAttempt {
         if (dev.pocketagent.engine.AppBlocklist.blocked(p.pkg)) {
             return LaunchAttempt.Refused(p.pkg, LaunchAttempt.Cause.BLOCKED)
@@ -6008,7 +7034,11 @@ class EngineSession(
                 ?: return LaunchAttempt.Refused(p.pkg, LaunchAttempt.Cause.NOT_LAUNCHABLE, "no_activity")
             val intent = Intent(Intent.ACTION_MAIN)
                 .setClassName(p.pkg, activity)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                .addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                        (if (cold) Intent.FLAG_ACTIVITY_CLEAR_TASK else 0),
+                )
             val service = engine()
             val display = expectedDisplay ?: service?.currentTaskDisplay() ?: 0
             Log.i(
@@ -6022,22 +7052,42 @@ class EngineSession(
                     LaunchAttempt.Launched(p.pkg, displayId = 0, verified = false)
                 }
                 is TargetLaunch.Decision.OnLeaseDisplay -> {
-                    val launched = service?.launchOnTaskDisplay(p.pkg, activity) ?: false
+                    val launched = if (activeEngine == EngineChoice.Mika && service != null) {
+                        // V-04/H17: OriginOS can refuse the background start or land it on display 0. The Mika
+                        // seam tries the app's ActivityOptions way, then the lease shell's `am start -n`, and
+                        // reports a blocked launch instead of running on the owner's screen.
+                        launchOnLeaseDisplayMika(service, p.pkg, activity, decision.displayId, cold)
+                    } else {
+                        service?.launchOnTaskDisplay(p.pkg, activity) ?: false
+                    }
                     if (launched) {
                         LaunchAttempt.Launched(p.pkg, decision.displayId, verified = false)
                     } else {
                         val refusal = service?.launchRefusal()
                         Log.w("EngineSession", "target launch on display ${decision.displayId} refused reason=$refusal")
-                        if (refusal == dev.pocketagent.m0c.M0cService.LAUNCH_IN_USE_ON_MAIN) {
-                            degraded.value = DegradeNotice(
-                                runId = runId,
-                                cause = DegradeCause.IN_USE_ON_MAIN,
-                                appLabel = appLabelOf(p),
-                                asksMain = false,
-                            )
-                            LaunchAttempt.Refused(p.pkg, LaunchAttempt.Cause.IN_USE_ON_MAIN, refusal)
-                        } else {
-                            LaunchAttempt.Refused(p.pkg, LaunchAttempt.Cause.LEASE_REFUSED, refusal)
+                        when {
+                            refusal == dev.pocketagent.m0c.M0cService.LAUNCH_IN_USE_ON_MAIN -> {
+                                degraded.value = DegradeNotice(
+                                    runId = runId,
+                                    cause = DegradeCause.IN_USE_ON_MAIN,
+                                    appLabel = appLabelOf(p),
+                                    asksMain = false,
+                                )
+                                LaunchAttempt.Refused(p.pkg, LaunchAttempt.Cause.IN_USE_ON_MAIN, refusal)
+                            }
+                            activeEngine == EngineChoice.Mika -> {
+                                Log.w(
+                                    "MiodoLaunch",
+                                    "ending=launch_blocked_by_system display=${decision.displayId} " +
+                                        "pkg=${p.pkg} refusal=${refusal ?: "none"}",
+                                )
+                                LaunchAttempt.Refused(
+                                    p.pkg,
+                                    LaunchAttempt.Cause.LAUNCH_BLOCKED_BY_SYSTEM,
+                                    "launch_blocked_by_system",
+                                )
+                            }
+                            else -> LaunchAttempt.Refused(p.pkg, LaunchAttempt.Cause.LEASE_REFUSED, refusal)
                         }
                     }
                 }
@@ -6354,6 +7404,8 @@ class EngineSession(
         }
         // A late timer from the cancelled loop must not put the line back: the live-progress identity ends here.
         progressRunId = null
+        // D1: the owner's Stop ends the run too; the row above already says Stopped.
+        runId?.let { completeRunDiagnostic(it, finalState = taskRowOf()?.state?.name, endReason = taskRowOf()?.reason) }
         // A stopped run is the owner's own doing: it is not "interrupted" and not something to offer for
         // continuation — they stopped it on purpose.
         finishCheckpoint("stopped")
@@ -6419,8 +7471,12 @@ class EngineSession(
         // would be deleted with them. carryOver already drops everything that is neither this conversation's nor a
         // plan's, so it does the dropping too.
         val previousConversation = conversationId
+        val queuedOwnersBeforeReset = followUps.changes.value.associate { it.id to it.conversationId }
         conversationId = newConversationId()
         val carriedOnReset = runCatching { followUps.carryOver(conversationId) }.getOrDefault(emptyList())
+        runCatching {
+            carryQueuedAttachments(carriedOnReset, queuedOwnersBeforeReset, followUps.changes.value.map { it.id }.toSet())
+        }.onFailure { Log.w("EngineSession", "queued attachment carry-over failed", it) }
         publishQueued(followUps.changes.value)
         // A plan's pending run is not the chat's, so it goes on running here (which is what resolves its window).
         if (carriedOnReset.isNotEmpty()) scope.launch { drainQueue() }
@@ -6504,6 +7560,12 @@ class EngineSession(
 
         const val ACTION_AGENT_EVENT = "dev.pocketagent.m0c.AGENT_EVENT"
 
+        /** D1: how many reported model calls one release summary keeps; a run is bounded, and so is the export. */
+        private const val EXPORT_TURNS_CAP = 240
+
+        /** C4: where the queued lines' attachment bytes live, one directory per conversation. */
+        private const val QUEUED_ATTACHMENT_DIR = "queued_attachments"
+
         /** M08b: where the send outcomes live, next to the rest of the app's own prefs files. */
         const val SEND_LEDGER_PREFS = "send_ledger"
 
@@ -6520,6 +7582,13 @@ class EngineSession(
          * finds the question still there, short enough that a task nobody answers does not hold the queue forever.
          */
         private const val DEGRADE_WAIT_MS = 120_000L
+
+        /**
+         * V-04/H17: how long the app-options launch way gets to prove it landed on the task's display before the
+         * shell way is tried. A start that is still cold after this is not a success (it may have gone to display 0);
+         * the shell way then launches the resolved component.
+         */
+        private const val APP_OPTIONS_LANDING_MS = 6_000L
 
         /**
          * M01b: where the floating live window's switches live.

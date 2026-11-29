@@ -182,11 +182,22 @@ enum class TextKey {
     /** b16: the display the task was on no longer exists (the helper/pairing went away under it). */
     ReasonDisplayLost,
 
+    /** V-04/H17: the system refused to open the target on the task's display. Names the app. */
+    LaunchBlockedBySystem,
+
     /** H8/H18: the app's process is gone (no application window on the task's display). Names the app. */
     ReasonAppClosed,
 
     /** H8/H18, V-17: a window with zero nodes, or taps on an unchanged empty screen. Names the app. */
     ReasonEmptyTree,
+
+    /**
+     * WeChat's tree is empty because its own accessibility mode is off; names the app and the setting.
+     *
+     * Its own key rather than a variant of [ReasonEmptyTree]: the next step is inside WeChat's settings, and the
+     * sentence says where, instead of telling the owner the app cannot be read at all.
+     */
+    ReasonWeChatTree,
 
     /** The owner skipped the model's question; nothing was answered, so the run ended cleanly. */
     ReasonOwnerSkipped,
@@ -403,6 +414,26 @@ enum class TextKey {
     SendNotSent,
     SendUnconfirmed,
 
+    /**
+     * B4: a durable send the last process reserved and could not confirm.
+     *
+     * The card on session start; it points at the conversation and deliberately offers no retry, because the tap
+     * may already have reached the screen.
+     */
+    SendRecoveryPending,
+
+    /** B4: the returning screen proved the message did go out. */
+    SendRecoveryConfirmed,
+
+    /** B4: the returning screen proved the message did not go out. */
+    SendRecoveryNotSent,
+
+    /** B4: the returning screen proves neither; the reservation keeps blocking and the owner must look. */
+    SendRecoveryUnknown,
+
+    /** C4: one attachment the run could not read, with the adapter's stable code: `%1$s` name, `%2$s` code. */
+    AttachmentProblem,
+
     /** M08b: why a send was refused before the tap, one sentence per code. */
     SendRefusedWrongApp,
     SendRefusedWrongConversation,
@@ -420,6 +451,9 @@ enum class TextKey {
     /** M08c: the send record could not be made durable, so the send was refused rather than left unrecorded. */
     SendRefusedLedgerUnavailable,
     SendRefusedUnrecognisedControl,
+
+    /** WeChat's page has no readable tree; the sentence names WeChat's own accessibility switch. */
+    SendRefusedWeChatUnreadable,
 
     /**
      * M07a: "Temporarily switching to %1$s" — the card line for an app the model added mid-run that the owner's

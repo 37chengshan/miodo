@@ -1,0 +1,139 @@
+> Task :m0c-core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :m0c-core:compileKotlin UP-TO-DATE
+> Task :m0c-core:compileJava NO-SOURCE
+> Task :m0c-core:processResources NO-SOURCE
+> Task :m0c-core:classes UP-TO-DATE
+> Task :m0c-core:jar UP-TO-DATE
+> Task :mika-loop-core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :mika-loop-core:compileKotlin UP-TO-DATE
+> Task :mika-loop-core:compileJava NO-SOURCE
+> Task :mika-loop-core:knowledgeIndex UP-TO-DATE
+> Task :mika-loop-core:processResources UP-TO-DATE
+> Task :mika-loop-core:classes UP-TO-DATE
+> Task :mika-loop-core:jar UP-TO-DATE
+> Task :agent:preBuild UP-TO-DATE
+> Task :agent:preDebugBuild UP-TO-DATE
+> Task :agent:generateDebugBuildConfig UP-TO-DATE
+> Task :agent:generateDebugResources UP-TO-DATE
+> Task :agent:packageDebugResources UP-TO-DATE
+> Task :agent:processDebugNavigationResources UP-TO-DATE
+> Task :agent:parseDebugLocalResources UP-TO-DATE
+> Task :agent:generateDebugRFile UP-TO-DATE
+> Task :m0c-lib:preBuild UP-TO-DATE
+> Task :m0c-lib:preDebugBuild UP-TO-DATE
+> Task :m0c-lib:generateDebugBuildConfig UP-TO-DATE
+> Task :m0c-lib:buildHelperDex UP-TO-DATE
+> Task :m0c-lib:generateDebugResources UP-TO-DATE
+> Task :m0c-lib:packageDebugResources UP-TO-DATE
+> Task :m0c-lib:processDebugNavigationResources UP-TO-DATE
+> Task :m0c-lib:parseDebugLocalResources UP-TO-DATE
+> Task :m0c-lib:generateDebugRFile UP-TO-DATE
+> Task :m0c-lib:javaPreCompileDebug UP-TO-DATE
+> Task :agent:javaPreCompileDebug UP-TO-DATE
+> Task :agent:preDebugUnitTestBuild UP-TO-DATE
+> Task :agent:generateDebugUnitTestStubRFile UP-TO-DATE
+> Task :agent:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :mika-loop-core:compileTestKotlin UP-TO-DATE
+> Task :mika-loop-core:compileTestJava NO-SOURCE
+> Task :mika-loop-core:processTestResources UP-TO-DATE
+> Task :mika-loop-core:testClasses UP-TO-DATE
+> Task :mika-loop-core:test UP-TO-DATE
+> Task :m0c-core:compileTestKotlin UP-TO-DATE
+> Task :m0c-core:compileTestJava NO-SOURCE
+> Task :m0c-core:processTestResources NO-SOURCE
+> Task :m0c-core:testClasses UP-TO-DATE
+> Task :m0c-core:test UP-TO-DATE
+> Task :m0c-lib:preDebugUnitTestBuild UP-TO-DATE
+> Task :m0c-lib:generateDebugUnitTestStubRFile UP-TO-DATE
+> Task :m0c-lib:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :appui:preBuild UP-TO-DATE
+> Task :appui:preDebugBuild UP-TO-DATE
+> Task :appui:generateDebugBuildConfig UP-TO-DATE
+> Task :appui:generateDebugResources UP-TO-DATE
+> Task :appui:packageDebugResources UP-TO-DATE
+> Task :voice:preBuild UP-TO-DATE
+> Task :voice:preDebugBuild UP-TO-DATE
+> Task :voice:processDebugNavigationResources UP-TO-DATE
+> Task :appui:processDebugNavigationResources UP-TO-DATE
+> Task :appui:parseDebugLocalResources UP-TO-DATE
+> Task :appui:generateDebugRFile UP-TO-DATE
+> Task :voice:generateDebugResources UP-TO-DATE
+> Task :voice:packageDebugResources UP-TO-DATE
+> Task :voice:parseDebugLocalResources UP-TO-DATE
+> Task :voice:generateDebugRFile UP-TO-DATE
+> Task :voice:javaPreCompileDebug UP-TO-DATE
+> Task :appui:javaPreCompileDebug UP-TO-DATE
+> Task :agent:mapDebugSourceSetPaths UP-TO-DATE
+> Task :agent:compileDebugLibraryResources UP-TO-DATE
+> Task :agent:writeDebugAarMetadata UP-TO-DATE
+> Task :m0c-lib:writeDebugAarMetadata UP-TO-DATE
+> Task :voice:writeDebugAarMetadata UP-TO-DATE
+> Task :appui:checkDebugAarMetadata UP-TO-DATE
+> Task :appui:mapDebugSourceSetPaths UP-TO-DATE
+> Task :appui:compileDebugNavigationResources UP-TO-DATE
+> Task :appui:mergeDebugResources UP-TO-DATE
+> Task :appui:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :agent:extractDeepLinksDebug UP-TO-DATE
+> Task :agent:processDebugManifest UP-TO-DATE
+> Task :appui:extractDeepLinksDebug UP-TO-DATE
+> Task :m0c-lib:extractDeepLinksDebug UP-TO-DATE
+> Task :m0c-lib:processDebugManifest UP-TO-DATE
+> Task :voice:extractDeepLinksDebug UP-TO-DATE
+> Task :voice:processDebugManifest UP-TO-DATE
+> Task :appui:processDebugMainManifest UP-TO-DATE
+> Task :appui:processDebugManifest UP-TO-DATE
+> Task :appui:processDebugManifestForPackage UP-TO-DATE
+> Task :m0c-lib:mapDebugSourceSetPaths UP-TO-DATE
+> Task :m0c-lib:compileDebugLibraryResources UP-TO-DATE
+> Task :voice:mapDebugSourceSetPaths UP-TO-DATE
+> Task :voice:compileDebugLibraryResources UP-TO-DATE
+> Task :appui:processDebugResources UP-TO-DATE
+> Task :appui:preDebugUnitTestBuild UP-TO-DATE
+> Task :appui:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :agent:generateDebugAssets UP-TO-DATE
+> Task :agent:mergeDebugAssets UP-TO-DATE
+> Task :appui:generateDebugAssets UP-TO-DATE
+> Task :m0c-lib:generateDebugAssets UP-TO-DATE
+> Task :m0c-lib:mergeDebugAssets UP-TO-DATE
+> Task :voice:generateDebugAssets UP-TO-DATE
+> Task :voice:mergeDebugAssets UP-TO-DATE
+> Task :appui:mergeDebugAssets UP-TO-DATE
+> Task :appui:packageDebugUnitTestForUnitTest UP-TO-DATE
+> Task :appui:processDebugUnitTestManifest UP-TO-DATE
+> Task :appui:generateDebugUnitTestConfig UP-TO-DATE
+
+> Task :m0c-lib:compileDebugKotlin
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/M0cService.kt:241:45 'val canRetrieveWindowContent: Boolean' is deprecated. Deprecated in Java.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/M0cService.kt:343:25 Unnecessary safe call on a non-null receiver of type '(Mutable)List<CharSequence!>'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/M0cService.kt:426:43 Redundant call of conversion method.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/M0cService.kt:947:51 Unnecessary safe call on a non-null receiver of type 'SparseArray<(Mutable)List<AccessibilityWindowInfo!>!>'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/M0cService.kt:2148:47 Unnecessary safe call on a non-null receiver of type 'SparseArray<(Mutable)List<AccessibilityWindowInfo!>!>'.
+
+> Task :m0c-lib:compileDebugJavaWithJavac UP-TO-DATE
+> Task :m0c-lib:processDebugJavaRes UP-TO-DATE
+> Task :m0c-lib:bundleLibCompileToJarDebug
+> Task :m0c-lib:bundleLibRuntimeToJarDebug
+> Task :m0c-lib:compileDebugUnitTestKotlin
+> Task :m0c-lib:compileDebugUnitTestJavaWithJavac UP-TO-DATE
+> Task :m0c-lib:processDebugUnitTestJavaRes UP-TO-DATE
+
+> Task :agent:compileDebugKotlin FAILED
+e: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/mika/OcrObservation.kt:118:57 Unresolved reference 'WeChatConversation'.
+
+> Task :m0c-lib:testDebugUnitTest
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':agent:compileDebugKotlin' (registered by plugin 'com.android.internal.library').
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction
+   > Compilation error. See log for more details
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 47s
+86 actionable tasks: 6 executed, 80 up-to-date
