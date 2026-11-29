@@ -19,7 +19,7 @@ import dev.pocketagent.contracts.InputCommit
 import dev.pocketagent.contracts.InputPolicy
 import dev.pocketagent.contracts.InputPreparation
 import dev.pocketagent.contracts.InputPreparationResult
-import dev.pocketagent.contracts.JournalEntry
+import dev.pocketagent.contracts.JournalEvent
 import dev.pocketagent.contracts.JournalStore
 import dev.pocketagent.contracts.MAIN_DISPLAY_ID
 import dev.pocketagent.contracts.Observation
@@ -324,7 +324,7 @@ class ScreenObservationMediaTest {
     // ---- helpers -------------------------------------------------------------------------
 
     private fun normalObs(
-        windows: List<Window> = listOf(Window(PKG, WindowType.APPLICATION, ownedByUs = false, windowId = 1, active = true)),
+        windows: List<Window> = listOf(Window(PKG, WindowType.APPLICATION, ownedByUs = false, windowId = 1)),
         elements: List<Element> = listOf(
             Element(
                 ref = "btn",
@@ -388,8 +388,8 @@ class ScreenObservationMediaTest {
                 override fun now(): Long = 1_000L
             },
             store = object : JournalStore {
-                override fun append(entry: JournalEntry) = Unit
-                override fun readAll(): List<JournalEntry> = emptyList()
+                override fun append(event: JournalEvent) = Unit
+                override fun readAll(): List<JournalEvent> = emptyList()
             },
         )
         return GateScreenPort(
