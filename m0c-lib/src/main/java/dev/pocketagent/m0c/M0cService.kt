@@ -803,10 +803,22 @@ class M0cService : AccessibilityService() {
     var lastCaptureNote: String = ""
         private set
 
+    /**
+     * Whether the last capture met a content window whose root the service was not handed.
+     *
+     * Kept apart from [lastCaptureNote] because the backend needs a boolean to decide whether waiting can help.
+     * `wNNN=no_root` is the platform saying "the window exists, its content is withheld"; that is a cause, not an
+     * empty display, and the eight-second empty-capture wait cannot change it.
+     */
+    @Volatile
+    var lastCaptureRootless: Boolean = false
+        private set
+
     private fun captureFrom(all: List<android.view.accessibility.AccessibilityWindowInfo>, displayId: Int): List<CapturedWindow> =
         onMain {
             val result = mutableListOf<CapturedWindow>()
             val skipped = mutableListOf<String>()
+            lastCaptureRootless = false
             // F2: the raw side of this read, when this build records it. One trace per capture, and only while a debug
             // build is writing them: `traceEnabled` is false in a release build, so nothing below is allocated.
             val tracing = observeTrace.enabled
@@ -866,6 +878,7 @@ class M0cService : AccessibilityService() {
                 )
             }
             lastCaptureNote = if (skipped.isEmpty()) "ok" else skipped.joinToString(",")
+            lastCaptureRootless = skipped.any { it.endsWith("=no_root") }
             if (reads != null) {
                 // The note and the inventory are facts about the whole read, so they are filled in once it is done.
                 pendingTrace.set(
@@ -1479,6 +1492,27 @@ class M0cService : AccessibilityService() {
             val showing = runCatching { fresh.isShowingHintText }.getOrDefault(false)
             dev.pocketagent.engine.TextLanded.fieldText(text, hint, showing)
         }
+
+    /**
+     * Type [text] into a field that has no accessibility node: tap its point, put the text on the clipboard, and
+     * send PASTE.
+     *
+     * This is the typing path for an OCR-only screen (WeChat's self-drawn chat page). `ACTION_SET_TEXT` needs a
+     * node, and the platform has none; the focused editor after the tap is the only handle. The clipboard is the
+     * mechanism that carries Chinese text (shell `input text` cannot). The caller reads the frame back and the
+     * send proof refuses unless the draft is visible.
+     */
+    fun pasteTextAt(x: Float, y: Float, text: String, displayId: Int): Boolean {
+        val clipboard = runCatching { getSystemService(android.content.ClipboardManager::class.java) }.getOrNull()
+            ?: return false
+        runCatching { clipboard.setPrimaryClip(android.content.ClipData.newPlainText("pocket-agent", text)) }
+            .getOrElse { return false }
+        val gestureId = dispatchGestureAt(x, y, displayId)
+        if (gestureId < 0L || !awaitGesture("ocr_text_tap", gestureId)) return false
+        // Let the tap move focus and the IME become ready; PASTE has nowhere to go before that.
+        Thread.sleep(180)
+        return pressKeyOnDisplay(android.view.KeyEvent.KEYCODE_PASTE, displayId)
+    }
 
     fun setText(node: AccessibilityNodeInfo, text: String): Boolean {
         val args = Bundle().apply {
@@ -3123,7 +3157,16 @@ class M0cService : AccessibilityService() {
      * The approval event carries it so the send guard can re-read "the same conversation" from a fresh screen;
      * one accessor, so the engine's config and the event cannot drift.
      */
-    fun recipientRef(): String? = "$targetPackage:id/title"
+    fun recipientRef(): String? = recipientRefFor(targetPackage)
+
+    /**
+     * The ref the engine uses to re-read a conversation title.
+     *
+     * WeChat's page has no platform nodes; its OCR adapter gives the top line the fixed ref `ocr:title`, so the
+     * same accessor can name it without knowing the current OCR generation.
+     */
+    private fun recipientRefFor(pkg: String): String? =
+        if (pkg == "com.tencent.mm") "ocr:title" else "$pkg:id/title"
 
     fun newEngine(
         taskId: String,
@@ -3151,7 +3194,7 @@ class M0cService : AccessibilityService() {
             targetPackage = stageTarget,
             epoch = 1L,
             approvalTtlMillis = 120_000L,
-            recipientRef = "$stageTarget:id/title",
+            recipientRef = if (stageTarget == "com.tencent.mm") "ocr:title" else "$stageTarget:id/title",
             targetActivity = if (stageTarget == packageName) inboxComponent() else null,
             serviceSessionId = serviceSessionId,
             displayBindings = displayBindings,

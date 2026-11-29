@@ -24,7 +24,12 @@ object CrossAppSendStage {
         data class Refuse(val problem: CrossAppProblem, val why: String) : Decision
     }
 
-    fun decide(plan: AgentPlan, composed: ComposedDraft?, screen: Observation?): Decision {
+    fun decide(
+        plan: AgentPlan,
+        composed: ComposedDraft?,
+        screen: Observation?,
+        conversations: ConversationReader = ConversationReader.byEvidence { it.chatEvidence },
+    ): Decision {
         val pkg = plan.subtasks.lastOrNull()?.pkg
             ?: return Decision.Refuse(CrossAppProblem.SlotMissing, "no_stage")
         // A stop clears the run's drafts, so "nothing composed" is also what a cancelled run looks like here.
@@ -50,7 +55,15 @@ object CrossAppSendStage {
         // one and the dispatch would verify against it, so the owner's confirmation would belong to a different
         // recipient. The route is the app's own identity for the conversation (`ConversationReader`), so a reorder
         // inside the same conversation does not change it.
-        val conversation = (ConversationReader.byEvidence { it.chatEvidence }.of(screen) as? ConversationRead.Found)?.ref
+        val conversation = (conversations.of(screen) as? ConversationRead.Found)?.ref
+        // WeChat's title is the route we have; the planned recipient must be that title. A general reader's
+        // synthetic `conv:` route names a conversation but does not carry WeChat's title-only risk.
+        if (conversation?.pkg == WeChatConversation.PACKAGE) {
+            val title = conversation.route.removePrefix(WeChatConversation.ROUTE_PREFIX)
+            if (WeChatConversation.fold(title) != WeChatConversation.fold(plan.to)) {
+                return Decision.Refuse(CrossAppProblem.DraftChanged, "recipient_on_screen")
+            }
+        }
         return Decision.Go(pkg, conversation)
     }
 

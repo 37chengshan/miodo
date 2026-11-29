@@ -492,17 +492,26 @@ class LeaseVirtualDisplayDevice(
 
     suspend fun captureAnyPng(lease: VirtualDisplayLease, timeoutMs: Long = 2_000): ByteArray? {
         // vivo 11-28: the helper writes the file and replies FRAME, yet the app's `stat` over the paired shell reads
-        // nothing (file_never_appeared). The inline channel needs no file, so it answers whenever the file path fails.
+        // nothing (file_never_appeared). Inline is first; the file remains the fallback for a just-created display
+        // whose first blank picture the helper has not put in its in-memory slot yet.
         if (!preferInlineCapture) {
             captureThrough(lease, timeoutMs = timeoutMs, minBytes = 64, tag = "live-frame")?.let { return it }
             if (lastCaptureRefusal == "helper_noframe") return null
         }
         val inline = captureInlinePng(lease, timeoutMs = maxOf(timeoutMs, 3_000), minBytes = 64)
-        if (inline != null && !preferInlineCapture) {
-            preferInlineCapture = true
-            log("frame-inline-promoted why=live-frame bytes=${inline.size}")
+        if (inline != null) {
+            if (!preferInlineCapture) {
+                preferInlineCapture = true
+                log("frame-inline-promoted why=live-frame bytes=${inline.size}")
+            }
+            return inline
         }
-        return inline
+        if (preferInlineCapture && lastCaptureRefusal != "helper_noframe") {
+            // No inline picture, but the file may still hold the first frame (the helper's `latest[0]` is empty
+            // until the stream has produced one). One file attempt is cheap and never the steady-state path.
+            return captureThrough(lease, timeoutMs = timeoutMs, minBytes = 64, tag = "live-frame-file")
+        }
+        return null
     }
 
     /** The one capture path: judge the lease, ask the helper, then wait for a whole PNG in the file. */

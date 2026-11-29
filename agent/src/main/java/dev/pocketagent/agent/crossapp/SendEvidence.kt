@@ -454,7 +454,17 @@ class DraftSendGuard(
             SendCheck.Passed -> null
             is SendCheck.Refused -> check.problem
         }
-        if (verdict != null) return verdict
+        if (verdict != null) {
+            // A WeChat page with no tree is its own switch, not our accessibility service: the card must name the
+            // setting inside WeChat. Other pages keep the general "cannot read the screen" sentence.
+            return if (verdict == SendProblem.Unreadable && draft.pkg == WeChatConversation.PACKAGE &&
+            fresh.channel == dev.pocketagent.agent.mika.OcrObservation.CHANNEL
+        ) {
+                SendProblem.WeChatUnreadable
+            } else {
+                verdict
+            }
+        }
         // M08c: the words to this conversation may already have gone under another action id, an automatic
         // continuation or a resume. The question is asked of the content, not of the ticket that asks it.
         return if (ledger?.conflicts(draft, draft.ledgerKey) == true) SendProblem.AlreadyPending else null
@@ -473,7 +483,15 @@ class DraftSendGuard(
         var ref: ConversationRef? = null
         when (read) {
             ConversationRead.Ambiguous -> if (requireProvenConversation) return SendProblem.AmbiguousConversation
-            ConversationRead.Unreadable -> if (requireProvenConversation) return SendProblem.Unreadable
+            ConversationRead.Unreadable -> if (requireProvenConversation) {
+                return if (request.target.pkg == WeChatConversation.PACKAGE &&
+                    observation.channel == dev.pocketagent.agent.mika.OcrObservation.CHANNEL
+                ) {
+                    SendProblem.WeChatUnreadable
+                } else {
+                    SendProblem.Unreadable
+                }
+            }
             is ConversationRead.Found -> ref = read.ref
         }
         // VD-1124 a15: a send stage's pre-check confirmed one conversation; the card must be for that one. A
@@ -482,12 +500,25 @@ class DraftSendGuard(
         if (conversationMatches?.invoke(ref) == false) {
             return SendProblem.WrongConversation
         }
+        // WeChat has no inbox-style route marker. Bind the title element's own ref so the dispatch re-reads the
+        // *same* title, and refuse if that title is not the recipient the card is showing.
+        var recipientRef: String? = null
+        if (approval.action.target.pkg == WeChatConversation.PACKAGE &&
+            observation.channel == dev.pocketagent.agent.mika.OcrObservation.CHANNEL
+        ) {
+            val title = WeChatConversation.titleElement(observation) ?: return SendProblem.WeChatUnreadable
+            val titleText = WeChatConversation.titleText(title.label)
+            if (WeChatConversation.fold(titleText) != WeChatConversation.fold(approval.effectDigest.recipient)) {
+                return SendProblem.WrongConversation
+            }
+            recipientRef = title.ref
+        }
         val ticket = ApprovedSend(
             runId = approval.taskId,
             approvalId = approval.approvalId,
             epoch = approval.epoch,
             pkg = approval.action.target.pkg,
-            recipientRef = null,
+            recipientRef = recipientRef,
             recipient = approval.effectDigest.recipient,
             body = approval.effectDigest.body,
             screenSourced = approval.requiresHumanConfirmation,

@@ -28,8 +28,20 @@ object DisplayReads {
      * [displayExists] is the platform's answer (`DisplayManager.getDisplay(id) != null`), never the lease book: a
      * display removed by the system never unregisters its lease, which is why the old test could not see it.
      */
-    fun onEmptyCapture(displayExists: Boolean, elapsedMs: Long, ceilingMs: Long): ReadAction = when {
+    fun onEmptyCapture(
+        displayExists: Boolean,
+        elapsedMs: Long,
+        ceilingMs: Long,
+        /**
+         * A content window was on the display but the service was not handed its root.
+         *
+         * Waiting is for a window that has not been drawn yet. A window the platform withheld is already drawn;
+         * another read returns the same withheld root, so the cause must go back to the loop now.
+         */
+        rootMissing: Boolean = false,
+    ): ReadAction = when {
         !displayExists -> ReadAction.ReturnEmpty
+        rootMissing -> ReadAction.ReturnEmpty
         elapsedMs >= ceilingMs -> ReadAction.ReturnEmpty
         else -> ReadAction.KeepWaiting
     }

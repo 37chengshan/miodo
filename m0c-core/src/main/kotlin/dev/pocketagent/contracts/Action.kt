@@ -68,6 +68,15 @@ sealed interface ActionParams {
     data class SetText(val text: String) : ActionParams
 
     /**
+     * Replace text in an editor that has **no accessibility node**: tap the point, then paste there.
+     *
+     * OCR-only pages (WeChat on the vivo) draw their input, so the tree has no field to `ACTION_SET_TEXT` on.
+     * The point and the words are still observed facts; the input layer taps the point, writes the clipboard and
+     * sends PASTE, and the next observation proves the draft appeared.
+     */
+    data class SetTextAt(val x: Int, val y: Int, val text: String) : ActionParams
+
+    /**
      * Trigger an editor action on the target input, for example `send` or the
      * IME enter key. On an input this counts as a submit action and therefore
      * requires approval (PLAN §5.5).
@@ -187,7 +196,7 @@ val ActionParams.kind: ActionKind
     get() = when (this) {
         ActionParams.Tap -> ActionKind.TAP
         is ActionParams.TapAt -> ActionKind.TAP_XY
-        is ActionParams.SetText -> ActionKind.SET_TEXT
+        is ActionParams.SetText, is ActionParams.SetTextAt -> ActionKind.SET_TEXT
         is ActionParams.EditorAction -> ActionKind.EDITOR_ACTION
         is ActionParams.Back -> ActionKind.BACK
         is ActionParams.Scroll -> ActionKind.SCROLL

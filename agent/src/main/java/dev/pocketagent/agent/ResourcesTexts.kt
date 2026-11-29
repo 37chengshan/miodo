@@ -69,6 +69,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.LaunchBlockedBySystem -> R.string.agent_launch_blocked_by_system
         TextKey.ReasonAppClosed -> R.string.agent_reason_app_closed
         TextKey.ReasonEmptyTree -> R.string.agent_reason_empty_tree
+        TextKey.ReasonWeChatTree -> R.string.agent_reason_we_chat_tree
         TextKey.ReasonOwnerSkipped -> R.string.agent_reason_owner_skipped
         TextKey.ReasonOwnerTimeout -> R.string.agent_reason_owner_timeout
         TextKey.ConfirmAsk -> R.string.agent_confirm_ask
@@ -184,6 +185,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.SendRefusedAlreadyPending -> R.string.agent_send_refused_already_pending
         TextKey.SendRefusedLedgerUnavailable -> R.string.agent_send_refused_ledger_unavailable
         TextKey.SendRefusedUnrecognisedControl -> R.string.agent_send_refused_unrecognised_control
+        TextKey.SendRefusedWeChatUnreadable -> R.string.agent_send_refused_we_chat_unreadable
         TextKey.TriggerReminderTitle -> R.string.agent_trigger_reminder_title
         TextKey.TriggerNotStarted -> R.string.agent_trigger_not_started
         TextKey.TriggerFinished -> R.string.agent_trigger_finished

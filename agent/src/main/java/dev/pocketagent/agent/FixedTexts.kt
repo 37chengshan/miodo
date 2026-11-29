@@ -46,6 +46,9 @@ object FixedTexts : Texts {
         TextKey.ReasonAppClosed -> "the system closed ${args.getOrNull(0) ?: "the app"}"
         TextKey.ReasonEmptyTree ->
             "${args.getOrNull(0) ?: "the app"} draws its own screen and has no readable controls, so the task cannot go on"
+        TextKey.ReasonWeChatTree ->
+            "I cannot read the ${args.getOrNull(0) ?: "app"} screen: this page has no readable controls and its " +
+                "picture had no recognized text. Wait for it to settle, or open it in the floating window first."
         TextKey.ReasonOwnerSkipped -> "you skipped the question, so I stopped here"
         TextKey.ReasonOwnerTimeout -> "you did not answer in time, so I stopped here"
         TextKey.ConfirmAsk ->
@@ -181,6 +184,9 @@ object FixedTexts : Texts {
         TextKey.SendRefusedAlreadyPending -> "I did not send: these words to this conversation may already have gone, and I will not repeat them unconfirmed. Check the conversation first."
         TextKey.SendRefusedLedgerUnavailable -> "I did not send: I could not save the send record, and an unrecorded send could go twice. Please confirm again."
         TextKey.SendRefusedUnrecognisedControl -> "I did not tap it: I could not tell that this button is Send, so nothing was sent. You can tap Send yourself."
+        TextKey.SendRefusedWeChatUnreadable ->
+            "I did not send: I cannot read the WeChat screen, so I cannot confirm the chat title or the input " +
+                "box. Wait for it to settle, open the right chat, and confirm again."
         TextKey.TriggerReminderTitle -> "Reminder"
         TextKey.TriggerNotStarted -> "This scheduled task did not start: ${args.getOrNull(0)}"
         TextKey.TriggerFinished -> "Scheduled task finished."

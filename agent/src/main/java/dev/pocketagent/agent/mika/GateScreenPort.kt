@@ -21,6 +21,8 @@ import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.ObservationStamp
 import dev.pocketagent.contracts.Window
 import dev.pocketagent.contracts.WindowType
+import dev.pocketagent.agent.crossapp.WeChatConversation
+import dev.pocketagent.agent.display.DisplayPlanningView
 import dev.pocketagent.engine.ApprovalEngine
 import dev.pocketagent.engine.FlowResult
 import dev.pocketagent.engine.ObservationFacts
@@ -92,6 +94,15 @@ internal class GateScreenPort(
     private val media: ScreenObservationMedia = ScreenObservationMedia(),
     /** Lightweight single-snapshot read (no multi-frame stability wait) used by `waitFor` polling. */
     private val observeLight: () -> Observation = observe,
+    /**
+     * Rebuilds a tree-empty read from the current frame, or null when the picture has nothing.
+     *
+     * Called in [snapshot]/[peek] only, after the host's empty-tree guard has let this app through; the resulting
+     * observation carries [Observation.channel] = `ocr` so the gate and the send proof know its elements are pixels.
+     */
+    private val enrich: suspend (Observation) -> Observation? = { null },
+    /** True only when this run's empty tree is expected to come from OCR; direct ports keep their old NO_VIEW. */
+    private val ocrFallback: Boolean = false,
 ) : ScreenPort {
 
     /** One action as the gate saw it, for the run record and for a test to assert on. */
@@ -118,6 +129,8 @@ internal class GateScreenPort(
         val byAlias: Map<String, Element>,
         val frameWidth: Int,
         val frameHeight: Int,
+        /** The OCR message box, for a point-based write; null on a tree read. */
+        val ocrInput: Element? = null,
     )
 
     /** Every action this port attempted, in order. */
@@ -185,7 +198,23 @@ internal class GateScreenPort(
     val observationGeneration: Long get() = current?.generation ?: 0L
 
     override suspend fun snapshot(): ScreenSnapshot {
-        val obs = observe()
+        val raw = observe()
+        val obs = enrich(raw) ?: raw
+        if (ocrFallback && obs.elements.isEmpty() && obs.windows.any { it.type == WindowType.APPLICATION }) {
+            val ending = if (obs.windows.lastOrNull()?.pkg == WeChatConversation.PACKAGE) {
+                MikaHostEnding.WeChatTree
+            } else {
+                MikaHostEnding.EmptyTree
+            }
+            throw MikaHalt(ending, "ocr_empty")
+        }
+        if (obs.channel == OcrObservation.CHANNEL) {
+            DisplayPlanningView.logger(
+                "mika-ocr display=$displayId elements=${obs.elements.size} " +
+                    "title=${obs.elements.firstOrNull { it.ref == "ocr:title" }?.label ?: "none"} " +
+                    "input=${obs.ocrInput?.label ?: "none"}",
+            )
+        }
         val read = issue(obs)
         current = read
         return render(obs, read)
@@ -200,7 +229,16 @@ internal class GateScreenPort(
      * appeared since is shown under its host ref, which resolves to nothing and is refused if named.
      */
     override suspend fun peek(): ScreenSnapshot {
-        val obs = observe()
+        val raw = observe()
+        val obs = enrich(raw) ?: raw
+        if (ocrFallback && obs.elements.isEmpty() && obs.windows.any { it.type == WindowType.APPLICATION }) {
+            val ending = if (obs.windows.lastOrNull()?.pkg == WeChatConversation.PACKAGE) {
+                MikaHostEnding.WeChatTree
+            } else {
+                MikaHostEnding.EmptyTree
+            }
+            throw MikaHalt(ending, "ocr_empty")
+        }
         val read = current ?: return snapshot()
         return render(obs, read)
     }
@@ -249,7 +287,16 @@ internal class GateScreenPort(
         val target = resolved.element.takeIf { it.actionable }
             ?: clickableAncestorFor(resolved.read, resolved.element)
             ?: return refuse(ref, "tap", "element_not_actionable", snapshotId)
-        val (flow, firstResult) = submitWithFlow(target, ref, "tap", ActionParams.Tap, resolved.read)
+        // A pixel-only row has no platform node behind it: the action must be a coordinate tap at its centre.
+        val params = if (target.ref.startsWith(OcrObservation.REF_PREFIX)) {
+            if (resolved.read.ocrInput?.let { pointInside(it, centreX(target), centreY(target)) } == true) {
+                lastTyped = resolved.read.ocrInput
+            }
+            ActionParams.TapAt(centreX(target), centreY(target))
+        } else {
+            ActionParams.Tap
+        }
+        val (flow, firstResult) = submitWithFlow(target, ref, "tap", params, resolved.read)
         // Gap #9 + RFIX P0 #2: if a non-sensitive ACTION_CLICK returned COMPLETED, wait briefly for the screen to
         // settle (~300 ms bounded) before deciding it had no effect. Never fall back for toggles/checkable/selected
         // controls, and only fall back when the same target is still present with unchanged state and bounds.
@@ -293,6 +340,12 @@ internal class GateScreenPort(
     override suspend fun tapXY(x: Int, y: Int): ActionResult {
         val read = current ?: return refused("point_not_addressable", null)
         val hit = clickableTargetAt(read, x, y) ?: return refused("point_not_addressable", read.id)
+        // An OCR row is a picture of words, not a node: submit the point the model actually tapped. The gate still
+        // classifies what sits under it (including a send label -> a send card), and the input layer injects a touch.
+        if (hit.ref.startsWith(OcrObservation.REF_PREFIX)) {
+            if (read.ocrInput?.let { pointInside(it, x, y) } == true) lastTyped = read.ocrInput
+            return submit(hit, null, "tap", ActionParams.TapAt(x, y), read)
+        }
         // Submitted as an element tap: the gate judges a named element, which is the thing the point landed on.
         return submit(hit, null, "tap", ActionParams.Tap, read)
     }
@@ -318,13 +371,33 @@ internal class GateScreenPort(
     }
 
     override suspend fun typeText(ref: String?, snapshotId: String?, text: String): ActionResult {
-        val named = ref ?: return refused("no_target_ref", snapshotId)
         val read = lookup(snapshotId ?: current?.id) ?: return refused(unknownSnapshot(snapshotId), snapshotId)
-        val element = read.byAlias[named] ?: return refuse(named, "type", "ref_not_in_observation", read.id)
-        val result = submit(element, named, "type", ActionParams.SetText(text), read)
+        val element = if (ref != null) {
+            read.byAlias[ref] ?: return refuse(ref, "type", "ref_not_in_observation", read.id)
+        } else {
+            // Mika's point-based `typeAt` taps first, then asks for the focused field. On an OCR read the focused
+            // field is the bottom line the tap just selected, not a node that does not exist.
+            lastTyped ?: read.ocrInput
+                ?: read.elements.firstOrNull { it.focused && it.role == ElementRole.EDIT_TEXT }
+                ?: return refused("no_focused_field", read.id)
+        }
+        val params = if (element.ref.startsWith(OcrObservation.REF_PREFIX)) {
+            ActionParams.SetTextAt(centreX(element), centreY(element), text)
+        } else {
+            ActionParams.SetText(text)
+        }
+        val result = submit(element, ref, "type", params, read)
         // A write the gate refused did not reach the screen; one the device accepted (even if its own read-back
         // could not prove it) did. Only the former must not be offered as an Enter target.
         if (result !is ActionResult.Failed || result.reason == "text_not_landed") lastTyped = element
+        if (params is ActionParams.SetTextAt && result !is ActionResult.Failed) {
+            // The paste command is not proof. Read the picture again: the draft must be visible where the model
+            // typed, or the next step (Send) has words that were never in the box.
+            if (!ocrTextLanded(text)) return ActionResult.Failed(
+                "text_not_landed",
+                dev.pocketagent.agent.mika.GateFailureMessages.hintFor("text_not_landed"),
+            )
+        }
         return result
     }
 
@@ -340,10 +413,23 @@ internal class GateScreenPort(
         val element = if (ref != null) {
             read.byAlias[ref] ?: return refuse(ref, "clear", "ref_not_in_observation", read.id)
         } else {
-            read.elements.firstOrNull { it.focused && it.role == ElementRole.EDIT_TEXT }
+            lastTyped ?: read.ocrInput
+                ?: read.elements.firstOrNull { it.focused && it.role == ElementRole.EDIT_TEXT }
                 ?: return refused("no_focused_field", read.id)
         }
-        return submit(element, ref, "clear", ActionParams.SetText(""), read)
+        val params = if (element.ref.startsWith(OcrObservation.REF_PREFIX)) {
+            ActionParams.SetTextAt(centreX(element), centreY(element), "")
+        } else {
+            ActionParams.SetText("")
+        }
+        val result = submit(element, ref, "clear", params, read)
+        if (params is ActionParams.SetTextAt && result !is ActionResult.Failed && !ocrTextLanded("")) {
+            return ActionResult.Failed(
+                "text_not_landed",
+                dev.pocketagent.agent.mika.GateFailureMessages.hintFor("text_not_landed"),
+            )
+        }
+        return result
     }
 
     override suspend fun scroll(ref: String?, snapshotId: String?, down: Boolean): ActionResult {
@@ -491,6 +577,15 @@ internal class GateScreenPort(
      * argument dead on this path.
      */
     override suspend fun pressKey(keyCode: Int): ActionResult {
+        // A key on a display that is gone (or an app whose process closed) has nowhere to land. Saying which of the
+        // two it is costs one read and stops the model from pressing Enter into a screen that does not exist.
+        val screenProblem = media.unreadableCode(observe())
+        if (screenProblem == "display_lost" || screenProblem == "app_process_gone" ||
+            screenProblem == "escaped_to_main" || screenProblem == "blocked_app" ||
+            screenProblem == "screenshot_secure"
+        ) {
+            return refused(screenProblem, null)
+        }
         val spec = KeySpec.of(keyCode)
         if (spec == null || !spec.submits) return submitGlobal("key", ActionParams.Key(keyCode))
         val read = current ?: return refused("key_submit_needs_field", null)
@@ -758,6 +853,7 @@ internal class GateScreenPort(
             byAlias = byAlias,
             frameWidth = elements.maxOfOrNull { it.bounds.right } ?: 0,
             frameHeight = elements.maxOfOrNull { it.bounds.bottom } ?: 0,
+            ocrInput = obs.ocrInput,
         )
         issued[id] = read
         return read
@@ -799,6 +895,19 @@ internal class GateScreenPort(
             captureError = captureErr,
         )
     }
+
+    /** The OCR picture now shows [text] in the box, folded the way the send proof folds it. */
+    private suspend fun ocrTextLanded(text: String): Boolean {
+        val raw = observe()
+        val obs = enrich(raw) ?: raw
+        val body = ObservationFacts.body(obs, packageName) ?: ""
+        val landed = WeChatConversation.fold(body) == WeChatConversation.fold(text)
+        DisplayPlanningView.logger("mika-ocr-type display=$displayId landed=$landed characters=${text.length}")
+        return landed
+    }
+
+    private fun pointInside(e: Element, x: Int, y: Int): Boolean =
+        x >= e.bounds.left && x < e.bounds.right && y >= e.bounds.top && y < e.bounds.bottom
 
     private fun identity(e: Element): String =
         "${e.pkg}\u0000${e.windowId}\u0000${e.ref}\u0000${e.label}\u0000${e.value}\u0000${e.bounds}"
@@ -845,6 +954,13 @@ internal class GateScreenPort(
             ?: return ElementResolution.Refused(refused(unknownSnapshot(snapshotId), snapshotId))
         val named = read.byAlias[ref]
             ?: return ElementResolution.Refused(refuse(ref, kind, "ref_not_in_observation", snapshotId))
+        // An OCR row has no platform node to relocate: its identity is the pixels the model saw, and the action
+        // is a coordinate tap at that row's centre, guarded by the observation generation.
+        if (named.ref.startsWith(OcrObservation.REF_PREFIX)) {
+            return ElementResolution.Found(
+                ResolvedElement(named, read, relocatedTo = null, beforeSig = ObservationFacts.screenSignature(observe())),
+            )
+        }
         val live = observe()
         val beforeSig = ObservationFacts.screenSignature(live)
         val liveElements = exposed(live)

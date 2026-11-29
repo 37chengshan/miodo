@@ -280,5 +280,6 @@ object SendProblemCopy {
         SendProblem.AlreadyPending -> TextKey.SendRefusedAlreadyPending
         SendProblem.LedgerUnavailable -> TextKey.SendRefusedLedgerUnavailable
         SendProblem.UnrecognisedControl -> TextKey.SendRefusedUnrecognisedControl
+        SendProblem.WeChatUnreadable -> TextKey.SendRefusedWeChatUnreadable
     }
 }
