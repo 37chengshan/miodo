@@ -152,23 +152,47 @@ start_run() {
   local draft=$1
   local extra=$2
   # Android clears a force-stopped app from enabled_accessibility_services, so the stop that gives every case a cold
-  # start also switched our own screen reader off and the run failed with "engine not responding". The value is
-  # read before the stop and written back after it, before the launch (no -S: that would stop the app again).
+  # start also switched our own screen reader off and the run failed with "engine not responding" (no -S: that would
+  # stop the app again).
   #
-  # CAP-2: a `pm install -r` of this APK also clears the setting, and the first msg01 run after one failed with
-  # "引擎没有响应" before a single screen turn. The service is therefore *ensured*, not merely restored: appended if
-  # another service is listed, written alone when the list is empty.
+  # The clear is asynchronous: on the first run after `pm install -r` it landed after `am` returned and overwrote the
+  # restore (chr01 20261129-141744, `debug-send service=false waitedMs=15030`). Wait for the clear before writing,
+  # then read the values back; an unverified write is a case that fails for the harness, not the product.
   local service="$F7_PKG/dev.pocketagent.m0c.M0cService"
   local a11y
-  a11y=$($A settings get secure enabled_accessibility_services 2>/dev/null | tr -d '\r')
+  local waited=0
+  $A am force-stop "$F7_PKG"
+  while [ "$waited" -lt 3000 ]; do
+    a11y=$($A settings get secure enabled_accessibility_services 2>/dev/null | tr -d '\r')
+    case ":$a11y:" in
+      *":$service:"*) sleep 0.25; waited=$((waited + 250)) ;;
+      *) break ;;
+    esac
+  done
+  # CAP-2: a `pm install -r` of this APK also clears the setting. Ensure the service, rather than restore one value:
+  # append it if another service is listed, write it alone when the list is empty.
   case ":$a11y:" in
     *":$service:"*) ;;
     ":null:"|"::") a11y="$service" ;;
     *) a11y="$a11y:$service" ;;
   esac
-  $A am force-stop "$F7_PKG"
-  $A settings put secure enabled_accessibility_services "'$a11y'" >/dev/null 2>&1
-  $A settings put secure accessibility_enabled 1 >/dev/null 2>&1
+  local attempt got enabled
+  for attempt in 1 2 3; do
+    $A settings put secure enabled_accessibility_services "'$a11y'" >/dev/null 2>&1
+    $A settings put secure accessibility_enabled 1 >/dev/null 2>&1
+    got=$($A settings get secure enabled_accessibility_services 2>/dev/null | tr -d '\r')
+    enabled=$($A settings get secure accessibility_enabled 2>/dev/null | tr -d '\r')
+    case ":$got:" in
+      *":$service:"*)
+        [ "$enabled" = "1" ] && break
+        ;;
+    esac
+    sleep 0.5
+  done
+  if [ "$enabled" != "1" ]; then
+    echo "accessibility service did not stay enabled; the launch is not a product verdict" >&2
+    return 1
+  fi
   sleep 2
   local quoted_draft
   quoted_draft=$(printf "%s" "$draft" | sed "s/'/'\\''/g")
