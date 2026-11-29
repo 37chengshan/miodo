@@ -410,29 +410,52 @@ class LeaseVirtualDisplayDevice(
         // advances (a test double, a stalled monotonic source) would otherwise turn "no picture" into a loop
         // that never returns.
         var polls = 0
+        var helperConfirmedReady = false
         while (clock() < deadline && polls < MAX_FRAME_POLLS) {
             polls++
             framePollTotal.incrementAndGet()
             val statRun = runCatching { transport.exec("stat -c %s $path 2>/dev/null", 2_000) }
             val size = statRun.getOrNull()?.trim()?.toLongOrNull() ?: -1L
             // DIAG 11-23 (vivo): the file is on disk every time, yet this read never sees it. Say why, once per wait.
-            if (size <= 0 && polls == 1) log("frame-stat-diag err=${statRun.exceptionOrNull()?.let { it.javaClass.simpleName + ":" + it.message?.take(160) }} raw=${statRun.getOrNull()?.take(160)?.replace("\n", "|")}")
+            if (size <= 0 && polls == 1) log("frame-stat-diag path=$path err=${statRun.exceptionOrNull()?.let { it.javaClass.simpleName + ":" + it.message?.take(160) }} raw=${statRun.getOrNull()?.take(160)?.replace("\n", "|")}")
             if (size <= 0) {
                 lastSize = -1L
-                // The helper said "no picture yet" for this very command: end the wait now.
-                if (active != null && helperSaidNoFrame(active)) {
-                    lastCaptureRefusal = "helper_noframe"
-                    log("frame-refused why=helper_noframe path=$path polls=$polls")
-                    return null
+                // Surface helper replies immediately: NOFRAME or ERROR frame-write/encode ends the wait instead of
+                // spinning until the deadline and misreporting `file_never_appeared`.
+                if (active != null) {
+                    when (val probe = probeFrameReply(active)) {
+                        FrameProbe.NoFrame -> {
+                            lastFramePollCount = polls
+                            lastCaptureRefusal = "helper_noframe"
+                            log("frame-refused why=helper_noframe path=$path polls=$polls")
+                            return null
+                        }
+                        is FrameProbe.Error -> {
+                            lastFramePollCount = polls
+                            lastCaptureRefusal = "helper_error:${probe.detail.take(64)}"
+                            log("frame-refused why=helper_error detail=${probe.detail} path=$path polls=$polls")
+                            return null
+                        }
+                        is FrameProbe.Ready -> {
+                            helperConfirmedReady = true
+                            log("frame-reply-ready path=${probe.path} waiting-stat polls=$polls")
+                        }
+                        FrameProbe.None -> Unit
+                    }
                 }
-                kotlinx.coroutines.delay(200)
+                kotlinx.coroutines.delay(if (helperConfirmedReady) 50 else 200)
                 continue
             }
             if (size != lastSize) {
                 lastSize = size
                 stableSince = clock()
-                kotlinx.coroutines.delay(150)
-                continue
+                if (!helperConfirmedReady && active != null && probeFrameReply(active) is FrameProbe.Ready) {
+                    helperConfirmedReady = true
+                }
+                if (!helperConfirmedReady) {
+                    kotlinx.coroutines.delay(150)
+                    continue
+                }
             }
             // A 1080x2400 screen cannot compress below ~8 KiB: for the OCR path a smaller file is a frame still being
             // written or a display that has not drawn yet (the first capture on a fresh display was 4.4 KB of blank
@@ -447,13 +470,13 @@ class LeaseVirtualDisplayDevice(
                 kotlinx.coroutines.delay(150)
                 continue
             }
-            // Stable this long, with a whole-PNG check below: it is on disk, and nothing is still appending.
-            if (clock() - stableSince >= 1_200) {
+            // If the helper already confirmed an atomic FRAME write, read immediately; otherwise wait for size stability.
+            if (helperConfirmedReady || clock() - stableSince >= 1_200) {
                 val bytes = transport.readFile(path)
                 if (bytes != null && bytes.size >= 8 && isPng(bytes)) {
                     lastFramePollCount = polls
                     lastCaptureRefusal = "none"
-                    log("frame-ok lease-path=$path bytes=${bytes.size} polls=$polls")
+                    log("frame-ok lease-path=$path bytes=${bytes.size} polls=$polls confirmed=$helperConfirmedReady")
                     return bytes
                 }
                 lastCaptureRefusal = "not_a_whole_png"
@@ -502,14 +525,24 @@ class LeaseVirtualDisplayDevice(
         const val STALE_REPLY_MAX = 16
     }
 
+    internal sealed interface FrameProbe {
+        data object None : FrameProbe
+        data object NoFrame : FrameProbe
+        data class Error(val detail: String) : FrameProbe
+        data class Ready(val path: String) : FrameProbe
+    }
+
     /**
      * Whether the helper answered this still with `NOFRAME`; false while anything else is, or nothing has, arrived.
      *
      * Never reads while another command waits for its reply: that reply would be lost to it.
      */
-    internal fun helperSaidNoFrame(active: ShellSession): Boolean {
-        if (!replyLock.tryLock()) return false
-        try { return readNoFrame(active) } finally { replyLock.unlock() }
+    internal fun helperSaidNoFrame(active: ShellSession): Boolean =
+        probeFrameReply(active) == FrameProbe.NoFrame
+
+    internal fun probeFrameReply(active: ShellSession): FrameProbe {
+        if (!replyLock.tryLock()) return FrameProbe.None
+        try { return readFrameProbe(active) } finally { replyLock.unlock() }
     }
 
     /** Throws away answers no one waited for, so an earlier still's late `NOFRAME` cannot end the next one. */
@@ -525,20 +558,22 @@ class LeaseVirtualDisplayDevice(
         }
     }
 
-    private fun readNoFrame(active: ShellSession): Boolean {
+    private fun readFrameProbe(active: ShellSession): FrameProbe {
         repeat(3) {
             // A short read, not zero: a zero-length window can expire before the first socket read, which is how this
             // probe would miss a reply that had already arrived. 30 ms is enough to drain what is buffered and too
             // short to become part of the run's time.
-            val line = runCatching { active.readLine(NOFRAME_PROBE_MS) }.getOrNull() ?: return false
+            val line = runCatching { active.readLine(NOFRAME_PROBE_MS) }.getOrNull() ?: return FrameProbe.None
             when (val reply = HelperProtocol.parse(line)) {
-                HelperProtocol.Reply.NoFrame -> return true
+                HelperProtocol.Reply.NoFrame -> return FrameProbe.NoFrame
+                is HelperProtocol.Reply.Failed -> return FrameProbe.Error(reply.detail)
+                is HelperProtocol.Reply.Frame -> return FrameProbe.Ready(reply.path)
                 is HelperProtocol.Reply.Heartbeat -> VdDiagnostics.beat(reply.displayId, clock())
                 is HelperProtocol.Reply.Note -> Unit
-                else -> return false
+                else -> return FrameProbe.None
             }
         }
-        return false
+        return FrameProbe.None
     }
 
     private fun isPng(bytes: ByteArray): Boolean {
