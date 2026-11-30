@@ -196,6 +196,42 @@ class MikaPathWiringTest {
         assertTrue("a verified browser open rebinds the gate", "port.rebind(next, pkg)" in mika)
     }
 
+    @Test
+    fun theMikaRunCanHandTheFrontBackAfterAnOwnerAnswer() {
+        // B2 (11-29 walk): the owner answered a run's question in Miodo and the run died as app_closed_by_system —
+        // Miodo was in front, the app untouched behind it. The seam and the chat's side of it are both optional
+        // parameters/blocks: a rename, a dropped argument or a null default compiles and silently restores the bug,
+        // and no unit test can catch that without a device and a provider. So the wiring is pinned here, and the
+        // behaviour where it lives (`MikaOwnerReturnTest` for the run, `DeviceBackends` for the read).
+        val factory = source.substringAfter("private fun mikaRunFactory(", "").substringBefore("private fun taskRowFor")
+        assertTrue(
+            "the run is given the session's return path, bound to this run's display",
+            "returnToApp = { pkg -> returnToRunApp(pkg, displayId) }" in factory,
+        )
+        assertTrue("and the return path is the session's own", "private suspend fun returnToRunApp(" in source)
+        assertTrue(
+            "the chat is what steps aside, and only for the owner's own screen",
+            "if (displayId != android.view.Display.DEFAULT_DISPLAY) return true" in source,
+        )
+        val mika = java.io.File("src/main/java/dev/pocketagent/agent/mika/MikaRun.kt").readText()
+        assertTrue(
+            "MikaRun.Options declares the seam with a null default (no device layer, no seam)",
+            "val returnToApp: (suspend (String) -> Boolean)? = null" in mika,
+        )
+        assertTrue("and the run calls it before it goes on", "returnAfterAnswer()" in mika)
+        // The chat side: installed while it is started (the only time it can be in front), cleared when it stops, so
+        // a stopped chat can never be moved by a run.
+        val activity = java.io.File("../appui/src/main/java/dev/pocketagent/appui/MainActivity.kt").readText()
+        assertTrue(
+            "MainActivity hands the move to the main thread and reports that it asked",
+            "dev.pocketagent.m0c.OwnChatVisibility.aside = { runOnUiThread { moveTaskToBack(true) }; true }" in activity,
+        )
+        assertTrue("a stopped chat steps aside for nobody", "dev.pocketagent.m0c.OwnChatVisibility.aside = null" in activity)
+        val visibility = java.io.File("../m0c-lib/src/main/java/dev/pocketagent/m0c/OwnChatVisibility.kt").readText()
+        assertTrue("the seam is absent until the chat installs it", "var aside: (() -> Boolean)? = null" in visibility)
+        assertTrue("and an absent chat answers false, never true", "fun stepAside(): Boolean = aside?.invoke() ?: false" in visibility)
+    }
+
     /** Each `name(` call, with its start line and full argument text. */
     private fun constructions(name: String): List<Pair<Int, String>> = bracketCalls(source, name)
 
