@@ -170,3 +170,11 @@ A1 A2 A4 A5 B1 B3 D1 D2 D3 E1（UI/配对/帧拷贝/诊断）；F4 canTakeScreen
   4. 步骤标题在后端就被截成「Tap Network and…」，卡片明明还有空间。
   5. 任务 Done 后最后一步仍是「进行中」样式。
   6. 英文请求有时出中文步骤（规划语言跟随不稳定）。
+
+
+## 20:50 (11-29) — 短信安全修复合入，vivo 候选换成 3e4caac1
+- 合入 backend-close 7c0cfd0d（短信：分步审批绑定到预检过的草稿）+ 9beaf015/54943607（文档、FUNCTION-CLOSE 证据）。vivo-int 3e4caac1：:agent + :appui testDebugUnitTest EXIT=0，没有 FAILED；seeded release 已打好。
+- emulator-5558 冒烟：第一次失败，原因是「连接模型服务失败，重试后仍然不通」（rule=model，前两步已完成）；之后 /models 返回 200（1.0s），重跑 0:35 完成、答 AndroidWifi。判断为模型服务瞬时不通，不是回归。vivo 上如果再出现，先测一下 endpoint 再说。
+- Codex 收尾（msg_3c6669ba9e4c）：六模块 6347 项 0 失败；**主屏 Messages 在明确批准后仍在输入前失败，零新增短信**。今晚 vivo 测短信预计会碰到，跨 App 真执行、真实进程恢复也还没闭环。
+- 微信 W1（omp，37chengshan/wechat-id 6ed19c96，agent 2520/0）：身份证明类型 + 版本化路由 wechat-id:v1。主控复审打回两条：SYNTHETIC_FIXTURE 在正式代码里能证明 strong；WeChatIdentityFrame.of() 拿不到窗口时默认填微信包名，两个未知窗口会互相匹配。正在修。
+- 补充问题（下一批）：7. 英文界面下失败原因是中文（engineReason 没做本地化）。
