@@ -118,6 +118,33 @@ class WeChatIdentityProofTest {
     }
 
     @Test
+    fun twoUnknownWindowFramesCannotMatch() {
+        val proof = fixture("contact-a.synthetic.tsv")
+        val noWindow = chat("妈妈").copy(windows = emptyList())
+        val unknownA = WeChatIdentityFrame.of(noWindow)
+        val unknownB = WeChatIdentityFrame.of(noWindow)
+        assertEquals("no foreground window means no package", "", unknownA.pkg)
+        assertEquals("no foreground window means the sentinel window", -1, unknownA.windowId)
+        val unknownProof = proof.copy(binding = unknownA)
+        assertEquals(WeChatIdentityStrength.REFUSE, unknownProof.assess(true, unknownB))
+        assertNull(unknownProof.strongRoute(true, unknownB))
+    }
+
+    @Test
+    fun everyNonHostSourceIsAtMostWeak() {
+        val proof = fixture("contact-a.synthetic.tsv")
+        for (source in listOf(
+            WeChatIdentitySource.OCR,
+            WeChatIdentitySource.MODEL_TEXT,
+            WeChatIdentitySource.TITLE_ONLY,
+        )) {
+            val copy = proof.copy(source = source)
+            assertEquals("$source must not make a strong proof", WeChatIdentityStrength.WEAK, copy.assess(true, copy.binding))
+            assertNull(copy.strongRoute(true, copy.binding))
+        }
+    }
+
+    @Test
     fun templateModelTextMemberCountAndChatBubbleCannotCreateStrongIdentity() {
         val model = fixture("contact-a.synthetic.tsv").copy(source = WeChatIdentitySource.MODEL_TEXT)
         assertEquals(WeChatIdentityStrength.WEAK, model.assess(true, model.binding))

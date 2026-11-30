@@ -20,13 +20,24 @@ Branch `37chengshan/wechat-id`, based on `backend-close` / `9beaf015`.
   - Synthetic-only fixtures. They deliberately contain no real WeChat internal ID format; W0 will supply the
     real fields.
 
+## W1 review fixes
+
+- `SYNTHETIC_FIXTURE` is removed from the production source enum. `HOST_NAVIGATION` and `HOST_TREE` are the only
+  sources that can make a proof strong; the synthetic fixtures continue to be named `*.synthetic.tsv` but carry
+  `source=HOST_NAVIGATION`, representing a future host producer. `OCR`, `MODEL_TEXT`, `TITLE_ONLY` are tested as weak.
+- `WeChatIdentityFrame.of()` no longer guesses a WeChat window. With no foreground window it returns
+  `windowId=-1`, `pkg=""`; `assess()` refuses either an unknown binding or unknown current frame. Two unknown
+  windows therefore can match each other structurally but can never become strong.
+- `candidates` is already a `Set`; the redundant `.distinct()` was removed.
+- `leaseId`, `frameId`, `navigationId` null policy remains deliberately deferred to W0/W2, per the review.
+
 ## Tests
 
 | suite | tests | failures |
 |---|---:|---:|
-| `WeChatIdentityProofTest` | 10 | 0 |
+| `WeChatIdentityProofTest` | 12 | 0 |
 | `WeChatConversationTest` | 8 | 0 |
-| full `:agent:testDebugUnitTest` | 2520 | 0 |
+| full `:agent:testDebugUnitTest` | **2522** | **0** |
 
 Covered:
 - same title + different strong keys → different routes;
@@ -34,6 +45,8 @@ Covered:
 - missing account or independent key → weak (or unreadable with no title);
 - candidate collision → ambiguous and no route;
 - cross-frame, cross-window, cross-display, cross-lease, cross-package → refuse;
+- two frames with no foreground window (`windowId=-1`, `pkg=""`) → refuse, never strong;
+- `HOST_NAVIGATION`/`HOST_TREE` are the only strong sources; `OCR`, `MODEL_TEXT`, `TITLE_ONLY` → weak;
 - template/profile text, model text, member count, and a chat bubble containing `微信号…` → weak, never strong;
 - old `wechat-title:` route is never versioned/strong;
 - logs/route do not contain the raw synthetic account or key.

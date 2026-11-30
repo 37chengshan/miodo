@@ -28,13 +28,12 @@ enum class WeChatConversationKind(val wire: String) {
 enum class WeChatIdentitySource {
     HOST_NAVIGATION,
     HOST_TREE,
-    SYNTHETIC_FIXTURE,
     OCR,
     MODEL_TEXT,
     TITLE_ONLY;
 
     internal val canProveStrong: Boolean
-        get() = this == HOST_NAVIGATION || this == HOST_TREE || this == SYNTHETIC_FIXTURE
+        get() = this == HOST_NAVIGATION || this == HOST_TREE
 }
 
 enum class WeChatIdentityStrength {
@@ -100,7 +99,7 @@ data class WeChatIdentityFrame(
                 displayId = observation.displayId,
                 leaseId = leaseId,
                 windowId = window?.windowId ?: -1,
-                pkg = window?.pkg ?: PACKAGE,
+                pkg = window?.pkg ?: "",
                 frameId = frameId,
                 navigationId = navigationId,
             )
@@ -125,10 +124,16 @@ data class WeChatIdentityProof(
      */
     fun assess(titlePresent: Boolean, currentFrame: WeChatIdentityFrame): WeChatIdentityStrength {
         if (!titlePresent) return WeChatIdentityStrength.REFUSE
-        if (candidates.distinct().size > 1) return WeChatIdentityStrength.AMBIGUOUS
+        if (candidates.size > 1) return WeChatIdentityStrength.AMBIGUOUS
         if (account == null || conversation == null) return WeChatIdentityStrength.WEAK
         if (account.accountRef.isBlank() || conversation.keyRef.isBlank()) return WeChatIdentityStrength.WEAK
         if (!account.source.canProveStrong || !source.canProveStrong) return WeChatIdentityStrength.WEAK
+        // A missing foreground window is unknown, not a default WeChat window. Two unknown frames must not match.
+        if (binding.windowId < 0 || currentFrame.windowId < 0 ||
+            binding.pkg.isBlank() || currentFrame.pkg.isBlank()
+        ) {
+            return WeChatIdentityStrength.REFUSE
+        }
         if (binding.pkg != WeChatIdentityFrame.PACKAGE || currentFrame.pkg != WeChatIdentityFrame.PACKAGE) {
             return WeChatIdentityStrength.REFUSE
         }
