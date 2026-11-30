@@ -161,7 +161,7 @@ A1 A2 A4 A5 B1 B3 D1 D2 D3 E1（UI/配对/帧拷贝/诊断）；F4 canTakeScreen
 - 32e890b1：release 包点「View process」闪退（MissingFormatArgumentException '%2$s'，RunProcess 只传了工具名）→ 两处工具行共用 toolText；RunProcessToolLineGateTest 修前红、修后绿。
 - 8f8a56e0：展开后工具行是原始 JSON（Mika summary = 参数/结果 JSON）+ Mika 的 phone_* 名字落到「A step」→ 行只写「工具名 · 结果」，phone_* 映射到已有词（点击/输入/滑动/返回/读取/按键，phone_app_after_task = 收尾）。
 - 验证：appui 762/0（另有一次全套里 PairingPageGateTest 偶发 2 failed，单跑 8/8）；vivo-int 97bc7f34 全模块 `gradle test` EXIT=0；seeded release a1f54baa 在 emulator-5558（API 37）真任务 0:55 完成、答 AndroidWifi，View process 显示「Open app · done / Tap · done」，crash buffer 为空。
-- **测试注意**：`uiautomator dump`（以及任何 UiAutomation 工具）每跑一次都会把 M0cService 断开重连（svc-destroy/svc-connected），任务读屏读到 0 元素就会判 app_closed_by_system。vivo 上任务运行中不要用 dump/快照轮询，用截图 + logcat。
+- **测试注意**：`uiautomator dump`（以及任何 UiAutomation 工具，包括 phonedriver 的 snapshot/tap）每跑一次都会把 M0cService 断开重连（svc-destroy/svc-connected），任务读屏读到 0 元素就会判 app_closed_by_system。vivo 上任务运行中不要用 dump/快照轮询，只用截图 + logcat（结束信号认 `M0C mika-end run=`，EngineSession run-ended 这次没抓到）。装包后先截图确认：模型页是 deepseek-v4.1-flash-eco（install -r 保留旧数据，可能盖住 seed）、无障碍已开。
 - 微信：Codex（msg_c67ca297382a）只写 omp 用的方案 loop/specs/WECHAT-ID-1129.md + 今晚 vivo 证据采集清单；omp 实现，主控合并。
 - 下一批（不挡本轮）：
   1. 失败卡片副标题和底部直接显示宿主规则码（app_closed_by_system 等），要换成人话（EngineSession 已有 TextKey.ReasonAppClosed，通知那里是对的）。
