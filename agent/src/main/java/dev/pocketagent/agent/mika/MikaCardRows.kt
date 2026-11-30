@@ -9,7 +9,7 @@ import dev.pocketagent.agent.runui.StepUiState
  * U6 (11-29 walk): the card the owner reads while a Mika run works is the ledger's, which lives in memory; the
  * conversation row is what history saves. The row was written once at plan time — the plan's first step, current —
  * and never moved, so restarting the app rebuilt a finished 3-step task as one step: the card drew the plan from
- * the ledger while it was live and from the row after a restart (the walk saw "3 步变 1 步").
+ * the ledger while it was live and from the row after a restart (the walk saw three steps come back as one).
  *
  * This is the one fold that keeps the row's steps the same list the card shows: each step event the loop publishes
  * writes its state (and the plan's own words) into the task row, so the saved conversation is the card the owner

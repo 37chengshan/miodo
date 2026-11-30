@@ -40,7 +40,9 @@ class MikaPathWiringTest {
         assertTrue(first.contains("runLedger = if (activeEngine == EngineChoice.Mika)"))
         assertTrue(first.contains("mikaRun = if (activeEngine == EngineChoice.Mika)"))
         val factory = source.substringAfter("private fun mikaRunFactory(").substringBefore("private fun taskRowFor")
-        assertTrue("all segments publish through one task timeline", factory.contains("publishEvent = events"))
+        // U6: the timeline's events are published through a wrapper that also folds steps into the saved row.
+        assertTrue("all segments publish through one task timeline",
+            factory.contains("publishEvent = publish") && factory.contains("val events = timeline.segment(step)") && factory.contains("events(event)"))
         assertTrue("the factory cannot reset the task's ledger", factory.contains("TaskRunHold.current()"))
     }
 

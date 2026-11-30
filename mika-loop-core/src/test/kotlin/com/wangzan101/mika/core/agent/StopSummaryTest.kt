@@ -63,7 +63,7 @@ class StopSummaryTest {
         val text = StopSummary.plain("把推荐里的岗位都打个招呼", greeting, null, ::label, ::app)
         assertEquals(
             listOf(
-                "已经停下,停止前做了这些:",
+                "已经停下，停止前做了这些:",
                 "- 去过:jobs.example.com",
                 "- 看过:jobs.example.com的推荐职位",
                 "- 做过:打开网页",
