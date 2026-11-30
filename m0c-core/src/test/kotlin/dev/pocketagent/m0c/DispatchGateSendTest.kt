@@ -10,6 +10,7 @@ import dev.pocketagent.contracts.EffectDigests
 import dev.pocketagent.contracts.Element
 import dev.pocketagent.contracts.ElementRole
 import dev.pocketagent.contracts.Observation
+import dev.pocketagent.contracts.Stage
 import dev.pocketagent.contracts.TargetDigest
 import dev.pocketagent.contracts.Window
 import dev.pocketagent.contracts.WindowType
@@ -145,6 +146,34 @@ class DispatchGateSendTest {
     }
 
     @Test
+    fun anExpiredTicketIsNotReportedAsTheOwnersNo() {
+        // B3: the ticket's own TTL ran out before the commit. It is not the owner's refusal: the gate says so by
+        // name, keeps the EXPIRED stage, and nothing reaches the input layer.
+        val input = FakeInputBackend()
+        val gate = gate(input, guard(approvedBody = "原文"))
+        val decided = request()
+        val expired = approval().copy(ttlElapsed = 1_000L)
+        clock.advance(1_000)
+        val refused = gate.dispatch(
+            request = decided,
+            approval = expired,
+            capturedOwner = TaskOwnership(TASK_ID, 1L),
+            liveOwner = { TaskOwnership(TASK_ID, 1L) },
+            sensitive = true,
+            expectedTargetDigest = null,
+            expectedEffectDigest = null,
+            preBubbleCount = 0,
+            observedGeneration = 1L,
+            fallbackObservation = observation("原文"),
+            revalidate = { EnqueueRevalidation.Ok(observation("原文")) },
+        )
+        assertFalse(refused.dispatched, "an expired ticket dispatches nothing")
+        assertEquals("approval_expired", refused.result.reason)
+        assertEquals(Stage.EXPIRED, refused.refusal?.stage)
+        assertTrue(input.prepared.isEmpty(), "nothing was prepared for it")
+    }
+
+    @Test
     fun precommitBlocksMismatchedDraft() {
         val input = FakeInputBackend()
         val gate = gate(input, guard(approvedBody = "原文"))
@@ -159,7 +188,7 @@ class DispatchGateSendTest {
         // is the difference between "a new card" and "approve again from scratch".
         val second = gate.send(observation("原文"))
         assertTrue(
-            second.dispatched || second.refusal?.result?.reason !in setOf("consumed", "expired"),
+            second.dispatched || second.refusal?.result?.reason !in setOf("consumed", "approval_expired"),
             "the refused attempt consumed no approval; got ${second.refusal?.result?.reason}",
         )
         assertTrue(input.prepared.isNotEmpty(), "the matching attempt did reach prepare")

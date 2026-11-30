@@ -242,8 +242,16 @@ class GateFailureAndEffectTest {
             "snapshot_stale",
             "observation_stale_generation",
             "auth_cancel",
+            "approval_expired",
         )) {
             assertNotNull("missing actionable hint for $code", GateFailureMessages.hintFor(code))
         }
+        // B3: expiry is not a refusal. The model must not repeat "the user declined/cancelled", and it may ask again.
+        val expired = GateFailureMessages.hintFor("approval_expired").orEmpty()
+        assertTrue("expiry must say the owner did not refuse: $expired", expired.contains("did not refuse"))
+        assertTrue("expiry lets the model ask again: $expired", expired.contains("ask again"))
+        assertFalse("expiry is not the decline message: $expired", expired.contains("declined"))
+        val declined = GateFailureMessages.hintFor("auth_cancel").orEmpty()
+        assertTrue("the owner's no still says they declined: $declined", declined.contains("declined") || declined.contains("cancelled"))
     }
 }
