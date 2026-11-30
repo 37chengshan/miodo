@@ -47,6 +47,32 @@ sealed interface StepEvent {
 internal fun StepEvent.resolved(texts: Texts): StepEvent =
     if (this is StepEvent.Inserted && key != null) copy(text = texts.text(key, keyArg.orEmpty())) else this
 
+/**
+ * The row's visible steps while a plan-indexed run is at [index], in the shape the cards read.
+ *
+ * The floating capsule and the in-app strip both name "the last step that is not done" (`LiveOverlay`, `Chat`), so
+ * the list must stop at the step under way: a plan whose later steps were left visible under a current one would name
+ * the *last planned* step instead of the one running. 11-29 walk: the Mika loop published its plan to the card but
+ * never wrote the row, so the overlay sat on 打开信息应用 for the whole run while the card moved on.
+ */
+internal fun List<String>.rowStepsAt(index: Int, state: StepState): List<Step> {
+    if (isEmpty()) return emptyList()
+    val at = index.coerceIn(0, size - 1)
+    return take(at + 1).mapIndexed { i, text -> Step(text, if (i < at) StepState.Done else state) }
+}
+
+/**
+ * [rowStepsAt] applied to an existing row, refusing to move backwards.
+ *
+ * The loop announces the new current step and *then* the earlier ones done, so a later `Done` for an earlier index
+ * must not shrink the row back to that index; it is already shown as done by the row's own prefix. Without this rule
+ * the capsule would flick back to step 0 for a frame on every advance.
+ */
+internal fun List<Step>.advanceTo(plan: List<String>, index: Int, state: StepState): List<Step> {
+    val shown = indexOfLast { it.state != StepState.Done }
+    return if (shown >= 0 && index < shown) this else plan.rowStepsAt(index, state)
+}
+
 /** Maps S4 events onto the existing task row. */
 internal fun StepEvent.applyTo(steps: List<Step>): List<Step> = when (this) {
     is StepEvent.Planned -> if (steps.isEmpty()) {

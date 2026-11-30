@@ -3776,6 +3776,9 @@ class EngineSession(
             val timeline = mikaTimelines.getOrPut(runId) {
                 dev.pocketagent.agent.mika.MikaTaskTimeline(
                     runId, wholePlan.title, wholePlan.app, wholePlan.steps, taskRowFor(runId), ledger,
+                    // The card was following the run; the row the capsule reads was not. Mirror the mapped step
+                    // here so both readers name the same step (11-29 walk: capsule stuck on 打开信息应用).
+                    onStep = { id, index, state -> scope.launch { applyRunStep(id, index, state) } },
                 )
             }
             val events = timeline.segment(step)
@@ -3832,8 +3835,12 @@ class EngineSession(
                 onEvent = { member, event ->
                     activeModelTrace?.mika("call", event)
                     noteExportTurn(event)
-                    if (event.error == null && (event.reply?.isNotEmpty() == true || event.toolCalls.isNotEmpty())) {
-                        runCatching { verification.note(member) }
+                    if (event.error == null) {
+                        // 11-29 walk: a run that really used tool calls left the model page saying 工具调用未测,
+                        // because only the page's own probe could write the stronger mark. A tool call the provider
+                        // returned is that proof; prose is not.
+                        if (event.toolCalls.isNotEmpty()) runCatching { verification.noteTools(member) }
+                        else if (event.reply?.isNotEmpty() == true) runCatching { verification.note(member) }
                     }
                 },
                 // M9: the book's half of M9. Only a callback — this class's error handling is untouched. The member
@@ -6261,6 +6268,40 @@ class EngineSession(
                 waiting = if (answered) null else ui.waiting,
                 // The loop keeps the run alive while it works; the row must say so.
                 mood = if (ui.mood == Mood.Thinking || answered) Mood.Working else ui.mood,
+            )
+        }
+    }
+
+    /**
+     * 11-29 walk: the Mika loop's plan step, written onto the task row the floating capsule and the in-app strip read.
+     *
+     * Those two readers name "the last step that is not done", so the row must move with the run. It did not: the
+     * Mika path publishes its progress to the card ledger only, and the row kept the plan it was created with, so
+     * the capsule sat on 打开信息应用 for a whole run while the card moved on. [index] is already mapped onto the
+     * whole plan by [dev.pocketagent.agent.mika.MikaTaskTimeline], so the row and the card agree on which step it is.
+     *
+     * Two rules keep the row honest rather than chatty:
+     *  - a `Pending` plan announcement changes nothing (the row is created with step 0 under way already);
+     *  - an event for a step *before* the one on screen is ignored, because the loop marks the new current step first
+     *    and then the earlier ones done — applying those in order would shrink the list back to step 0.
+     */
+    private fun applyRunStep(runId: String, index: Int, state: dev.pocketagent.agent.runui.StepUiState) {
+        if (runId != (activeRunId ?: runId)) return
+        val mapped = when (state) {
+            dev.pocketagent.agent.runui.StepUiState.Pending -> return
+            dev.pocketagent.agent.runui.StepUiState.Current -> StepState.Current
+            dev.pocketagent.agent.runui.StepUiState.Done -> StepState.Done
+            dev.pocketagent.agent.runui.StepUiState.Failed -> StepState.Failed
+        }
+        mutable.update { ui ->
+            val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task ?: return@update ui
+            val plan = task.planSteps.ifEmpty { task.steps.map { it.text } }
+            val steps = task.steps.advanceTo(plan, index, mapped)
+            if (steps == task.steps) return@update ui
+            ui.copy(
+                rows = ui.rows.map {
+                    if (it.id == task.id) task.copy(steps = steps, upcoming = plan.drop(steps.size)) else it
+                },
             )
         }
     }
