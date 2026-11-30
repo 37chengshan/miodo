@@ -66,6 +66,7 @@ class AgentLogicTest {
         assertEquals(TaskState.Done, AgentLogic.terminalState("COMPLETED"))
         assertEquals(TaskState.Stopped, AgentLogic.terminalState("STOPPED"))
         assertEquals(TaskState.Stopped, AgentLogic.terminalState("IDLE", "NOT_DISPATCHED", "auth_cancel"))
+        assertEquals(TaskState.Stopped, AgentLogic.terminalState("EXPIRED", "NOT_DISPATCHED", "approval_expired"))
         assertEquals(TaskState.Failed, AgentLogic.terminalState("IDLE", "NOT_DISPATCHED", "auth_fail"))
         assertEquals(TaskState.NeedsYou, AgentLogic.terminalState("NEEDS_OWNER"))
         assertEquals(TaskState.NeedsYou, AgentLogic.terminalState("NEEDS_OWNER", "NOT_DISPATCHED", "no_secure_lock"))
