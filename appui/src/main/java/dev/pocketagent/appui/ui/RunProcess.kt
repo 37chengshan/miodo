@@ -142,7 +142,7 @@ internal fun RunProcess(view: ProcessView, running: Boolean, over: Boolean, open
             ProcessSummary(view, open)
             if (!open) return@Column
         }
-        val detail = view.latestTool?.takeIf { running && it.running }?.let { stringResource(it.res, *it.args.toTypedArray()) }
+        val detail = view.latestTool?.takeIf { running && it.running }?.let { toolText(it) }
         StepRail(view.steps, tone, over = over, fold = running, detail = detail)
         // The live thought is the conversation's status line above the card now (TaskStatusLine), not a second line in it.
         if (over) Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -151,7 +151,7 @@ internal fun RunProcess(view: ProcessView, running: Boolean, over: Boolean, open
                 key(i) {
                     when (item) {
                         is ProcessLog.Thought -> if (item.text.isNotBlank()) ThoughtRow(item.text, item.startedAt, item.endedAt ?: item.startedAt, expandedByDefault = false, timed = item.timed)
-                        is ProcessLog.Tool -> BasicText(stringResource(item.res, toolName(item.args.firstOrNull().orEmpty())), Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        is ProcessLog.Tool -> BasicText(toolText(item), Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                             maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
                     }
                 }
@@ -316,6 +316,11 @@ private fun StepMark(state: StepState?, tone: Tone, over: Boolean, inserted: Boo
         }
     }
 }
+
+/** A tool row in words: the tool's name, then the rest of its arguments (the Mika card's lines also carry a summary). */
+@Composable
+private fun toolText(tool: ProcessLog.Tool): String =
+    stringResource(tool.res, toolName(tool.args.firstOrNull().orEmpty()), *tool.args.drop(1).toTypedArray())
 
 /** The model's tool names said in the owner's words (UIREVIEW3: "open_app · 已完成" read like a debug log). */
 @Composable
