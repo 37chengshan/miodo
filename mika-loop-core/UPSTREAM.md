@@ -94,6 +94,14 @@ untouched.
 generated into `build/generated/knowledge-index` by the `knowledgeIndex` task, exactly as upstream does.
 `src/test/resources/{prompt-surface,loop-snapshots,prompts,read-script,adb}` are the upstream goldens those tests read.
 
+### 6. Owner-facing reason punctuation (U6, 11-29 walk)
+
+`agent/StopRules.kt` and `agent/StopSummary.kt` build the sentences the owner reads on a failed task's card. They
+mixed half-width commas into Chinese (`连续 3 次没有读到新数据,任务已停止。` — seen on the 11-29 walk); every
+owner-facing string there now uses `，`. `agent/AgentLoopTest.kt` asserts the full sentence, so the punctuation cannot
+drift back. Only quoted Chinese sentences changed — no code, prompt, or English copy. Apache-2.0 §4(b) modification
+statement: these three files are modified copies of the upstream files listed above.
+
 ## File manifest
 
 Paths are relative to the module root on the left and to `core/src/` upstream on the right. `SHA-256` is of the
@@ -157,8 +165,8 @@ file as shipped. `upstream path` says which upstream source set it came from.
 | `src/main/kotlin/com/wangzan101/mika/core/agent/RouteReplay.kt` | `main/kotlin/com/wangzan101/mika/core/agent/RouteReplay.kt` | `6bb9dce9f13630bfcfa305ff5cafa51d800ce37e6c59344610f7b3eb8aae977a` |
 | `src/main/kotlin/com/wangzan101/mika/core/agent/ScreenElementTable.kt` | `main/kotlin/com/wangzan101/mika/core/agent/ScreenElementTable.kt` | `f209be0ba8bcb3aa4eb4cd61feddcccb5dbe4160b81d536ca171e768f5e0f232` |
 | `src/main/kotlin/com/wangzan101/mika/core/agent/SpeedFlags.kt` | `main/kotlin/com/wangzan101/mika/core/agent/SpeedFlags.kt` | `9b9fb26b6810dfed22211b7b5f28894025dba32a6501c56ded4f218d6fe5f67e` |
-| `src/main/kotlin/com/wangzan101/mika/core/agent/StopRules.kt` | `main/kotlin/com/wangzan101/mika/core/agent/StopRules.kt` | `238035f1abcde4f07c778a11980d423200c3f9235a3cbe79c88f302e7a72ed53` |
-| `src/main/kotlin/com/wangzan101/mika/core/agent/StopSummary.kt` | `main/kotlin/com/wangzan101/mika/core/agent/StopSummary.kt` | `d2e8766f6426b12ad5e7610f085e82262dccf429cea57e300c83a24365aae5ac` |
+| `src/main/kotlin/com/wangzan101/mika/core/agent/StopRules.kt` | `main/kotlin/com/wangzan101/mika/core/agent/StopRules.kt` | `a089a8cf63c0f7fd6cd07ca318de3f4edda22bbe439fe64673830434d794c8c9` |
+| `src/main/kotlin/com/wangzan101/mika/core/agent/StopSummary.kt` | `main/kotlin/com/wangzan101/mika/core/agent/StopSummary.kt` | `6e379043be039ac6f788889f5b0098dec76825c23ef0687b46f08aaa4086eefa` |
 | `src/main/kotlin/com/wangzan101/mika/core/agent/StuckAdvice.kt` | `main/kotlin/com/wangzan101/mika/core/agent/StuckAdvice.kt` | `3879f85576851162943eb1cdd6afff8bcd47811d72530b4090058bec2c2f93fe` |
 | `src/main/kotlin/com/wangzan101/mika/core/agent/SystemPrompt.kt` | `main/kotlin/com/wangzan101/mika/core/agent/SystemPrompt.kt` | `73e479492a4b8679f17a9430082c5a68038465b3a3a576501e3a2b39f2a762f0` |
 | `src/main/kotlin/com/wangzan101/mika/core/agent/TaskProgress.kt` | `main/kotlin/com/wangzan101/mika/core/agent/TaskProgress.kt` | `02fae007667b6a227af0dea6bb05b3f50699713959d2c206fb56ac1141114e19` |
@@ -644,7 +652,7 @@ file as shipped. `upstream path` says which upstream source set it came from.
 | `src/test/kotlin/com/wangzan101/mika/core/agent/AgentLoopSandboxTest.kt` | `test/kotlin/com/wangzan101/mika/core/agent/AgentLoopSandboxTest.kt` | `3bdd744fee6153a63f23093101329de0ee2c79d05767cd65bccc1cbb1289b773` |
 | `src/test/kotlin/com/wangzan101/mika/core/agent/AgentLoopSkillTest.kt` | `test/kotlin/com/wangzan101/mika/core/agent/AgentLoopSkillTest.kt` | `75535631c050fcdb2004667aa8f1ff00923d5e404dd22355b937782eb24139a9` |
 | `src/test/kotlin/com/wangzan101/mika/core/agent/AgentLoopTakeoverTest.kt` | `test/kotlin/com/wangzan101/mika/core/agent/AgentLoopTakeoverTest.kt` | `a4b3c55614473f6a7547e602865f4d3d4a7bc4e95f4af247c26b240762cdf7af` |
-| `src/test/kotlin/com/wangzan101/mika/core/agent/AgentLoopTest.kt` | `test/kotlin/com/wangzan101/mika/core/agent/AgentLoopTest.kt` | `0855a764fa4f0225dc140c57439719cc0dc2912779081bea1d649201bb5073ad` |
+| `src/test/kotlin/com/wangzan101/mika/core/agent/AgentLoopTest.kt` | `test/kotlin/com/wangzan101/mika/core/agent/AgentLoopTest.kt` | `fc96bad7f5d6c7b2a7e9fd41593fa2f9308bbeda918cc087ad99e459f37f909c` |
 | `src/test/kotlin/com/wangzan101/mika/core/agent/AgentLoopUserScreenTest.kt` | `test/kotlin/com/wangzan101/mika/core/agent/AgentLoopUserScreenTest.kt` | `6f1310f0732d05f6bf40855d55cf26b51a072a998f36f94817c1c283c2f559f4` |
 | `src/test/kotlin/com/wangzan101/mika/core/agent/AgentLoopVerifyTest.kt` | `test/kotlin/com/wangzan101/mika/core/agent/AgentLoopVerifyTest.kt` | `a63b0a45b610a25b8989e94a737cbacbce7c95cdf63d97b48169464e0e04ac0c` |
 | `src/test/kotlin/com/wangzan101/mika/core/agent/AgentLoopWebKnowledgeTest.kt` | `test/kotlin/com/wangzan101/mika/core/agent/AgentLoopWebKnowledgeTest.kt` | `2315f02082d8e5ef0a22cbe892bbee73296531c70e7d17a3e596bf75dd47f224` |

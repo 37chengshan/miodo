@@ -714,7 +714,9 @@ class AgentLoopTest {
             script += tools(call("phone_observe"))
         }
         val r = loop(FakeModel(*script.toTypedArray())).run("t")
-        assertTrue("$r", r is TaskState.Failed && "连续 3 次没有读到新数据" in r.reason)
+        // U6 (22:00 walk): the reason reaches the owner's card, so its punctuation is Chinese — the walk read
+        // "连续 3 次没有读到新数据,任务已停止。" with a half-width comma.
+        assertTrue("$r", r is TaskState.Failed && "连续 3 次没有读到新数据，任务已停止。" in r.reason)
     }
 
     @Test fun visibleButUnreadableTreeStopsAfterThreeNoEffectTaps() = runTest {
