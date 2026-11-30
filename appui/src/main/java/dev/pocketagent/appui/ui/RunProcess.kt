@@ -317,23 +317,26 @@ private fun StepMark(state: StepState?, tone: Tone, over: Boolean, inserted: Boo
     }
 }
 
-/** A tool row in words: the tool's name, then the rest of its arguments (the Mika card's lines also carry a summary). */
+/**
+ * A tool row in words: the tool's name and what happened. The Mika card's summary is the call's raw JSON (arguments
+ * or result), not something to read, so the row leaves it out (11-29 release walk: "Open app · done: {"ok":true…").
+ */
 @Composable
-private fun toolText(tool: ProcessLog.Tool): String =
-    stringResource(tool.res, toolName(tool.args.firstOrNull().orEmpty()), *tool.args.drop(1).toTypedArray())
+private fun toolText(tool: ProcessLog.Tool): String = stringResource(tool.res, toolName(tool.args.firstOrNull().orEmpty()))
 
 /** The model's tool names said in the owner's words (UIREVIEW3: "open_app · 已完成" read like a debug log). */
 @Composable
 private fun toolName(raw: String): String = stringResource(when {
     raw in setOf("phone_launch_app", "open_app", "launch_app") -> R.string.tool_open_app
-    raw in setOf("tap", "click", "double_tap", "long_press", "phone_gesture") -> R.string.tool_tap
-    raw in setOf("type_text", "input_text", "clear_text") -> R.string.tool_type
-    raw in setOf("swipe", "scroll") -> R.string.tool_swipe
-    raw == "back" -> R.string.tool_back
+    raw in setOf("tap", "click", "double_tap", "long_press", "phone_gesture", "phone_tap") -> R.string.tool_tap
+    raw in setOf("type_text", "input_text", "clear_text", "phone_type_text", "phone_clear_text") -> R.string.tool_type
+    raw in setOf("swipe", "scroll", "phone_swipe", "phone_scroll") -> R.string.tool_swipe
+    raw == "back" || raw == "phone_back" -> R.string.tool_back
     raw == "home" -> R.string.tool_home
     raw == "send" -> R.string.tool_send
     raw in setOf("wait", "phone_wait") -> R.string.tool_wait
-    raw in setOf("screenshot", "view_past_screens", "view_image", "phone_query", "phone_find", "phone_extract", "phone_collect", "phone_dialog", "phone_event") -> R.string.tool_read
+    raw in setOf("screenshot", "view_past_screens", "view_image", "phone_query", "phone_find", "phone_extract", "phone_collect", "phone_dialog", "phone_event",
+        "phone_observe", "phone_list_elements", "phone_describe", "phone_find_visually", "phone_screenshot", "phone_dump_elements", "phone_read") -> R.string.tool_read
     raw in setOf("ask_user", "request_confirmation", "hand_to_user", "handle_obstacle") -> R.string.tool_ask
     raw == "phone_open_link" || raw.startsWith("web_") -> R.string.tool_web
     raw in setOf("phone_set_alarm", "phone_set_timer", "phone_show_alarms") -> R.string.tool_alarm
@@ -344,6 +347,7 @@ private fun toolName(raw: String): String = stringResource(when {
     raw.startsWith("memory_") || raw.startsWith("task_memory") || raw == "profile_edit" -> R.string.tool_memory
     raw.startsWith("knowledge_") || raw.startsWith("skill_") -> R.string.tool_lookup
     "file" in raw || "director" in raw -> R.string.tool_files
-    raw in setOf("press_key", "enter") -> R.string.tool_key
+    raw in setOf("press_key", "enter", "phone_press_key") -> R.string.tool_key
+    raw == "phone_app_after_task" -> R.string.tool_wrap_up
     else -> R.string.tool_other
 })
