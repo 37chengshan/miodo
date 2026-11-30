@@ -135,9 +135,9 @@ class StopSummary(
             }
             if (failed > 0) lines += "有 $failed 步没成功"
             draft?.trim()?.takeIf(String::isNotEmpty)?.let { lines += "停下时正在写:" + it.clip(200) }
-            val head = if (acts.isEmpty()) "已经停下,还没开始操作。" else "已经停下,停止前做了这些:"
+            val head = if (acts.isEmpty()) "已经停下，还没开始操作。" else "已经停下，停止前做了这些:"
             val body = lines.joinToString("\n") { "- $it" }
-            val tail = if (checkpoint?.complete == true) "「${goal.trim().clip(40)}」已确认达到验收条件,但任务没有正常收尾。"
+            val tail = if (checkpoint?.complete == true) "「${goal.trim().clip(40)}」已确认达到验收条件，但任务没有正常收尾。"
                 else "「${goal.trim().clip(40)}」还没做完的部分没有接着做。"
             return listOf(head, body, tail).filter(String::isNotEmpty).joinToString("\n")
         }

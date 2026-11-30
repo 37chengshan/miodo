@@ -3773,12 +3773,37 @@ class EngineSession(
             val ledger = dev.pocketagent.agent.runui.TaskRunHold.current()
                 ?: throw IllegalStateException("no card ledger installed")
             val appLabel = plan.app.ifBlank { plan.pkg }
+            // U6: the card is the ledger's, and history keeps the row; both are fed by the same step events below.
+            val rowId = taskRowFor(runId)
             val timeline = mikaTimelines.getOrPut(runId) {
                 dev.pocketagent.agent.mika.MikaTaskTimeline(
-                    runId, wholePlan.title, wholePlan.app, wholePlan.steps, taskRowFor(runId), ledger,
+                    runId, wholePlan.title, wholePlan.app, wholePlan.steps, rowId, ledger,
                 )
             }
             val events = timeline.segment(step)
+            // U6 (11-29 walk): a finished 3-step task came back as one step after an app restart. The row was
+            // written once at plan time and never moved while the card (the ledger, in memory) did; the row is what
+            // history saves, so the card the owner had and the card they came back to were two different lists.
+            // The step events now write the row too, in the plan-index vocabulary the card uses.
+            //
+            // Only a single-app run: a staged run's loop steps are *within* one stage, while that row's plan is the
+            // whole plan, so writing the loop's index there would mark another stage's step done. Staged rows already
+            // move through `applyStep(StepEvent.Entered(...))` at every stage boundary.
+            val mirrorSteps = step == null
+            val publish = { event: dev.pocketagent.agent.runui.RunUiEvent ->
+                events(event)
+                if (mirrorSteps && event is dev.pocketagent.agent.runui.RunUiEvent.Step) {
+                    scope.launch {
+                        mutable.update { ui ->
+                            ui.copy(
+                                rows = dev.pocketagent.agent.mika.MikaCardRows.step(
+                                    ui.rows, rowId, event.index, event.state,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
             // G3a/C1/C7: the same conversation rows the old planner replays, through Mika's own prior turns. The
             // owner's current sentence is already in the rows and has no reply yet, so `recent` drops it; the goal
             // below is that sentence.
@@ -3864,7 +3889,7 @@ class EngineSession(
                     expectsSend = plan.sendsMessage,
                     budgetMeter = meter,
                     maxSteps = meter?.turnsLeft()?.coerceIn(1, dev.pocketagent.agent.mika.MikaRun.MAX_STEPS_FOR_OPTIONS) ?: dev.pocketagent.agent.mika.MikaRun.MAX_STEPS_FOR_OPTIONS,
-                    publishEvent = events,
+                    publishEvent = publish,
                     persistSmsDraft = step == null && !plan.sendsMessage,
                     settleSend = { approval, before, after ->
                         val ticket = sendDrafts.current()?.takeIf {
@@ -5722,6 +5747,11 @@ class EngineSession(
         helperLine: String? = null,
     ) {
         if (activeRunId != runId) return
+        // U6 (11-29 walk): a run's ending is one instant. The card's `Ended` was stamped here, at the top, while the
+        // row was stamped after the teardown below (releasing the engine, the export journal) — seconds of cleanup on
+        // a vivo phone. The live card said "思考了 69 秒" and the restored one "75 秒" because history keeps the row.
+        // One read, used by both, so a restart cannot change the number.
+        val endedAt = clock()
         // Why it ended, by rule name only: a handback's detail can also be a line of steps, which is the owner's.
         (result as? dev.pocketagent.agent.display.LoopResult.HandedBack)?.let { ended ->
             // snake_case only: a one-word label on the owner's screen is not a rule name.
@@ -5731,7 +5761,7 @@ class EngineSession(
         mikaTimelines.remove(runId)?.finish(
             if (result is dev.pocketagent.agent.display.LoopResult.Done) dev.pocketagent.agent.runui.RunResult.Done
             else dev.pocketagent.agent.runui.RunResult.Failed,
-            clock(), reason = (result as? dev.pocketagent.agent.display.LoopResult.HandedBack)?.detail,
+            endedAt, reason = (result as? dev.pocketagent.agent.display.LoopResult.HandedBack)?.detail,
             answer = (result as? dev.pocketagent.agent.display.LoopResult.Done)?.answer,
         )
         // c13b R5: the run's meter is no longer anyone's to pause.
@@ -5782,7 +5812,6 @@ class EngineSession(
             (timedOutKey(back) ?: actionOutcomeKey(back.detail) ?: LoopOutcome.cardKey(back.reason))?.let { texts.text(it) }
                 ?: handbackReason(back.reason, p)
         }
-        val endedAt = clock()
         mutable.update { LoopOutcome.finish(it, result, endedAt, cardReason) }
         // Only the model's own words (an answer it reached). Everything else the run says about its ending is
         // either already on the card (`reason`, set above) or a notice.
