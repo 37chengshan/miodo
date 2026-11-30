@@ -17,6 +17,7 @@ import dev.pocketagent.secrets.MemoryKeyValueStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNotNull
 import org.junit.Test
 
 /** The one adapter Lane C calls; it must delegate to the existing gate, never build a second one. */
@@ -43,6 +44,59 @@ class PhoneApprovalContractTest {
         "com.google.android.apps.messaging:id/send_message_button", pkg, 10, WindowType.APPLICATION,
         ElementRole.BUTTON, "Send", displayId = 4,
     )
+
+    private fun approval(body: String = "周五见") = Approval(
+        approvalId = "ap-1", taskId = "run-1", epoch = 1L, ttl = now + 60_000,
+        action = ActionRequest("a", "c", 1, target(), ActionParams.Tap, deadline = 0L),
+        targetDigest = TargetDigest(pkg, 10, target().ref, ElementRole.BUTTON, "Send", "digest", 4),
+        effectDigest = EffectDigests.compute("5551234", body), authResult = AuthResult.SUCCESS,
+        requiresHumanConfirmation = true,
+    )
+
+    @Test fun theSmsCardCannotRebindTheConversationConfirmedByTheCrossAppPrecheck() {
+        val book = SendDraftBook().also {
+            it.begin("run-1")
+            it.confirmConversation(ConversationRef(pkg, null, "sms:5550000"), "run-1")
+        }
+        val contract = PhoneApprovalContract(book, ownerAuth = OwnerAuth { ApprovalOrigin.Owner })
+        val card = approval()
+        assertEquals(dev.pocketagent.engine.SendProblem.WrongConversation,
+            contract.sendGuard().onApprovalSnapshot(card.action, SmsEvidence.withEvidence(smsTree()), card))
+        assertNull("a rejected recipient must never become the approved ticket", book.current())
+    }
+
+    @Test fun theSmsCardCannotSilentlyLoseScreenProvenanceAfterThePrecheck() {
+        val book = SendDraftBook().also {
+            it.begin("run-1")
+            it.compose(ComposedDraft("5551234", "source value", setOf(dev.pocketagent.agent.SlotName("value"))), "run-1")
+        }
+        val contract = PhoneApprovalContract(book, ownerAuth = OwnerAuth { ApprovalOrigin.Owner })
+        val card = approval()
+        assertNotNull("the composed source body changed before approval",
+            contract.sendGuard().onApprovalSnapshot(card.action, SmsEvidence.withEvidence(smsTree()), card))
+        assertNull(book.current())
+    }
+
+    @Test fun aCorrectRawSmsDraftPreservesItsSourceAndFormattedRecipient() {
+        val source = ComposedDraft("5551234", "周五见", setOf(dev.pocketagent.agent.SlotName("value")))
+        val book = SendDraftBook().also {
+            it.begin("run-1")
+            it.compose(source, "run-1")
+            it.confirmConversation(ConversationRef(pkg, null, "sms:5551234"), "run-1")
+        }
+        val raw = smsTree().copy(elements = smsTree().elements.map {
+            if (it.ref.contains("recipient_text")) it.copy(value = "555-1234") else it
+        })
+        val contract = PhoneApprovalContract(book, ownerAuth = OwnerAuth { ApprovalOrigin.Owner })
+        val card = approval().copy(effectDigest = EffectDigests.compute("555-1234", "周五见"))
+        assertNull(contract.sendGuard().onApprovalSnapshot(card.action, raw, card))
+        assertTrue(book.current()!!.screenSourced)
+        assertNull(contract.sendGuard().check(card.action, raw, card))
+        val plan = dev.pocketagent.agent.AgentPlan("send", "Messages", pkg, "5551234", "", emptyList(),
+            subtasks = listOf(dev.pocketagent.agent.Subtask("fill", "Messages", pkg)))
+        assertEquals(CrossAppSendStage.Decision.Go(pkg, ConversationRef(pkg, null, "sms:5551234")),
+            CrossAppSendStage.decide(plan, source, SmsEvidence.withEvidence(raw)))
+    }
 
     @Test
     fun theContractExposesTheRealSmsGuardAndRecipientRef() {
