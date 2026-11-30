@@ -92,7 +92,7 @@ internal fun userReason(e: ModelError): String = when (e) {
     is ModelError.ModelNotFound -> {
         // 404 不一定是模型名不对(地址不对,或网关、中转服务说的别的情况):有原话时照原话说,不断定模型不存在
         val check = if (e.model.isEmpty()) "请到设置 › 模型检查模型名和 Base URL 是否正确。"
-            else "去设置 › 模型，检查模型名(要填完整的模型 ID,比如 Gemini 的模型名类似 gemini-flash-latest)或改用对应的预设。"
+            else "去设置 › 模型，检查模型名(要填完整的模型 ID，比如 Gemini 的模型名类似 gemini-flash-latest)或改用对应的预设。"
         when {
             e.detail.isNotEmpty() ->
                 (if (e.model.isEmpty()) "" else "调用模型「${e.model}」时") +

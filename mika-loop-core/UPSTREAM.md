@@ -165,7 +165,7 @@ file as shipped. `upstream path` says which upstream source set it came from.
 | `src/main/kotlin/com/wangzan101/mika/core/agent/RouteReplay.kt` | `main/kotlin/com/wangzan101/mika/core/agent/RouteReplay.kt` | `6bb9dce9f13630bfcfa305ff5cafa51d800ce37e6c59344610f7b3eb8aae977a` |
 | `src/main/kotlin/com/wangzan101/mika/core/agent/ScreenElementTable.kt` | `main/kotlin/com/wangzan101/mika/core/agent/ScreenElementTable.kt` | `f209be0ba8bcb3aa4eb4cd61feddcccb5dbe4160b81d536ca171e768f5e0f232` |
 | `src/main/kotlin/com/wangzan101/mika/core/agent/SpeedFlags.kt` | `main/kotlin/com/wangzan101/mika/core/agent/SpeedFlags.kt` | `9b9fb26b6810dfed22211b7b5f28894025dba32a6501c56ded4f218d6fe5f67e` |
-| `src/main/kotlin/com/wangzan101/mika/core/agent/StopRules.kt` | `main/kotlin/com/wangzan101/mika/core/agent/StopRules.kt` | `a089a8cf63c0f7fd6cd07ca318de3f4edda22bbe439fe64673830434d794c8c9` |
+| `src/main/kotlin/com/wangzan101/mika/core/agent/StopRules.kt` | `main/kotlin/com/wangzan101/mika/core/agent/StopRules.kt` | `bfa6a159118e3f0b1a081067889cde8b0ddc319025265f7f34aa5069b9ce5199` |
 | `src/main/kotlin/com/wangzan101/mika/core/agent/StopSummary.kt` | `main/kotlin/com/wangzan101/mika/core/agent/StopSummary.kt` | `6e379043be039ac6f788889f5b0098dec76825c23ef0687b46f08aaa4086eefa` |
 | `src/main/kotlin/com/wangzan101/mika/core/agent/StuckAdvice.kt` | `main/kotlin/com/wangzan101/mika/core/agent/StuckAdvice.kt` | `3879f85576851162943eb1cdd6afff8bcd47811d72530b4090058bec2c2f93fe` |
 | `src/main/kotlin/com/wangzan101/mika/core/agent/SystemPrompt.kt` | `main/kotlin/com/wangzan101/mika/core/agent/SystemPrompt.kt` | `73e479492a4b8679f17a9430082c5a68038465b3a3a576501e3a2b39f2a762f0` |
