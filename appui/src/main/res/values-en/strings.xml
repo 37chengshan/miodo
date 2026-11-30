@@ -363,6 +363,7 @@
     <string name="tool_files">Files</string>
     <string name="tool_key">Key</string>
     <string name="tool_other">A step</string>
+    <string name="tool_wrap_up">Wrap up</string>
     <string name="agent_open_model_and_key_ui">Open Model &amp; key</string>
     <string name="memory_undo_action">Undo forgetting</string>
     <string name="cross_app_scope_title">Allow these apps?</string>
@@ -450,10 +451,10 @@
     <string name="task_model_plan">Plan</string>
     <!-- F4: the run projection (plan, thoughts, tool outcomes, ask, approval). -->
     <string name="run_ui_plan">Plan</string>
-    <string name="run_ui_tool_committed">%1$s · done: %2$s</string>
-    <string name="run_ui_tool_uncertain">%1$s · sent, needs checking: %2$s</string>
-    <string name="run_ui_tool_refused">%1$s · refused, nothing sent: %2$s</string>
-    <string name="run_ui_tool_running">%1$s · running: %2$s</string>
+    <string name="run_ui_tool_committed">%1$s · done</string>
+    <string name="run_ui_tool_uncertain">%1$s · sent, needs checking</string>
+    <string name="run_ui_tool_refused">%1$s · refused, nothing done</string>
+    <string name="run_ui_tool_running">%1$s · running</string>
     <string name="run_ui_question">Waiting for your answer</string>
     <string name="run_ui_takeover">Needs you</string>
     <string name="run_ui_held">Paused</string>

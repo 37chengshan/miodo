@@ -364,6 +364,7 @@
     <string name="tool_files">文件</string>
     <string name="tool_key">按键</string>
     <string name="tool_other">一步操作</string>
+    <string name="tool_wrap_up">收尾</string>
     <string name="agent_open_model_and_key_ui">打开「模型与密钥」</string>
     <string name="memory_undo_action">撤销忘记</string>
     <string name="cross_app_scope_title">允许使用这些应用？</string>
@@ -451,10 +452,10 @@
     <string name="task_model_plan">计划</string>
     <!-- F4: the run projection (plan, thoughts, tool outcomes, ask, approval). -->
     <string name="run_ui_plan">计划</string>
-    <string name="run_ui_tool_committed">%1$s · 已提交：%2$s</string>
-    <string name="run_ui_tool_uncertain">%1$s · 已发出，待核对：%2$s</string>
-    <string name="run_ui_tool_refused">%1$s · 被拒绝，零提交：%2$s</string>
-    <string name="run_ui_tool_running">%1$s · 执行中：%2$s</string>
+    <string name="run_ui_tool_committed">%1$s · 已完成</string>
+    <string name="run_ui_tool_uncertain">%1$s · 已发出，待核对</string>
+    <string name="run_ui_tool_refused">%1$s · 已拒绝，没有执行</string>
+    <string name="run_ui_tool_running">%1$s · 执行中</string>
     <string name="run_ui_question">等你回答</string>
     <string name="run_ui_takeover">需要你处理</string>
     <string name="run_ui_held">暂停</string>
