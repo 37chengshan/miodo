@@ -94,7 +94,6 @@
     <string name="ma_fail_other">出错了</string>
     <string name="ma_fail_stale">设置刚改过，结果已作废，请再刷新一次</string>
     <string name="ma_ready_title">%1$s 可以开工了</string>
-    <string name="ma_phone_connected">手机控制已连接</string>
     <string name="ma_phone_not_connected">手机控制未连接</string>
     <string name="ma_tile_today">今日</string>
     <string name="ma_tile_usage">用量</string>

@@ -93,7 +93,6 @@
     <string name="ma_fail_other">something went wrong</string>
     <string name="ma_fail_stale">settings changed meanwhile; refresh again</string>
     <string name="ma_ready_title">%1$s is ready to work</string>
-    <string name="ma_phone_connected">Phone control connected</string>
     <string name="ma_phone_not_connected">Phone control not connected</string>
     <string name="ma_tile_today">Today</string>
     <string name="ma_tile_usage">Usage</string>

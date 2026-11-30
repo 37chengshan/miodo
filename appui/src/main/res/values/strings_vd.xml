@@ -11,9 +11,9 @@
     <string name="run_mode">运行方式</string>
     <string name="run_auto">自动</string>
     <string name="run_auto_sub">优先在自己的虚拟屏上做；不行再用你的屏幕，换之前会先告诉你</string>
-    <string name="run_virtual">全虚拟（不打断前台）</string>
+    <string name="run_virtual">只用虚拟屏</string>
     <string name="run_virtual_sub">只在虚拟屏上做；做不了就停下来交给你</string>
-    <string name="run_foreground">前台（我的屏幕）</string>
+    <string name="run_foreground">我的屏幕</string>
     <string name="run_foreground_sub">在你的屏幕上操作，你能直接看着它做</string>
     <string name="run_footer">虚拟屏需要先配好无线调试。</string>
     <string name="settings_vd">虚拟屏</string>

@@ -187,7 +187,8 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
             sub = listOfNotNull(
                 stringResource(R.string.ma_phone_not_connected).takeUnless { paired },
                 models.roles.main?.modelId?.takeIf { modelReady } ?: stringResource(R.string.settings_no_key),
-                stringResource(R.string.ma_phone_connected).takeIf { paired },
+                // 11-29 walk: "· 手机控制已连接" wrapped to a lone "接", and the row below already says 已连接. The
+                // header names a problem (not connected), not the normal state.
             ).joinToString(" · "),
             ready = requiredMissing.isEmpty(),
             // F6 (11-29): on a fresh install three zeros say nothing (tt: no meaningless numbers); the tiles come with the first use.
