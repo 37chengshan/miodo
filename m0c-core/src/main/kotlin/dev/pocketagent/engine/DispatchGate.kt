@@ -190,8 +190,11 @@ internal class DispatchGate(
                 useWallClockExpiry = mutations.wallClockExpiry,
             )
             if (decision is TokenDecision.Rejected) {
+                // B3: the ticket's own TTL ran out — the owner never answered in time. Keep the store's internal
+                // "expired" word out of the model's vocabulary: one expiry code, shared with the owner-wait path.
                 val stage = if (decision.reason == "expired") Stage.EXPIRED else Stage.REJECTED
-                val refusal = GateRefusal(refuse(decision.reason), stage)
+                val reason = if (decision.reason == "expired") "approval_expired" else decision.reason
+                val refusal = GateRefusal(refuse(reason), stage)
                 return GateOutcome(refusal.result, dispatched = false, refusal = refusal)
             }
         }
@@ -301,12 +304,12 @@ internal class DispatchGate(
                         (clock.elapsedRealtime() >= approval.ttlElapsed)
                     ) {
                         return@withCommitLock FinalOutcome.Refuse(
-                            GateOutcome(refuse("expired"), false, GateRefusal(refuse("expired"), Stage.EXPIRED)),
+                            GateOutcome(refuse("approval_expired"), false, GateRefusal(refuse("approval_expired"), Stage.EXPIRED)),
                         )
                     }
                     if (approval != null && mutations.wallClockExpiry && clock.now() >= approval.ttl) {
                         return@withCommitLock FinalOutcome.Refuse(
-                            GateOutcome(refuse("expired"), false, GateRefusal(refuse("expired"), Stage.EXPIRED)),
+                            GateOutcome(refuse("approval_expired"), false, GateRefusal(refuse("approval_expired"), Stage.EXPIRED)),
                         )
                     }
                     if (!mutations.capturedEpoch) {
@@ -512,7 +515,7 @@ internal class DispatchGate(
     private fun commitRefusal(approval: Approval?, stop: Boolean, expired: Boolean): GateOutcome {
         val refusal = when {
             stop -> GateRefusal(refuse("stopped"), Stage.STOPPED)
-            expired -> GateRefusal(refuse("expired"), Stage.EXPIRED)
+            expired -> GateRefusal(refuse("approval_expired"), Stage.EXPIRED)
             approval != null -> GateRefusal(refuse("owner_changed"), Stage.REJECTED)
             else -> GateRefusal(refuse("owner_changed"), Stage.REJECTED)
         }

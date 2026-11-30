@@ -42,7 +42,9 @@ class AndroidAuthenticator(
 
         fun await(): AuthResult {
             latch.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            return result ?: AuthResult.CANCEL.also { timedOut = true }
+            // B3: an unanswered card is an expiry, not the owner's "no". The engine gives it its own code, and the
+            // model is told it may ask again; `timedOut` still lets the card close as "timeout".
+            return result ?: AuthResult.EXPIRED.also { timedOut = true }
         }
     }
 

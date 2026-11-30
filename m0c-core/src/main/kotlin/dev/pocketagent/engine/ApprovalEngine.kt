@@ -509,6 +509,19 @@ class ApprovalEngine(
         return when (authResult) {
             AuthResult.NO_SECURE_LOCK -> handoff(approval.action.actionId, "no_secure_lock", approval)
 
+            // B3 (11-29 walk, ~95 s): the card ran out unanswered. This is not the owner's "no": it gets its own
+            // code and stage so the model may ask again and neither the card nor the chat says they cancelled.
+            AuthResult.EXPIRED -> {
+                journal.record(
+                    taskId,
+                    approval.action.actionId,
+                    Stage.EXPIRED,
+                    mapOf("approvalId" to approval.approvalId, "reason" to "approval_expired"),
+                )
+                state = TaskState.EXPIRED
+                FlowResult(TaskState.EXPIRED, ActionResult(ActionStatus.NOT_DISPATCHED, "approval_expired"), approval)
+            }
+
             AuthResult.CANCEL, AuthResult.FAIL -> {
                 val reason = if (authResult == AuthResult.CANCEL) "auth_cancel" else "auth_fail"
                 journal.record(

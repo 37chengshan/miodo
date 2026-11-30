@@ -137,7 +137,7 @@ object AgentLogic {
 
     fun terminalState(engineState: String, status: String = "", reason: String = ""): TaskState {
         if (reason == "body_equals_hint" && status == "NOT_DISPATCHED") return TaskState.Failed
-        if (status == "NOT_DISPATCHED" && (reason == "auth_cancel" || reason == "denied")) {
+        if (status == "NOT_DISPATCHED" && (reason == "auth_cancel" || reason == "denied" || reason == "approval_expired")) {
             return TaskState.Stopped
         }
         return when (engineState) {

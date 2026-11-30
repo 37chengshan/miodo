@@ -53,6 +53,7 @@ internal object GateFailureMessages {
         "effect_unverified" to "The action was dispatched but its effect could not be verified on screen. Do not repeat blindly: observe first to check whether it succeeded.",
         "auth_cancel" to "The user declined or cancelled the approval prompt, so nothing was done. Do not retry the same action without asking the user.",
         "auth_fail" to "Approval authentication failed, so nothing was done. Ask the user or call hand_to_user.",
+        "approval_expired" to "Nobody answered the approval in time, so nothing was done — the owner did not refuse it. You may ask again: observe first, then retry the step (a fresh approval card is shown), or call hand_to_user if the owner is away.",
         "no_secure_lock" to "The device has no secure lock configured for approval authentication. Call hand_to_user so the user can perform this step.",
         "stopped" to "The run was stopped; do not issue further actions.",
         "blocked_app" to "This app is on the protected blocklist (banking, wallet, or password manager) and cannot be read or operated. Call hand_to_user or end_not_done.",

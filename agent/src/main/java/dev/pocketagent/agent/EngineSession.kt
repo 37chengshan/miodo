@@ -6145,6 +6145,9 @@ class EngineSession(
         "cross_app_stage_unverified" -> TextKey.CrossAppStageUnverified
         "send_unknown" -> TextKey.SendUnknown
         "send_not_sent" -> TextKey.SendNotSent
+        // B3: an approval that ran out is not a refusal; the card says it expired even when the end event raced
+        // the flow result and `approvalTimedOut` was not set yet.
+        "approval_expired" -> TextKey.ApprovalTimedOut
         SendSettled.UNCONFIRMED -> TextKey.SendUnconfirmed
         else -> LoopOutcome.intentRefusalKey(detail) ?: dev.pocketagent.agent.crossapp.SendProblemCopy.refusalKey(detail)
     }

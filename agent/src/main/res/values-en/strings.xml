@@ -283,7 +283,7 @@
     <string name="agent_cross_app_unavailable">These apps weren\'t allowed, so the task didn\'t start.</string>
     <string name="agent_cross_app_requires_virtual">This task needs a virtual screen. Connect it before trying again.</string>
     <string name="agent_cross_app_stage_unverified">I stopped because I couldn’t verify the next app or draft.</string>
-    <string name="agent_approval_timed_out">No answer came, so I sent nothing and stopped here.</string>
+    <string name="agent_approval_timed_out">That confirmation expired before you answered, so nothing was sent.</string>
     <string name="agent_reason_escaped_to_main">%1$s jumped to your own screen and I could not bring it back — take over, or close it and let me try again</string>
     <string name="agent_reason_display_lost">the virtual screen was disconnected</string>
     <string name="agent_launch_blocked_by_system">the system blocked %1$s from opening on the hidden screen</string>
