@@ -13,6 +13,14 @@ internal class MikaTaskTimeline(
     private val plan: List<String>,
     private val rowId: Long,
     private val ledger: TaskRunLedger,
+    /**
+     * Where a **mapped** plan step lands, for the task row the floating capsule reads.
+     *
+     * The card and the row are two readers of one run; the card followed this timeline while the row kept the plan
+     * it was created with, so the capsule sat on step 0 (11-29 walk). Mirrored here, after the segment's index has
+     * been mapped onto the whole plan, because that is the only point where both agree on which step is meant.
+     */
+    private val onStep: ((runId: String, index: Int, state: StepUiState) -> Unit)? = null,
 ) {
     private var sequence = 0L
     private var segment = 0
@@ -48,6 +56,7 @@ internal class MikaTaskTimeline(
             } else null
         }
         next?.let(ledger::publish)
+        if (next is RunUiEvent.Step) onStep?.invoke(next.runId, next.index, next.state)
     }
 
     @Synchronized

@@ -3857,8 +3857,12 @@ class EngineSession(
                 onEvent = { member, event ->
                     activeModelTrace?.mika("call", event)
                     noteExportTurn(event)
-                    if (event.error == null && (event.reply?.isNotEmpty() == true || event.toolCalls.isNotEmpty())) {
-                        runCatching { verification.note(member) }
+                    if (event.error == null) {
+                        // 11-29 walk: a run that really used tool calls left the model page saying 工具调用未测,
+                        // because only the page's own probe could write the stronger mark. A tool call the provider
+                        // returned is that proof; prose is not.
+                        if (event.toolCalls.isNotEmpty()) runCatching { verification.noteTools(member) }
+                        else if (event.reply?.isNotEmpty() == true) runCatching { verification.note(member) }
                     }
                 },
                 // M9: the book's half of M9. Only a callback — this class's error handling is untouched. The member
@@ -6299,6 +6303,19 @@ class EngineSession(
         }
     }
 
+    /**
+     * 11-29 walk: the Mika loop's plan step, written onto the task row the floating capsule and the in-app strip read.
+     *
+     * Those two readers name "the last step that is not done", so the row must move with the run. It did not: the
+     * Mika path publishes its progress to the card ledger only, and the row kept the plan it was created with, so
+     * the capsule sat on 打开信息应用 for a whole run while the card moved on. [index] is already mapped onto the
+     * whole plan by [dev.pocketagent.agent.mika.MikaTaskTimeline], so the row and the card agree on which step it is.
+     *
+     * Two rules keep the row honest rather than chatty:
+     *  - a `Pending` plan announcement changes nothing (the row is created with step 0 under way already);
+     *  - an event for a step *before* the one on screen is ignored, because the loop marks the new current step first
+     *    and then the earlier ones done — applying those in order would shrink the list back to step 0.
+     */
     /**
      * The stored preference. appui owns the setting (`RunModePref`, SharedPreferences "app"/"run_mode"), and
      * the engine must not depend on appui — so the host supplies it, defaulting to Auto.

@@ -15,8 +15,10 @@ package dev.pocketagent.model
  *    all three.
  *  - **compare and merge are one transaction.** The check and the write take the store's own lock, so a save between
  *    them cannot land the green mark on a configuration nothing measured (review P1-5).
- *  - **a text answer is not a tool proof.** This recorder writes [ProviderAccount.verifiedModels] only. The tool
- *    probe writes [ProviderAccount.toolVerifiedModels]; a run's prose can never claim the stronger one.
+ *  - **a text answer is not a tool proof.** [note] writes [ProviderAccount.verifiedModels] only, so a run's prose can
+ *    never claim the stronger one. [noteTools] is the same proof at the level a real tool call carries: a model that
+ *    emitted a tool call and had it answered has done what the tool probe tests (11-29 walk: a real run used tool
+ *    calls, and the model page still said 工具调用未测, because only the probe could write the stronger mark).
  *  - **it is cheap.** Nothing is written when the model is already verified; a run makes dozens of calls.
  *
  * A failure is not evidence, so nothing here is called from a failed turn: a 401 proves the opposite.
@@ -36,7 +38,20 @@ class VerifiedModelRecorder(
      * @return true only when a write happened, so a caller can tell "newly proven" from "already known" or
      * "the configuration moved".
      */
-    fun note(binding: RoleBinding.Ready): Boolean {
+    fun note(binding: RoleBinding.Ready): Boolean = record(binding, tools = false)
+
+    /**
+     * Marks [binding]'s (account, model) as having **really called a tool**, which is the proof the model page's
+     * stronger status waits for.
+     *
+     * Same rules as [note]: the stored configuration must still be the one the call ran on, and the write is a no-op
+     * once the pair already carries the mark. A tool call is not prose — the loop only reports one when the provider
+     * returned it and the run dispatched it — so this is allowed to write [ProviderAccount.toolVerifiedModels] where
+     * [note] is not.
+     */
+    fun noteTools(binding: RoleBinding.Ready): Boolean = record(binding, tools = true)
+
+    private fun record(binding: RoleBinding.Ready, tools: Boolean): Boolean {
         // The legacy form is not an account row: there is nothing a page can render as verified, and writing a
         // synthetic "legacy" row would resurrect one the owner never created.
         if (binding.accountId == ModelRunSnapshotFactory.LEGACY_ACCOUNT) return false
@@ -45,7 +60,11 @@ class VerifiedModelRecorder(
         // leave a key here whose row is gone, and skipping on the set alone would then never write it back.
         if (key in seen) {
             val known = store.read().account(binding.accountId)
-            if (known != null && binding.modelId in known.verifiedModels) return false
+            if (known != null && binding.modelId in known.verifiedModels &&
+                (!tools || binding.modelId in known.toolVerifiedModels)
+            ) {
+                return false
+            }
         }
         var wrote = false
         // One store transaction: the comparison and the merge run under the store's own lock, so a save between them
@@ -63,10 +82,15 @@ class VerifiedModelRecorder(
             ) {
                 return@transaction
             }
-            if (binding.modelId in account.verifiedModels) return@transaction
+            // The weaker mark alone is not "done" for a tool proof: a pair verified by prose still has to record the
+            // tool call that followed it, or the page keeps saying 工具调用未测 forever.
+            if (binding.modelId in account.verifiedModels && (!tools || binding.modelId in account.toolVerifiedModels)) {
+                return@transaction
+            }
             val next = account.copy(
                 verifiedModels = account.verifiedModels + binding.modelId,
-                // Only the tool probe writes the stronger claim; a run's prose never does.
+                // Prose writes only the connection mark; a real tool call is the stronger proof the page asks for.
+                toolVerifiedModels = if (tools) account.toolVerifiedModels + binding.modelId else account.toolVerifiedModels,
                 savedUntested = false,
             )
             wrote = store.write(current.copy(accounts = current.accounts.map { if (it.id == account.id) next else it }))
