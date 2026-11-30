@@ -18,6 +18,19 @@ import java.io.File
  */
 @RunWith(RobolectricTestRunner::class)
 class DiagnosticExportTest {
+    /**
+     * B4 (11-29 walk): About → 导出问题日志 said "还没有记录" after an app restart, although every run's summary was
+     * on disk. The newest one is what the owner sends once the process that ran it is gone (vivo kills it often).
+     */
+    @Test fun afterARestartTheNewestSummaryOnDiskIsTheOneToShare() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val older = DiagnosticExport.write(context, run().copy(runId = "m1-older"))!!.apply { setLastModified(1_000_000L) }
+        val newer = DiagnosticExport.write(context, run().copy(runId = "m1-newer"))!!.apply { setLastModified(2_000_000L) }
+        File(newer.parentFile, "summary-m1-half.json.tmp").apply { writeText("{}"); setLastModified(3_000_000L) }
+        assertEquals("the newest finished summary, never a half-written one", newer, DiagnosticExport.newest(context))
+        assertTrue(older.isFile)
+    }
+
     @Test fun automaticAndManualExportsCannotDeleteEachOthersResult() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val diagnostic = run()

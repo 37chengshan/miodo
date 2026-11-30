@@ -1290,7 +1290,9 @@ class EngineSession(
      * when it ends; this returns the same facts for an owner-initiated copy, or null when no run has happened.
      */
     fun exportProblemLog(): java.io.File? {
-        val run = latestRunDiagnostic() ?: return null
+        // B4: after a restart the run's summary is only on disk; it was written when the run ended.
+        val run = latestRunDiagnostic()
+            ?: return runCatching { dev.pocketagent.agent.usage.DiagnosticExport.newest(context.applicationContext) }.getOrNull()
         return runCatching {
             dev.pocketagent.agent.usage.DiagnosticExport.write(context.applicationContext, run, includeContent = false)
         }.getOrNull()
@@ -3885,6 +3887,7 @@ class EngineSession(
                     stopped = { activeRunId != runId },
                     engine = engine,
                     launchApp = { pkg, cold -> openAppDuringRunCancellable(pkg, cold) },
+                    returnToApp = { pkg -> returnToRunApp(pkg, displayId) },
                     listApps = { appsForNaming?.installed()?.map { it.pkg to it.label }.orEmpty() },
                     latestStamp = { engine.latestStampForRun() },
                     turnSource = turns,
@@ -5580,6 +5583,35 @@ class EngineSession(
                 "waited=${OPEN_APP_WAIT_MS}ms cancelled=${!busy}",
         )
         return false
+    }
+
+    /**
+     * B2 (11-29 walk): gives the front back to [pkg] after the owner answered a run's question in Miodo.
+     *
+     * Only on the owner's own screen: a virtual display's front never moved. Miodo steps aside first — its task
+     * goes behind and the app the owner left comes back exactly as it was, page and draft included (a launch intent
+     * can put the app's root list over the page the run was on). If something else was behind Miodo, the run's own
+     * launch path brings [pkg] back.
+     */
+    private suspend fun returnToRunApp(pkg: String, displayId: Int): Boolean {
+        if (displayId != android.view.Display.DEFAULT_DISPLAY) return true
+        val front = { runCatching { engine()?.frontPackageOnDisplay(displayId) }.getOrNull() }
+        if (front() == pkg) return true
+        val aside = chatVisible() && dev.pocketagent.m0c.OwnChatVisibility.stepAside()
+        if (aside) {
+            val now = LaunchPoll.awaitFront(
+                pkg = pkg,
+                deadline = clock() + RETURN_ASIDE_WAIT_MS,
+                now = clock,
+                front = front,
+                continueWaiting = { busy },
+            )
+            Log.i("EngineSession", "owner-return pkg=$pkg via=aside front=$now")
+            if (now == pkg) return true
+        }
+        val opened = openAppDuringRunCancellable(pkg, cold = false)
+        Log.i("EngineSession", "owner-return pkg=$pkg aside=$aside via=launch inFront=$opened")
+        return opened
     }
 
     /**
@@ -7674,6 +7706,9 @@ class EngineSession(
     companion object {
         /** How long an `open_app` may take to reach the front before the model is told it did not (c13c K5). */
         private const val OPEN_APP_WAIT_MS = 6_000L
+
+        /** B2: how long the app behind Miodo gets to come back in front after Miodo stepped aside. */
+        private const val RETURN_ASIDE_WAIT_MS = 1_500L
         private const val OPEN_APP_POLL_MS = 200L
 
         const val ACTION_AGENT_EVENT = "dev.pocketagent.m0c.AGENT_EVENT"

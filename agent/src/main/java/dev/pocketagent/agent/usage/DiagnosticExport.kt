@@ -258,6 +258,15 @@ object DiagnosticExport {
         return target
     }
 
+    /**
+     * B4 (11-29 walk): the newest finished summary on disk. Every run writes one at its end; the in-memory copy is
+     * gone once the process is, and that is exactly when the owner reaches for About → 导出问题日志.
+     */
+    fun newest(context: Context): File? =
+        context.getExternalFilesDir(null)?.resolve(DIR)
+            ?.listFiles { f -> f.isFile && f.name.startsWith("summary-") && f.name.endsWith(".json") }
+            ?.maxByOrNull { it.lastModified() }
+
     // The same redaction the debug trace applies: keys, bearer tokens, image data and query strings never enter
     // the export, even in an error message copied from an HTTP client.
     private fun scrub(raw: String): String {

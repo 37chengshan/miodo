@@ -96,6 +96,34 @@ class ActiveWindowChoiceTest {
         assertEquals(windows, ActiveWindowChoice.chosenInFront(windows, page) { it.pkg })
     }
 
+    /**
+     * B1 (11-29 walk, emulator-5558): Clock's bedtime tooltip (window 313, 3 nodes with "Dismiss") sat over its +
+     * button. The page stayed in front and only its 26 nodes reached the model, while every tap on + was refused as
+     * occluded_by_window — five refusals, then the guard ended the run. What covers the page has to be readable.
+     */
+    @Test
+    fun `a same-app window above the page is read with it`() {
+        val page = window("com.clock", 312, layer = 1, active = true, elements = 26)
+        val tip = window("com.clock", 313, layer = 2, active = false, elements = 3)
+        assertEquals(listOf(tip), ActiveWindowChoice.sameAppAbove(listOf(page, tip), page) { it.pkg })
+    }
+
+    @Test
+    fun `another app above the page adds nothing`() {
+        val page = window("com.clock", 637, layer = 1, active = true, elements = 41)
+        val tip = window("com.clock", 638, layer = 2, active = false, elements = 2)
+        val other = window("com.other", 9, layer = 3, active = false, elements = 5)
+        assertEquals(emptyList<WindowFacts>(), ActiveWindowChoice.sameAppAbove(listOf(page, tip, other), page) { it.pkg })
+    }
+
+    @Test
+    fun `a window below the page adds nothing`() {
+        val below = window("com.clock", 1, layer = 1, active = false, elements = 7)
+        val page = window("com.clock", 2, layer = 2, active = true, elements = 26)
+        assertEquals(emptyList<WindowFacts>(), ActiveWindowChoice.sameAppAbove(listOf(below, page), page) { it.pkg })
+        assertEquals(emptyList<WindowFacts>(), ActiveWindowChoice.sameAppAbove(listOf(page), null) { it.pkg })
+    }
+
     @Test
     fun `nothing chosen changes nothing`() {
         val windows = listOf(window("com.a", 1, layer = 1, active = false, elements = 0))

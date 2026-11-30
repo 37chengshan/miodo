@@ -20,4 +20,13 @@ object OwnChatVisibility {
         visible = value
         listener?.invoke(value)
     }
+
+    /**
+     * B2 (11-29 walk): set by the chat while it is started. Moves the chat's task behind, so the app the owner left
+     * to answer a run's question is in front again exactly as it was. False when the chat is not there to move.
+     */
+    @Volatile
+    var aside: (() -> Boolean)? = null
+
+    fun stepAside(): Boolean = aside?.invoke() ?: false
 }

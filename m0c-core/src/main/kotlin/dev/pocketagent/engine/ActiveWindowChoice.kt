@@ -59,4 +59,21 @@ object ActiveWindowChoice {
         if (windows.drop(at + 1).any { pkg(it) != pkg(chosen) }) return windows
         return windows.filterIndexed { i, _ -> i != at } + chosen
     }
+
+    /**
+     * The same app's windows above [chosen] — a tooltip, a popup menu, a guide bubble — exactly the ones
+     * [chosenInFront] steps over.
+     *
+     * B1 (11-29 walk): stepping over them kept the page as "the screen", but the page's controls under them are
+     * refused as occluded_by_window. Clock's bedtime tooltip sat over its + button; only the page's nodes reached the
+     * model, which was told to dismiss a window it had never been shown, and five refused taps later the guard ended
+     * the run. Their elements are read with the page's, each keeping its own window. Another app above the page
+     * adds nothing: that page is not in front.
+     */
+    fun <T> sameAppAbove(windows: List<T>, chosen: T?, pkg: (T) -> String): List<T> {
+        val at = windows.indexOf(chosen)
+        if (chosen == null || at < 0) return emptyList()
+        val above = windows.drop(at + 1)
+        return if (above.any { pkg(it) != pkg(chosen) }) emptyList() else above
+    }
 }

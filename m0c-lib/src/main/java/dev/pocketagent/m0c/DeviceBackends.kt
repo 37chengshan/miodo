@@ -206,6 +206,9 @@ class DeviceObservationBackend(
     ): Observation {
         generation++
         contentVersion = snapshotContentVersion
+        // B1: what covers the page (the same app's tooltip or popup above it) is read with the page.
+        val elements = active?.elements.orEmpty() +
+            dev.pocketagent.engine.ActiveWindowChoice.sameAppAbove(captured, active) { it.pkg }.flatMap { it.elements }
         service.recorder.record(
             "snapshot",
             mapOf(
@@ -216,7 +219,7 @@ class DeviceObservationBackend(
                 "activeFocused" to (active?.focused ?: false),
 
                 "stabilityMs" to service.observationStabilityMillis(),
-                "elements" to active?.elements.orEmpty().map { element ->
+                "elements" to elements.map { element ->
                     mapOf(
                         "ref" to element.ref,
                         "label" to element.label,
@@ -238,7 +241,7 @@ class DeviceObservationBackend(
             windows = dev.pocketagent.engine.ActiveWindowChoice.chosenInFront(captured, active) { it.pkg }.map {
                 Window(it.pkg, WindowType.APPLICATION, ownedByUs = false, activity = it.activity, windowId = it.windowId)
             },
-            elements = active?.elements.orEmpty(),
+            elements = elements,
             imeKey = imeKey,
             capabilities = listOf(
                 Capability("accessibility", CapabilityStatus.AVAILABLE),

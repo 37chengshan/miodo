@@ -219,6 +219,15 @@ internal class MikaRun(
          */
         val openApp: (suspend (String, Boolean) -> Boolean)? = null,
         /**
+         * B2 (11-29 walk): hands the front back to [String] after the owner answered in Miodo.
+         *
+         * An answer given in Miodo leaves Miodo in front of the app the run was on, and the next reads found no app
+         * window: the run ended as app_closed_by_system while the app sat untouched behind Miodo. The host knows the
+         * run's display and how to step Miodo aside without disturbing the app's own back stack; null is a host with
+         * no device layer.
+         */
+        val returnToApp: (suspend (String) -> Boolean)? = null,
+        /**
          * D6/D3: the host's memory block for this run, rendered by the app's own live source at run start (the
          * `MikaMemoryForRun` seam). It becomes the loop's `ContextKind.Memory` context; null injects nothing.
          */
@@ -766,6 +775,7 @@ internal class MikaRun(
             )
         }
         val back = handBackFor(answer, state)
+        if (answer != null) returnAfterAnswer()
         inbox.send(RunInput.HandBack(back, loop.activeAsk?.askId))
     }
 
@@ -781,7 +791,10 @@ internal class MikaRun(
             wait.ask(state.prompt, options.handoverTimeoutMs, state.options.orEmpty())
         }
         when (answer) {
-            is OwnerAnswer.Said -> inbox.send(RunInput.Answer(answer.text, loop.activeAsk?.askId))
+            is OwnerAnswer.Said -> {
+                returnAfterAnswer()
+                inbox.send(RunInput.Answer(answer.text, loop.activeAsk?.askId))
+            }
             null -> haltAndStop(MikaHalt(MikaHostEnding.OwnerTimeout, "owner_timeout"))
             // Handled/FinishedMyself are not available on a Question card; if a host sends one anyway it is not an
             // answer, and continuing with a guessed answer is worse than ending.
@@ -805,11 +818,33 @@ internal class MikaRun(
             is OwnerAnswer.Said -> {
                 // A tapped choice arrives verbatim; free text is accepted only when it is an unambiguous yes.
                 val yes = answer.text == choices.firstOrNull() || ConfirmWords.isYes(answer.text)
+                returnAfterAnswer()
                 inbox.send(RunInput.Confirm(if (yes) ConfirmChoice.Once else ConfirmChoice.Deny, loop.activeAsk?.askId))
             }
             null -> haltAndStop(MikaHalt(MikaHostEnding.OwnerTimeout, "owner_timeout"))
             else -> haltAndStop(MikaHalt(MikaHostEnding.OwnerSkipped, "owner_skipped"))
         }
+    }
+
+    /**
+     * B2 (11-29 walk): the run goes on after an answer, so the app it was on comes back from behind Miodo first.
+     *
+     * The app is the one in front on the run's last read, not the planned target: the run may have moved. A run
+     * that never read a screen has no app to return to.
+     */
+    private suspend fun returnAfterAnswer() {
+        val seam = options.returnToApp ?: return
+        val pkg = lastRead?.windows
+            ?.lastOrNull { it.type == dev.pocketagent.contracts.WindowType.APPLICATION && !it.ownedByUs }
+            ?.pkg ?: return
+        val back = try {
+            seam(pkg)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            false
+        }
+        DisplayPlanningView.logger("mika-owner-return pkg=$pkg back=$back")
     }
 
     /**

@@ -162,7 +162,9 @@ class DisplayObservationBackend(
             stamp = null
             return empty(taskId, epoch)
         }
-        val elements = active.elements.map { it.copy(displayId = displayId) }
+        // B1: what covers the page (the same app's tooltip or popup above it) is read with the page.
+        val elements = (active.elements + dev.pocketagent.engine.ActiveWindowChoice.sameAppAbove(captured, active) { it.pkg }
+            .flatMap { it.elements }).map { it.copy(displayId = displayId) }
         android.util.Log.i(
             "M0C",
             "vd-observe display=$displayId chosen=${active.pkg}/${active.windowId} elements=${elements.size} " +
