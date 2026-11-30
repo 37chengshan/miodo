@@ -216,6 +216,31 @@ class SubmitApprovalTest {
         assertEquals(1, w.authenticator.approvals.size)
         assertEquals(0, w.inputBackend.physicalInjections)
         assertEquals(ActionStatus.NOT_DISPATCHED, flow.action.status)
+        assertEquals("auth_cancel", flow.action.reason, "the owner said no; that is the decline code")
+        assertEquals(TaskState.IDLE, flow.state)
+    }
+
+    /**
+     * B3 (11-29 walk, ~95 s): the card ran out unanswered. The engine used to return the same `auth_cancel` as a
+     * "no", so the model told the owner they had cancelled a confirmation they never saw. Expiry has its own code
+     * and its own state: nothing was refused, the question just ran out of time.
+     */
+    @Test
+    fun anUnansweredApprovalExpiresInsteadOfBeingDeclined() {
+        val w = world(screen(1, field("5551234")))
+        w.onAuth = { AuthResult.EXPIRED }
+        val flow = w.engine.submit(enter())
+        assertEquals(1, w.authenticator.approvals.size)
+        assertEquals(0, w.inputBackend.physicalInjections, "an expired ticket dispatches nothing")
+        assertEquals(ActionStatus.NOT_DISPATCHED, flow.action.status)
+        assertEquals("approval_expired", flow.action.reason)
+        assertEquals(TaskState.EXPIRED, flow.state)
+        assertTrue(
+            w.store.readAll().any {
+                it.stage == dev.pocketagent.contracts.Stage.EXPIRED && it.detail["reason"] == "approval_expired"
+            },
+            "the journal keeps the expiry stage: " + w.store.readAll().map { "${it.stage}:${it.detail}" },
+        )
     }
 
     @Test

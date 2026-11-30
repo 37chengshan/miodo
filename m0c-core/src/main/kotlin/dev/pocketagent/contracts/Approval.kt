@@ -11,6 +11,14 @@ enum class AuthResult {
     /** The prompt failed (lockout, error) without a decision. */
     FAIL,
 
+    /**
+     * Nobody answered before the card's own window ran out.
+     *
+     * Deliberately not [CANCEL]: the owner did not say no, so nothing may tell them they refused — the model is
+     * told the confirmation expired and may ask again (B3, 11-29 walk: an unanswered card read as a refusal).
+     */
+    EXPIRED,
+
     /** No secure lock screen is configured, so no allow path exists. */
     NO_SECURE_LOCK,
 }

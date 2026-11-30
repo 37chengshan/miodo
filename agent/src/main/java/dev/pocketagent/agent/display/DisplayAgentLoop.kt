@@ -1924,7 +1924,9 @@ internal class DisplayAgentLoop(
                         else -> {
                             // The owner's "no" is an answer, not a failure of the phone: it gets its own sentence.
                             val engineReason = result.flow.action.reason
-                            if (engineReason == "auth_cancel" || engineReason == "auth_fail") {
+                            if (engineReason == "auth_cancel" || engineReason == "auth_fail" ||
+                                engineReason == "approval_expired"
+                            ) {
                                 return LoopResult.HandedBack(LoopHandback.DECLINED, engineReason)
                             }
                             val status = result.flow.action.status
