@@ -1,0 +1,4 @@
+case=msg02 mode=main serial=emulator-5560
+loop/f7/run-case.sh: line 526: 67327 Terminated: 15          adb -s "$SERIAL" logcat -v time > "$OUT/.logcat-raw.txt" 2> /dev/null
+evidence: /Users/cc/code/miodo/.wt/backend-close/loop/evidence/FUNCTION-CLOSE-1129/device-19646b1e-20261129T173330Z/regression/msg02/20261130-013926
+verdict: BLOCKED

@@ -1,0 +1,93 @@
+> Task :m0c-core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :m0c-core:processResources NO-SOURCE
+> Task :mika-loop-core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :mika-loop-core:compileKotlin UP-TO-DATE
+> Task :mika-loop-core:compileJava NO-SOURCE
+> Task :mika-loop-core:knowledgeIndex UP-TO-DATE
+> Task :mika-loop-core:processResources UP-TO-DATE
+> Task :mika-loop-core:classes UP-TO-DATE
+> Task :mika-loop-core:jar UP-TO-DATE
+> Task :agent:preBuild UP-TO-DATE
+> Task :agent:preDebugBuild UP-TO-DATE
+> Task :agent:generateDebugBuildConfig UP-TO-DATE
+> Task :agent:generateDebugResources UP-TO-DATE
+> Task :agent:packageDebugResources UP-TO-DATE
+> Task :agent:processDebugNavigationResources UP-TO-DATE
+> Task :agent:parseDebugLocalResources UP-TO-DATE
+> Task :agent:generateDebugRFile UP-TO-DATE
+> Task :m0c-lib:preBuild UP-TO-DATE
+> Task :m0c-lib:preDebugBuild UP-TO-DATE
+> Task :m0c-lib:generateDebugBuildConfig UP-TO-DATE
+> Task :m0c-lib:buildHelperDex UP-TO-DATE
+> Task :m0c-lib:generateDebugResources UP-TO-DATE
+> Task :m0c-lib:packageDebugResources UP-TO-DATE
+> Task :m0c-lib:processDebugNavigationResources UP-TO-DATE
+> Task :m0c-lib:parseDebugLocalResources UP-TO-DATE
+> Task :m0c-lib:generateDebugRFile UP-TO-DATE
+> Task :m0c-lib:javaPreCompileDebug UP-TO-DATE
+> Task :agent:javaPreCompileDebug UP-TO-DATE
+> Task :agent:preDebugUnitTestBuild UP-TO-DATE
+> Task :agent:generateDebugUnitTestStubRFile UP-TO-DATE
+> Task :agent:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :m0c-core:processTestResources NO-SOURCE
+> Task :appui:preBuild UP-TO-DATE
+> Task :appui:preDebugBuild UP-TO-DATE
+> Task :appui:generateDebugBuildConfig UP-TO-DATE
+> Task :appui:generateDebugResources UP-TO-DATE
+> Task :appui:packageDebugResources UP-TO-DATE
+> Task :voice:preBuild UP-TO-DATE
+> Task :voice:preDebugBuild UP-TO-DATE
+> Task :voice:processDebugNavigationResources UP-TO-DATE
+> Task :appui:processDebugNavigationResources UP-TO-DATE
+> Task :appui:parseDebugLocalResources UP-TO-DATE
+> Task :appui:generateDebugRFile UP-TO-DATE
+> Task :voice:generateDebugResources UP-TO-DATE
+> Task :voice:packageDebugResources UP-TO-DATE
+> Task :voice:parseDebugLocalResources UP-TO-DATE
+> Task :voice:generateDebugRFile UP-TO-DATE
+> Task :voice:javaPreCompileDebug UP-TO-DATE
+> Task :m0c-core:compileKotlin
+> Task :m0c-core:compileJava NO-SOURCE
+> Task :m0c-core:classes UP-TO-DATE
+> Task :m0c-core:jar
+> Task :m0c-lib:compileDebugKotlin
+> Task :m0c-lib:compileDebugJavaWithJavac UP-TO-DATE
+> Task :m0c-lib:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :m0c-core:compileTestKotlin
+> Task :m0c-lib:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :m0c-lib:processDebugJavaRes UP-TO-DATE
+> Task :m0c-core:compileTestJava NO-SOURCE
+> Task :m0c-core:testClasses UP-TO-DATE
+
+> Task :m0c-core:test
+
+DispatchGateSendTest > aGuardThatAllowsSendsKeepsTheOrdinaryPath() PASSED
+
+DispatchGateSendTest > theWriteAheadRunsOnceAuthorisedAndNeverForARefusedSend() PASSED
+
+DispatchGateSendTest > preparationOrRebindFailureNeverReservesASend() PASSED
+
+DispatchGateSendTest > theGateExecutesTheWriteAheadsRefusal() PASSED
+
+DispatchGateSendTest > precommitBlocksMismatchedDraft() PASSED
+
+DispatchGateSendTest > anApprovalGivenLateInTheWindowIsNotRefusedAsExpired() PASSED
+
+> Task :agent:compileDebugKotlin FAILED
+e: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/crossapp/SendEvidence.kt:659:44 Only safe (?.) or non-null asserted (!!.) calls are allowed on a nullable receiver of type 'SendRecoveryCodec?'.
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':agent:compileDebugKotlin' (registered by plugin 'com.android.internal.library').
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction
+   > Compilation error. See log for more details
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 4s
+43 actionable tasks: 6 executed, 37 up-to-date

@@ -1,0 +1,88 @@
+> Task :m0c-core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :m0c-core:compileKotlin UP-TO-DATE
+> Task :m0c-core:compileJava NO-SOURCE
+> Task :m0c-core:processResources NO-SOURCE
+> Task :m0c-core:classes UP-TO-DATE
+> Task :m0c-core:jar UP-TO-DATE
+> Task :mika-loop-core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :mika-loop-core:compileKotlin UP-TO-DATE
+> Task :mika-loop-core:compileJava NO-SOURCE
+> Task :mika-loop-core:knowledgeIndex UP-TO-DATE
+> Task :mika-loop-core:processResources UP-TO-DATE
+> Task :mika-loop-core:classes UP-TO-DATE
+> Task :mika-loop-core:jar UP-TO-DATE
+> Task :agent:preBuild UP-TO-DATE
+> Task :agent:preDebugBuild UP-TO-DATE
+> Task :agent:generateDebugBuildConfig UP-TO-DATE
+> Task :agent:generateDebugResources UP-TO-DATE
+> Task :agent:packageDebugResources UP-TO-DATE
+> Task :agent:processDebugNavigationResources UP-TO-DATE
+> Task :agent:parseDebugLocalResources UP-TO-DATE
+> Task :agent:generateDebugRFile UP-TO-DATE
+> Task :m0c-lib:preBuild UP-TO-DATE
+> Task :m0c-lib:preDebugBuild UP-TO-DATE
+> Task :m0c-lib:generateDebugBuildConfig UP-TO-DATE
+> Task :m0c-lib:buildHelperDex UP-TO-DATE
+> Task :m0c-lib:generateDebugResources UP-TO-DATE
+> Task :m0c-lib:packageDebugResources UP-TO-DATE
+> Task :m0c-lib:processDebugNavigationResources UP-TO-DATE
+> Task :m0c-lib:parseDebugLocalResources UP-TO-DATE
+> Task :m0c-lib:generateDebugRFile UP-TO-DATE
+> Task :m0c-lib:compileDebugKotlin UP-TO-DATE
+> Task :m0c-lib:javaPreCompileDebug UP-TO-DATE
+> Task :m0c-lib:compileDebugJavaWithJavac UP-TO-DATE
+> Task :m0c-lib:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :agent:javaPreCompileDebug UP-TO-DATE
+> Task :agent:preDebugUnitTestBuild UP-TO-DATE
+> Task :agent:generateDebugUnitTestStubRFile UP-TO-DATE
+> Task :agent:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :m0c-lib:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :m0c-lib:processDebugJavaRes UP-TO-DATE
+> Task :appui:preBuild UP-TO-DATE
+> Task :appui:preDebugBuild UP-TO-DATE
+> Task :appui:generateDebugBuildConfig UP-TO-DATE
+> Task :appui:generateDebugResources UP-TO-DATE
+> Task :appui:packageDebugResources UP-TO-DATE
+> Task :voice:preBuild UP-TO-DATE
+> Task :voice:preDebugBuild UP-TO-DATE
+> Task :voice:processDebugNavigationResources UP-TO-DATE
+> Task :appui:processDebugNavigationResources UP-TO-DATE
+> Task :appui:parseDebugLocalResources UP-TO-DATE
+> Task :appui:generateDebugRFile UP-TO-DATE
+> Task :voice:generateDebugResources UP-TO-DATE
+> Task :voice:packageDebugResources UP-TO-DATE
+> Task :voice:parseDebugLocalResources UP-TO-DATE
+> Task :voice:generateDebugRFile UP-TO-DATE
+> Task :voice:javaPreCompileDebug UP-TO-DATE
+
+> Task :agent:compileDebugKotlin
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/DisplayRun.kt:482:26 This extension is shadowed by a member: 'fun stamp(): ObservationStamp' defined in 'dev.pocketagent.contracts.Observation'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/EngineSession.kt:3777:45 No cast needed.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/EngineSession.kt:4087:49 Unnecessary safe call on a non-null receiver of type 'M0cService'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/EngineSession.kt:4101:52 Unnecessary safe call on a non-null receiver of type 'M0cService'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/EngineSession.kt:5032:35 Unnecessary safe call on a non-null receiver of type 'M0cService'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/mika/MikaRun.kt:494:56 Elvis operator (?:) always returns the left operand of non-nullable type 'String'.
+
+> Task :agent:compileDebugJavaWithJavac UP-TO-DATE
+> Task :agent:processDebugJavaRes UP-TO-DATE
+> Task :agent:bundleLibRuntimeToJarDebug
+> Task :agent:bundleLibCompileToJarDebug
+> Task :voice:compileDebugKotlin
+> Task :voice:compileDebugJavaWithJavac NO-SOURCE
+> Task :voice:bundleLibCompileToJarDebug UP-TO-DATE
+
+> Task :appui:compileDebugKotlin
+w: file:///Users/cc/code/miodo/.wt/backend-close/appui/src/main/java/dev/pocketagent/appui/MainActivity.kt:505:148 No cast needed.
+
+> Task :agent:compileDebugUnitTestKotlin
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/RunSnapshotOwnershipTest.kt:160:75 Unnecessary non-null assertion (!!) on a non-null receiver of type 'ModelSettings'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/mika/SmsSendTargetTest.kt:201:53 No cast needed.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/mika/SmsSendTargetTest.kt:238:53 No cast needed.
+
+> Task :agent:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :agent:processDebugUnitTestJavaRes UP-TO-DATE
+> Task :agent:testDebugUnitTest
+
+BUILD SUCCESSFUL in 12s
+51 actionable tasks: 7 executed, 44 up-to-date
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.5.0/userguide/configuration_cache_enabling.html

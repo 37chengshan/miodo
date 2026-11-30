@@ -1,0 +1,4 @@
+# Preserve raw diagnostic output without applying source-code whitespace rules to it.
+**/*.log -whitespace
+**/*.txt -whitespace
+**/*.patch -whitespace

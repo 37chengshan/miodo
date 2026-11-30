@@ -1,0 +1,19 @@
+{
+  "sourceCommit": "9beaf015a00c7bee875eb8a0e4e3469686b1a5b7",
+  "implementationCommit": "7c0cfd0d52d4e16fd654f361eb8428e9d06669a2",
+  "apkSha256": "b26c1a81e1562d0a73e7664cff1bb4643351fdd79d08762084c48448541b2987",
+  "apkBytes": 121274918,
+  "variant": "unseeded debug",
+  "runtimeAccepted": false,
+  "note": "Earlier main-screen regression used source19646b1e: one saved draft passed; default-denied send was blocked; explicitly approved trial failed before typing/sending. Final staged-SMS guard changes have fixture/CI evidence, not a successful device send.",
+  "installedApkSha256": "b26c1a81e1562d0a73e7664cff1bb4643351fdd79d08762084c48448541b2987",
+  "installedHashMatches": true,
+  "restoredPriorAccessibilityComponent": "dev.pocketagent.appui.proto/dev.pocketagent.m0c.M0cService",
+  "forbiddenConfigOrEvidenceEntries": 0,
+  "accessibilityStatusAfterRestore": [
+    "Bound services:{Service[label=Miodo, feedbackType[FEEDBACK_GENERIC], capabilities=161, eventTypes=[TYPE_VIEW_SELECTED, TYPE_VIEW_FOCUSED, TYPE_VIEW_TEXT_CHANGED, TYPE_WINDOW_STATE_CHANGED, TYPE_NOTIFICATION_STATE_CHANGED, TYPE_WINDOW_CONTENT_CHANGED, TYPE_VIEW_SCROLLED, TYPE_VIEW_TEXT_SELECTION_CHANGED, TYPE_WINDOWS_CHANGED], notificationTimeout=0, requestA11yBtn=false]}",
+    "Enabled services:{{dev.pocketagent.appui.proto/dev.pocketagent.m0c.M0cService}}",
+    "Binding services:{}",
+    "Crashed services:{}"
+  ]
+}

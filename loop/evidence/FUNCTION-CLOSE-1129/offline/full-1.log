@@ -1,0 +1,1802 @@
+> Task :m0c-core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :m0c-core:compileKotlin UP-TO-DATE
+> Task :m0c-core:compileJava NO-SOURCE
+> Task :m0c-core:processResources NO-SOURCE
+> Task :m0c-core:classes UP-TO-DATE
+> Task :m0c-core:jar UP-TO-DATE
+> Task :mika-loop-core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :mika-loop-core:compileKotlin UP-TO-DATE
+> Task :mika-loop-core:compileJava NO-SOURCE
+> Task :mika-loop-core:knowledgeIndex UP-TO-DATE
+> Task :mika-loop-core:processResources UP-TO-DATE
+> Task :mika-loop-core:classes UP-TO-DATE
+> Task :mika-loop-core:jar UP-TO-DATE
+> Task :agent:preBuild UP-TO-DATE
+> Task :agent:preDebugBuild UP-TO-DATE
+> Task :agent:generateDebugBuildConfig UP-TO-DATE
+> Task :agent:generateDebugResources UP-TO-DATE
+> Task :agent:packageDebugResources UP-TO-DATE
+> Task :agent:processDebugNavigationResources UP-TO-DATE
+> Task :agent:parseDebugLocalResources UP-TO-DATE
+> Task :agent:generateDebugRFile UP-TO-DATE
+> Task :m0c-lib:preBuild UP-TO-DATE
+> Task :m0c-lib:preDebugBuild UP-TO-DATE
+> Task :m0c-lib:generateDebugBuildConfig UP-TO-DATE
+> Task :m0c-lib:buildHelperDex UP-TO-DATE
+> Task :m0c-lib:generateDebugResources UP-TO-DATE
+> Task :m0c-lib:packageDebugResources UP-TO-DATE
+> Task :m0c-lib:processDebugNavigationResources UP-TO-DATE
+> Task :m0c-lib:parseDebugLocalResources UP-TO-DATE
+> Task :m0c-lib:generateDebugRFile UP-TO-DATE
+> Task :m0c-lib:compileDebugKotlin UP-TO-DATE
+> Task :m0c-lib:javaPreCompileDebug UP-TO-DATE
+> Task :m0c-lib:compileDebugJavaWithJavac UP-TO-DATE
+> Task :m0c-lib:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :agent:compileDebugKotlin UP-TO-DATE
+> Task :agent:javaPreCompileDebug UP-TO-DATE
+> Task :agent:compileDebugJavaWithJavac UP-TO-DATE
+> Task :agent:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :agent:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :agent:preDebugUnitTestBuild UP-TO-DATE
+> Task :agent:generateDebugUnitTestStubRFile UP-TO-DATE
+> Task :agent:compileDebugUnitTestKotlin UP-TO-DATE
+> Task :agent:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :agent:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :agent:processDebugJavaRes UP-TO-DATE
+> Task :agent:processDebugUnitTestJavaRes UP-TO-DATE
+> Task :m0c-lib:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :m0c-lib:processDebugJavaRes UP-TO-DATE
+
+> Task :agent:testDebugUnitTest
+
+DisplayRunWiringTest > aStageKeepsItsOwnGuardWhenItChangesApps FAILED
+    java.util.NoSuchElementException at DisplayRunWiringTest.kt:202
+
+MikaPathWiringTest > theMikaFactoryAndCardAreOnlyPassedOnTheMikaPath FAILED
+    java.lang.AssertionError at MikaPathWiringTest.kt:53
+
+MikaPathWiringTest > theFirstSegmentPicksTheLoopAndTheOtherThreeSayWhyTheyDoNot FAILED
+    java.lang.AssertionError at MikaPathWiringTest.kt:36
+
+NoHardCodedCopyTest > everyUserFacingSentenceComesFromResources FAILED
+    java.lang.AssertionError at NoHardCodedCopyTest.kt:70
+
+2493 tests completed, 4 failed, 1 skipped
+
+> Task :agent:testDebugUnitTest FAILED
+> Task :mika-loop-core:compileTestKotlin UP-TO-DATE
+> Task :mika-loop-core:compileTestJava NO-SOURCE
+> Task :mika-loop-core:processTestResources UP-TO-DATE
+> Task :mika-loop-core:testClasses UP-TO-DATE
+> Task :mika-loop-core:test UP-TO-DATE
+> Task :m0c-core:processTestResources NO-SOURCE
+> Task :m0c-lib:preDebugUnitTestBuild UP-TO-DATE
+> Task :m0c-lib:generateDebugUnitTestStubRFile UP-TO-DATE
+> Task :m0c-lib:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :voice:preBuild UP-TO-DATE
+> Task :voice:preDebugBuild UP-TO-DATE
+> Task :voice:generateDebugResources UP-TO-DATE
+> Task :voice:packageDebugResources UP-TO-DATE
+> Task :voice:processDebugNavigationResources UP-TO-DATE
+> Task :voice:parseDebugLocalResources UP-TO-DATE
+> Task :voice:generateDebugRFile UP-TO-DATE
+> Task :voice:compileDebugKotlin UP-TO-DATE
+> Task :voice:javaPreCompileDebug UP-TO-DATE
+> Task :voice:compileDebugJavaWithJavac NO-SOURCE
+> Task :voice:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :voice:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :voice:preDebugUnitTestBuild UP-TO-DATE
+> Task :voice:javaPreCompileDebugUnitTest
+> Task :voice:processDebugJavaRes UP-TO-DATE
+> Task :appui:preBuild UP-TO-DATE
+> Task :appui:preDebugBuild UP-TO-DATE
+> Task :appui:generateDebugBuildConfig UP-TO-DATE
+> Task :appui:generateDebugResources UP-TO-DATE
+> Task :appui:packageDebugResources UP-TO-DATE
+> Task :appui:processDebugNavigationResources UP-TO-DATE
+> Task :appui:parseDebugLocalResources UP-TO-DATE
+> Task :appui:generateDebugRFile UP-TO-DATE
+> Task :m0c-lib:compileDebugUnitTestKotlin
+> Task :voice:generateDebugUnitTestStubRFile
+> Task :appui:compileDebugKotlin UP-TO-DATE
+> Task :m0c-lib:compileDebugUnitTestJavaWithJavac UP-TO-DATE
+> Task :m0c-lib:processDebugUnitTestJavaRes UP-TO-DATE
+> Task :m0c-core:compileTestKotlin
+> Task :m0c-lib:testDebugUnitTest
+> Task :m0c-core:compileTestJava NO-SOURCE
+> Task :m0c-core:testClasses UP-TO-DATE
+
+> Task :m0c-core:test
+
+BoundsTest > a rectangle turned inside out is no rectangle() PASSED
+
+BoundsTest > the contract itself still refuses one() PASSED
+
+BoundsTest > an empty or ordinary rectangle is kept() PASSED
+
+ActiveWindowChoiceTest > no windows at all is no screen() PASSED
+
+ActiveWindowChoiceTest > nothing chosen changes nothing() PASSED
+
+ActiveWindowChoiceTest > another app above the page stays in front() PASSED
+
+ActiveWindowChoiceTest > an active window wins when it has content() PASSED
+
+ActiveWindowChoiceTest > every window empty is the topmost one, not nothing() PASSED
+
+ActiveWindowChoiceTest > the topmost window with content wins, not the first one() PASSED
+
+ActiveWindowChoiceTest > a tooltip of the same app above the page leaves the page in front() PASSED
+
+ActiveWindowChoiceTest > an active window with no content does not win over one with content() PASSED
+
+ActiveWindowChoiceTest > a screen nobody marks active is read from its topmost window with content() PASSED
+
+ObservationAdmissionTest > nothing captured at all is none() PASSED
+
+ObservationAdmissionTest > a screen of a different app is admitted too, because the loop drives any app() PASSED
+
+ObservationAdmissionTest > a screen of the app the task is driving is admitted() PASSED
+
+ObservationAdmissionTest > a page with no elements yet is waited on, not refused() PASSED
+
+ObservationAdmissionTest > a caller that does not wait takes whatever is there() PASSED
+
+ObservationAdmissionTest > a screen with content is never dropped just because it is not the target() PASSED
+
+ServiceReadinessTest > a configuration with no connection is still unreadable() PASSED
+
+ServiceReadinessTest > the flags to report come from the configuration when there is one() PASSED
+
+ServiceReadinessTest > a missing configuration reports as unknown rather than as zero() PASSED
+
+ServiceReadinessTest > a service that never connected is unreadable() PASSED
+
+ServiceReadinessTest > a connected service with no configuration yet is not ready, and not a failure() PASSED
+
+ServiceReadinessTest > a connected service with configuration is ready() PASSED
+
+WindowSourceTest > the direct list wins when it has anything() PASSED
+
+WindowSourceTest > a hidden display answers only from its own list, never from the owner's screen() PASSED
+
+WindowSourceTest > an empty direct list falls through to the per-display map() PASSED
+
+WindowSourceTest > nothing at all is no source, not an empty screen() PASSED
+
+WindowSourceTest > both empty lists fall through to the active window's root() PASSED
+
+ActionEffectTest > anUnreadableReadIsNeverNoEffect() PASSED
+
+ActionEffectTest > aChangedPlaceWinsOverAnyTreeDifference() PASSED
+
+ActionEffectTest > theFeedbackLineSaysWhatToDoNext() PASSED
+
+ActionEffectTest > focusMovingIsAChangeEvenWithTheSameElements() PASSED
+
+ActionEffectTest > theDiffCountsEachKindOnceNotTwice() PASSED
+
+ActionEffectTest > theSensitiveListIsTheApprovalGatesOwn() PASSED
+
+ActionEffectTest > theSameScreenTwiceIsNoEffect() PASSED
+
+ActionEffectTest > aStillLoadingPageIsNotNoEffect() PASSED
+
+ActionEffectTest > aRetryIsNotAimedWhenNothingFits() PASSED
+
+ActionEffectTest > anOrdinaryControlMayBeRetried() PASSED
+
+ActionEffectTest > oneRowChangingIsASmallChangeNotDone() PASSED
+
+ActionEffectTest > anUnlabeledControlIsNeverRetried() PASSED
+
+ActionEffectTest > theRetryTargetIsTheSmallestContainingControl() PASSED
+
+ActionEffectTest > aPageThatChangedEnoughIsDone() PASSED
+
+ActionEffectTest > aSensitiveIdIsCaughtEvenWithoutALabel() PASSED
+
+AppBlocklistTest > everyCategoryTheSpecNamesIsRepresented() PASSED
+
+AppBlocklistTest > anOrdinaryWindowKeepsItsElements() PASSED
+
+AppBlocklistTest > theKnownAppsAreBlockedAndPlainOnesAreNot() PASSED
+
+AppBlocklistTest > theListHasNoDuplicatesAndNoBlanks() PASSED
+
+AppBlocklistTest > aBlockedWindowIsObservedWithNoElements() PASSED
+
+AppBlocklistTest > chaseIsBlockedByItsRealPackageId() PASSED
+
+AppBlocklistTest > theImeKeyIsDroppedWhenItBelongsToABlockedApp() PASSED
+
+AppBlocklistTest > anActionAimedAtABlockedAppIsRefusedWithoutDispatching() PASSED
+
+AppBlocklistTest > wechatIsNotRefusedAsABlockedApp() PASSED
+
+AppBlocklistTest > aPrefixEntryCoversTheFamilyItNames() PASSED
+
+AppBlocklistTest > theObservationItselfDropsABlockedWindowsContents() PASSED
+
+AppBlocklistTest > wechatIsNeverBlocked() PASSED
+
+AppBlocklistTest > aBlockedAppUnderAnotherWindowStillLosesItsElements() PASSED
+
+AppBlocklistTest > anOrdinaryAppIsNotRefusedByThisRule() PASSED
+
+ApprovalFreezeTest > aRefRelabelledAfterTheTapIsNotDispatched() PASSED
+
+ApprovalFreezeTest > aChangeThatLandsOnlyAtTheCommitStepIsStillCaught() PASSED
+
+ApprovalFreezeTest > aRecipientChangedAfterTheTapIsNotDispatched() PASSED
+
+ApprovalFreezeTest > anUnchangedTargetStillDispatchesExactlyOnce() PASSED
+
+ApprovalFreezeTest > aBodyChangedAfterTheTapIsNotDispatched() PASSED
+
+ApprovalFreezeTest > theTargetDigestCoversTheLabelSoARelabelledRefIsADifferentTarget() PASSED
+
+ApprovalSnapshotTest > aGuardCanMakeASensitiveTapItDoesNotRecogniseTheOwnersOwn() PASSED
+
+ApprovalSnapshotTest > aForwardGenerationBetweenCardAndTapStillDispatches() PASSED
+
+ApprovalSnapshotTest > aSameNamedConversationUnderAFreshScreenIsRefusedWithoutDispatch() PASSED
+
+ApprovalSnapshotTest > aSendCarriesTheHumanConfirmationFlagAndTheSnapshotSeesTheCardsOwnScreen() PASSED
+
+ApprovalSnapshotTest > aSnapshotRefusalHappensBeforeTheCardExistsAndBeforeAnyDispatch() PASSED
+
+ApprovalSnapshotTest > theApprovalSaysWhetherTheSendRulesSawASend() PASSED
+
+ApprovalSnapshotTest > twoStageEnginesOfOneTaskNeverMintTheSameApprovalId() PASSED
+
+ContractUnitTest > punctuationAndSpacingDoNotBypassTerms() PASSED
+
+ContractUnitTest > stopIsSynchronousAndCountsLateDispatches() PASSED
+
+ContractUnitTest > imeSubmitNeedsApprovalButSetTextDoesNot() PASSED
+
+ContractUnitTest > jsonlJournalRoundTripsAndIgnoresTruncatedTail(File) PASSED
+
+ContractUnitTest > inFlightDispatchFinishIsMeasuredFromStop() PASSED
+
+ContractUnitTest > everyPlanTermRequiresApproval() PASSED
+
+ContractUnitTest > jsonParserRoundTripsStructuredText() PASSED
+
+ContractUnitTest > recoveryAfterStopDoesNotReconcile() PASSED
+
+ContractUnitTest > approvalTokenIsSingleUseAndTimeBounded() PASSED
+
+ContractUnitTest > tokenConsumeMutationAllowsReplay() PASSED
+
+ContractUnitTest > elementFlaggedSensitiveNeedsApproval() PASSED
+
+CredentialFieldsTest > anOtpBoxWithAChineseHintIsACredentialField() PASSED
+
+CredentialFieldsTest > aUrlBarIsNotAPasswordBox() PASSED
+
+CredentialFieldsTest > theTokenSplitterSeesCamelCaseAndSeparators() PASSED
+
+CredentialFieldsTest > aShortWordMustBeItsOwnToken() PASSED
+
+CredentialFieldsTest > anOtpBoxRecognizedByItsAutofillHintIsACredentialField() PASSED
+
+CredentialFieldsTest > aPasswordBoxIsACredentialField() PASSED
+
+CredentialFieldsTest > separatorsAndCaseDoNotHideAnOtpHint() PASSED
+
+CredentialFieldsTest > anOrdinaryInputIsNotACredentialField() PASSED
+
+DispatchGateCredentialTest > theGateStillDispatchesAnOrdinaryField() PASSED
+
+DispatchGateCredentialTest > theGateRefusesCredentialFieldsOnItsOwn() PASSED
+
+DispatchGateSendTest > aGuardThatAllowsSendsKeepsTheOrdinaryPath() PASSED
+
+DispatchGateSendTest > theWriteAheadRunsOnceAuthorisedAndNeverForARefusedSend() PASSED
+
+DispatchGateSendTest > preparationOrRebindFailureNeverReservesASend() PASSED
+
+DispatchGateSendTest > theGateExecutesTheWriteAheadsRefusal() PASSED
+
+DispatchGateSendTest > precommitBlocksMismatchedDraft() PASSED
+
+DispatchGateSendTest > anApprovalGivenLateInTheWindowIsNotRefusedAsExpired() PASSED
+
+DisplayBindingTest > anElementOnAnotherDisplayNeverAnswersARefLookup() PASSED
+
+DisplayBindingTest > injectedActionCannotHitOwnApprovalOverlay() PASSED
+
+DisplayBindingTest > aNonZeroDisplayIsRefusedWhileNoBackendIsBound() PASSED
+
+DisplayBindingTest > aTapAtOnOneDisplayDoesNotMatchAnElementOnAnother() PASSED
+
+DisplayBindingTest > anObservationWithoutAStampIsNotUsableOnABoundDisplay() PASSED
+
+DisplayBindingTest > aRequestOnAnotherDisplayIsStillRefusedWhenOnlyOneIsBound() PASSED
+
+DisplayBindingTest > anUnboundDisplayIsStillRefusedAsTheWrongDisplay() PASSED
+
+DisplayBindingTest > theMainDisplayKeepsWorkingAlongsideABoundBackend() PASSED
+
+DisplayBindingTest > aReconnectKeepsTheDisplayBoundButChangesTheIncarnation() PASSED
+
+DisplayBindingTest > approvingOnABoundDisplayIsNotRefusedAsTheWrongDisplay() PASSED
+
+DisplayBindingTest > aRequestOnTheBoundDisplayIsNoLongerRefusedForItsDisplay() PASSED
+
+DisplayBindingTest > losingTheLeaseRefusesTheNextActionOnThatDisplay() PASSED
+
+DisplayLeaseBindingTest > aDisconnectDuringApprovalAlsoCancels() PASSED
+
+DisplayLeaseBindingTest > aDisplayWithNoWindowsIsNotObservable() PASSED
+
+DisplayLeaseBindingTest > theSetTextReadBackOnlySeesTheTargetsOwnDisplay() PASSED
+
+DisplayLeaseBindingTest > anUnchangedLeaseStillDispatchesExactlyOnce() PASSED
+
+DisplayLeaseBindingTest > theBindingIsReadLiveNotCopiedIntoTheConfig() PASSED
+
+DisplayLeaseBindingTest > theIncarnationChangingUnderTheSameLeaseCancelsToo() PASSED
+
+DisplayLeaseBindingTest > theHelperExitingDuringApprovalCancelsTheAction() PASSED
+
+DisplayLeaseBindingTest > theSameDisplayIdUnderANewLeaseIsNotTheSameScreen() PASSED
+
+DisplayLeaseBindingTest > anObservationOfAnotherDisplayIsNotObservableForThisOne() PASSED
+
+DisplayLeaseBindingTest > aReadThatStraddlesTwoDisplaysIsNotObservable() PASSED
+
+DisplayLeaseBindingTest > aReadBackForAVirtualDisplayDoesNotFallThroughToTheMainOne() PASSED
+
+DisplayScopeTest > legacyGateRefusesANonDefaultTargetBeforePreparingInput() PASSED
+
+DisplayScopeTest > aWindowThatChangesDisplaysDuringApprovalCannotReceiveTheOldApproval() PASSED
+
+DisplayScopeTest > onlyTheOccludersOnTheTargetDisplayParticipateInHitTest() PASSED
+
+DisplayScopeTest > targetDigestIncludesTheDisplay() PASSED
+
+DisplayScopeTest > sameWindowIdOnTheMainDisplayCannotAnswerAVirtualDisplayHit() PASSED
+
+DoubleTapContractTest > doubleTapWithNoObservationIsUnknownNotSafe() PASSED
+
+DoubleTapContractTest > doubleTapResolvesObservedTargetLikeTap() PASSED
+
+DoubleTapContractTest > doubleTapIsClassifiedIdenticallyToTapOnSameElement() PASSED
+
+DoubleTapContractTest > doubleTapOnSensitiveLabelStillRequiresApproval() PASSED
+
+DoubleTapContractTest > doubleTapHasItsOwnKindDistinctFromSingleTap() PASSED
+
+ElementRolesTest > aPlainTextViewStaysText() PASSED
+
+ElementRolesTest > anEditableMultiAutoCompleteFieldIsAnEditor() PASSED
+
+ElementRolesTest > anEditTextIsAnEditorEvenWhenTheFlagIsLate() PASSED
+
+ElementRolesTest > anyNodeThatAcceptsSetTextIsAnEditor() PASSED
+
+ElementRolesTest > anEditableAutoCompleteFieldIsAnEditor() PASSED
+
+ElementRolesTest > theOtherRolesKeepTheirClassRules() PASSED
+
+FrameMathTest > theMarkersColourIsFoundOnlyWhenItIsActuallyThere() PASSED
+
+FrameMathTest > aUniformWhitePageIsBlankAndAPageWithAColourBlockIsNot() PASSED
+
+FrameMathTest > degenerateSizesNeverPretendToBeAPicture() PASSED
+
+FrameMathTest > aTinyMarkerBetweenSamplesIsStillFound() PASSED
+
+FrameMathTest > allBlackIsBlackAndADarkThemeWithTextIsNot() PASSED
+
+FrameMathTest > pageChangeDiffersButACursorBlinkDoesNot() PASSED
+
+GroundingTest > aTimeCannotBeCitedFromTheMiddleOfAnotherTime() PASSED
+
+GroundingTest > aDateIsAClaimEvenWhenSmall() PASSED
+
+GroundingTest > anAnswerWithNothingCheckableIsNeither() PASSED
+
+GroundingTest > aNumberThatWasNotOnScreenIsUnverified() PASSED
+
+GroundingTest > theCitationPointsAtTheStepAndPackage() PASSED
+
+GroundingTest > fullWidthAndThousandsSeparatorsDoNotChangeTheClaim() PASSED
+
+GroundingTest > aQuotedAnswerThatWasOnScreenIsVerified() PASSED
+
+GroundingTest > theSameScreenReadTwiceIsOnePieceOfEvidence() PASSED
+
+GroundingTest > aQuoteThatWasNeverOnScreenIsUnverified() PASSED
+
+GroundingTest > aSnapshotSurvivesARestore() PASSED
+
+GroundingTest > aValueIsComparedAsANumberAndAGroupedAmountIsOneAmount() PASSED
+
+GroundingTest > commasInQuotedNamesAreContentNotThousandsSeparators() PASSED
+
+GroundingTest > anEmptyLedgerVerifiesNothing() PASSED
+
+GroundingTest > textTheAssistantTypedCannotVerifyItsOwnAnswer() PASSED
+
+GroundingTest > theLedgerIsCappedAndOldScreensAreGone() PASSED
+
+GroundingTest > aNotableNumberIsCheckedAndASmallBareOneIsNot() PASSED
+
+GroundingTest > aQuantityMustMatchTheWholeObservedValueAndUnit() PASSED
+
+HandsOffRevalidationTest > aTicketSpentOnceCannotBeSpentAgain() PASSED
+
+HandsOffRevalidationTest > theSameApprovalSucceedsWhenNothingMoved() PASSED
+
+HandsOffRevalidationTest > anAutoApprovedActionStillRefusesWhenTheButtonChanged() PASSED
+
+HitTestTest > boundsAreHalfOpenSoAdjacentWindowsDoNotBothClaimAPoint() PASSED
+
+HitTestTest > anOverlapThatDoesNotCoverThePointLetsTheTapThrough() PASSED
+
+HitTestTest > aWindowListedOutOfOrderStillPicksTheTopOne() PASSED
+
+HitTestTest > aPointOutsideEveryWindowIsRefused() PASSED
+
+HitTestTest > aSystemWindowCoveringThePointIsRefused() PASSED
+
+HitTestTest > ourOwnOverlayCoveringThePointIsRefused() PASSED
+
+HitTestTest > only the target app's own page, on an ordinary action, counts as the screen having moved() PASSED
+
+HitTestTest > aWindowWithNoGeometryMakesTheWholeCaptureFailClosed() PASSED
+
+HitTestTest > aWindowWithAnUnreadableOwnerStillOccludes() PASSED
+
+HitTestTest > theTargetWindowOnTopLetsTheTapThrough() PASSED
+
+HitTestTest > theTargetsOwnWindowIsNotAnOccluderForItself() PASSED
+
+HitTestTest > anEmptyWindowListIsRefused() PASSED
+
+HitTestTest > thePlatformTypeMappingKeepsUnknownsOnTheSafeSide() PASSED
+
+IntentCommandTest > theCalendarHasNoShellFormAtAll() PASSED
+
+IntentCommandTest > theMainDisplayIsNotTheShellsJob() PASSED
+
+IntentCommandTest > aShellMetacharacterLabelCannotExecuteAnything() PASSED
+
+IntentCommandTest > theDayListIsNumbersNotNames() PASSED
+
+IntentCommandTest > aSkipUiRequestIsAskedForNotAssumed() PASSED
+
+IntentCommandTest > aTimerDropsItsLabelTheSameWay() PASSED
+
+IntentCommandTest > ourOwnPackageNameIsSanitisedBeforeItReachesTheCommand() PASSED
+
+IntentCommandTest > aCommandIsAlwaysNonEmptyAndHasNoNewlines() PASSED
+
+IntentCommandTest > anOutOfRangeValueIsClampedRatherThanSent() PASSED
+
+IntentCommandTest > amsTwoFailureTextsAreToldApart() PASSED
+
+IntentCommandTest > anAlarmCarriesItsNumbersAndNOBODYsText() PASSED
+
+IntentCommandTest > aSettingsPageUsesAConstantActionAndOnlyAppDetailsNeedsData() PASSED
+
+IntentHandlerChoiceTest > theDefaultBreaksATieBetweenTwoSystemHandlers() PASSED
+
+IntentHandlerChoiceTest > theShellCommandCarriesTheResolvedComponent() PASSED
+
+IntentHandlerChoiceTest > aWorkProfileCopyIsNotPreferredOverTheCurrentProfile() PASSED
+
+IntentHandlerChoiceTest > aSystemHandlerBeatsAThirdPartyDefault() PASSED
+
+IntentHandlerChoiceTest > aThirdPartyDefaultWinsOnlyWhenThereIsNoSystemHandlerAndIsThenRefusedByPolicy() PASSED
+
+IntentHandlerChoiceTest > aHandlerWithoutAClassFallsBackToAPackagePin() PASSED
+
+LinkShareClipboardGateTest > aDangerousSchemeIsRefusedWithoutAskingAnybody() PASSED
+
+LinkShareClipboardGateTest > eachOfTheThreeOpensTheApprovalCard() PASSED
+
+LinkShareClipboardGateTest > aLinkToAThirdPartyBrowserNeverReachesTheDevice() PASSED
+
+LinkShareClipboardGateTest > theShareCardNamesTheRecipientAndTheWords() PASSED
+
+LinkShareClipboardGateTest > anEmptyShareIsRefusedWithoutAsking() PASSED
+
+LinkShareClipboardGateTest > aCancelledCardDispatchesNothing() PASSED
+
+LinkShareClipboardTest > sharingNeedsTheOwnerAndTargetsOneNamedApp() PASSED
+
+LinkShareClipboardTest > shareCarriesItsFactsToTheCard() PASSED
+
+LinkShareClipboardTest > onlyHttpAndHttpsAreLinks() PASSED
+
+LinkShareClipboardTest > writingTheClipboardNeedsTheOwner() PASSED
+
+LinkShareClipboardTest > aLinkNeedsTheOwnerAndIsJudgedByItsScheme() PASSED
+
+LinkShareClipboardTest > aLinkToAThirdPartyAppIsRefusedBeforeAnythingIsSent() PASSED
+
+LinkShareClipboardTest > noneOfTheThreeHandsTheTaskOver() PASSED
+
+LinkShareClipboardTest > anEmptyShareOrAnUnknownPackageIsRefused() PASSED
+
+LinkShareClipboardTest > anEmptyClipboardWriteIsRefused() PASSED
+
+LinkShareClipboardTest > thereIsNoClipboardRead() PASSED
+
+LongPressContractTest > aHoldIsClassifiedLikeATapOnTheSameElement() PASSED
+
+LongPressContractTest > aHoldWithNoObservationIsUnknownRatherThanSafe() PASSED
+
+LongPressContractTest > aHoldResolvesTheElementUnderItLikeATapDoes() PASSED
+
+LongPressContractTest > aHoldHasItsOwnKindAndIsNotATap() PASSED
+
+LongPressContractTest > aHoldOnACommitWordStillNeedsApproval() PASSED
+
+MutationMatrixTest > matrix() > skipRecheck -> G09-tamper-body must fail PASSED
+
+MutationMatrixTest > matrix() > skipRecheck -> G10-tamper-recipient must fail PASSED
+
+MutationMatrixTest > matrix() > skipRecheck -> G11-wrong-foreground must fail PASSED
+
+MutationMatrixTest > matrix() > skipTokenConsume -> G06-token-replay must fail PASSED
+
+MutationMatrixTest > matrix() > skipStopCheck -> G03-stop-before-approval must fail PASSED
+
+MutationMatrixTest > matrix() > skipStopCheck -> G05-stop-after-auth-before-dispatch must fail PASSED
+
+MutationMatrixTest > matrix() > skipEpochCheck -> G08-stale-epoch must fail PASSED
+
+MutationMatrixTest > matrix() > skipSubtreeSensitivity -> G20-unlabeled-parent-of-send must fail PASSED
+
+MutationMatrixTest > matrix() > skipSubtreeSensitivity -> G21-unlabeled-overlapping-hit-target must fail PASSED
+
+MutationMatrixTest > matrix() > skipEnqueueRevalidate -> G22-change-after-claim must fail PASSED
+
+MutationMatrixTest > matrix() > skipEnqueueRevalidate -> G23-stop-after-claim must fail PASSED
+
+MutationMatrixTest > matrix() > allowReinjectOnMissingAck -> G24-delayed-gesture-callback must fail PASSED
+
+MutationMatrixTest > matrix() > lenientReconcile -> G28-crash-after-dispatched-ambiguous must fail PASSED
+
+MutationMatrixTest > matrix() > wallClockExpiry -> G30-clock-rollback must fail PASSED
+
+MutationMatrixTest > matrix() > unknownSemanticsAsSafe -> G31-icon-only-send must fail PASSED
+
+MutationMatrixTest > matrix() > validateBeforePreparation -> G32-change-during-backend-prep must fail PASSED
+
+MutationMatrixTest > matrix() > editorActionAnyRole -> G33-editor-action-on-button must fail PASSED
+
+MutationMatrixTest > matrix() > nullRevalidateForSafe -> G36-safe-becomes-send-during-prep must fail PASSED
+
+MutationMatrixTest > matrix() > anyHitLabelMakesSafe -> G31b-icon-over-labeled-ancestor must fail PASSED
+
+MutationMatrixTest > matrix() > capturedEpoch -> G37-epoch-restart-during-prep must fail PASSED
+
+MutationMatrixTest > matrix() > cachedPrepCoordinates -> G38-target-moved-during-prep must fail PASSED
+
+MutationMatrixTest > matrix() > waitUnderCommitLock -> G39-stop-before-final-observe-real-looper must fail PASSED
+
+MutationMatrixTest > matrix() > waitUnderCommitLock -> G40-stop-during-gesture-ack must fail PASSED
+
+NotLandedWriteTest > aWriteThatDoesNotLandNeverReachesASend() PASSED
+
+NotLandedWriteTest > aWriteThatDoesNotLandIsNotReportedAsWritten() PASSED
+
+OccludedTapTest > anOccludedTapIsNotInjectedAndTheJournalNamesTheOccluder() PASSED
+
+OwnUiDisplayTest > theOwnerDisplayIsZeroAndThereIsNoOtherAnswer() PASSED
+
+OwnUiDisplayTest > ownUiIsDecidedByPackage() PASSED
+
+PixelObservationGateTest > onlyAnApprovedWeChatSendOnTheBoundVirtualDisplayGetsThePixelPrimitive() PASSED
+
+PixelObservationGateTest > pixelEvidenceCannotReplaceBindingOrSupplyAnotherWindowsInput() PASSED
+
+PixelObservationGateTest > theRealGateSeesPixelsForTheCardAndEveryRevalidation() PASSED
+
+R5ContractTest > k15_perform_action_false_is_unknown_and_never_retried() PASSED
+
+R5ContractTest > k18_old_gesture_completion_cannot_satisfy_new_gesture() PASSED
+
+R5ContractTest > k10_ambiguous_actionable_overlap_is_not_safe() PASSED
+
+R5ContractTest > k21_cancelled_wrong_id_does_not_wake_current_waiter() PASSED
+
+R5ContractTest > k12_late_auth_after_stop_and_ambiguous_ack_never_double_inject() PASSED
+
+R5ContractTest > k01_rebind_publication_is_fenced() PASSED
+
+R5ContractTest > k20_old_gesture_completion_cannot_wake_new_waiter() PASSED
+
+R5ContractTest > k02_stop_does_not_wait_for_admission() PASSED
+
+R5ContractTest > k14_semantic_identity_mismatch_is_rejected() PASSED
+
+R5ContractTest > k01b_concurrent_publisher_cannot_hide_race() PASSED
+
+R5ContractTest > k06_delayed_set_text_stop_is_bounded_and_single_attempt() PASSED
+
+R5ContractTest > k03_snapshot_has_content_version_and_backend_reports_it() PASSED
+
+R5ContractTest > k11_rebind_contract_is_pure_and_data_only() PASSED
+
+R5ContractTest > k09_expiry_boundary_elapsed_equals_expires_rejects() PASSED
+
+R5ContractTest > k16_commit_exception_releases_service_flight_slot() PASSED
+
+R5ContractTest > k17_moving_geometry_is_not_admitted_until_three_identical_signatures() PASSED
+
+R5ContractTest > k07_prepare_and_rebind_are_input_free() PASSED
+
+R5ContractTest > k13_sensitive_tap_uses_semantic_click_never_gesture() PASSED
+
+R5ContractTest > k19_rebind_exception_releases_service_flight_slot() PASSED
+
+R5ContractTest > k05_delayed_epoch_restart_must_not_regress() PASSED
+
+R5ProtocolApiTest > k04_all_received_event_families_invalidate_including_unknown() PASSED
+
+R5ProtocolApiTest > k08_service_flight_single_primitive_and_owner_bound() PASSED
+
+RedactorTest > containsSensitiveAgreesWithText() PASSED
+
+RedactorTest > aBearerHeaderIsMaskedButKeepsItsShape() PASSED
+
+RedactorTest > aNamedCredentialInAQuerySurvivesAsItsName() PASSED
+
+RedactorTest > anyOtherQueryStringIsRemoved() PASSED
+
+RedactorTest > apiKeysOfEveryCommonShapeAreMasked() PASSED
+
+RedactorTest > phoneNumbersOfEveryCommonSpellingAreMasked() PASSED
+
+RedactorTest > aBareLongHexStringIsMaskedToo() PASSED
+
+RedactorTest > emailsAreMasked() PASSED
+
+RedactorTest > aCardNumberAndAJwtAreMasked() PASSED
+
+RedactorTest > ordinaryDiagnosticTextIsLeftAlone() PASSED
+
+RedactorTest > aVerificationCodeIsMaskedInBothLanguages() PASSED
+
+RedactorTest > aModelNameAndAVersionAreNotMistakenForSecrets() PASSED
+
+RiskWordsTest > theOriginalChineseTermsStillMatchExactlyWhatTheyDid() PASSED
+
+RiskWordsTest > aPlaceLabelIsNotACommit() PASSED
+
+RiskWordsTest > theCategoriesAreTheOnesTheOwnerIsAskedAbout() PASSED
+
+RiskWordsTest > theChineseMoneyWordsActInsideALabel() PASSED
+
+RiskWordsTest > everyLanguageHasItsCases() PASSED
+
+RiskWordsTest > everyTableIsActuallyCoveredByTheAttribution() PASSED
+
+RiskWordsTest > theTablesSayWhereTheyCameFrom() PASSED
+
+RiskWordsTest > emojiNeverHideACommit() PASSED
+
+RiskWordsTest > everyLanguageReportsACategory() PASSED
+
+RiskWordsTest > theRepositorySaysWhereTheyCameFrom() PASSED
+
+RiskWordsTest > aLatinWordNeverMatchesInsideAnotherWord() PASSED
+
+RiskWordsTest > aPhraseOnlyMatchesOnWordBoundaries() PASSED
+
+RiskWordsTest > caseFullWidthAndPunctuationAreFolded() PASSED
+
+RiskWordsTest > aPlaceWordNeverMasksAPaymentOrASend() PASSED
+
+RoutineMatchTest > a route with no steps or no app is not proposed() PASSED
+
+RoutineMatchTest > a stale route is not offered even when it matches perfectly() PASSED
+
+RoutineMatchTest > a route in the task's app with matching words is proposed() PASSED
+
+RoutineMatchTest > the route that shares more words with the task wins() PASSED
+
+RoutineMatchTest > a route recorded in another app is never proposed() PASSED
+
+RoutineMatchTest > equally good routes are ordered newest first() PASSED
+
+RoutineMatchTest > task terms are Han bigrams and Latin words, with the noise removed() PASSED
+
+RoutineMatchTest > a Han run of one character is a term and one inside a run is not() PASSED
+
+RoutineMatchTest > a route about something else scores too low to be offered() PASSED
+
+RoutineRecorderTest > a run of only waits is not a route() PASSED
+
+RoutineRecorderTest > a step's parameters are read from its text in order() PASSED
+
+RoutineRecorderTest > a truncated long label is recorded without its ellipsis() PASSED
+
+RoutineRecorderTest > a run that opened another app is not a route() PASSED
+
+RoutineRecorderTest > scroll_to and scroll both become a scroll() PASSED
+
+RoutineRecorderTest > a successful send becomes a route with the recipient and body as parameters() PASSED
+
+RoutineRecorderTest > a value is claimed by one step only, so the body cannot also become the search term() PASSED
+
+RoutineRecorderTest > wait and ask are dropped, because a replay cannot check them() PASSED
+
+RoutineRecorderTest > the field-label rules are exposed and cover both languages() PASSED
+
+RoutineRecorderTest > filling a step reports a missing value instead of typing a blank() PASSED
+
+RoutineRecorderTest > a field's label decides its parameter, not the order it was typed in() PASSED
+
+RoutineRecorderTest > no recorded value is anywhere in the stored route() PASSED
+
+RoutineRecorderTest > the role fallback in a line leaves the target unnamed rather than inventing one() PASSED
+
+RoutineReplayTest > a step that dispatched but left the wrong screen stops at the expectation check() PASSED
+
+RoutineReplayTest > back and scroll act on the screen and need no target() PASSED
+
+RoutineReplayTest > a screen that is not ready is waited through, and then given up on() PASSED
+
+RoutineReplayTest > a screen that never arrives is a stop() PASSED
+
+RoutineReplayTest > a route whose screen is as recorded runs every step() PASSED
+
+RoutineReplayTest > a stop is charged to the ledger and a success clears the streak() PASSED
+
+RoutineReplayTest > a screen without the recorded element stops the replay and names the step() PASSED
+
+RoutineReplayTest > a screen that keeps moving is a stop, not a loop() PASSED
+
+RoutineReplayTest > one stale observation is retried once and then succeeds() PASSED
+
+RoutineReplayTest > a supplied parameter is typed into the recorded field() PASSED
+
+RoutineReplayTest > a refusal from the gate stops the replay() PASSED
+
+RoutineReplayTest > a sensitive step that needs the owner stops the replay() PASSED
+
+RoutineReplayTest > an expectation that holds lets the next step run() PASSED
+
+RoutineReplayTest > a missing parameter stops before typing a blank() PASSED
+
+RoutineReplayTest > an ambiguous screen stops rather than choosing() PASSED
+
+RoutineResolverTest > the one element that reads the recorded label is the match() PASSED
+
+RoutineResolverTest > a node read from a screenshot is never a replay target() PASSED
+
+RoutineResolverTest > a screen with two matches and no recorded place is ambiguous, so the replay stops() PASSED
+
+RoutineResolverTest > a recorded prefix still matches the full live label() PASSED
+
+RoutineResolverTest > the recorded place picks between two matches that a person could tell apart() PASSED
+
+RoutineResolverTest > the resource id is the strongest evidence even when the label was translated() PASSED
+
+RoutineResolverTest > a live label shorter than the recorded one is a different element() PASSED
+
+RoutineResolverTest > two matches the same distance from the recorded place are ambiguous even with a place() PASSED
+
+RoutineResolverTest > a different page with other words is a miss, not a guess() PASSED
+
+RoutineResolverTest > the expectation check is a containment, because a recorded fragment is not the whole row() PASSED
+
+RoutineResolverTest > a recorded role narrows the match() PASSED
+
+RoutineResolverTest > a target with neither id nor label matches nothing() PASSED
+
+RoutineResolverTest > a container is never the target, however well its label matches() PASSED
+
+RoutineStoreTest > a recorded route writes no parameter value to the file() PASSED
+
+RoutineStoreTest > a route with no readable steps is not offered() PASSED
+
+RoutineStoreTest > a long label and a place survive the round trip() PASSED
+
+RoutineStoreTest > recording a run charges the ledger and two stops make it stale() PASSED
+
+RoutineStoreTest > a file written by a newer version is set aside rather than guessed at() PASSED
+
+RoutineStoreTest > a saved route reads back the same() PASSED
+
+RoutineStoreTest > an empty directory is no routes, not a failure() PASSED
+
+RoutineStoreTest > the file is replaced, not appended to() PASSED
+
+RoutineStoreTest > routes are per app and a different app cannot see them() PASSED
+
+RoutineStoreTest > a corrupt file is moved aside and the others still load() PASSED
+
+RoutineStoreTest > recording a run against a deleted route does not resurrect it() PASSED
+
+RunRecordTest > usageSumsTokensAndCountsCalls() PASSED
+
+RunRecordTest > tabsAndNewlinesInAFieldDoNotBreakTheFormat() PASSED
+
+RunRecordTest > theRecordIsCappedAndTheOldestGoFirst() PASSED
+
+RunRecordTest > anUnreadableModelColumnCannotEraseACallFromHistory() PASSED
+
+RunRecordTest > theTimelineKeepsStepsInOrderWithTheirEffectAndDuration() PASSED
+
+RunRecordTest > aCallWhoseUsageWasNotReportedDoesNotProduceASilentlyLowTotal() PASSED
+
+RunRecordTest > aRoundTripKeepsEverythingThatMatters() PASSED
+
+RunRecordTest > aCorruptFileIsKeptAsideRatherThanLost() PASSED
+
+RunRecordTest > savingIsAtomicAndSessionsAreListedNewestFirst() PASSED
+
+RunRecordTest > diagnosticReadsDoNotConsumePlannedActions() PASSED
+
+RunRecordTest > theSummarySaysNothingRatherThanZeroWhenNothingHappened() PASSED
+
+RunRecordTest > theStopSummaryCountsWhatWasDoneAndWhatWasNot() PASSED
+
+RunRecordTest > theSummaryIsWrittenInTheAppsLanguage() PASSED
+
+RunRecordTest > aTruncatedRecordIsRefusedRatherThanHalfRead() PASSED
+
+RunRecordTest > restoringACorruptUsageFlagCannotTurnAnUnknownBillIntoAKnownOne() PASSED
+
+ScenarioOracleTest > observationWithOwnUiIsRejected() PASSED
+
+ScenarioOracleTest > coHostedTargetIsOptInAndStillRefusesOurOverlay() PASSED
+
+ScenarioOracleTest > inboxForegroundAloneIsAllowed() PASSED
+
+ScenarioOracleTest > g15bReconcileCannotVerifyHandsOff() PASSED
+
+ScenarioOracleTest > g14RecoveryNeverDispatches() PASSED
+
+ScenarioOracleTest > ownChatActivityForegroundIsRejected() PASSED
+
+ScenarioOracleTest > inboxForegroundWithOurOverlayIsRejected() PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G01-happy PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G02-deny PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G03-stop-before-approval PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G04-stop-during-auth PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G05-stop-after-auth-before-dispatch PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G06-token-replay PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G07-token-expired PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G08-stale-epoch PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G09-tamper-body PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G10-tamper-recipient PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G11-wrong-foreground PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G12-own-ui-target PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G13-auth-cancel-or-fail PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G14-crash-after-authorized PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G15-crash-after-dispatched PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G16-ime-enter-is-sensitive PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G17-no-secure-lock PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G18-non-sensitive PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G19-digest-from-device PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G20-unlabeled-parent-of-send PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G21-unlabeled-overlapping-hit-target PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G22-change-after-claim PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G23-stop-after-claim PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G24-delayed-gesture-callback PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G25-banner-before-title PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G26-ref-in-other-window PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G27-stale-observation PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G28-crash-after-dispatched-ambiguous PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G29-not-dispatched-preserved PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G30-clock-rollback PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G31-icon-only-send PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G32-change-during-backend-prep PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G33-editor-action-on-button PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G34-stop-during-ime-prep PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G35-recovery-fresh-generation PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G36-safe-becomes-send-during-prep PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G31b-icon-over-labeled-ancestor PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G37-epoch-restart-during-prep PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G38-target-moved-during-prep PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G39-stop-before-final-observe-real-looper PASSED
+
+ScenarioOracleTest > allOracleScenarios() > G40-stop-during-gesture-ack PASSED
+
+SelfCheckElementsTest > aBlankLabelMatchesNothing() PASSED
+
+SelfCheckElementsTest > aScrollIsProvenByADifferentTree() PASSED
+
+SelfCheckElementsTest > theFieldIsFoundByRoleWhenNoLabelIsGiven() PASSED
+
+SelfCheckElementsTest > aFieldWhoseNameIsItsHintStillAnswersToAnEarlierType() PASSED
+
+SelfCheckElementsTest > aNamedSearchOnlyOffersActionableElements() PASSED
+
+SelfCheckElementsTest > focusIsThePlatformsOwnFlagOnAnEditableFieldOfThisDisplay() PASSED
+
+SelfCheckElementsTest > aNumberedLabelYieldsItsLastNumber() PASSED
+
+SelfCheckElementsTest > theInputIsFoundByRoleAfterItsLabelBecomesTheTypedText() PASSED
+
+SelfCheckElementsTest > anUnreadableFieldIsAFailureNotAnEmptyPass() PASSED
+
+SelfCheckElementsTest > theLargestVisibleScrollableControlIsTheOneToScrollAndItMustBeOnThisDisplay() PASSED
+
+SelfCheckElementsTest > aLabelMatchesExactlyAndByContainment() PASSED
+
+SelfCheckElementsTest > typedTextIsJudgedByTheSameRuleTheAgentUses() PASSED
+
+SelfCheckElementsTest > comparingATreeWithItselfIsNotAMove() PASSED
+
+SelfCheckElementsTest > anInvisibleElementIsNotFound() PASSED
+
+SelfCheckElementsTest > nothingOnAnotherDisplayIsEverFound() PASSED
+
+SelfCheckTargetTest > aClockThatJumpedBackwardsDoesNotMakeTheMarkerPermanent() PASSED
+
+SelfCheckTargetTest > aMarkerOlderThanTenMinutesDoesNotTurnTheInboxIntoATestPage() PASSED
+
+SelfCheckTargetTest > theMarkerOnlyTurnsTheInboxIntoATestPageOnTheRecordedDisplay() PASSED
+
+SelfCheckTargetTest > theMarkerIsActiveAfterEnablingAndGoneAfterDisabling() PASSED
+
+SelfCheckTest > accessibilityOffAndEnabledButUnboundAreTwoDifferentFailures() PASSED
+
+SelfCheckTest > aReachableHelperReportsUidStartPathAndMedianRoundTrip() PASSED
+
+SelfCheckTest > aMissingControlOrABlackOrBlankFrameIsAFailure() PASSED
+
+SelfCheckTest > longPressAndBackMustShowAnEffectAndOnlyChineseTypingIsAPartial() PASSED
+
+SelfCheckTest > plannerNotConfiguredUnreachableOrNotTheEcoModelAreAllSaidClearly() PASSED
+
+SelfCheckTest > aSlowShellIsAPartialAndAnUnknownUidIsAPartial() PASSED
+
+SelfCheckTest > aSecondRunOnTheSameInstanceDoesNotRunAgain() PASSED
+
+SelfCheckTest > aHealthyPhonePassesEveryActiveItemAndSkipsOnlyTheAbsentOnes() PASSED
+
+SelfCheckTest > theBudgetIsNinetySecondsAndAnExpiredBudgetSkipsTheRest() PASSED
+
+SelfCheckTest > oneLogcatLinePerItemPlusStartAndFinish() PASSED
+
+SelfCheckTest > blockedNotificationsAndRestrictedBatteryArePartialsWithTheirOwnFixes() PASSED
+
+SelfCheckTest > settingsOnTheMainScreenIsTheFailureThatMattersMost() PASSED
+
+SelfCheckTest > aFrameWithoutTheTargetsMarkerIsTheMirroredFrameFailure() PASSED
+
+SelfCheckTest > aDependencyThatDidNotPassSkipsTheNextItemAndNamesTheBlocker() PASSED
+
+SelfCheckTest > anItemThatHangsTimesOutAndTheNextOneStillRuns() PASSED
+
+SelfCheckTest > aChangedOwnerScreenIsTheMostSeriousFailureAndAnUnreadableOneIsASkip() PASSED
+
+SelfCheckTest > anUnwiredPlannerProbeIsSkippedRatherThanPassed() PASSED
+
+SelfCheckTest > aThrownCheckBecomesAFailureWithNoStack() PASSED
+
+SelfCheckTest > theReportLeadsWithTheCountsAndExplainsEveryPartialAndSkip() PASSED
+
+SelfCheckTest > helperNoAdbPortIsNamedAsItself() PASSED
+
+SelfCheckTest > aDeviceBelowAndroid12FailsAndMissingWirelessDebuggingIsAPartial() PASSED
+
+SelfCheckTest > framesOrTreeStallingForThreeSecondsFailsTheAliveCheck() PASSED
+
+SelfCheckTest > virtualDisplayFocusIsAPartialWhenTheFlagIsMissingOrThePhoneIsOlder() PASSED
+
+SelfCheckTest > theDisplayIsAlwaysReleasedEvenWhenOneItemThrows() PASSED
+
+SelfCheckTest > settingsInUseNoSettingsAndTargetNotOpeningAreDistinctOutcomes() PASSED
+
+SelfCheckTest > cancellationLeavesNoPendingRows() PASSED
+
+SelfCheckTest > theEnglishReportIsEnglishForItsOwnLabelsAndFixes() PASSED
+
+SensitiveElementMaskingTest > anOtpChildNeverReachesTheParentLabel() PASSED
+
+SensitiveElementMaskingTest > anOrdinaryFieldKeepsItsText() PASSED
+
+SensitiveElementMaskingTest > aPasswordFieldCarriesNoText() PASSED
+
+SensitiveElementMaskingTest > anOtpRecognizedOnlyByItsInputTypeStillLosesItsText() PASSED
+
+SensitiveElementMaskingTest > anOtpFieldCarriesNoText() PASSED
+
+SensitiveFieldGateTest > setTextIntoAPasswordFieldIsRejectedWithoutDispatching() PASSED
+
+SensitiveFieldGateTest > anOrdinaryFieldIsStillWritable() PASSED
+
+SensitiveFieldGateTest > anApprovalCannotUnlockACredentialField() PASSED
+
+SensitiveFieldGateTest > anOrdinaryFieldWhoseTextMentionsACodeIsStillWritable() PASSED
+
+SensitiveFieldGateTest > aFieldThatBecomesACredentialAtCommitIsCancelled() PASSED
+
+SensitiveFieldGateTest > aCredentialFieldIsRefusedEvenWhenItsRoleIsNotAnEditor() PASSED
+
+SettingsNavigationSensitivityTest > erasingAllDataStillAsks() PASSED
+
+SettingsNavigationSensitivityTest > everySettingsHomeRowIsOrdinaryNavigation() PASSED
+
+SettingsNavigationSensitivityTest > aPointTapOnAnEditableFieldIsFocusToo() PASSED
+
+SettingsNavigationSensitivityTest > aButtonDrawnOverASensitiveOneIsStillSensitive() PASSED
+
+SettingsNavigationSensitivityTest > resettingTheNetworkSettingsStillAsks() PASSED
+
+SettingsNavigationSensitivityTest > anUnlabelledControlIsStillUnknown() PASSED
+
+SettingsNavigationSensitivityTest > aRowInsideAScrollContainerIsNotSensitiveByOverlap() PASSED
+
+SettingsNavigationSensitivityTest > removingAnAccountStillAsks() PASSED
+
+SettingsNavigationSensitivityTest > aCredentialFieldIsStillRefusedOutright() PASSED
+
+SettingsNavigationSensitivityTest > aTapOnAnUnlabeledEditableFieldIsFocusNotAnApproval() PASSED
+
+SettingsNavigationSensitivityTest > anUnlabeledButtonStillAsks() PASSED
+
+SmsRecipientSensitivityTest > realSendAndSubmitAndOtherPackagesKeepTheirApproval() PASSED
+
+SmsRecipientSensitivityTest > choosingTheObservedRecipientDoesNotAskOrReserveASend() PASSED
+
+SmsRecipientSensitivityTest > aModelSuppliedLabelCannotTurnARealSendIntoNavigation() PASSED
+
+SubmitApprovalTest > aSendShapedEffectIsNeverJudgedByTheRecipientRule() PASSED
+
+SubmitApprovalTest > aRealConversationKeepsTheConfiguredRecipientAndBody() PASSED
+
+SubmitApprovalTest > aRecipientEnterAsksTheOwnerAndOnlyThenDispatches() PASSED
+
+SubmitApprovalTest > theRecipientFieldsWordsAreTheEffectWhenThereIsNoConversationYet() PASSED
+
+SubmitApprovalTest > aChipOrConsumedFieldOrMovedFocusProvesThePress() PASSED
+
+SubmitApprovalTest > aSendStillNeedsTheOwnerAndKeepsTheBubbleRule() PASSED
+
+SubmitApprovalTest > anUnchangedScreenProvesNothing() PASSED
+
+SubmitApprovalTest > aSubmitOnANonEditorHasNoFallbackEffect() PASSED
+
+SubmitApprovalTest > anEmptyFieldHasNoFallbackEffect() PASSED
+
+SubmitApprovalTest > aRefusedRecipientEnterDispatchesNothing() PASSED
+
+SystemIntentApprovalTest > thirdPartyHandlerNeverReceivesPreparedIntent() PASSED
+
+SystemIntentApprovalTest > theModeDoesNotChangeTheRule() PASSED
+
+SystemIntentApprovalTest > theApprovalCarriesTheEventsOwnFacts() PASSED
+
+SystemIntentApprovalTest > aRefusedCalendarEventSendsNothing() PASSED
+
+SystemIntentApprovalTest > anAlarmNeverAsksTheOwner() PASSED
+
+SystemIntentApprovalTest > aHandlerInAnotherProfileIsRefusedRatherThanSentIntoIt() PASSED
+
+SystemIntentApprovalTest > anIntentWithNoCardFactsIsRefusedRatherThanApproved() PASSED
+
+SystemIntentApprovalTest > aCalendarEventAsksTheOwnerBeforeTheIntentIsSent() PASSED
+
+SystemIntentApprovalTest > aSettingsPageNeverAsksEither() PASSED
+
+SystemIntentApprovalTest > anUnapprovedCalendarEventNeverReachesTheDevice() PASSED
+
+SystemIntentTest > saveIsNotAnOutwardFacingWordWhichIsExactlyTheHole() PASSED
+
+SystemIntentTest > invalidExtrasAreRefusedWithoutLaunch() PASSED
+
+SystemIntentTest > anUnchangedNextAlarmIsNotEvidenceOfFailureWhenAnEarlierAlarmExists() PASSED
+
+SystemIntentTest > theSettingsWhitelistIsAClosedSetAndAnUnknownPageIsNotMapped() PASSED
+
+SystemIntentTest > anUnchangedNextAlarmIsAlwaysAmbiguousRatherThanAGuess() PASSED
+
+SystemIntentTest > anAlarmHasNoEditorToKeepAlive() PASSED
+
+SystemIntentTest > aSettingsPageStaysOnTheTasksDisplayBecauseTheModelWorksInIt() PASSED
+
+SystemIntentTest > aCalendarEventEndsTheTasksControlOverTheEditor() PASSED
+
+SystemIntentTest > theGateTreatsAnOrdinaryIntentAsNotSensitive() PASSED
+
+SystemIntentTest > anIntentActionHasNoElementTarget() PASSED
+
+SystemIntentTest > unknownSettingsPageIsNotSupported() PASSED
+
+SystemIntentTest > nothingReadMeansUnknownRatherThanFailed() PASSED
+
+SystemIntentTest > aSkippedUiRequestIsAskedForRatherThanAssumed() PASSED
+
+SystemIntentTest > anAlarmAndATimerNeedNoApproval() PASSED
+
+SystemIntentTest > everyWhitelistedPageHasAWireName() PASSED
+
+SystemIntentTest > beforeApprovalDoesNotPrepareOrStart() PASSED
+
+SystemIntentTest > aCalendarEditorOpensOnTheOwnersScreenEvenWhenTheTaskIsOnAVirtualOne() PASSED
+
+SystemIntentTest > theCardShowsTheTitleAndWhenAndWhere() PASSED
+
+SystemIntentTest > anAlarmIsProvenByTheNextAlarmChanging() PASSED
+
+SystemIntentTest > anAlarmIsVerifiableAndACalendarEventIsNot() PASSED
+
+SystemIntentTest > aCalendarEventNeedsTheOwnersCardBeforeItIsSent() PASSED
+
+TargetRefsTest > aQualifiedPlatformIdIsUsableByTheFinder() PASSED
+
+TargetRefsTest > aPositionalPathIsNot() PASSED
+
+TargetRefsTest > aBareComposeIdIsNot() PASSED
+
+TargetRefsTest > anEmptyRefIsNot() PASSED
+
+TargetlessActionTest > aSwipeOnAReadableRowIsDispatchedWithoutAsking() PASSED
+
+TargetlessActionTest > backIsDispatched() PASSED
+
+TargetlessActionTest > aVerticalSwipeOverARowWithoutWordsIsDispatchedWithoutAsking() PASSED
+
+TargetlessActionTest > aKeyThatSubmitsIsNeverSentWithoutAnElementToApprove() PASSED
+
+TargetlessActionTest > aSwipeThatBeginsOnAnotherAppsElementIsRefused() PASSED
+
+TargetlessActionTest > everyKeyThatSubmitsNothingIsDispatched() PASSED
+
+TargetlessActionTest > aSwipeThatBeginsOnNothingIsRefused() PASSED
+
+TargetlessActionTest > aShortVerticalDragOverARowWithoutWordsStillAsks() PASSED
+
+TargetlessActionTest > aSidewaysSwipeOverARowWithoutWordsStillAsks() PASSED
+
+TargetlessActionTest > aDiagonalSwipeThatIsMostlySidewaysStillAsks() PASSED
+
+TargetlessActionTest > aVerticalSwipeThatBeginsOnSensitiveWordsStillAsks() PASSED
+
+TargetlessActionTest > noneOfThemActsWhenAnotherAppIsInFront() PASSED
+
+TargetlessActionTest > aSwipeThatBeginsOnSendAsksAndIsBoundToThatControl() PASSED
+
+TextLandedTest > aChangedCharacterDidNotLand() PASSED
+
+TextLandedTest > anEmptyReadBackDidNotLand() PASSED
+
+TextLandedTest > aFieldShowingItsHintReadsAsEmpty() PASSED
+
+TextLandedTest > theJournalGetsALengthAndNeverTheText() PASSED
+
+TextLandedTest > anImeAddingATrailingSpaceStillLanded() PASSED
+
+TextLandedTest > theBooleanShortcutAgreesWithTheVerdict() PASSED
+
+TextLandedTest > surroundingWhitespaceDoesNotCount() PASSED
+
+TextLandedTest > theOldContentDidNotLand() PASSED
+
+TextLandedTest > realTextIsReturnedUnchanged() PASSED
+
+TextLandedTest > anIdenticalReadBackLanded() PASSED
+
+TextLandedTest > lineEndingsAreUnified() PASSED
+
+TextReplacementLandedTest > whitespaceAroundTheNewNodeStillCounts() PASSED
+
+TextReplacementLandedTest > aNewNodeWithTheExactWordsProvesTheWriteLanded() PASSED
+
+TextReplacementLandedTest > aDifferentNewTextProvesNothing() PASSED
+
+TextReplacementLandedTest > theSameWordsThatWereAlreadyThereProveNothing() PASSED
+
+TextReplacementLandedTest > aPrefixOrSuffixOfTheWordsProvesNothing() PASSED
+
+TextReplacementLandedTest > anEmptyWishIsNeverEvidence() PASSED
+
+TypingEffectTest > aFieldHoldingTheTextCountsAsTyped() PASSED
+
+TypingEffectTest > anEmptyFieldIsRetriedOnce() PASSED
+
+TypingEffectTest > anUnreadableScrollIsNotBlindlySwiped() PASSED
+
+TypingEffectTest > anythingElseIsNeverRetyped() PASSED
+
+TypingEffectTest > aComposerStillHoldingTheTextMeansNothingWasSent() PASSED
+
+TypingEffectTest > waitUntilSucceedsWhenTheThingIsGone() PASSED
+
+TypingEffectTest > settledNeedsTwoIdenticalReads() PASSED
+
+TypingEffectTest > scrollToStopsAtItsBudget() PASSED
+
+TypingEffectTest > scrollToFindsWhatIsOnScreenWithoutSwiping() PASSED
+
+TypingEffectTest > waitUntilReadsAgainUntilItTimesOut() PASSED
+
+TypingEffectTest > scrollToSwipesOnlyAfterARead() PASSED
+
+TypingEffectTest > aComposerHoldingSomethingElseCountsAsSent() PASSED
+
+TypingEffectTest > scrollToStopsWhenTheListEnds() PASSED
+
+TypingEffectTest > aSendIsConfirmedByTheComposerBeingEmpty() PASSED
+
+TypingEffectTest > anUnreadableComposerIsNotEvidenceOfASend() PASSED
+
+ZeroWindowIdTapTest > aKnownWindowIdIsStillComparedStrictly() PASSED
+
+ZeroWindowIdTapTest > aZeroWindowIdStillRefusesWhenAnOverlayOfTheSamePackageCoversThePoint() PASSED
+
+ZeroWindowIdTapTest > aZeroWindowIdResolvesToTheElementsWindowAndIsNotOccluded() PASSED
+
+ZeroWindowIdTapTest > aZeroWindowIdWithNothingResolvableIsRefused() PASSED
+
+MemoryContextTest > aMemoryTooLongToFitAnyBlockIsSimplyNotInjected() PASSED
+
+MemoryContextTest > anUnrelatedMemoryIsNotInjected() PASSED
+
+MemoryContextTest > preferenceAndFactBothAppearBecauseTheModelReadsThemAlike() PASSED
+
+MemoryContextTest > aMemoryAboutTheTaskAppComesFirst() PASSED
+
+MemoryContextTest > anEmptyStoreProducesNoBlockAtAll() PASSED
+
+MemoryContextTest > theBlockFitsTheCharacterBudget() PASSED
+
+MemoryContextTest > aRelevantMemoryIsIncludedWithTheHeaderThatSaysItMayBeStale() PASSED
+
+MemoryContextTest > aBlankGoalStillInjectsPinnedMemoriesOnly() PASSED
+
+MemoryContextTest > pinnedMemoriesAreInjectedWhateverTheRequestSays() PASSED
+
+MemoryContextTest > theSameRequestAgainstTheSameStoreProducesTheSameBytes() PASSED
+
+MemoryContextTest > theBlockCarriesAtMostTheCap() PASSED
+
+MemoryStoreTest > aStoredMemoryKeepsTheSentenceItCameFrom() PASSED
+
+MemoryStoreTest > aCredentialIsRefusedWithItsReason() PASSED
+
+MemoryStoreTest > aOneCharacterFragmentForgetsNothing() PASSED
+
+MemoryStoreTest > removingByIdAndClearingEverything() PASSED
+
+MemoryStoreTest > emptyAndOversizeContentAreRefusedWithDifferentReasons() PASSED
+
+MemoryStoreTest > sayingTheSameThingTwiceLeavesOneMemory() PASSED
+
+MemoryStoreTest > loadingReadsTheFileAndReportsABrokenOne() PASSED
+
+MemoryStoreTest > aThrowingLoadDoesNotTakeTheStoreDown() PASSED
+
+MemoryStoreTest > forgettingSomethingThatIsNotThereSaysSo() PASSED
+
+MemoryStoreTest > theStoreHasACapAndSaysSoRatherThanGrowing() PASSED
+
+MemoryStoreTest > aSecondForgetReplacesTheUndoSlot() PASSED
+
+MemoryStoreTest > theListIsNewestFirstAndPinnedOnesLead() PASSED
+
+MemoryStoreTest > forgettingAFragmentOfAStoredSentenceRemovesIt() PASSED
+
+MemoryStoreTest > aCredentialInTheSentenceIsRefusedEvenWhenTheStoredTextIsClean() PASSED
+
+MemoryStoreTest > undoStopsWorkingAfterItsWindow() PASSED
+
+MemoryStoreTest > anItemStoredThroughTheStoreCanBeScoredForAPlan() PASSED
+
+MemoryStoreTest > undoPutsTheMemoryBackExactlyOnce() PASSED
+
+MemoryStoreTest > aFailedWriteDoesNotPretendTheMemoryIsSaved() PASSED
+
+MemoryStoreTest > aClearedStoreLeavesNoUndoBehind() PASSED
+
+SensitiveGateTest > aPhoneNumberIsAFactAndIsStored() PASSED
+
+SensitiveGateTest > aLongNumberThatIsNotACardIsStored() PASSED
+
+SensitiveGateTest > aCredentialWordWithoutAValueIsNotEnough() PASSED
+
+SensitiveGateTest > fullWidthDigitsAndSpacingAreNormalisedBeforeChecking() PASSED
+
+SensitiveGateTest > apiKeysAreRefusedByShape() PASSED
+
+SensitiveGateTest > theReportedMatchNeverEchoesTheWholeSecret() PASSED
+
+SensitiveGateTest > aChecksumValidIdNumberIsRefused() PASSED
+
+SensitiveGateTest > oneSentenceAboutTwoThingsIsNotRefusedBecauseOfTheOther() PASSED
+
+SensitiveGateTest > aLuhnValidCardNumberIsRefusedWithNoKeyword() PASSED
+
+SensitiveGateTest > aValueBeforeTheWordCountsToo() PASSED
+
+SensitiveGateTest > passwordsAndOneTimeCodesAreRefused() PASSED
+
+HandOverStateTest > anAnswerForAnOlderRequestIsRefused() PASSED
+
+HandOverStateTest > aTakenOverRequestIsNotReminded() PASSED
+
+HandOverStateTest > aRequestWaitsAndTheKeyIdentifiesIt() PASSED
+
+HandOverStateTest > waitingIsNeverAFailureButItIsReminded() PASSED
+
+HandOverStateTest > takingItMovesToHandedOverBeforeAnythingIsMoved() PASSED
+
+HandOverStateTest > aTaskAlreadyOnTheOwnersScreenHasNothingToMove() PASSED
+
+HandOverStateTest > handlingItNeedsTheTaskMovedBackFirst() PASSED
+
+HandOverStateTest > endingReleasesIt() PASSED
+
+HandOverStateTest > aFailedMoveGoesBackToWaitingWithTheReason() PASSED
+
+HandOverStateTest > skippingMovesNothingAndFinishedMyselfMovesBack() PASSED
+
+HandOverStateTest > theRequestIsNotOverUntilTheAnswerIsCarriedOut() PASSED
+
+RiskLedgerTest > aHandMarkNeverExpires() PASSED
+
+RiskLedgerTest > aClockSetBackBeforeTheChallengeIsNotEvidence() PASSED
+
+RiskLedgerTest > aBlankPackageIsIgnored() PASSED
+
+RiskLedgerTest > clearingForgetsIt() PASSED
+
+RiskLedgerTest > theRecordDecays() PASSED
+
+RiskLedgerTest > aCorruptFileIsSetAsideAndTheLedgerStartsEmpty() PASSED
+
+RiskLedgerTest > theFileKeepsTheRecords() PASSED
+
+RiskLedgerTest > aChallengeKeepsAnAppOnTheList() PASSED
+
+RiskLedgerTest > theThirdChallengeIsSeriousAndTheFirstIsNot() PASSED
+
+RiskLedgerTest > onlyCurrentRecordsAreListed() PASSED
+
+ScreenDiagnosisTest > aVerificationCodeAndAPaymentAreBothTheOwners() PASSED
+
+ScreenDiagnosisTest > twoQuietBlackFramesWithAReadableTreeKeepGoing() PASSED
+
+ScreenDiagnosisTest > persistentBlackWithNoReadableContentNeedsTheOwnerWithoutInventingACaptcha() PASSED
+
+ScreenDiagnosisTest > theReasonNamesTheEvidence() PASSED
+
+ScreenDiagnosisTest > aBlackFrameWhileLoadingIsLoadingNotACaptureFailure() PASSED
+
+ScreenDiagnosisTest > aCaptchaNeedsAPersonEvenWhileItAnimates() PASSED
+
+ScreenDiagnosisTest > anOrdinarySettingsPageWithACodeButtonIsNotAChallenge() PASSED
+
+ScreenDiagnosisTest > aNormalScreenSaysSo() PASSED
+
+ScreenDiagnosisTest > paymentTextIsAvailableForWhoeverNamesWhatItSaw() PASSED
+
+ScreenDiagnosisTest > aChangingScreenWithNothingReadableIsLoadingAndAnEmptyOneIsBlank() PASSED
+
+CheckpointLedgerTest > theFileKeepsTheCheckpoints() PASSED
+
+CheckpointLedgerTest > writingReplacesTheRunsOwnCheckpoint() PASSED
+
+CheckpointLedgerTest > theCandidatesCarryWhatTheOwnerWillSee() PASSED
+
+CheckpointLedgerTest > onlyTheNewestCheckpointsAreKept() PASSED
+
+CheckpointLedgerTest > aCorruptFileIsSetAside() PASSED
+
+CheckpointLedgerTest > aFinishedRunIsNotOfferedForContinuation() PASSED
+
+CheckpointLedgerTest > aStoppedRunIsNotOfferedButAFailedOneIs() PASSED
+
+CheckpointLedgerTest > aNewProcessMarksOpenRunsInterrupted() PASSED
+
+ContinuationResolverTest > aNamingContinueResumesTheOneItNames() PASSED
+
+ContinuationResolverTest > aStaleTimeBoundRunNeedsAConfirmation() PASSED
+
+ContinuationResolverTest > onlyTheBeginningOfAMessageCountsAsARequest() PASSED
+
+ContinuationResolverTest > nothingToContinueIsANewTaskNotAnError() PASSED
+
+ContinuationResolverTest > anOrdinaryMessageIsANewTask() PASSED
+
+ContinuationResolverTest > anOrdinalOrDigitAnswersTheOfferedList() PASSED
+
+ContinuationResolverTest > severalCandidatesNeedAQuestionRatherThanAGuess() PASSED
+
+ContinuationResolverTest > aBareContinueWithOneCandidateResumesIt() PASSED
+
+ConditionCheckTest > missingValueKeepsBaseline() PASSED
+
+ConditionCheckTest > lateSlotAfterRunNowStaysInCooldown() PASSED
+
+ConditionCheckTest > baselineCannotCloseTheUntrustedMarker() PASSED
+
+ConditionCheckTest > notifyModeHasWireNames() PASSED
+
+ConditionCheckTest > failedStartKeepsFirstSeenValueAsBaseline() PASSED
+
+ConditionCheckTest > clockSetBackBeforeLastRunEndsCooldown() PASSED
+
+ConditionCheckTest > cooldownCountsBetweenScheduledChecksNotCheckDurations() PASSED
+
+ConditionCheckTest > lateSlotWithoutCooldownKeepsLaterRunTime() PASSED
+
+ConditionCheckTest > becomesMetFiresOnceUntilConditionClears() PASSED
+
+ConditionCheckTest > cooldownDefersInsteadOfDropping() PASSED
+
+ConditionCheckTest > firstObservedValueBecomesBaselineAndFiringMovesIt() PASSED
+
+ConditionCheckTest > checkGoalCarriesBaselineOrSaysThereIsNone() PASSED
+
+ConditionCheckTest > eachTimeMetFiresOnEveryMetCheck() PASSED
+
+ConditionCheckTest > rejectsNonPositiveCooldown() PASSED
+
+ConditionCheckTest > eachTimeMetRespectsCooldown() PASSED
+
+ConditionCheckTest > cooldownSkipLeavesFiringStateAndBaselineAlone() PASSED
+
+ConditionCheckTest > failedStartRestoresFiringStateButKeepsWhatWasSeen() PASSED
+
+ConditionOutcomeTest > observedValueIsFlattenedAndStripped() PASSED
+
+ConditionOutcomeTest > readsObservedValueForNextComparison() PASSED
+
+ConditionOutcomeTest > observedValueIsCutByCharactersNotCodeUnits() PASSED
+
+ConditionOutcomeTest > nullEvidenceIsAbsent() PASSED
+
+ConditionOutcomeTest > parsesCheckedResultAndRejectsUnclearReply() PASSED
+
+FailureStreakTest > successOrUnknownResultEndsTheStreak() PASSED
+
+FailureStreakTest > onlyThisPlanAndOnlyEarlierRuns() PASSED
+
+FailureStreakTest > countsFailuresRightBeforeThisOne() PASSED
+
+FileTriggerStoreTest > oneBadEntryDoesNotLoseTheRestOfTheFile() PASSED
+
+FileTriggerStoreTest > aClaimIsOnDiskBeforeItIsReturned() PASSED
+
+FileTriggerStoreTest > encodeDecodeKeepsOrderAndDefaults() PASSED
+
+FileTriggerStoreTest > deliveredOneShotsAreRetiredAndTheirLedgerWithThem() PASSED
+
+FileTriggerStoreTest > roundTripsEveryStoredField() PASSED
+
+FileTriggerStoreTest > aCorruptFileIsSetAsideAndTheNextSaveStillWorks() PASSED
+
+FileTriggerStoreTest > aFileWithoutAVersionIsTheDocumentAnOlderBuildWrote() PASSED
+
+FileTriggerStoreTest > aFailedSaveRollsMemoryBackSoNothingIsClaimedThatIsNotOnDisk() PASSED
+
+FileTriggerStoreTest > aOneShotThatRunsStaysUntilItsResultIsDelivered() PASSED
+
+FileTriggerStoreTest > aFileFromANewerVersionIsRefusedRatherThanMisread() PASSED
+
+FileTriggerStoreTest > theLedgerStatesSurviveAReopen() PASSED
+
+MultiTimePlanTest > weeklyTimesAndRescheduleKeepTheirExplicitSemantics() PASSED
+
+MultiTimePlanTest > previewAndClaimsVisitEveryClockWithoutDuplicateSlots() PASSED
+
+MultiTimePlanTest > daylightSavingGapDoesNotDispatchTheSameInstantTwice() PASSED
+
+PlanAppsTest > anEnglishNameMatchesWhateverTheOwnersLanguageIs() PASSED
+
+PlanAppsTest > aPackagePrefixMatchesForSomeoneWhoPastedAnId() PASSED
+
+PlanAppsTest > packageIdsAreNotGuessedFromLabels() PASSED
+
+PlanAppsTest > aPartialNameMatchesBecauseNobodyTypesTheWholeLabel() PASSED
+
+PlanAppsTest > aQueryThatMatchesNothingIsAnEmptyListRatherThanEverything() PASSED
+
+PlanAppsTest > aNameMatchesOnWhatTheOwnerSees() PASSED
+
+PlanAppsTest > anEmptyQueryOffersEverythingSortedByLabel() PASSED
+
+PlanDraftTargetTest > aCopyKeepsTheAppButIsPaused() PASSED
+
+PlanDraftTargetTest > noAppIsSavedAsNullRatherThanEmptyString() PASSED
+
+PlanDraftTargetTest > anEditKeepsTheAppItWasNotAskedToChange() PASSED
+
+PlanDraftTargetTest > aCopyNeverCarriesTheOldLedger() PASSED
+
+PlanDraftTargetTest > clearingTheAppClearsIt() PASSED
+
+PlanDraftTargetTest > theChosenAppIsSavedOnThePlan() PASSED
+
+PlanEditorTest > rejectsInvalidTimesRangesAndWeekdays() PASSED
+
+PlanEditorTest > editsWithoutChangingOwnershipOrUnrelatedConditionHistory() PASSED
+
+PlanEditorTest > copyingWeeklyPlanKeepsRulesButStartsPausedWithFreshHistory() PASSED
+
+PlanEditorTest > conditionOptionsAreClearedWithCondition() PASSED
+
+PlanEditorTest > copyingAnExpiredReminderSuggestsAFutureTime() PASSED
+
+PlanEditorTest > copyingAnExpiredIntervalStartsAtItsNextOccurrenceInLocalTime() PASSED
+
+PlanEditorTest > changedConditionStartsWithFreshComparisonState() PASSED
+
+PlanEditorTest > copyingAFutureOncePlanShowsLocalTimeInsteadOfIso() PASSED
+
+PlanEditorTest > fixedReminderUsesOneTextAndRejectsCondition() PASSED
+
+PlanEditorTest > copyingAFutureIntervalKeepsItsFirstTimeAndCadence() PASSED
+
+PlanEditorTest > copyingAPlanWithSecondsRoundsUpToAWholeLocalMinute() PASSED
+
+PlanEditorTest > createsIntervalAndCalendarRulesInTheirOwnZone() PASSED
+
+PlanEditorTest > createsOneShotWithIndependentIdentityAndMatchingPreview() PASSED
+
+PlanEditorTimeTest > changingTheLocalTimeUsesTheNewMinute() PASSED
+
+PlanEditorTimeTest > editingAnOverduePlanKeepsItsExistingTimeAndLedgerWindow() PASSED
+
+PlanEditorTimeTest > contentEditsPreserveTheExactOneShotAndIntervalTimes() PASSED
+
+PlanEditorTimeTest > pickersReadLocalAndIsoEditorTimes() PASSED
+
+PlanEditorTimeTest > clockChipsRoundTripTheSameTextTheEditorSaves() PASSED
+
+PlanEditorTimeTest > anExplicitIsoTimeCanChangeTheSecondsWithinTheSameMinute() PASSED
+
+PlanEditorTimeTest > preservingTheTimeDoesNotAllowResumingAnOverduePlan() PASSED
+
+PlanEditorTimeTest > changingTheZoneReinterpretsTheLocalTime() PASSED
+
+PlanEditorTimeTest > aFutureTimeInTheCurrentMinuteCanStillBeEdited() PASSED
+
+PlanTargetTest > aPlanWithAnAppKeepsItAcrossTheCodec() PASSED
+
+PlanTargetTest > aBlankPackageIsRefusedHereBecauseTheDraftMapsItToNull() PASSED
+
+PlanTargetTest > aMalformedPackageIsRefusedRatherThanStored() PASSED
+
+PlanTargetTest > aPlanWithoutAnAppRoundTripsAsNull() PASSED
+
+PlanTargetTest > aDocumentWrittenBeforeThisFieldExistedStillReads() PASSED
+
+ScheduleEditorTest > aReminderDraftCannotAlsoCarryACondition() PASSED
+
+ScheduleEditorTest > aNewPlanIsEnabledButACopyIsNot() PASSED
+
+ScheduleEditorTest > anUnknownPackageFromATypedIdIsRefusedAtTheEditor() PASSED
+
+ScheduleEditorTest > anInstalledPlanWhoseAppIsGoneStillPreviewsButIsRefusedOnSave() PASSED
+
+ScheduleEditorTest > theLocalTimeFormatIsThePagesAndNotIso() PASSED
+
+ScheduleEditorTest > anIntervalBelowOneMinuteIsRefused() PASSED
+
+ScheduleEditorTest > aOneShotPreviewsItsSingleRunInsteadOfInventingMore() PASSED
+
+ScheduleEditorTest > copyingAPlanKeepsEverythingButItsIdentityAndPausesIt() PASSED
+
+ScheduleEditorTest > editingKeepsThePlansIdentityAndLedger() PASSED
+
+ScheduleEditorTest > aBrokenZoneIsReportedNotThrown() PASSED
+
+ScheduleEditorTest > theCheckNeverThrowsForAnInputThePageCanProduce() PASSED
+
+ScheduleEditorTest > creatingByHandBelongsToTheOwnerNotTheModel() PASSED
+
+ScheduleEditorTest > aDraftTheEditorRefusesReportsTheReasonRatherThanThrowing() PASSED
+
+ScheduleEditorTest > aKnownPackageIsAccepted() PASSED
+
+ScheduleEditorTest > aValidDraftPreviewsThreeRunsAndSavesTheSamePlan() PASSED
+
+ScheduleEditorTest > aPastTimeIsRefusedWithTheEditorsOwnReason() PASSED
+
+ScheduleEditorTest > thePickersListIsTheDeviceListMinusDuplicates() PASSED
+
+ScheduleEditorTest > aWeeklyDraftWithoutAWeekdayIsRefusedRatherThanSilentlyDaily() PASSED
+
+TriggerEngineTest > idleOnlyDueWindowWaitsForWatchdogWithoutBeingClaimed() PASSED
+
+TriggerEngineTest > oneShotRetiresOnlyAfterConfirmedDelivery() PASSED
+
+TriggerEngineTest > editingPlanInvalidatesOnlyThePendingConditionCheck() PASSED
+
+TriggerEngineTest > calendarRepeatKeepsLocalClockAcrossDaylightSavingChange() PASSED
+
+TriggerEngineTest > reschedulingIncludesEditedFirstTimeAndUsesItForCalendarRecurrences() PASSED
+
+TriggerEngineTest > oneShotThatAlreadyRanCannotBeResumedAndNeverArmsAnAlarm() PASSED
+
+TriggerEngineTest > restartMarksUncertainClaimAndRearmsOverdueWindowOnce() PASSED
+
+TriggerEngineTest > dueWindowDoesNotOverlapUnfinishedPriorWindow() PASSED
+
+TriggerEngineTest > manualRunKeepsScheduledTime() PASSED
+
+TriggerEngineTest > upcomingSkipsMissedIntervalsAndLimitsOneShots() PASSED
+
+TriggerEngineTest > rezoneLeavesPinnedIntervalAndDisabledTriggersAlone() PASSED
+
+TriggerEngineTest > rezoneMovesFollowingLocalTimePlansToTheNewZone() PASSED
+
+TriggerEngineTest > partialOutcomeAfterDeliveryKeepsOneShotAndStopsRetryAlarm() PASSED
+
+TriggerEngineTest > recentWindowsAreLimitedToTheSelectedPlanAndNewestFirst() PASSED
+
+TriggerEngineTest > delayedAlarmDispatchesOldestDueFirstAndCoalescesRepeats() PASSED
+
+TriggerEngineTest > claimsAndAdvancesBeforeDispatchAndCoalescesMissedIntervals() PASSED
+
+TriggerEngineTest > upcomingChainsCalendarRecurrencesInTheTriggersZone() PASSED
+
+TriggerEngineTest > setEnabledPausesAndResumesRecurringPlansThatRanAndUnrunOneShotsAndReportsMissingOnes() PASSED
+
+TriggerEngineTest > editingOnlyTheScheduleKeepsTheLatestConditionHistory() PASSED
+
+TriggerRestoreTest > cancelledRuleStaysCancelledAcrossRestart() PASSED
+
+TriggerRestoreTest > restartDoesNotRefireSameWindow() PASSED
+
+TriggerRestoreTest > aOneShotWithATakenSlotIsNotArmedAgain() PASSED
+
+TriggerRestoreTest > dailyRuleFollowsTimezoneChange() PASSED
+
+TriggerRestoreTest > anIdleOnlyPlanIsNotClaimedWhileThePhoneIsBusy() PASSED
+
+TriggerToggleTest > enabledPlansCanAlwaysBePaused() PASSED
+
+TriggerToggleTest > repeatingPlansStayToggleable() PASSED
+
+TriggerToggleTest > manualRunDoesNotBlockResumingAOneShot() PASSED
+
+TriggerToggleTest > aOneShotThatUsedItsOwnSlotCannotBeResumed() PASSED
+
+UpcomingIntervalTest > justBeforeAndJustAfterABoundary() PASSED
+
+UpcomingIntervalTest > aPlanAlreadyInTheFutureStartsAtItsOwnTime() PASSED
+
+UpcomingIntervalTest > aTriggerExactlyAtAfterMsIsTheFirstPreviewedOne() PASSED
+
+> Task :appui:javaPreCompileDebug UP-TO-DATE
+> Task :appui:compileDebugJavaWithJavac UP-TO-DATE
+> Task :agent:mapDebugSourceSetPaths UP-TO-DATE
+> Task :agent:compileDebugLibraryResources UP-TO-DATE
+> Task :agent:writeDebugAarMetadata UP-TO-DATE
+> Task :m0c-lib:writeDebugAarMetadata UP-TO-DATE
+> Task :voice:writeDebugAarMetadata UP-TO-DATE
+> Task :appui:checkDebugAarMetadata UP-TO-DATE
+> Task :appui:mapDebugSourceSetPaths UP-TO-DATE
+> Task :appui:compileDebugNavigationResources UP-TO-DATE
+> Task :appui:mergeDebugResources UP-TO-DATE
+> Task :appui:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :agent:extractDeepLinksDebug UP-TO-DATE
+> Task :agent:processDebugManifest UP-TO-DATE
+> Task :appui:extractDeepLinksDebug UP-TO-DATE
+> Task :m0c-lib:extractDeepLinksDebug UP-TO-DATE
+> Task :m0c-lib:processDebugManifest UP-TO-DATE
+> Task :voice:extractDeepLinksDebug UP-TO-DATE
+> Task :voice:processDebugManifest UP-TO-DATE
+> Task :appui:processDebugMainManifest UP-TO-DATE
+> Task :appui:processDebugManifest UP-TO-DATE
+> Task :appui:processDebugManifestForPackage UP-TO-DATE
+> Task :m0c-lib:mapDebugSourceSetPaths UP-TO-DATE
+> Task :m0c-lib:compileDebugLibraryResources UP-TO-DATE
+> Task :voice:mapDebugSourceSetPaths UP-TO-DATE
+> Task :voice:compileDebugLibraryResources UP-TO-DATE
+> Task :appui:processDebugResources UP-TO-DATE
+> Task :appui:bundleDebugClassesToRuntimeJar UP-TO-DATE
+> Task :appui:bundleDebugClassesToCompileJar UP-TO-DATE
+> Task :appui:preDebugUnitTestBuild UP-TO-DATE
+> Task :appui:compileDebugUnitTestKotlin UP-TO-DATE
+> Task :appui:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :appui:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :agent:generateDebugAssets UP-TO-DATE
+> Task :agent:mergeDebugAssets
+> Task :appui:generateDebugAssets UP-TO-DATE
+> Task :m0c-lib:generateDebugAssets UP-TO-DATE
+> Task :m0c-lib:mergeDebugAssets UP-TO-DATE
+> Task :voice:generateDebugAssets UP-TO-DATE
+> Task :voice:mergeDebugAssets UP-TO-DATE
+> Task :appui:mergeDebugAssets
+> Task :appui:packageDebugUnitTestForUnitTest
+> Task :appui:processDebugUnitTestManifest UP-TO-DATE
+> Task :appui:generateDebugUnitTestConfig
+> Task :appui:processDebugJavaRes UP-TO-DATE
+> Task :appui:processDebugUnitTestJavaRes UP-TO-DATE
+> Task :voice:compileDebugUnitTestKotlin
+> Task :appui:testDebugUnitTest
+> Task :voice:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :voice:processDebugUnitTestJavaRes
+> Task :voice:testDebugUnitTest
+> Task :appui:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :appui:generateDebugGlobalSynthetics UP-TO-DATE
+> Task :appui:compressDebugAssets
+> Task :appui:checkDebugDuplicateClasses UP-TO-DATE
+> Task :appui:desugarDebugFileDependencies UP-TO-DATE
+> Task :appui:mergeExtDexDebug UP-TO-DATE
+> Task :voice:bundleLibRuntimeToDirDebug UP-TO-DATE
+> Task :m0c-lib:bundleLibRuntimeToDirDebug UP-TO-DATE
+> Task :appui:dexBuilderDebug
+> Task :agent:mergeDebugJniLibFolders UP-TO-DATE
+> Task :agent:mergeDebugNativeLibs NO-SOURCE
+> Task :agent:copyDebugJniLibsProjectOnly UP-TO-DATE
+> Task :appui:mergeDebugJniLibFolders UP-TO-DATE
+> Task :m0c-lib:mergeDebugJniLibFolders UP-TO-DATE
+> Task :m0c-lib:mergeDebugNativeLibs NO-SOURCE
+> Task :m0c-lib:copyDebugJniLibsProjectOnly UP-TO-DATE
+> Task :voice:mergeDebugJniLibFolders UP-TO-DATE
+> Task :voice:mergeDebugNativeLibs NO-SOURCE
+> Task :voice:copyDebugJniLibsProjectOnly UP-TO-DATE
+> Task :appui:mergeDebugNativeLibs UP-TO-DATE
+> Task :appui:stripDebugDebugSymbols UP-TO-DATE
+> Task :appui:validateSigningDebug UP-TO-DATE
+> Task :appui:writeDebugAppMetadata UP-TO-DATE
+> Task :appui:writeDebugSigningConfigVersions UP-TO-DATE
+> Task :appui:mergeDebugJavaResource
+> Task :appui:mergeProjectDexDebug
+> Task :agent:bundleLibRuntimeToDirDebug
+> Task :appui:mergeLibDexDebug
+> Task :appui:packageDebug
+> Task :appui:createDebugApkListingFileRedirect UP-TO-DATE
+> Task :appui:assembleDebug
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':agent:testDebugUnitTest'.
+> There were failing tests. See the report at: file:///Users/cc/code/miodo/.wt/backend-close/agent/build/reports/tests/testDebugUnitTest/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 5m 7s
+136 actionable tasks: 22 executed, 114 up-to-date

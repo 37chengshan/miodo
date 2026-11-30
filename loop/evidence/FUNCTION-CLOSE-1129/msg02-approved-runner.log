@@ -1,0 +1,3 @@
+case=msg02 mode=main serial=emulator-5560
+evidence: /Users/cc/code/miodo/.wt/backend-close/loop/evidence/FUNCTION-CLOSE-1129/device-19646b1e-20261129T173330Z/approved/msg02/20261130-015344
+verdict: FAIL

@@ -1,0 +1,23 @@
+{
+  "source": "loop/evidence/FUNCTION-CLOSE-1129/device-19646b1e-20261129T173330Z/regression/msg01/20261130-013425/model-trace.slice.jsonl",
+  "runId": "m1-322629a8",
+  "manifestRunId": null,
+  "model": "deepseek-v4.1-flash-eco",
+  "planKeys": [
+    "thought",
+    "title",
+    "app",
+    "pkg",
+    "to",
+    "body",
+    "steps"
+  ],
+  "visibleProgress": "I'll set up a Messages draft with the requested recipient and text, without sending.",
+  "rawReasoningLength": 1191,
+  "rawReasoningHasTitleLabel": false,
+  "uiSourceVerifiedBy": [
+    "PlannerThoughtIsolationTest",
+    "EngineStreamStopTest"
+  ],
+  "note": "The real provider returned the explicit progress field. Raw reasoning is retained in the trace; UI source isolation is established by the session/HTTP regressions, not by guessing from this file."
+}
