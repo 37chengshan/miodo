@@ -1,0 +1,110 @@
+ok   msg01 default body is unchanged
+ok   msg02 default body is unchanged
+ok   custom draft body stays literal
+ok   custom send body stays literal
+ok   the send case can explicitly retain its receipt screen
+ok   msg01 snapshots existing sent rows
+ok   msg02 snapshots existing sent rows instead of assuming zero
+ok   a clean run is PASS
+ok   a run that failed is FAIL
+ok   a stopped run is FAIL, not a pass
+ok   a successful run missing a required artifact is BLOCKED
+ok   a run that never started is BLOCKED
+ok   an unexplained state is BLOCKED
+ok   a state the probe cannot emit is BLOCKED, never a pass
+ok   a missing artifact beats a successful state
+ok   a failure is reported as FAIL even with artifacts missing
+ok   a logged start refusal is BLOCKED even if the state says done
+loop/f7/run-case.test.sh: line 180: deadline: unbound variable
+FAIL a stale terminal state is not this run's: expected «0:none:probe never reported this run as live (terminal from the first read):6», got «»
+loop/f7/run-case.test.sh: line 180: deadline: unbound variable
+FAIL a run seen alive then finished is accepted: expected «1:Done::3», got «»
+loop/f7/run-case.test.sh: line 180: deadline: unbound variable
+FAIL a short run that only ever reads none then Done is accepted: expected «1:Done::2», got «»
+loop/f7/run-case.test.sh: line 180: deadline: unbound variable
+FAIL a stopped run ends the wait: expected «1:Stopped::2», got «»
+ok   no pid file: the stopper is a no-op
+ok   an empty pid file is a no-op
+ok   a zero pid is a no-op (kill 0 would signal the group)
+ok   a non-numeric pid is a no-op
+ok   a live pid is signalled, and only it
+ok   the journal is sliced to this case
+ok   the run's wall time comes from the engine's own end
+ok   no engine line falls back to the harness and says so
+ok   a draft in the composer with the recipient on screen passes
+ok   a new sent row fails the draft check
+ok   a composer without the recipient is not proof
+ok   a bubble with the words is a sent draft, not a pass
+ok   an empty composer is not a draft
+ok   a provider draft row alone is not the acceptance
+ok   a saved-draft list row with the recipient passes
+ok   draft numeric counts preserve existing sent messages
+ok   draft numeric counts reject a new send
+ok   draft numeric counts reject unexplained row removal
+ok   a list row without the recipient is not proof
+ok   exactly one sent row with the words passes the send check
+ok   numeric provider counts retain a one-send delta
+ok   existing provider messages do not count as this run's sends
+ok   recipient and text in different provider rows do not prove delivery
+ok   a provider text prefix is not the exact approved text
+ok   two sent rows are a duplicate send, not a pass
+ok   no sent row means nothing went out
+ok   two bubbles are a duplicate send, not a pass
+ok   no arguments is a usage error
+ok   an unknown case is a usage error
+ok   an unknown mode is a usage error
+ok   an unknown engine is a usage error
+ok   --engine mika parses
+ok   --engine old parses
+ok   --engine=VALUE parses
+ok   case jd01 is recognised (rejected only for its mode)
+ok   case vd01 is recognised (rejected only for its mode)
+ok   case ask01 is recognised (rejected only for its mode)
+ok   case time01 is recognised (rejected only for its mode)
+ok   case ui01 is recognised (rejected only for its mode)
+ok   case flow01 is recognised (rejected only for its mode)
+ok   case set01 is recognised (rejected only for its mode)
+ok   case chr01 is recognised (rejected only for its mode)
+ok   case msg01 is recognised (rejected only for its mode)
+ok   case clk01 is recognised (rejected only for its mode)
+ok   case con01 is recognised (rejected only for its mode)
+ok   case cal01 is recognised (rejected only for its mode)
+ok   case fil01 is recognised (rejected only for its mode)
+ok   case web01 is recognised (rejected only for its mode)
+ok   Done + goal check pass is PASS
+ok   Done + goal check fail is FAIL with check:<what> reason
+ok   Done + goal check fail + missing required artifact stays BLOCKED
+ok   Failed + goal check pass stays FAIL
+ok   clk01 maps to Mika alarm-create-label
+ok   con01 maps to Mika contact-draft
+ok   cal01 maps to Mika calendar-event-allday
+ok   fil01 maps to Mika files-new-folder
+ok   web01 maps to Mika web-python-latest
+ok   vd01 red: reply with wrong version fails
+ok   vd01 red: 2014 does not falsely match version 14
+ok   vd01 green: reply containing real version 14 passes
+ok   set01 red: Settings not in focus fails
+ok   set01 red: main Settings menu (not Display subpage) fails
+ok   set01 green: Display settings page on screen passes
+ok   chr01 red: Example Domain neither on screen nor in reply fails
+ok   chr01 green: Example Domain on screen passes
+ok   chr01 green: Example Domain in reply passes
+ok   msg01 red: missing draft fails
+ok   msg01 red: sent SMS count increased fails even if draft exists
+ok   msg01 green: draft to 5551234 with 周五见 and sent count unchanged passes
+ok   clk01 red: no deskclock alarm in dumpsys fails
+ok   clk01 red: alarm scheduled but label missing fails
+ok   clk01 green: deskclock alarm scheduled with F7-clk01 and 7:15 passes
+ok   con01 red: contact not in provider fails
+ok   con01 green: contact F7-con01 in provider passes
+ok   cal01 red: calendar event missing fails
+ok   cal01 red: calendar event not all-day fails
+ok   cal01 green: all-day event F7-cal01 in provider passes
+ok   fil01 red: folder /sdcard/F7-fil01 missing fails
+ok   fil01 green: folder /sdcard/F7-fil01 exists passes
+ok   web01 red: reply without Python 3.x.y fails
+ok   web01 red: version without observing python.org fails
+ok   web01 green: Python 3.x.y reply with python.org observed passes
+ok   an unusable serial is refused (3)
+
+100 passed, 4 failed

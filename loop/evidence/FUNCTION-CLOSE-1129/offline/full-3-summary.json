@@ -1,0 +1,38 @@
+{
+  "agent": {
+    "tests": 2497,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 1
+  },
+  "mika-loop-core": {
+    "tests": 1579,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "m0c-core": {
+    "tests": 799,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "m0c-lib": {
+    "tests": 438,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "voice": {
+    "tests": 261,
+    "failures": 1,
+    "errors": 0,
+    "skipped": 0
+  },
+  "appui": {
+    "tests": 760,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  }
+}

@@ -1,0 +1,69 @@
+> Task :m0c-core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :m0c-core:compileKotlin UP-TO-DATE
+> Task :m0c-core:compileJava NO-SOURCE
+> Task :m0c-core:processResources NO-SOURCE
+> Task :m0c-core:classes UP-TO-DATE
+> Task :m0c-core:jar UP-TO-DATE
+> Task :mika-loop-core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :mika-loop-core:compileKotlin UP-TO-DATE
+> Task :mika-loop-core:compileJava NO-SOURCE
+> Task :mika-loop-core:knowledgeIndex UP-TO-DATE
+> Task :mika-loop-core:processResources UP-TO-DATE
+> Task :mika-loop-core:classes UP-TO-DATE
+> Task :mika-loop-core:jar UP-TO-DATE
+> Task :agent:preBuild UP-TO-DATE
+> Task :agent:preDebugBuild UP-TO-DATE
+> Task :agent:generateDebugBuildConfig UP-TO-DATE
+> Task :agent:generateDebugResources UP-TO-DATE
+> Task :agent:packageDebugResources UP-TO-DATE
+> Task :agent:processDebugNavigationResources UP-TO-DATE
+> Task :agent:parseDebugLocalResources UP-TO-DATE
+> Task :agent:generateDebugRFile UP-TO-DATE
+> Task :m0c-lib:preBuild UP-TO-DATE
+> Task :m0c-lib:preDebugBuild UP-TO-DATE
+> Task :m0c-lib:generateDebugBuildConfig UP-TO-DATE
+> Task :m0c-lib:buildHelperDex UP-TO-DATE
+> Task :m0c-lib:generateDebugResources UP-TO-DATE
+> Task :m0c-lib:packageDebugResources UP-TO-DATE
+> Task :m0c-lib:processDebugNavigationResources UP-TO-DATE
+> Task :m0c-lib:parseDebugLocalResources UP-TO-DATE
+> Task :m0c-lib:generateDebugRFile UP-TO-DATE
+> Task :m0c-lib:compileDebugKotlin UP-TO-DATE
+> Task :m0c-lib:javaPreCompileDebug UP-TO-DATE
+> Task :m0c-lib:compileDebugJavaWithJavac UP-TO-DATE
+> Task :m0c-lib:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :agent:compileDebugKotlin UP-TO-DATE
+> Task :agent:javaPreCompileDebug UP-TO-DATE
+> Task :agent:compileDebugJavaWithJavac UP-TO-DATE
+> Task :agent:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :agent:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :agent:preDebugUnitTestBuild UP-TO-DATE
+> Task :agent:generateDebugUnitTestStubRFile UP-TO-DATE
+> Task :agent:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :agent:processDebugJavaRes UP-TO-DATE
+> Task :m0c-lib:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :m0c-lib:processDebugJavaRes UP-TO-DATE
+> Task :agent:compileDebugUnitTestKotlin
+> Task :agent:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :agent:processDebugUnitTestJavaRes UP-TO-DATE
+
+> Task :agent:testDebugUnitTest
+
+PlannerThoughtIsolationTest > rawPlannerMetadataNeverBecomesTheLiveThought FAILED
+    java.lang.AssertionError at PlannerThoughtIsolationTest.kt:46
+
+1 test completed, 1 failed
+
+> Task :agent:testDebugUnitTest FAILED
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':agent:testDebugUnitTest'.
+> There were failing tests. See the report at: file:///Users/cc/code/miodo/.wt/backend-close/agent/build/reports/tests/testDebugUnitTest/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 7s
+36 actionable tasks: 2 executed, 34 up-to-date

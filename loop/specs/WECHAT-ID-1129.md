@@ -31,13 +31,15 @@
 
 共享 `EngineSession.kt` 只给一个集成任务写；UI 由主控负责，OMP 不改 `appui/src/main/.../ui/`。
 
+路径缩写：A=`agent/src/main/java/dev/pocketagent/agent`，T=`agent/src/test/java/dev/pocketagent/agent`，M=`m0c-lib/src/main/java/dev/pocketagent/m0c`。以下新增身份测试放 T/crossapp；矩阵扩展放 T/wechat。B 只从 M 返回原始路由样本，强证明在 A 创建，禁止 M 反向依赖 agent。
+
 | 任务 / 依赖 | 文件与交付 | fixture 单测 / 验收 |
 | --- | --- | --- |
 | W0 冻结证据契约（先行） | `agent/src/test/resources/wechat-id/`：匿名 png、tree、OCR、frame/nav 元数据及预期身份；缺失字段明确标未知。先完成 A/B 证伪，不编造内部 ID。 | 同名联系人/群、同成员同名群、两个账号、空树/部分树、正文伪装资料字段；每个 fixture 标 strong/weak/ambiguous。 |
-| W1 身份类型与 reader（依赖 W0） | `agent/.../crossapp/WeChatIdentityProof.kt`、`WeChatConversation.kt`。证明含账号作用域、contact/group、独立会话键、生产者来源及帧/窗口/导航绑定；与弱标题读取分开。route 使用版本化的账号+会话键，日志脱敏。 | `WeChatIdentityProofTest`、扩展 `WeChatConversationTest`：相同标题不同强 ID 必须不同；缺账号/独立键、候选碰撞、跨帧/跨窗只能 weak/refuse；模板、模型文本、成员数不能生成 strong。 |
-| W2 唯一宿主生产者（依赖 W0/W1；选 A 或 B） | A 接 `agent/.../mika/ScreenObservationMedia.kt`、`OcrObservation.kt` 和受控导航记录；B 新增最小 `m0c-lib/.../display/WeChatRouteProbe.kt`。只收真实观察，不能让模型传 `verified=true`。 | `WeChatIdentityBindingTest`：资料字段来自正确页面/导航链；聊天气泡同文伪装失败；账号切换、窗口/lease/旋转变化撤销旧绑定。必须测 native 与 OCR 两通道。 |
-| W3 守卫/持久恢复接线（依赖 W1/W2） | `agent/.../EngineSession.kt`、`SendDrafts.kt`、`SendEvidence.kt`、`PendingSendRecovery.kt`。预检查、卡片、认证后、commit 前用同一强证明；主人消歧选择与指纹审批是两件事。 | `WeChatIdentityGateTest`：确认 A 后换同名 B，审批0/提交0；只允许一次当前对象/正文提交。更换 runId/新 identity token 不能绕过同一未决消息 intent；旧 `wechat-title:` Unknown 不自动迁移成可重发。资料持久化复用现有加密，不写明文聊天/账号材料。 |
-| W4 完整链路（依赖 W3） | 扩展 `agent/.../wechat/WeChatNoTreeMatrixTest.kt`，通过真实 Mika→ApprovalEngine→backend fake 记录；主控在冻结 APK 上做 WXREAD/WXSEND。 | frame→身份→草稿→真实主人认证→一次 submit→同会话新增本方气泡全链可对应；空框/旧气泡/对方同文/失败图标不算 Delivered；取消、过期、断链/重启均不得补发。 |
+| W1 身份类型与 reader（依赖 W0） | `A/crossapp/WeChatIdentityProof.kt`、`A/crossapp/WeChatConversation.kt`。证明含账号作用域、contact/group、独立会话键、生产者来源及帧/窗口/导航绑定；与弱标题读取分开。route 使用版本化的账号+会话键，日志脱敏。 | `WeChatIdentityProofTest`、扩展 `WeChatConversationTest`：相同标题不同强 ID 必须不同；缺账号/独立键、候选碰撞、跨帧/跨窗只能 weak/refuse；模板、模型文本、成员数不能生成 strong。 |
+| W2 唯一宿主生产者（依赖 W0/W1；选 A 或 B） | A 接 `A/mika/ScreenObservationMedia.kt`、`A/mika/OcrObservation.kt` 和受控导航记录；B 新增最小 `M/display/WeChatRouteProbe.kt`。只收真实观察，不能让模型传 `verified=true`。 | `WeChatIdentityBindingTest`：资料字段来自正确页面/导航链；聊天气泡同文伪装失败；账号切换、窗口/lease/旋转变化撤销旧绑定。必须测 native 与 OCR 两通道。 |
+| W3 守卫/持久恢复接线（依赖 W1/W2） | `A/EngineSession.kt`、`A/crossapp/SendDrafts.kt`、`A/crossapp/SendEvidence.kt`、`A/crossapp/PendingSendRecovery.kt`。预检查、卡片、认证后、commit 前用同一强证明；主人消歧选择与指纹审批是两件事。 | `WeChatIdentityGateTest`：确认 A 后换同名 B，审批0/提交0；只允许一次当前对象/正文提交。更换 runId/新 identity token 不能绕过同一未决消息 intent；旧 `wechat-title:` Unknown 不自动迁移成可重发。资料持久化复用现有加密，不写明文聊天/账号材料。 |
+| W4 完整链路（依赖 W3） | 扩展 `T/wechat/WeChatNoTreeMatrixTest.kt`，通过真实 Mika→ApprovalEngine→backend fake 记录；主控在冻结 APK 上做 WXREAD/WXSEND。 | frame→身份→草稿→真实主人认证→一次 submit→同会话新增本方气泡全链可对应；空框/旧气泡/对方同文/失败图标不算 Delivered；取消、过期、断链/重启均不得补发。 |
 
 每个任务先跑有区分力的 fixture 回归；最终主控跑六模块和 unseeded assemble，完整输出 grep FAILED。只能在**同一冻结候选**上记录真机通过，mock/fixture 不写成 vivo 通过；不新增真实模型请求、换 key 或启用未批准视觉模型。
 

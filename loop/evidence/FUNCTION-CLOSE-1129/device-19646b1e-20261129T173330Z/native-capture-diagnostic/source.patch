@@ -1,0 +1,210 @@
+diff --git a/agent/src/main/java/dev/pocketagent/agent/crossapp/CrossAppDrafts.kt b/agent/src/main/java/dev/pocketagent/agent/crossapp/CrossAppDrafts.kt
+index 79648e95..28fbb777 100644
+--- a/agent/src/main/java/dev/pocketagent/agent/crossapp/CrossAppDrafts.kt
++++ b/agent/src/main/java/dev/pocketagent/agent/crossapp/CrossAppDrafts.kt
+@@ -26,7 +26,7 @@ object CrossAppDrafts {
+         // A step that produces a slot is a *read* step; its answer is evidence, not a draft.
+         if (input.subtask.produces != null) return null
+         if (screen == null || ObservationFacts.foregroundPackage(screen) != input.pkg) return null
+-        val body = ObservationFacts.body(screen, input.pkg)?.takeIf { it.isNotBlank() } ?: return null
++        val body = ObservationFacts.body(SmsEvidence.withEvidence(screen), input.pkg)?.takeIf { it.isNotBlank() } ?: return null
+         if (input.slots.values.any { it.isBlank() || it !in body }) return null
+         val recipient = plan.to.takeIf { it.isNotBlank() } ?: return null
+         val used = input.slots.keys.mapNotNull(SlotName::of).toSet()
+diff --git a/agent/src/main/java/dev/pocketagent/agent/crossapp/CrossAppSendStage.kt b/agent/src/main/java/dev/pocketagent/agent/crossapp/CrossAppSendStage.kt
+index e1751b6b..eca26b8e 100644
+--- a/agent/src/main/java/dev/pocketagent/agent/crossapp/CrossAppSendStage.kt
++++ b/agent/src/main/java/dev/pocketagent/agent/crossapp/CrossAppSendStage.kt
+@@ -39,15 +39,21 @@ object CrossAppSendStage {
+         if (screen == null || ObservationFacts.foregroundPackage(screen) != pkg) {
+             return Decision.Refuse(CrossAppProblem.SlotMissing, "front")
+         }
+-        if (ObservationFacts.body(screen, pkg) != composed.body) {
++        val observed = SmsEvidence.withEvidence(screen)
++        if (ObservationFacts.body(observed, pkg) != composed.body) {
+             return Decision.Refuse(CrossAppProblem.DraftChanged, "body")
+         }
+         // 11-22 (OCR): the draft's recipient is the plan's own, so the check above never looks at the screen. Where
+         // the app names the open conversation (a title carrying its route, `conv:<route>`), it must be the planned
+         // person; where it does not, the approval card still shows whoever is on screen for the owner to confirm.
+         // The route is published as chat evidence on a device (the synthetic fixtures carry it in the ref).
+-        val open = screen.elements.firstOrNull { it.pkg == pkg && it.visible && isRoute(it) }?.label
+-        if (!open.isNullOrBlank() && open.trim() != plan.to.trim()) {
++        val conversation = (conversations.of(observed) as? ConversationRead.Found)?.ref
++        val open = observed.elements.firstOrNull { it.pkg == pkg && it.visible && isRoute(it) }?.label
++        val recipientMatches = if (SmsEvidence.isSms(observed)) {
++            val key = dev.pocketagent.engine.SmsObservationEvidence.recipientKey(plan.to)
++            key != null && conversation?.route == SmsEvidence.ROUTE_PREFIX.removePrefix(ConversationReader.TITLE_ROUTE_PREFIX) + key
++        } else open.isNullOrBlank() || open.trim() == plan.to.trim()
++        if (!recipientMatches) {
+             return Decision.Refuse(CrossAppProblem.DraftChanged, "recipient_on_screen")
+         }
+         // a15: what this check confirmed is fixed here, not re-read at card time. Between this decision and the
+@@ -55,7 +61,6 @@ object CrossAppSendStage {
+         // one and the dispatch would verify against it, so the owner's confirmation would belong to a different
+         // recipient. The route is the app's own identity for the conversation (`ConversationReader`), so a reorder
+         // inside the same conversation does not change it.
+-        val conversation = (conversations.of(screen) as? ConversationRead.Found)?.ref
+         // WeChat's title is the route we have; the planned recipient must be that title. A general reader's
+         // synthetic `conv:` route names a conversation but does not carry WeChat's title-only risk.
+         if (conversation?.pkg == WeChatConversation.PACKAGE) {
+@@ -82,7 +87,7 @@ object CrossAppSendStage {
+         // The stage's one job is the send itself; any other sensitive tap would be approved without a ledger record.
+         if (!isSend) return SendProblem.UnrecognisedControl
+         val draft = composed ?: return SendProblem.NotApproved
+-        val body = ObservationFacts.body(screen, pkg) ?: return null
++        val body = ObservationFacts.body(SmsEvidence.withEvidence(screen), pkg) ?: return null
+         return if (body == draft.body) null else SendProblem.BodyChanged
+     }
+ 
+diff --git a/agent/src/main/java/dev/pocketagent/agent/crossapp/PhoneApprovalContract.kt b/agent/src/main/java/dev/pocketagent/agent/crossapp/PhoneApprovalContract.kt
+index 0751b0fc..71be164f 100644
+--- a/agent/src/main/java/dev/pocketagent/agent/crossapp/PhoneApprovalContract.kt
++++ b/agent/src/main/java/dev/pocketagent/agent/crossapp/PhoneApprovalContract.kt
+@@ -43,7 +43,8 @@ class PhoneApprovalContract(
+     }
+ 
+     /** The production send guard for Lane C's SMS stage. Phone/share use the engine's own gate. */
+-    fun sendGuard(): SendGuard = DraftSendGuard(
++    fun sendGuard(): SendGuard {
++        val base = DraftSendGuard(
+         approved = { drafts.current() },
+         handsOff = handsOff,
+         ledger = ledger,
+@@ -51,7 +52,28 @@ class PhoneApprovalContract(
+         bubbles = SmsEvidence.bubbles(),
+         ownerAuth = ownerAuth,
+         record = { drafts.recordTicket(it) },
++        requireProvenConversation = true,
++        conversationMatches = drafts::conversationMatches,
+     )
++        return object : SendGuard by base {
++            override fun check(request: ActionRequest, fresh: dev.pocketagent.contracts.Observation, approval: dev.pocketagent.contracts.Approval?) =
++                base.check(request, SmsEvidence.withEvidence(fresh), approval)
++
++            override fun onApprovalSnapshot(request: ActionRequest, observation: dev.pocketagent.contracts.Observation, approval: dev.pocketagent.contracts.Approval?): dev.pocketagent.engine.SendProblem? {
++                val observed = SmsEvidence.withEvidence(observation)
++                drafts.composition()?.let { composed ->
++                    CrossAppSendStage.cardProblem(composed, request.target.pkg, observed, base.isSend(request, observed))?.let { return it }
++                }
++                return base.onApprovalSnapshot(request, observed, approval)
++            }
++
++            override fun requiresOwner(request: ActionRequest, observation: dev.pocketagent.contracts.Observation): Boolean =
++                drafts.composition() != null || base.requiresOwner(request, SmsEvidence.withEvidence(observation))
++
++            override fun onDispatchAuthorized(request: ActionRequest, approval: dev.pocketagent.contracts.Approval?, fresh: dev.pocketagent.contracts.Observation) =
++                base.onDispatchAuthorized(request, approval, SmsEvidence.withEvidence(fresh))
++        }
++    }
+ 
+     fun conversations(): ConversationReader = SmsEvidence.conversations()
+ 
+diff --git a/agent/src/test/java/dev/pocketagent/agent/crossapp/PhoneApprovalContractTest.kt b/agent/src/test/java/dev/pocketagent/agent/crossapp/PhoneApprovalContractTest.kt
+index c0b8cf70..a6b1bbab 100644
+--- a/agent/src/test/java/dev/pocketagent/agent/crossapp/PhoneApprovalContractTest.kt
++++ b/agent/src/test/java/dev/pocketagent/agent/crossapp/PhoneApprovalContractTest.kt
+@@ -17,6 +17,7 @@ import dev.pocketagent.secrets.MemoryKeyValueStore
+ import org.junit.Assert.assertEquals
+ import org.junit.Assert.assertNull
+ import org.junit.Assert.assertTrue
++import org.junit.Assert.assertNotNull
+ import org.junit.Test
+ 
+ /** The one adapter Lane C calls; it must delegate to the existing gate, never build a second one. */
+@@ -44,6 +45,59 @@ class PhoneApprovalContractTest {
+         ElementRole.BUTTON, "Send", displayId = 4,
+     )
+ 
++    private fun approval(body: String = "周五见") = Approval(
++        approvalId = "ap-1", taskId = "run-1", epoch = 1L, ttl = now + 60_000,
++        action = ActionRequest("a", "c", 1, target(), ActionParams.Tap, deadline = 0L),
++        targetDigest = TargetDigest(pkg, 10, target().ref, ElementRole.BUTTON, "Send", "digest", 4),
++        effectDigest = EffectDigests.compute("5551234", body), authResult = AuthResult.SUCCESS,
++        requiresHumanConfirmation = true,
++    )
++
++    @Test fun theSmsCardCannotRebindTheConversationConfirmedByTheCrossAppPrecheck() {
++        val book = SendDraftBook().also {
++            it.begin("run-1")
++            it.confirmConversation(ConversationRef(pkg, null, "sms:5550000"), "run-1")
++        }
++        val contract = PhoneApprovalContract(book, ownerAuth = OwnerAuth { ApprovalOrigin.Owner })
++        val card = approval()
++        assertEquals(dev.pocketagent.engine.SendProblem.WrongConversation,
++            contract.sendGuard().onApprovalSnapshot(card.action, SmsEvidence.withEvidence(smsTree()), card))
++        assertNull("a rejected recipient must never become the approved ticket", book.current())
++    }
++
++    @Test fun theSmsCardCannotSilentlyLoseScreenProvenanceAfterThePrecheck() {
++        val book = SendDraftBook().also {
++            it.begin("run-1")
++            it.compose(ComposedDraft("5551234", "source value", setOf(dev.pocketagent.agent.SlotName("value"))), "run-1")
++        }
++        val contract = PhoneApprovalContract(book, ownerAuth = OwnerAuth { ApprovalOrigin.Owner })
++        val card = approval()
++        assertNotNull("the composed source body changed before approval",
++            contract.sendGuard().onApprovalSnapshot(card.action, SmsEvidence.withEvidence(smsTree()), card))
++        assertNull(book.current())
++    }
++
++    @Test fun aCorrectRawSmsDraftPreservesItsSourceAndFormattedRecipient() {
++        val source = ComposedDraft("5551234", "周五见", setOf(dev.pocketagent.agent.SlotName("value")))
++        val book = SendDraftBook().also {
++            it.begin("run-1")
++            it.compose(source, "run-1")
++            it.confirmConversation(ConversationRef(pkg, null, "sms:5551234"), "run-1")
++        }
++        val raw = smsTree().copy(elements = smsTree().elements.map {
++            if (it.ref.contains("recipient_text")) it.copy(value = "555-1234") else it
++        })
++        val contract = PhoneApprovalContract(book, ownerAuth = OwnerAuth { ApprovalOrigin.Owner })
++        val card = approval().copy(effectDigest = EffectDigests.compute("555-1234", "周五见"))
++        assertNull(contract.sendGuard().onApprovalSnapshot(card.action, raw, card))
++        assertTrue(book.current()!!.screenSourced)
++        assertNull(contract.sendGuard().check(card.action, raw, card))
++        val plan = dev.pocketagent.agent.AgentPlan("send", "Messages", pkg, "5551234", "", emptyList(),
++            subtasks = listOf(dev.pocketagent.agent.Subtask("fill", "Messages", pkg)))
++        assertEquals(CrossAppSendStage.Decision.Go(pkg, ConversationRef(pkg, null, "sms:5551234")),
++            CrossAppSendStage.decide(plan, source, SmsEvidence.withEvidence(raw)))
++    }
++
+     @Test
+     fun theContractExposesTheRealSmsGuardAndRecipientRef() {
+         val book = SendDraftBook().also { it.begin("run-1") }
+diff --git a/m0c-core/src/main/kotlin/dev/pocketagent/engine/SmsObservationEvidence.kt b/m0c-core/src/main/kotlin/dev/pocketagent/engine/SmsObservationEvidence.kt
+index 4bf095ac..0ade9370 100644
+--- a/m0c-core/src/main/kotlin/dev/pocketagent/engine/SmsObservationEvidence.kt
++++ b/m0c-core/src/main/kotlin/dev/pocketagent/engine/SmsObservationEvidence.kt
+@@ -133,6 +133,11 @@ object SmsObservationEvidence {
+ 
+     private fun recipientRoute(element: Element): String? {
+         val text = element.value?.takeIf { it.isNotBlank() } ?: element.label?.takeIf { it.isNotBlank() } ?: return null
++        return recipientKey(text)
++    }
++
++    /** The adapter's canonical comparison token; text alone is not observed conversation evidence. */
++    fun recipientKey(text: String): String? {
+         val digits = text.filter(Char::isDigit)
+         if (digits.length >= 5) return digits
+         val folded = text.trim().replace(Regex("\\s+"), " ")
+diff --git a/m0c-lib/src/main/java/dev/pocketagent/m0c/M0cService.kt b/m0c-lib/src/main/java/dev/pocketagent/m0c/M0cService.kt
+index 65fcd5b9..9670ebe4 100644
+--- a/m0c-lib/src/main/java/dev/pocketagent/m0c/M0cService.kt
++++ b/m0c-lib/src/main/java/dev/pocketagent/m0c/M0cService.kt
+@@ -3965,6 +3965,15 @@ class M0cService : AccessibilityService() {
+                 debugImeTree()
+             }
+             "windows" -> debugWindows(intent.getIntExtra("display", MAIN_DISPLAY_ID))
++            "refresh-observe" -> {
++                if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
++                    val cleared = android.os.Build.VERSION.SDK_INT >= 33 && clearCache()
++                    recorder.record("capture-cache-refresh", mapOf("cleared" to cleared,
++                        "isAccessibilityTool" to (android.os.Build.VERSION.SDK_INT >= 31 && serviceInfo.isAccessibilityTool)))
++                    Log.i(TAG, "capture-cache-refresh cleared=$cleared tool=${android.os.Build.VERSION.SDK_INT >= 31 && serviceInfo.isAccessibilityTool}")
++                    debugWindows(intent.getIntExtra("display", MAIN_DISPLAY_ID))
++                }
++            }
+             "ownui" -> debugOwnUi()
+             "uidemo" -> debugUiDemo()
+             "clear" -> debugClear()

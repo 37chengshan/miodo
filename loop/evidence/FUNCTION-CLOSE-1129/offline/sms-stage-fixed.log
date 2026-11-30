@@ -1,0 +1,173 @@
+> Task :m0c-core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :m0c-core:processResources NO-SOURCE
+> Task :mika-loop-core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :mika-loop-core:compileKotlin UP-TO-DATE
+> Task :mika-loop-core:compileJava NO-SOURCE
+> Task :mika-loop-core:knowledgeIndex UP-TO-DATE
+> Task :mika-loop-core:processResources UP-TO-DATE
+> Task :mika-loop-core:classes UP-TO-DATE
+> Task :mika-loop-core:jar UP-TO-DATE
+> Task :agent:preBuild UP-TO-DATE
+> Task :agent:preDebugBuild UP-TO-DATE
+> Task :agent:generateDebugBuildConfig UP-TO-DATE
+> Task :agent:generateDebugResources UP-TO-DATE
+> Task :agent:packageDebugResources UP-TO-DATE
+> Task :agent:processDebugNavigationResources UP-TO-DATE
+> Task :agent:parseDebugLocalResources UP-TO-DATE
+> Task :agent:generateDebugRFile UP-TO-DATE
+> Task :m0c-lib:preBuild UP-TO-DATE
+> Task :m0c-lib:preDebugBuild UP-TO-DATE
+> Task :m0c-lib:generateDebugBuildConfig UP-TO-DATE
+> Task :m0c-lib:buildHelperDex UP-TO-DATE
+> Task :m0c-lib:generateDebugResources UP-TO-DATE
+> Task :m0c-lib:packageDebugResources UP-TO-DATE
+> Task :m0c-lib:processDebugNavigationResources UP-TO-DATE
+> Task :m0c-lib:parseDebugLocalResources UP-TO-DATE
+> Task :m0c-lib:generateDebugRFile UP-TO-DATE
+> Task :m0c-lib:javaPreCompileDebug UP-TO-DATE
+> Task :agent:javaPreCompileDebug UP-TO-DATE
+> Task :agent:preDebugUnitTestBuild UP-TO-DATE
+> Task :agent:generateDebugUnitTestStubRFile UP-TO-DATE
+> Task :agent:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :appui:preBuild UP-TO-DATE
+> Task :appui:preDebugBuild UP-TO-DATE
+> Task :appui:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :appui:generateDebugBuildConfig UP-TO-DATE
+> Task :appui:generateDebugResources UP-TO-DATE
+> Task :appui:packageDebugResources UP-TO-DATE
+> Task :voice:preBuild UP-TO-DATE
+> Task :voice:preDebugBuild UP-TO-DATE
+> Task :voice:processDebugNavigationResources UP-TO-DATE
+> Task :appui:processDebugNavigationResources UP-TO-DATE
+> Task :appui:parseDebugLocalResources UP-TO-DATE
+> Task :appui:generateDebugRFile UP-TO-DATE
+> Task :voice:generateDebugResources UP-TO-DATE
+> Task :voice:packageDebugResources UP-TO-DATE
+> Task :voice:parseDebugLocalResources UP-TO-DATE
+> Task :voice:generateDebugRFile UP-TO-DATE
+> Task :voice:javaPreCompileDebug UP-TO-DATE
+> Task :appui:javaPreCompileDebug UP-TO-DATE
+> Task :agent:generateDebugAssets UP-TO-DATE
+> Task :agent:mergeDebugAssets UP-TO-DATE
+> Task :appui:generateDebugAssets UP-TO-DATE
+> Task :m0c-lib:generateDebugAssets UP-TO-DATE
+> Task :m0c-lib:mergeDebugAssets UP-TO-DATE
+> Task :voice:generateDebugAssets UP-TO-DATE
+> Task :voice:mergeDebugAssets UP-TO-DATE
+> Task :appui:mergeDebugAssets UP-TO-DATE
+> Task :appui:compressDebugAssets UP-TO-DATE
+> Task :appui:generateDebugGlobalSynthetics UP-TO-DATE
+> Task :appui:checkDebugDuplicateClasses UP-TO-DATE
+> Task :appui:desugarDebugFileDependencies UP-TO-DATE
+> Task :appui:mergeExtDexDebug UP-TO-DATE
+> Task :agent:mapDebugSourceSetPaths UP-TO-DATE
+> Task :agent:compileDebugLibraryResources UP-TO-DATE
+> Task :agent:writeDebugAarMetadata UP-TO-DATE
+> Task :m0c-lib:writeDebugAarMetadata UP-TO-DATE
+> Task :voice:writeDebugAarMetadata UP-TO-DATE
+> Task :appui:checkDebugAarMetadata UP-TO-DATE
+> Task :appui:mapDebugSourceSetPaths UP-TO-DATE
+> Task :appui:compileDebugNavigationResources UP-TO-DATE
+> Task :appui:mergeDebugResources UP-TO-DATE
+> Task :appui:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :agent:extractDeepLinksDebug UP-TO-DATE
+> Task :agent:processDebugManifest UP-TO-DATE
+> Task :appui:extractDeepLinksDebug UP-TO-DATE
+> Task :m0c-lib:extractDeepLinksDebug UP-TO-DATE
+> Task :m0c-lib:processDebugManifest UP-TO-DATE
+> Task :voice:extractDeepLinksDebug UP-TO-DATE
+> Task :voice:processDebugManifest UP-TO-DATE
+> Task :appui:processDebugMainManifest UP-TO-DATE
+> Task :appui:processDebugManifest UP-TO-DATE
+> Task :appui:processDebugManifestForPackage UP-TO-DATE
+> Task :m0c-lib:mapDebugSourceSetPaths UP-TO-DATE
+> Task :m0c-lib:compileDebugLibraryResources UP-TO-DATE
+> Task :voice:mapDebugSourceSetPaths UP-TO-DATE
+> Task :voice:compileDebugLibraryResources UP-TO-DATE
+> Task :appui:processDebugResources UP-TO-DATE
+> Task :agent:mergeDebugJniLibFolders UP-TO-DATE
+> Task :agent:mergeDebugNativeLibs NO-SOURCE
+> Task :agent:copyDebugJniLibsProjectOnly UP-TO-DATE
+> Task :appui:mergeDebugJniLibFolders UP-TO-DATE
+> Task :m0c-lib:mergeDebugJniLibFolders UP-TO-DATE
+> Task :m0c-lib:mergeDebugNativeLibs NO-SOURCE
+> Task :m0c-lib:copyDebugJniLibsProjectOnly UP-TO-DATE
+> Task :voice:mergeDebugJniLibFolders UP-TO-DATE
+> Task :voice:mergeDebugNativeLibs NO-SOURCE
+> Task :voice:copyDebugJniLibsProjectOnly UP-TO-DATE
+> Task :appui:validateSigningDebug UP-TO-DATE
+> Task :appui:writeDebugAppMetadata UP-TO-DATE
+> Task :appui:writeDebugSigningConfigVersions UP-TO-DATE
+
+> Task :m0c-core:compileKotlin
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-core/src/main/kotlin/dev/pocketagent/engine/SmsObservationEvidence.kt:66:37 Unnecessary safe call on a non-null receiver of type 'Element'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-core/src/main/kotlin/dev/pocketagent/engine/SmsObservationEvidence.kt:67:35 Unnecessary safe call on a non-null receiver of type 'Element'.
+
+> Task :m0c-core:compileJava NO-SOURCE
+> Task :m0c-core:classes UP-TO-DATE
+> Task :m0c-core:jar
+> Task :appui:mergeDebugNativeLibs UP-TO-DATE
+> Task :appui:stripDebugDebugSymbols UP-TO-DATE
+
+> Task :m0c-lib:compileDebugKotlin
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/M0cService.kt:241:45 'val canRetrieveWindowContent: Boolean' is deprecated. Deprecated in Java.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/M0cService.kt:343:25 Unnecessary safe call on a non-null receiver of type '(Mutable)List<CharSequence!>'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/M0cService.kt:426:43 Redundant call of conversion method.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/M0cService.kt:947:51 Unnecessary safe call on a non-null receiver of type 'SparseArray<(Mutable)List<AccessibilityWindowInfo!>!>'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/m0c-lib/src/main/java/dev/pocketagent/m0c/M0cService.kt:2148:47 Unnecessary safe call on a non-null receiver of type 'SparseArray<(Mutable)List<AccessibilityWindowInfo!>!>'.
+
+> Task :m0c-lib:compileDebugJavaWithJavac UP-TO-DATE
+> Task :m0c-lib:processDebugJavaRes UP-TO-DATE
+> Task :m0c-lib:bundleLibRuntimeToDirDebug
+> Task :m0c-lib:bundleLibRuntimeToJarDebug
+> Task :m0c-lib:bundleLibCompileToJarDebug
+
+> Task :agent:compileDebugKotlin
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/EngineSession.kt:3802:45 No cast needed.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/EngineSession.kt:4115:49 Unnecessary safe call on a non-null receiver of type 'M0cService'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/EngineSession.kt:4129:52 Unnecessary safe call on a non-null receiver of type 'M0cService'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/EngineSession.kt:5066:35 Unnecessary safe call on a non-null receiver of type 'M0cService'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/crossapp/CrossAppSendStage.kt:77:24 Unnecessary safe call on a non-null receiver of type 'String'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/main/java/dev/pocketagent/agent/mika/ScreenObservationMedia.kt:389:43 Condition is always 'false'.
+
+> Task :agent:compileDebugJavaWithJavac UP-TO-DATE
+> Task :agent:processDebugJavaRes UP-TO-DATE
+> Task :agent:bundleLibRuntimeToJarDebug
+> Task :agent:bundleLibCompileToJarDebug
+> Task :agent:bundleLibRuntimeToDirDebug
+> Task :voice:compileDebugKotlin
+> Task :voice:compileDebugJavaWithJavac NO-SOURCE
+> Task :voice:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :voice:processDebugJavaRes UP-TO-DATE
+> Task :voice:bundleLibRuntimeToDirDebug UP-TO-DATE
+
+> Task :agent:compileDebugUnitTestKotlin
+w: file:///Users/cc/code/miodo/.wt/backend-close/agent/src/test/java/dev/pocketagent/agent/RunSnapshotOwnershipTest.kt:160:75 Unnecessary non-null assertion (!!) on a non-null receiver of type 'ModelSettings'.
+
+> Task :agent:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :agent:processDebugUnitTestJavaRes UP-TO-DATE
+
+> Task :appui:compileDebugKotlin
+w: file:///Users/cc/code/miodo/.wt/backend-close/appui/src/main/java/dev/pocketagent/appui/MainActivity.kt:505:148 No cast needed.
+w: file:///Users/cc/code/miodo/.wt/backend-close/appui/src/main/java/dev/pocketagent/appui/MainScreenBall.kt:21:40 This annotation is currently applied to the value parameter only, but in the future it will also be applied to field.
+- To opt in to applying to both value parameter and field, add '-Xannotation-default-target=param-property' to your compiler arguments.
+- To keep applying to the value parameter only, use the '@param:' annotation target.
+
+See https://youtrack.jetbrains.com/issue/KT-73255 for more details.
+w: file:///Users/cc/code/miodo/.wt/backend-close/appui/src/main/java/dev/pocketagent/appui/MainScreenBall.kt:31:43 Unnecessary non-null assertion (!!) on a non-null receiver of type 'Row.Task'.
+w: file:///Users/cc/code/miodo/.wt/backend-close/appui/src/main/java/dev/pocketagent/appui/MainScreenBall.kt:32:27 Unnecessary non-null assertion (!!) on a non-null receiver of type 'Row.Task'.
+
+> Task :agent:testDebugUnitTest
+> Task :appui:compileDebugJavaWithJavac
+> Task :appui:processDebugJavaRes UP-TO-DATE
+> Task :appui:dexBuilderDebug UP-TO-DATE
+> Task :appui:mergeProjectDexDebug UP-TO-DATE
+> Task :appui:mergeDebugJavaResource
+> Task :appui:mergeLibDexDebug
+> Task :appui:packageDebug
+> Task :appui:createDebugApkListingFileRedirect UP-TO-DATE
+> Task :appui:assembleDebug
+
+BUILD SUCCESSFUL in 27s
+110 actionable tasks: 18 executed, 92 up-to-date
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.5.0/userguide/configuration_cache_enabling.html

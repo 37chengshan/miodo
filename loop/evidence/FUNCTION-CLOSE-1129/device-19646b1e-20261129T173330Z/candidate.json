@@ -1,0 +1,19 @@
+{
+  "sourceCommit": "19646b1e5c7511214b706ccb35e231751bbd744e",
+  "serial": "emulator-5560",
+  "buildMode": "unseeded debug",
+  "mode": "main",
+  "apkSha256": "f13c04d39fc31b1b4cc8bf00f9795e1007bba608155eb09e6b278b3d24cbd5c8",
+  "apkBytes": 119715498,
+  "sourceTrees": {
+    "agent": "78d386827873b01d3ff24a0e093159e853bf65f1",
+    "mika-loop-core": "613d5a4cd4d0b41fca718be6b0df26660550fa50",
+    "m0c-core": "1ff5ce6f40dc2325401e78a330bb66290091676d",
+    "m0c-lib": "dd76fb9b4f9d052d742610df8b1bcfd071526de4",
+    "voice": "c82fa7dc9bd22b10ca2d0e4765f62cc9c1a6e455",
+    "appui": "5e6980dab657f7e8752fbcfff07dee1844b4faea"
+  },
+  "note": "APK application code is unchanged since full-6; subsequent changes migrate test fixtures to the typed progress contract; full-7 validates the same revision.",
+  "installedApkSha256": "f13c04d39fc31b1b4cc8bf00f9795e1007bba608155eb09e6b278b3d24cbd5c8",
+  "installedHashMatches": true
+}

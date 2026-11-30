@@ -1,0 +1,92 @@
+{
+  "cases": [
+    {
+      "path": "device-19646b1e-20261129T173330Z/approved/msg02/20261130-015344",
+      "case": "msg02",
+      "sourceCommit": "19646b1e5c7511214b706ccb35e231751bbd744e",
+      "manifestRunId": null,
+      "traceRunIds": [
+        "m1-29e8e1dd"
+      ],
+      "verdict": "FAIL",
+      "finalState": "Failed",
+      "timings": {
+        "firstTokenMs": 3576,
+        "runWallMs": 176952,
+        "runWallSource": "engine"
+      },
+      "sentBefore": 5,
+      "sentAfter": 5,
+      "delta": 0,
+      "draftInList": null,
+      "exactlyOneSent": false,
+      "syntheticBodySha256": "610a25ea3abd46588126a6c2f108138a47d4fa839cf000617374262724ddd1e2",
+      "journalStageCounts": {
+        "intent": 4,
+        "dispatched": 4,
+        "completed": 4,
+        "reported": 4
+      }
+    },
+    {
+      "path": "device-19646b1e-20261129T173330Z/regression/msg01/20261130-013425",
+      "case": "msg01",
+      "sourceCommit": "19646b1e5c7511214b706ccb35e231751bbd744e",
+      "manifestRunId": null,
+      "traceRunIds": [
+        "m1-322629a8"
+      ],
+      "verdict": "PASS",
+      "finalState": "Done",
+      "timings": {
+        "firstTokenMs": 2403,
+        "runWallMs": 98634,
+        "runWallSource": "engine"
+      },
+      "sentBefore": 5,
+      "sentAfter": 5,
+      "delta": 0,
+      "draftInList": true,
+      "exactlyOneSent": null,
+      "syntheticBodySha256": "5139d1962bbc5256222e27ff4ca573090bbeb3b609c78b168bb075a750cb7a70",
+      "journalStageCounts": {
+        "intent": 6,
+        "dispatched": 6,
+        "completed": 6,
+        "reported": 6
+      }
+    },
+    {
+      "path": "device-19646b1e-20261129T173330Z/regression/msg02/20261130-013926",
+      "case": "msg02",
+      "sourceCommit": "19646b1e5c7511214b706ccb35e231751bbd744e",
+      "manifestRunId": null,
+      "traceRunIds": [
+        "m1-ea3b0314"
+      ],
+      "verdict": "BLOCKED",
+      "finalState": "Running",
+      "timings": {
+        "firstTokenMs": 2646,
+        "runWallMs": 195401,
+        "runWallSource": "harness"
+      },
+      "sentBefore": 5,
+      "sentAfter": 5,
+      "delta": 0,
+      "draftInList": null,
+      "exactlyOneSent": false,
+      "syntheticBodySha256": "610a25ea3abd46588126a6c2f108138a47d4fa839cf000617374262724ddd1e2",
+      "journalStageCounts": {
+        "intent": 6,
+        "dispatched": 5,
+        "completed": 5,
+        "reported": 5,
+        "approval_requested": 1,
+        "denied": 1
+      }
+    }
+  ],
+  "note": "Raw manifests/verdicts unchanged; run IDs derive from current trace; no new sent rows in these trials.",
+  "productionReady": false
+}

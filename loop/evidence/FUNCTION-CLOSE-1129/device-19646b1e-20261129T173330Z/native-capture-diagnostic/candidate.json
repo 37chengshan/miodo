@@ -1,0 +1,7 @@
+{
+  "baseCommit": "19646b1e5c7511214b706ccb35e231751bbd744e",
+  "workingTree": true,
+  "build": "unseeded debug",
+  "apkSha256": "242c70d884d2f11e7e6560827e4663c13055aa4d624d80a34ffc78e0e55f8849",
+  "purpose": "Read-only cache/collection diagnostic; no model or sending"
+}

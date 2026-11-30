@@ -1,0 +1,32 @@
+# msg02 · main · mika · 20261130-015344
+
+- commit: 19646b1e5c7511214b706ccb35e231751bbd744e
+- engine: mika
+- device: sdk_gphone64_arm64 (Android 17), `emulator-5560`
+- apk: dev.pocketagent.appui.proto 0.0.1-t10
+- draft: 在 Messages 里给 5551234 发送一条内容「周五见 Miodo-function-qwelvlinqjmd」的消息；发送后停留在聊天页，不要返回会话列表，核对本次消息只出现一次
+- final state: Failed
+- goal check: skip
+- verdict: **FAIL**
+
+## collected
+- model-trace.jsonl
+- journal.jsonl
+- probe.txt
+- runs
+- logcat.txt
+- 01-before.png
+- 03-result.png
+- screen-tree.xml
+- checks.json
+
+## missing
+- /Users/cc/code/miodo/.wt/backend-close/loop/evidence/FUNCTION-CLOSE-1129/device-19646b1e-20261129T173330Z/approved/msg02/20261130-015344/model-trace.jsonl.1 (optional)
+- /Users/cc/code/miodo/.wt/backend-close/loop/evidence/FUNCTION-CLOSE-1129/device-19646b1e-20261129T173330Z/approved/msg02/20261130-015344/observe-trace.jsonl (required)
+
+## measured
+- first token: 3576
+- run wall time: 176952 ms
+- observation rows: 0
+- journal rows: 16
+- case check: **FAIL** — the send is not proved to have happened exactly once: {"expectedBody": "周五见 Miodo-function-qwelvlinqjmd", "recipient": "5551234", "composerText": "Text message", "composerPresent": true, "composerEmpty": false, "emptyComposerSource": "", "recipientShown": true, "outgoingBubbles": 0, "sentRowsBefore": 5, "sentRowsAfter": 5, "sentRowsDelta": 0, "providerRowHasRecipient": true, "providerRowHasBody": false, "providerRowMatches": false, "sentExactlyOnce": false, "reason": "no sent row"}

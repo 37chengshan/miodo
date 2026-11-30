@@ -1,0 +1,5 @@
+STATE=Running
+WAITING=none
+CROSS_APP=none
+LAST_REJECTED=none
+Current 打开 Messages

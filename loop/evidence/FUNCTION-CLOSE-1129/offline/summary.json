@@ -1,0 +1,56 @@
+{
+  "sourceCommit": "9beaf015a00c7bee875eb8a0e4e3469686b1a5b7",
+  "modules": {
+    "agent": {
+      "tests": 2509,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 1
+    },
+    "mika-loop-core": {
+      "tests": 1579,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "m0c-core": {
+      "tests": 799,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "m0c-lib": {
+      "tests": 438,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "voice": {
+      "tests": 262,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "appui": {
+      "tests": 760,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  },
+  "total": {
+    "tests": 6347,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 1
+  },
+  "testTaskLines": [
+    "> Task :mika-loop-core:test UP-TO-DATE",
+    "> Task :m0c-core:test",
+    "> Task :m0c-core:test",
+    "> Task :m0c-lib:testDebugUnitTest",
+    "> Task :voice:testDebugUnitTest",
+    "> Task :agent:testDebugUnitTest",
+    "> Task :appui:testDebugUnitTest"
+  ]
+}
