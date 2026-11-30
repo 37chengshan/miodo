@@ -154,6 +154,9 @@ internal fun Conversation(
     Box(Modifier.fillMaxSize()) {
         val reduce = rememberReducedMotion()
         val sides = remember(shown) { shown.map { bubbleSide(it) } }
+        // U3: a run waiting on the owner (a question, a takeover, an approval) — nothing is thinking meanwhile.
+        val ownerWait = shown.any { it is Row.Task && projectedState(it, taskRuns[it.id]).let { s ->
+            s == dev.pocketagent.agent.TaskState.NeedsYou || s == dev.pocketagent.agent.TaskState.YourTurn } }
         val statusTop = WindowInsets.statusBars.getTop(LocalDensity.current).toFloat()
         LazyColumn(
             Modifier.fillMaxSize()
@@ -260,14 +263,16 @@ internal fun Conversation(
                                 projected = taskRuns[row.id],
                             )
                         }
-                        is Row.Thought -> ThoughtRow(row.text, row.startedAt, row.endedAt)
+                        // U3: a thought left open while the run waits on the owner is not still thinking.
+                        is Row.Thought -> if (ownerWait && row.endedAt == null) ThoughtRow(row.text, row.startedAt, row.startedAt, timed = false)
+                            else ThoughtRow(row.text, row.startedAt, row.endedAt)
                     }
                 }
             }
             item(key = "thinking") {
                 val since = remember(ui.thinking) { System.currentTimeMillis() }
                 val ownRow = rows.any { it is Row.Thought && it.endedAt == null }
-                AnimatedVisibility(ui.thinking && !ownRow, enter = fadeIn(Physics.quick()), exit = fadeOut(Physics.quick())) {
+                AnimatedVisibility(ui.thinking && !ownRow && !ownerWait, enter = fadeIn(Physics.quick()), exit = fadeOut(Physics.quick())) {
                     Box(Modifier.padding(top = BETWEEN_GROUPS)) { ThoughtRow("", since, null) }
                 }
             }
@@ -303,5 +308,7 @@ private fun TaskStatusLine(task: Row.Task, projected: TaskRunCard?, lead: Row.Th
         .filter { it.isNotBlank() }.joinToString("\n\n")
     val end = if (live) null else (projected?.endedAtMs ?: task.endedAt ?: start)
     val mode = when { waits -> DotMode.Waiting; label != null -> DotMode.Working; else -> DotMode.Thinking }
-    ThoughtRow(if (live) thought?.text.orEmpty() else reasoning, start, end, liveLabel = label, liveMode = mode)
+    // U3 (11-29 walk): a wait on the owner is not thinking time; "正在思考 · 403 秒" while a question sat unanswered
+    // read as the agent being slow. The wait says what it waits for, without a counter.
+    ThoughtRow(if (live) thought?.text.orEmpty() else reasoning, start, end, timed = !waits, liveLabel = label, liveMode = mode)
 }

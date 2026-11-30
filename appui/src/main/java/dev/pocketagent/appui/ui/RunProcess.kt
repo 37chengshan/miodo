@@ -8,6 +8,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.border
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -54,6 +55,7 @@ import dev.pocketagent.agent.StepKind
 import dev.pocketagent.agent.StepState
 import dev.pocketagent.agent.TaskActivity
 import dev.pocketagent.agent.ToolActivityState
+import dev.pocketagent.agent.runui.RunResult
 import dev.pocketagent.agent.runui.StepUiState
 import dev.pocketagent.agent.runui.TaskRunCard
 import dev.pocketagent.agent.runui.ToolOutcome
@@ -65,7 +67,18 @@ import dev.pocketagent.appui.glass.rememberReducedMotion
  * of what the model thought and which tools it called. Which thought belongs to which step is not known yet (that
  * needs the process contract, GPT-SMC-PLAN-1 §4), so the log is never spread over the steps by guessing.
  */
-internal data class ProcessStep(val text: String, val state: StepState?, val inserted: Boolean = false)
+internal data class ProcessStep(
+    val text: String,
+    val state: StepState?,
+    val inserted: Boolean = false,
+    /**
+     * U2 (11-29 walk): done only because the model said it moved on. Mika marks every step before the one it names
+     * as done; nothing checked them. A failed alarm card showed all four steps green, and an SMS run waiting for the
+     * owner showed "发送短信 ✓" with nothing sent. A claimed step is passed, not proven: a quiet tick, no green, until
+     * the run itself ends done.
+     */
+    val claimed: Boolean = false,
+)
 
 internal sealed interface ProcessLog {
     val at: Long
@@ -112,7 +125,8 @@ internal fun processOf(task: Row.Task): ProcessView {
  */
 internal fun processOf(card: TaskRunCard): ProcessView {
     val steps = card.plan.mapIndexed { i, line ->
-        ProcessStep(line, card.stepStates.getOrNull(i)?.takeIf { it != StepUiState.Pending }?.toStepState())
+        val state = card.stepStates.getOrNull(i)?.takeIf { it != StepUiState.Pending }?.toStepState()
+        ProcessStep(line, state, claimed = state == StepState.Done && card.result != RunResult.Done)
     }
     val thoughts = card.thoughts.map { ProcessLog.Thought(it.text, it.atMs, it.atMs.takeIf { _ -> it.done }, timed = false) }
     val tools = card.tools.map { ProcessLog.Tool(toolLine(it.outcome), listOf(it.name, it.summary), it.atMs, it.outcome == ToolOutcome.Running) }
@@ -207,7 +221,7 @@ private fun StepRail(steps: List<ProcessStep>, tone: Tone, over: Boolean, fold: 
             key(hidden + i) {
                 val prevDone = if (i == 0) hidden > 0 else shown[i - 1].state == StepState.Done
                 RailRow(first = index == 0, last = index == rows - 1, inserted = s.inserted, reached = prevDone, done = s.state == StepState.Done,
-                    mark = { StepMark(s.state, tone, over, s.inserted) }) {
+                    claimed = s.claimed, mark = { StepMark(s.state, tone, over, s.inserted, s.claimed) }) {
                     StepText(s, if (s.state == StepState.Current) detail else null, live = !over && tone == Tone.Blue)
                 }
             }
@@ -224,11 +238,13 @@ private fun RailRow(
     reached: Boolean = false,
     /** This step is done: the line out of its mark is filled. */
     done: Boolean = false,
+    /** U2: done by the model's word only; the line fills in grey, not green. */
+    claimed: Boolean = false,
     mark: @Composable () -> Unit = { Canvas(Modifier.size(MARK)) { drawCircle(Color.Gray.copy(alpha = .35f), radius = 2.dp.toPx()) } },
     content: @Composable () -> Unit,
 ) {
     val line = tint.line
-    val fillColor = tint.green
+    val fillColor = if (claimed) tint.secondaryLabel.copy(alpha = .5f) else tint.green
     val reduce = rememberReducedMotion()
     // The rail is the progress (tt 11-28: operation motion): a finished step fills the line down to the next mark,
     // out of the tick first, then into the next mark.
@@ -275,7 +291,7 @@ private fun StepText(s: ProcessStep, detail: String?, live: Boolean = false) {
  * Every mark sits on the card's colour so the rail does not run through it.
  */
 @Composable
-private fun StepMark(state: StepState?, tone: Tone, over: Boolean, inserted: Boolean) {
+private fun StepMark(state: StepState?, tone: Tone, over: Boolean, inserted: Boolean, claimed: Boolean = false) {
     val t = tint
     val accent = when (tone) { Tone.Blue -> t.blue; Tone.Amber -> t.amber; Tone.Plain -> t.green }
     val size = if (inserted) 14.dp else MARK
@@ -287,7 +303,11 @@ private fun StepMark(state: StepState?, tone: Tone, over: Boolean, inserted: Boo
     LaunchedEffect(state) { if (k.value < 1f) k.animateTo(1f, spring(0.55f, 420f)) }
     val working = (state == StepState.Current) && !over && tone == Tone.Blue
     Box(Modifier.size(size).clip(CircleShape).background(t.card), contentAlignment = Alignment.Center) {
-        when (state) {
+        when {
+            state == StepState.Done && claimed -> Box(Modifier.fillMaxSize().clip(CircleShape)
+                .border(1.5.dp, t.secondaryLabel.copy(alpha = .55f), CircleShape), contentAlignment = Alignment.Center) {
+                GlyphIcon(Glyph.Check, t.secondaryLabel, size = if (inserted) 9.dp else IconSize.micro, weight = IconStroke.regular) }
+            else -> when (state) {
             StepState.Done -> Box(Modifier.fillMaxSize().graphicsLayer { val s = 0.4f + 0.6f * k.value; scaleX = s; scaleY = s }
                 .clip(CircleShape).background(t.green).drawWithContent {
                     // The tick is revealed left to right, after the disc has mostly grown.
@@ -313,6 +333,7 @@ private fun StepMark(state: StepState?, tone: Tone, over: Boolean, inserted: Boo
                 }
             }
             null -> Canvas(Modifier.fillMaxSize()) { drawCircle(t.secondaryLabel.copy(alpha = .45f), radius = 2.5.dp.toPx()) }
+            }
         }
     }
 }

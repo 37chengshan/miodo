@@ -10,6 +10,13 @@ import dev.pocketagent.appui.R
 import dev.pocketagent.appui.glass.Shaders
 import dev.pocketagent.appui.ui.LocalTint
 import dev.pocketagent.appui.ui.ProcessLog
+import dev.pocketagent.appui.ui.ProcessStep
+import dev.pocketagent.appui.ui.ownerReason
+import dev.pocketagent.appui.ui.processOf
+import dev.pocketagent.agent.StepState
+import dev.pocketagent.agent.runui.RunResult
+import dev.pocketagent.agent.runui.StepUiState
+import dev.pocketagent.agent.runui.TaskRunCard
 import dev.pocketagent.appui.ui.ProcessView
 import dev.pocketagent.appui.ui.RunProcess
 import dev.pocketagent.appui.ui.Tint
@@ -51,6 +58,32 @@ class RunProcessToolLineGateTest {
         )), running = false, over = true, open = true)
         compose.onNodeWithText(ctx.getString(R.string.run_ui_tool_committed, ctx.getString(R.string.tool_tap))).assertExists()
         assertEquals(0, compose.onAllNodesWithText("{", substring = true).fetchSemanticsNodes().size)
+    }
+
+    /** U2 (11-29 walk): the model's "I moved on" is not proof; only a run that ended done turns its steps green. */
+    @Test
+    fun stepsTheModelClaimedAreNotShownAsProvenUnlessTheRunEndedDone() {
+        val base = TaskRunCard(runId = "m1", taskRowId = 1L, title = "t", app = "信息", plan = listOf("打开信息", "发送短信", "确认"),
+            stepStates = listOf(StepUiState.Done, StepUiState.Done, StepUiState.Current), thoughts = emptyList(), tools = emptyList(),
+            phase = dev.pocketagent.agent.runui.TaskRunPhase.Question, startedAtMs = 0L, seq = 1L)
+        val waiting = processOf(base).steps
+        assertEquals(listOf(true, true, false), waiting.map { it.claimed })
+        assertEquals(StepState.Done, waiting[1].state)
+        val failed = processOf(base.copy(result = RunResult.Failed)).steps
+        assertEquals(listOf(true, true, false), failed.map { it.claimed })
+        val done = processOf(base.copy(result = RunResult.Done)).steps
+        assertEquals(listOf(false, false, false), done.map { it.claimed })
+        show(ProcessView(waiting, emptyList()), running = true, over = false, open = false)
+        compose.onNodeWithText("发送短信").assertExists()
+    }
+
+    /** U1 (11-29 walk): "app_closed_by_system" sat in the SMS card's footer. A rule name never reaches the owner. */
+    @Test
+    fun aRuleNameIsNeverTheCardsReason() {
+        assertEquals(null, ownerReason("app_closed_by_system"))
+        assertEquals(null, ownerReason("vd-escape"))
+        assertEquals("信息 被系统关掉了", ownerReason("信息 被系统关掉了"))
+        assertEquals("Messages was closed by the system.", ownerReason("Messages was closed by the system."))
     }
 
     @Test

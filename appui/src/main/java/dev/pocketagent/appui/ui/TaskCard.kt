@@ -166,7 +166,7 @@ fun TaskCard(
                 BasicText(task.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = ink, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
                 val took = ((projected?.endedAtMs ?: task.endedAt ?: now) - task.startedAt).coerceAtLeast(0) / 1000
                 val clock = "%d:%02d".format(took / 60, took % 60)
-                val reasonText = projected?.reason ?: task.reason
+                val reasonText = ownerReason(projected?.reason ?: task.reason)
                 val progress = LocalRunProgress.current
                 val ctx = androidx.compose.ui.platform.LocalContext.current
                 val waitReason = progress?.reason?.takeIf { blue }
@@ -237,8 +237,8 @@ fun TaskCard(
         val process = remember(task, projected) { if (projected != null) processOf(projected) else processOf(task) }
         if (isOpen || over) RunProcess(process, running = blue, over = over, open = isOpen, tone = tone)
         // A local read: the card comes from another module, so the property cannot be smart-cast.
-        val projectedReason = projected?.reason
-        if (isOpen && projectedReason != null && projected.phase == TaskRunPhase.Result) {
+        val projectedReason = ownerReason(projected?.reason)
+        if (isOpen && projectedReason != null && projected?.phase == TaskRunPhase.Result) {
             BasicText(projectedReason, style = TextStyle(color = soft, fontSize = IosType.footnote))
         }
     }
@@ -407,6 +407,13 @@ internal fun taskCardSubtitle(
     state == TaskState.Stopped -> stoppedFallback
     else -> waitLine?.let { "$it · $clock" } ?: clock
 }
+
+/**
+ * U1 (11-29 walk): a rule name (app_closed_by_system) is a log word. If one ever reaches the card, the card says
+ * nothing about why rather than show it; the subtitle then falls back to its own "didn't get done" line.
+ */
+private val RULE_NAME = Regex("[a-z][a-z0-9]*([_:-][a-z0-9]+)+")
+internal fun ownerReason(reason: String?): String? = reason?.takeUnless { RULE_NAME.matches(it.trim()) }
 
 internal fun projectedState(task: Row.Task, projected: TaskRunCard?): TaskState = when (projected?.phase) {
     TaskRunPhase.Working -> if (projected.approval != null) TaskState.NeedsYou else TaskState.Running

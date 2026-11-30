@@ -5728,10 +5728,16 @@ class EngineSession(
             val rule = ended.detail?.takeIf { Regex("[a-z]{1,20}(_[a-z0-9]{1,20}){1,6}").matches(it) } ?: "-"
             Log.i("EngineSession", "run-ended run=$runId reason=${ended.reason} rule=$rule")
         }
+        // U1 (11-29 walk): the card's reason is the owner's sentence. The handback's detail is the rule name
+        // (app_closed_by_system), which is for the log line above, not for the card's footer.
+        val cardReason = (result as? dev.pocketagent.agent.display.LoopResult.HandedBack)?.let { back ->
+            (timedOutKey(back) ?: actionOutcomeKey(back.detail) ?: LoopOutcome.cardKey(back.reason))?.let { texts.text(it) }
+                ?: handbackReason(back.reason, p)
+        }
         mikaTimelines.remove(runId)?.finish(
             if (result is dev.pocketagent.agent.display.LoopResult.Done) dev.pocketagent.agent.runui.RunResult.Done
             else dev.pocketagent.agent.runui.RunResult.Failed,
-            clock(), reason = (result as? dev.pocketagent.agent.display.LoopResult.HandedBack)?.detail,
+            clock(), reason = cardReason,
             answer = (result as? dev.pocketagent.agent.display.LoopResult.Done)?.answer,
         )
         // c13b R5: the run's meter is no longer anyone's to pause.
@@ -5778,10 +5784,6 @@ class EngineSession(
             }
         }
 
-        val cardReason = (result as? dev.pocketagent.agent.display.LoopResult.HandedBack)?.let { back ->
-            (timedOutKey(back) ?: actionOutcomeKey(back.detail) ?: LoopOutcome.cardKey(back.reason))?.let { texts.text(it) }
-                ?: handbackReason(back.reason, p)
-        }
         val endedAt = clock()
         mutable.update { LoopOutcome.finish(it, result, endedAt, cardReason) }
         // Only the model's own words (an answer it reached). Everything else the run says about its ending is
