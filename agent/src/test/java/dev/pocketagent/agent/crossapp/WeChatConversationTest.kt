@@ -15,6 +15,7 @@ import dev.pocketagent.contracts.Window
 import dev.pocketagent.contracts.WindowType
 import dev.pocketagent.engine.SendProblem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -96,6 +97,22 @@ class WeChatConversationTest {
             (read as ConversationRead.Found).ref,
         )
         assertEquals("the title element is the card's ref", "title", WeChatConversation.titleElement(chat())?.ref)
+    }
+
+    @Test
+    fun aTitleOnlyReadRemainsTheWeakPathAndNeverGetsAVersionedRoute() {
+        val read = WeChatConversation.readWeakTitle(chat())
+        assertTrue(read is ConversationRead.Found)
+        assertEquals(
+            "the visible title keeps the weak route for display only",
+            "wechat-title:妈妈",
+            (read as ConversationRead.Found).ref.route,
+        )
+        assertTrue(
+            "a visible title is not a strong identity",
+            WeChatConversation.read(chat()) is ConversationRead.Found,
+        )
+        assertFalse((WeChatConversation.read(chat()) as ConversationRead.Found).ref.route.startsWith("wechat-id:v1:"))
     }
 
     @Test

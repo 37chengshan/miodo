@@ -8,15 +8,18 @@ import dev.pocketagent.engine.ObservationFacts
 /**
  * The conversation proof for WeChat's own chat page.
  *
- * Mika's WeChat guide records the shape: WeChat's list and chat pages are self-drawn, and on a phone where its
- * own accessibility mode is off the tree is empty. When it is on, the page exposes the contact/group title at the
- * top and the message box at the bottom. This adapter reads those two facts and nothing else; the app has no
- * route marker of the inbox kind, so the title is the identity WeChat gives us.
+ * WeChat's list and chat pages are self-drawn, and on a phone where its own accessibility mode is off the tree is
+ * empty. When it is on, the page exposes the contact/group title at the top and the message box at the bottom.
  *
- * The proof is deliberately not relaxed: the title must be the recipient on the card, the draft must be the words
- * in the visible input, and the owner still answers the fingerprint card. A title-only route has the known limit
- * that two contacts with the same display name are indistinguishable; the approval card shows the title the
- * owner is confirming, and the guard refuses when it changes between card and tap.
+ * Two read paths are deliberately separate:
+ *  - [readWeakTitle] reads a visible title. It is display evidence only, keeps the old `wechat-title:` route, and
+ *    can never become a strong identity.
+ *  - [read] accepts a [WeChatIdentityProof] from a trusted producer. Only a proof with account scope, contact/group
+ *    kind, an independent conversation key and the same frame/window/navigation binding yields a versioned
+ *    `wechat-id:v1:` route. Missing or untrusted evidence falls back to the weak title path; collisions are
+ *    ambiguous and binding mismatches are unreadable.
+ *
+ * The owner still answers the fingerprint card in W3. This adapter never guesses a route from a title string.
  */
 object WeChatConversation {
 
@@ -36,7 +39,43 @@ object WeChatConversation {
     private val UNREAD = Regex("^[(（\\[]\\s*\\d+\\s*[)）\\]]\\s*")
 
     /** Which conversation this screen shows, or why it cannot say. */
-    fun read(observation: Observation, requireInput: Boolean = false): ConversationRead {
+    fun read(
+        observation: Observation,
+        requireInput: Boolean = false,
+        proof: WeChatIdentityProof? = null,
+        frame: WeChatIdentityFrame? = null,
+    ): ConversationRead {
+        if (ObservationFacts.foregroundPackage(observation) != PACKAGE) return ConversationRead.Unreadable
+        val title = titleElement(observation) ?: return ConversationRead.Unreadable
+        val candidates = titleCandidates(observation)
+        if (candidates.size > 1) return ConversationRead.Ambiguous
+        if (requireInput && inputElement(observation) == null) return ConversationRead.Unreadable
+        if (proof != null) {
+            val current = frame ?: WeChatIdentityFrame.of(observation)
+            when (proof.assess(titlePresent = true, currentFrame = current)) {
+                WeChatIdentityStrength.STRONG -> {
+                    val route = proof.strongRoute(titlePresent = true, currentFrame = current)
+                        ?: return ConversationRead.Unreadable
+                    return ConversationRead.Found(
+                        ConversationRef(
+                            pkg = PACKAGE,
+                            activity = ObservationFacts.foregroundWindow(observation)?.activity,
+                            route = route,
+                        ),
+                    )
+                }
+                WeChatIdentityStrength.AMBIGUOUS -> return ConversationRead.Ambiguous
+                WeChatIdentityStrength.REFUSE -> return ConversationRead.Unreadable
+                WeChatIdentityStrength.WEAK -> Unit
+            }
+        }
+        // The title path is deliberately separate and deliberately weak. It keeps the old `wechat-title:` route
+        // for display/read compatibility; no caller may treat it as a strong identity or upgrade it in place.
+        return readWeakTitle(observation, requireInput = requireInput)
+    }
+
+    /** The visible-title-only reader. This is the weak path; it never consults or produces a strong proof. */
+    fun readWeakTitle(observation: Observation, requireInput: Boolean = false): ConversationRead {
         if (ObservationFacts.foregroundPackage(observation) != PACKAGE) return ConversationRead.Unreadable
         val title = titleElement(observation) ?: return ConversationRead.Unreadable
         val candidates = titleCandidates(observation)
