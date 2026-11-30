@@ -1,0 +1,11 @@
+# synthetic only: a group is a separate kind, never inferred from a contact
+account=synthetic-account-a
+kind=GROUP
+key=synthetic-group-a
+source=HOST_NAVIGATION
+display=4
+lease=synthetic-lease-a
+window=10
+pkg=com.tencent.mm
+frame=synthetic-frame-a
+navigation=synthetic-navigation-group
