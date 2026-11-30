@@ -43,7 +43,8 @@ class PhoneApprovalContract(
     }
 
     /** The production send guard for Lane C's SMS stage. Phone/share use the engine's own gate. */
-    fun sendGuard(): SendGuard = DraftSendGuard(
+    fun sendGuard(): SendGuard {
+        val base = DraftSendGuard(
         approved = { drafts.current() },
         handsOff = handsOff,
         ledger = ledger,
@@ -51,7 +52,28 @@ class PhoneApprovalContract(
         bubbles = SmsEvidence.bubbles(),
         ownerAuth = ownerAuth,
         record = { drafts.recordTicket(it) },
+        requireProvenConversation = true,
+        conversationMatches = drafts::conversationMatches,
     )
+        return object : SendGuard by base {
+            override fun check(request: ActionRequest, fresh: dev.pocketagent.contracts.Observation, approval: dev.pocketagent.contracts.Approval?) =
+                base.check(request, SmsEvidence.withEvidence(fresh), approval)
+
+            override fun onApprovalSnapshot(request: ActionRequest, observation: dev.pocketagent.contracts.Observation, approval: dev.pocketagent.contracts.Approval?): dev.pocketagent.engine.SendProblem? {
+                val observed = SmsEvidence.withEvidence(observation)
+                drafts.composition()?.let { composed ->
+                    CrossAppSendStage.cardProblem(composed, request.target.pkg, observed, base.isSend(request, observed))?.let { return it }
+                }
+                return base.onApprovalSnapshot(request, observed, approval)
+            }
+
+            override fun requiresOwner(request: ActionRequest, observation: dev.pocketagent.contracts.Observation): Boolean =
+                drafts.composition() != null || base.requiresOwner(request, SmsEvidence.withEvidence(observation))
+
+            override fun onDispatchAuthorized(request: ActionRequest, approval: dev.pocketagent.contracts.Approval?, fresh: dev.pocketagent.contracts.Observation) =
+                base.onDispatchAuthorized(request, approval, SmsEvidence.withEvidence(fresh))
+        }
+    }
 
     fun conversations(): ConversationReader = SmsEvidence.conversations()
 

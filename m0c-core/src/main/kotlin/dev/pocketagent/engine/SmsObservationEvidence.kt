@@ -133,6 +133,11 @@ object SmsObservationEvidence {
 
     private fun recipientRoute(element: Element): String? {
         val text = element.value?.takeIf { it.isNotBlank() } ?: element.label?.takeIf { it.isNotBlank() } ?: return null
+        return recipientKey(text)
+    }
+
+    /** The adapter's canonical comparison token; text alone is not observed conversation evidence. */
+    fun recipientKey(text: String): String? {
         val digits = text.filter(Char::isDigit)
         if (digits.length >= 5) return digits
         val folded = text.trim().replace(Regex("\\s+"), " ")

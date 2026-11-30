@@ -39,15 +39,21 @@ object CrossAppSendStage {
         if (screen == null || ObservationFacts.foregroundPackage(screen) != pkg) {
             return Decision.Refuse(CrossAppProblem.SlotMissing, "front")
         }
-        if (ObservationFacts.body(screen, pkg) != composed.body) {
+        val observed = SmsEvidence.withEvidence(screen)
+        if (ObservationFacts.body(observed, pkg) != composed.body) {
             return Decision.Refuse(CrossAppProblem.DraftChanged, "body")
         }
         // 11-22 (OCR): the draft's recipient is the plan's own, so the check above never looks at the screen. Where
         // the app names the open conversation (a title carrying its route, `conv:<route>`), it must be the planned
         // person; where it does not, the approval card still shows whoever is on screen for the owner to confirm.
         // The route is published as chat evidence on a device (the synthetic fixtures carry it in the ref).
-        val open = screen.elements.firstOrNull { it.pkg == pkg && it.visible && isRoute(it) }?.label
-        if (!open.isNullOrBlank() && open.trim() != plan.to.trim()) {
+        val conversation = (conversations.of(observed) as? ConversationRead.Found)?.ref
+        val open = observed.elements.firstOrNull { it.pkg == pkg && it.visible && isRoute(it) }?.label
+        val recipientMatches = if (SmsEvidence.isSms(observed)) {
+            val key = dev.pocketagent.engine.SmsObservationEvidence.recipientKey(plan.to)
+            key != null && conversation?.route == SmsEvidence.ROUTE_PREFIX.removePrefix(ConversationReader.TITLE_ROUTE_PREFIX) + key
+        } else open.isNullOrBlank() || open.trim() == plan.to.trim()
+        if (!recipientMatches) {
             return Decision.Refuse(CrossAppProblem.DraftChanged, "recipient_on_screen")
         }
         // a15: what this check confirmed is fixed here, not re-read at card time. Between this decision and the
@@ -55,7 +61,6 @@ object CrossAppSendStage {
         // one and the dispatch would verify against it, so the owner's confirmation would belong to a different
         // recipient. The route is the app's own identity for the conversation (`ConversationReader`), so a reorder
         // inside the same conversation does not change it.
-        val conversation = (conversations.of(screen) as? ConversationRead.Found)?.ref
         // WeChat's title is the route we have; the planned recipient must be that title. A general reader's
         // synthetic `conv:` route names a conversation but does not carry WeChat's title-only risk.
         if (conversation?.pkg == WeChatConversation.PACKAGE) {
@@ -82,7 +87,7 @@ object CrossAppSendStage {
         // The stage's one job is the send itself; any other sensitive tap would be approved without a ledger record.
         if (!isSend) return SendProblem.UnrecognisedControl
         val draft = composed ?: return SendProblem.NotApproved
-        val body = ObservationFacts.body(screen, pkg) ?: return null
+        val body = ObservationFacts.body(SmsEvidence.withEvidence(screen), pkg) ?: return null
         return if (body == draft.body) null else SendProblem.BodyChanged
     }
 
