@@ -154,3 +154,19 @@ A1 A2 A4 A5 B1 B3 D1 D2 D3 E1（UI/配对/帧拷贝/诊断）；F4 canTakeScreen
 - 深色模式：液态玻璃按钮/输入框、渐变背景、琥珀横幅正常。
 - **给后端（Codex）**：运行中状态行出现模型原始思考「Title: "查看已连接的WiFi"」。这是思考流里的标题行被当成 live thought 显示了，应在后端产出 thought 时滤掉，UI 不做字符串过滤。
 - 次要：完成态「Thought for 53s」比任务「Done in 0:46」还长（思考时间含计划阶段），先不改。
+
+
+## 20:13 (11-29) — View process 闪退修复 + vivo 本轮就绪（vivo-int a1f54baa）
+- tt 19:31：Gemini 用不了，停用；先测这一轮，微信并行补。
+- 32e890b1：release 包点「View process」闪退（MissingFormatArgumentException '%2$s'，RunProcess 只传了工具名）→ 两处工具行共用 toolText；RunProcessToolLineGateTest 修前红、修后绿。
+- 8f8a56e0：展开后工具行是原始 JSON（Mika summary = 参数/结果 JSON）+ Mika 的 phone_* 名字落到「A step」→ 行只写「工具名 · 结果」，phone_* 映射到已有词（点击/输入/滑动/返回/读取/按键，phone_app_after_task = 收尾）。
+- 验证：appui 762/0（另有一次全套里 PairingPageGateTest 偶发 2 failed，单跑 8/8）；vivo-int 97bc7f34 全模块 `gradle test` EXIT=0；seeded release a1f54baa 在 emulator-5558（API 37）真任务 0:55 完成、答 AndroidWifi，View process 显示「Open app · done / Tap · done」，crash buffer 为空。
+- **测试注意**：`uiautomator dump`（以及任何 UiAutomation 工具）每跑一次都会把 M0cService 断开重连（svc-destroy/svc-connected），任务读屏读到 0 元素就会判 app_closed_by_system。vivo 上任务运行中不要用 dump/快照轮询，用截图 + logcat。
+- 微信：Codex（msg_c67ca297382a）只写 omp 用的方案 loop/specs/WECHAT-ID-1129.md + 今晚 vivo 证据采集清单；omp 实现，主控合并。
+- 下一批（不挡本轮）：
+  1. 失败卡片副标题和底部直接显示宿主规则码（app_closed_by_system 等），要换成人话（EngineSession 已有 TextKey.ReasonAppClosed，通知那里是对的）。
+  2. 「engine not responding」通知在下一次任务成功后还挂着（重启后才消失）。
+  3. 重启 app 后恢复的对话：任务卡只剩 1 步，工具行丢失（重启前 3 步）。
+  4. 步骤标题在后端就被截成「Tap Network and…」，卡片明明还有空间。
+  5. 任务 Done 后最后一步仍是「进行中」样式。
+  6. 英文请求有时出中文步骤（规划语言跟随不稳定）。
