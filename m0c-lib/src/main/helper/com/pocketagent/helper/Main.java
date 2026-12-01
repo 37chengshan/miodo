@@ -693,18 +693,15 @@ public final class Main {
                         fw = snapshot.getWidth();
                         fh = snapshot.getHeight();
                         try {
-                            java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream(1 << 17);
-                            snapshot.compress(Bitmap.CompressFormat.PNG, 100, buffer);
-                            png = buffer.toByteArray();
-                            final int jpegFallbackThresholdBytes = 3 * 1024 * 1024;
-                            if (png.length > jpegFallbackThresholdBytes) {
-                                java.io.ByteArrayOutputStream jpegBuf = new java.io.ByteArrayOutputStream(1 << 17);
-                                snapshot.compress(Bitmap.CompressFormat.JPEG, 85, jpegBuf);
-                                byte[] jpeg = jpegBuf.toByteArray();
-                                if (jpeg.length > 0 && jpeg.length < png.length) {
-                                    emit("NOTE frame-inline-jpeg png_bytes=" + png.length + " jpeg_bytes=" + jpeg.length);
-                                    png = jpeg;
-                                }
+                            // tt 11-30: a lossless 1260x2800 PNG was ~1.6 MB, ~2.2 MB of base64 lines, and cost ~8 s per
+                            // step on the vivo. The loop re-encodes to JPEG for the model anyway, so send JPEG from here.
+                            java.io.ByteArrayOutputStream jpegBuf = new java.io.ByteArrayOutputStream(1 << 17);
+                            snapshot.compress(Bitmap.CompressFormat.JPEG, 85, jpegBuf);
+                            png = jpegBuf.toByteArray();
+                            if (png.length == 0) {
+                                java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream(1 << 17);
+                                snapshot.compress(Bitmap.CompressFormat.PNG, 100, buffer);
+                                png = buffer.toByteArray();
                             }
                         } catch (Throwable t) {
                             emit("ERROR frame-encode " + t.getClass().getSimpleName() + ":" + t.getMessage());

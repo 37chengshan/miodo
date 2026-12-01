@@ -205,6 +205,15 @@ class MainActivity : ComponentActivity() {
         ) {
             secrets.put(dev.pocketagent.secrets.SecretStore.ASR, BuildConfig.SEED_ASR_KEY)
         }
+        // tt 11-30: the seeded model reads pictures (Open Design's /models lists it as text-only, which left 看图 off and
+        // the screen loop blind). Turn vision on to "same as main" once; the owner can still turn it off afterwards.
+        val app = getSharedPreferences("app", MODE_PRIVATE)
+        if (!app.getBoolean("seed_vision_main", false) &&
+            dev.pocketagent.model.ProviderSettingsStore.forApp(application)
+                .setVision(dev.pocketagent.model.RoleChoice.SameAsMain) == null
+        ) {
+            app.edit().putBoolean("seed_vision_main", true).apply()
+        }
     }
 
     /** M12a: under memory pressure the mascot's decoded frames are the first thing to give back. */

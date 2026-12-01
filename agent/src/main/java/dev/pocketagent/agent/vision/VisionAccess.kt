@@ -109,9 +109,8 @@ class VisionAsk(
                 Message.User(
                     listOf(
                         Part.Text(prompt),
-                        // PNG: the capture path produces it and re-encoding would be a second lossy step on the
-                        // small text the model is being asked to read.
-                        Part.Image(image, mime = "image/png"),
+                        // Sent as captured (no second lossy step); the helper sends JPEG since 11-30, so name the bytes.
+                        Part.Image(image, mime = if (image.size >= 3 && image[0] == 0xFF.toByte() && image[1] == 0xD8.toByte()) "image/jpeg" else "image/png"),
                     ),
                 ),
             ),

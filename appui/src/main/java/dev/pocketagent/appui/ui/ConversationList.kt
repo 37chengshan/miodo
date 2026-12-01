@@ -205,14 +205,13 @@ internal fun Conversation(
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
-                    val bar = (topPad + Space.l).toPx().coerceAtLeast(statusTop + 1f)
+                    // tt 11-30: no veil over the conversation — it scrolls on under the clear glass bar (tt 11-28) and
+                    // only the status bar's own strip fades, so text never runs into the clock.
+                    val bar = statusTop + Space.l.toPx()
                     drawRect(
                         Brush.verticalGradient(
                             0f to Color.Transparent,
                             (statusTop / bar) to Color.Transparent,
-                            // D4 (11-29): the centred mascot and its name sit over the list; text clears out under them
-                            // instead of passing behind (the old ramp reached 30% halfway and showed through the face).
-                            (topPad.toPx() * .8f / bar).coerceAtLeast(statusTop / bar + .01f) to Color.Transparent,
                             1f to Color.Black,
                             startY = 0f,
                             endY = bar,

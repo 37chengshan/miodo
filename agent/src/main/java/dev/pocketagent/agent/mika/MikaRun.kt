@@ -1067,14 +1067,12 @@ internal class MikaRun(
                                     summary = e.argsJson.orEmpty(), outcome = ToolOutcome.Running,
                                 ),
                             )
-                            // A step advanced: the plan index the loop is on is this reply's step. Published so the card
-                            // can show progress instead of a plan that never moves (a card with no current step reads as
-                            // a stuck run).
-                            publish(RunUiEvent.Step(options.runId, nextSeq(), e.atMs, e.step, StepUiState.Current))
-                            if (e.step > 0) {
-                                for (i in 0 until e.step) {
-                                    publish(RunUiEvent.Step(options.runId, nextSeq(), e.atMs, i, StepUiState.Done))
-                                }
+                            // tt 11-30: e.step counts tool calls, not plan steps — reading it as the plan index ticked
+                            // "searched / compared / concluded" while JD still sat on its home page. Without a real
+                            // per-step signal the plan stays on its first step until the run itself ends.
+                            if (!planShownRunning) {
+                                planShownRunning = true
+                                if (options.plan.isNotEmpty()) publish(RunUiEvent.Step(options.runId, nextSeq(), e.atMs, 0, StepUiState.Current))
                             }
                         }
                         if (e.step > 0) publishThought(e.step)
@@ -1158,6 +1156,9 @@ internal class MikaRun(
         options.onRunRecordCaptured?.let { capture ->
             val verdict = evidence.state().verdict
             runCatching { capture(runRecord, verdict, safeFrameCount) }
+        }
+        if (result == RunResult.Done) {
+            options.plan.indices.forEach { publish(RunUiEvent.Step(options.runId, nextSeq(), options.clock(), it, StepUiState.Done)) }
         }
         publish(
             RunUiEvent.Ended(
@@ -1269,6 +1270,8 @@ internal class MikaRun(
     // ---- plumbing ----------------------------------------------------------------------------
 
     private val seq = AtomicLong(0)
+
+    @Volatile private var planShownRunning = false
 
     private fun nextSeq(): Long = seq.incrementAndGet()
 
