@@ -20,10 +20,11 @@ import dev.pocketagent.model.RoleChoice
 import dev.pocketagent.model.RoleChoices
 import dev.pocketagent.model.ModelRef
 import dev.pocketagent.model.ThinkingDepth
+import dev.pocketagent.secrets.AesGcmCrypto
+import dev.pocketagent.secrets.MemoryKeyValueStore
 import dev.pocketagent.secrets.PlannerCredential
-import dev.pocketagent.secrets.SecretState
 import dev.pocketagent.secrets.SecretStore
-import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONObject
@@ -95,7 +96,7 @@ class EcoVisionRequestTest {
     }
 
     @Test
-    fun ecoVisionSendsNoneEffortStreamingAndSystemRole() = runTest {
+    fun ecoVisionSendsNoneEffortStreamingAndSystemRole() = runBlocking {
         server.enqueue(sseOk("[屏幕] 设置页\n[与任务有关的线索] 7个刻度，当前第2个"))
         val settings = ModelSettings(
             provider = Providers.CUSTOM,
@@ -142,13 +143,8 @@ class EcoVisionRequestTest {
     @Test
     fun visionSameAsMainIgnoresMainDeepThinkingLevel() {
         server.enqueue(sseOk("ok"))
-        val mem = mutableMapOf<String, String>()
-        val secrets = object : SecretStore {
-            override fun get(slot: String): String? = mem[slot]
-            override fun put(slot: String, value: String): Boolean { mem[slot] = value; return true }
-            override fun remove(slot: String): Boolean { mem.remove(slot); return true }
-            override fun state(slot: String): SecretState = mem[slot]?.let { SecretState.Readable(it) } ?: SecretState.Absent
-        }
+        val kv = MemoryKeyValueStore()
+        val secrets = SecretStore(kv, AesGcmCrypto())
         val account = ProviderAccount(
             id = "open-design",
             providerId = Providers.CUSTOM,
@@ -167,14 +163,7 @@ class EcoVisionRequestTest {
                 vision = RoleChoice.SameAsMain,
             ),
         )
-        val store = ProviderSettingsStore(
-            kv = object : dev.pocketagent.model.KeyValueStore {
-                private val map = mutableMapOf<String, String>()
-                override fun get(key: String): String? = map[key]
-                override fun putAll(values: Map<String, String>): Boolean { map.putAll(values); return true }
-            },
-            secrets = secrets,
-        ).also { it.write(state) }
+        val store = ProviderSettingsStore(kv, secrets).also { it.write(state) }
         val snapshots = ModelSnapshots(
             store = store,
             secrets = secrets,

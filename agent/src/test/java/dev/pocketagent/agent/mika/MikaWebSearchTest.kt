@@ -13,7 +13,7 @@ import com.wangzan101.mika.core.model.ToolSpec
 import com.wangzan101.mika.core.search.WebSearchResult
 import dev.pocketagent.agent.mika.capabilities.MikaCapabilityRegistry
 import dev.pocketagent.agent.mika.capabilities.MikaWebSearch
-import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -43,7 +43,7 @@ class MikaWebSearchTest {
     }
 
     @Test
-    fun primaryYouSearchRetriesTransient429AndCachesResult() = runTest {
+    fun primaryYouSearchRetriesTransient429AndCachesResult() = runBlocking {
         val youCalls = AtomicInteger(0)
         val slept = mutableListOf<Long>()
         var now = 1_000L
@@ -112,7 +112,7 @@ class MikaWebSearchTest {
     }
 
     @Test
-    fun fallsBackToWikipediaAndStripsHtmlWhenPrimaryFails() = runTest {
+    fun fallsBackToWikipediaAndStripsHtmlWhenPrimaryFails() = runBlocking {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path.orEmpty()
@@ -156,7 +156,7 @@ class MikaWebSearchTest {
     }
 
     @Test
-    fun webSearchToolExposesInDispatcherAndCompletesStructuredLoop() = runTest {
+    fun webSearchToolExposesInDispatcherAndCompletesStructuredLoop() = runBlocking {
         server.enqueue(
             MockResponse()
                 .setResponseCode(200)

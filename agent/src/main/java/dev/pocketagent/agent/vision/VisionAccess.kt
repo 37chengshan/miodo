@@ -42,8 +42,8 @@ class VisionAccess(
         class Ready(
             val label: String,
             val ask: (String, ByteArray) -> String,
-            val askWithSystem: ((system: String, prompt: String, image: ByteArray) -> String)? = null,
         ) : Resolution {
+            internal var askWithSystem: ((system: String, prompt: String, image: ByteArray) -> String)? = null
             override fun toString(): String = "Ready($label)"
         }
 
@@ -83,8 +83,9 @@ class VisionAccess(
         return Resolution.Ready(
             label = "${pair.settings.provider}/${pair.settings.model}",
             ask = visionAsk::ask,
-            askWithSystem = visionAsk::ask,
-        )
+        ).apply {
+            askWithSystem = visionAsk::ask
+        }
     }
 }
 
