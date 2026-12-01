@@ -63,7 +63,7 @@ val buildHelperDex by tasks.registering {
             ?: error("no platform under $sdk")
         val androidJar = platform.resolve("android.jar")
         require(androidJar.isFile) { "missing $androidJar" }
-        val d8 = buildTools.resolve("d8")
+        val d8 = buildTools.resolve(if (System.getProperty("os.name").startsWith("Windows")) "d8.bat" else "d8")
         require(d8.isFile) { "missing $d8" }
 
         val work = layout.buildDirectory.dir("helperWork").get().asFile
@@ -77,7 +77,7 @@ val buildHelperDex by tasks.registering {
         val javac = File(System.getProperty("java.home"), "bin/javac")
         providers.exec {
             commandLine(
-                javac.absolutePath, "--release", "8", "-nowarn",
+                javac.absolutePath, "--release", "8", "-nowarn", "-encoding", "UTF-8",
                 "-classpath", androidJar.absolutePath,
                 "-d", classes.absolutePath,
             )

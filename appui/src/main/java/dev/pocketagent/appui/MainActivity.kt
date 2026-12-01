@@ -212,16 +212,25 @@ class MainActivity : ComponentActivity() {
         val store = dev.pocketagent.model.ProviderSettingsStore.forApp(application)
         val seeded = store.migrate(prefs.settings).accounts.single()
         val existing = store.accounts().firstOrNull { it.id == seeded.id }
-        if (existing == null || store.key(existing) != BuildConfig.SEED_KEY) store.saveAccount(existing ?: seeded, BuildConfig.SEED_KEY)
+        // 12-01: the eco model returns nothing for a picture (18 s, empty choices), so phone_describe timed out and the
+        // model said it could not see. A seeded vision model is put on the same account, where the role can name it.
+        val vision = BuildConfig.SEED_VISION_MODEL
+        val base = existing ?: seeded
+        val account = if (vision.isEmpty() || vision in base.typedModels) base else base.copy(
+            models = base.models?.let { list -> if (list.any { it.id == vision }) list else list + dev.pocketagent.model.CachedModel(vision) },
+            typedModels = base.typedModels + vision,
+        )
+        if (existing == null || account != existing || store.key(existing) != BuildConfig.SEED_KEY) store.saveAccount(account, BuildConfig.SEED_KEY)
         val main = dev.pocketagent.model.ModelRef(seeded.id, BuildConfig.SEED_MODEL)
         if (store.roles().main != main) store.setMain(main.accountId, main.modelId)
-        // tt 11-30: the seeded model reads pictures (Open Design's /models lists it as text-only, which left 看图 off and
-        // the screen loop blind). Turn vision on to "same as main" once; the owner can still turn it off afterwards.
+        // Vision is set once per seeded choice ("main" when the seed names none, as since 11-30); the owner can change it
+        // afterwards, and a new seed choice applies again.
         val app = getSharedPreferences("app", MODE_PRIVATE)
-        if (!app.getBoolean("seed_vision_main", false) &&
-            store.setVision(dev.pocketagent.model.RoleChoice.SameAsMain) == null
-        ) {
-            app.edit().putBoolean("seed_vision_main", true).apply()
+        val want = vision.ifEmpty { "main" }
+        if (app.getString("seed_vision", if (app.getBoolean("seed_vision_main", false)) "main" else null) != want) {
+            val choice = if (vision.isEmpty()) dev.pocketagent.model.RoleChoice.SameAsMain
+            else dev.pocketagent.model.RoleChoice.Model(dev.pocketagent.model.ModelRef(seeded.id, vision))
+            if (store.setVision(choice) == null) app.edit().putString("seed_vision", want).apply()
         }
     }
 

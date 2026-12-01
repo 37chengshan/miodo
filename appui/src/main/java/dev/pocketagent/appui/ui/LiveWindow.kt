@@ -93,9 +93,6 @@ data class LiveStatus(val step: String?, val needsYou: Boolean, val holding: Str
 private val WINDOW_WIDTH = 112.dp
 private val EDGE = 12.dp
 
-/** U5 (tt 11-30): the strip the open window takes on its side, so the conversation can leave it free. */
-internal val LIVE_WINDOW_RESERVE = EDGE + WINDOW_WIDTH + 8.dp
-
 internal fun AnimatedContentTransitionScope<Boolean>.liveFormMotion(reduced: Boolean, rightSide: Boolean): ContentTransform {
     if (reduced) return (EnterTransition.None togetherWith ExitTransition.None).using(null)
     val origin = TransformOrigin(if (rightSide) 1f else 0f, 0.5f)
@@ -118,8 +115,6 @@ fun FloatingLive(
     modifier: Modifier = Modifier,
     /** The keyboard is up: there is no room for a picture beside the task card, so only the capsule is shown. */
     compact: Boolean = false,
-    /** The side the open window stands on (true: right), null while it is a capsule or gone. */
-    onFootprint: (Boolean?) -> Unit = {},
 ) {
     val density = LocalDensity.current
     val context = LocalContext.current
@@ -158,9 +153,6 @@ fun FloatingLive(
             val v = throwV; throwV = Offset.Zero
             if (reduce) pos.snapTo(target) else pos.animateTo(target, spring(snapRatio, snapStiffness, visibilityThreshold = Offset(.001f, .001f)), v)
         }
-        val open = !collapsed && !compact && !status.needsYou
-        LaunchedEffect(open, rightSide) { onFootprint(if (open) rightSide else null) }
-        DisposableEffect(Unit) { onDispose { onFootprint(null) } }
         fun horizontalSpan() = (area.width - 2 * edge - size.width).coerceAtLeast(0f)
         fun verticalSpan() = (bottomLimit - top - size.height).coerceAtLeast(0f)
         fun settleDrag() {

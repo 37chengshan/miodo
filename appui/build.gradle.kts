@@ -36,6 +36,7 @@ android {
         buildConfigField("String", "SEED_BASE_URL", seedField("baseUrl"))
         buildConfigField("String", "SEED_MODEL", seedField("model"))
         buildConfigField("String", "SEED_KEY", seedField("key"))
+        buildConfigField("String", "SEED_VISION_MODEL", seedField("visionModel"))
         // The DeepSeek key, for speech only (tt 11-20): it lands in the ASR slot, never the planner's.
         buildConfigField("String", "SEED_ASR_KEY", seedField("asrKey"))
     }

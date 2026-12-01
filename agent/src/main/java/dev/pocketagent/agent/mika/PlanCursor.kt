@@ -3,9 +3,9 @@ package dev.pocketagent.agent.mika
 /**
  * Which plan step a tool call is working on, read from the call's own `reason` (tt 11-30).
  *
- * The planner writes the steps (e.g. open Settings, tap search bar, type Bluetooth) and the model names the same step
- * in each call's reason. Counting tool calls ticked steps that never happened; never moving left the card on step 1 for
- * a whole run. This moves forward only, and only on verified screen/action progress.
+ * The planner writes the steps (open Settings, tap the search box at the top, type Bluetooth) and the model names the
+ * same step in each call's reason. Counting tool calls ticked steps that never happened; never moving left the card on
+ * step 1 for a whole run. This moves forward only, and only on verified screen/action progress.
  */
 /**
  * Real tool execution evidence used by [PlanCursor.advanceVerified] so checklist items are ticked only when

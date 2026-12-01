@@ -131,8 +131,6 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     // True once a take-over moved the app to the owner's own screen, for this wait only.
     var handedOver by remember(waitingOwner?.waitKey) { mutableStateOf(false) }
     var viewerOpen by remember { mutableStateOf(false) }
-    // U5: which side the open live window stands on, so the conversation leaves that strip free.
-    var liveSide by remember { mutableStateOf<Boolean?>(null) }
     // takeOver/handled run shell commands (move-stack): never on the main thread.
     val ownerScope = rememberCoroutineScope()
     fun offMain(block: () -> Unit) { ownerScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching(block) } }
@@ -508,7 +506,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
             Box(Modifier.fillMaxSize().layerBackdrop(ground)) { HomeBackdrop(home = home, working = working, dark = t.dark) }
             // composerH is the bottom stack's own height; bottomStackInsets unions gesture bar + lift with IME so the last row clears both without double-padding.
-            CompositionLocalProvider(LocalCardBackdrop provides ground, LocalLiveFrame provides liveFrame, LocalFix provides fix, LocalRunProgress provides ui.progress) { Conversation(ui, pics, jump = jump, liveSide = liveSide, topPad = with(density) { (barBottom + noticeH).toDp() } + Space.s, bottomPad = with(density) { (composerH + bottomStackInsets.getBottom(density)).toDp() } + Space.l,
+            CompositionLocalProvider(LocalCardBackdrop provides ground, LocalLiveFrame provides liveFrame, LocalFix provides fix, LocalRunProgress provides ui.progress) { Conversation(ui, pics, jump = jump, topPad = with(density) { (barBottom + noticeH).toDp() } + Space.s, bottomPad = with(density) { (composerH + bottomStackInsets.getBottom(density)).toDp() } + Space.l,
                 onReply = { id, text -> replyTo = id to text },
                 // F4: a projected question owns its bubble; the session's own question card stays as the fallback.
                 modelQuestion = waitingOwner?.takeIf { it.modelQuestion && projected?.question == null },
@@ -840,7 +838,6 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         }
         if (liveOn && !viewerOpen && callController == null && liveStatus != null) FloatingLive(
             liveFrame, liveStream, liveStatus, onOpen = { viewerOpen = true },
-            onFootprint = { liveSide = it },
             topInset = with(density) { (barBottom + if (missing.isEmpty()) 0 else issueH).toDp() } + 4.dp,
             // The field rides on the keyboard, and the window above it: over the field it covered Send and Stop.
             bottomInset = with(density) { (composerH + bottomStackInsets.getBottom(density)).toDp() },
