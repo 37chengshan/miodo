@@ -110,8 +110,6 @@ internal fun Conversation(
     pics: Map<Long, List<ImageBitmap>>,
     topPad: Dp,
     bottomPad: Dp,
-    /** U5 (tt 11-30): the side the open live window stands on (true: right); the rows keep clear of it. */
-    liveSide: Boolean? = null,
     /** Set while the list is away from its end; the button itself stands in the field's own row, over nothing (H13). */
     jump: MutableState<Jump?>,
     onReply: (Long, String) -> Unit = { _, _ -> },
@@ -213,9 +211,6 @@ internal fun Conversation(
         val ownerWait = shown.any { it is Row.Task && projectedState(it, taskRuns[it.id]).let { s ->
             s == dev.pocketagent.agent.TaskState.NeedsYou || s == dev.pocketagent.agent.TaskState.YourTurn } }
         val statusTop = WindowInsets.statusBars.getTop(LocalDensity.current).toFloat()
-        val padSpec = if (reduce) androidx.compose.animation.core.snap<Dp>() else androidx.compose.animation.core.spring(1f, 400f)
-        val startPad by androidx.compose.animation.core.animateDpAsState(if (liveSide == false) LIVE_WINDOW_RESERVE else Space.l, padSpec, label = "liveStart")
-        val endPad by androidx.compose.animation.core.animateDpAsState(if (liveSide == true) LIVE_WINDOW_RESERVE else Space.l, padSpec, label = "liveEnd")
         LazyColumn(
             Modifier.fillMaxSize()
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
@@ -236,7 +231,7 @@ internal fun Conversation(
                     )
                 },
             state = list,
-            contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = startPad, end = endPad),
+            contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = Space.l, end = Space.l),
         ) {
             itemsIndexed(shown, key = { _, it -> it.id }) { i, row ->
                 val side = sides[i]
