@@ -228,7 +228,7 @@ internal class MikaSandboxPortAdapter(
         approval: FileWriteApproval,
         workspaceRoot: File,
     ) : this(
-        folderFiles = MikaFolderFiles(FileSandbox(host.grants, host.filesAccess()), approval),
+        folderFiles = MikaFolderFiles(FileSandbox(host.grants, host.files), approval),
         workspaceRoot = workspaceRoot,
     )
 
@@ -281,12 +281,6 @@ internal class MikaSandboxPortAdapter(
     }
 
     override fun scriptManifest(skillPath: String): List<ScriptEntry> = emptyList()
-}
-
-private fun FolderSandboxHost.filesAccess(): dev.pocketagent.agent.files.FolderFiles {
-    val field = javaClass.getDeclaredField("files").apply { isAccessible = true }
-    @Suppress("UNCHECKED_CAST")
-    return field.get(this) as dev.pocketagent.agent.files.FolderFiles
 }
 
 /**

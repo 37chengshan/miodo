@@ -9,7 +9,8 @@ package dev.pocketagent.agent.files
 
 class FolderSandboxHost(
     val grants: FolderGrants,
-    private val files: FolderFiles,
+    /** Internal so the Mika adapter reads it directly; reflection by name broke under R8 in release (11-30). */
+    internal val files: FolderFiles,
 ) {
     /**
      * The tools for one run, with *that run's* approval seam.

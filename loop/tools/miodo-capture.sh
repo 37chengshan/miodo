@@ -2,7 +2,7 @@
 # miodo-capture.sh — 一键采集：每个页面 + 指定任务的录屏、截图、logcat、gfxinfo、诊断摘要（tt 11-30）
 #
 #   miodo-capture.sh --serial <id> [--apk <apk>] [--pages all|none|p1,p2] [--tasks all|none|wechat,pdd,jd]
-#                    [--allow-real-send] [--wechat-to 爸] [--send-xy X,Y] [--task-timeout 600] [--out <dir>]
+#                    [--allow-real-send] [--wechat-to 爸] [--task-timeout 600] [--out <dir>]
 #
 # 页面：home drawer schedules settings model pairing folders memory routines backup appearance shortcuts
 #       approval live care runmode setup voice（每页：打开 → 截图 → 下滑 → 截图，全程录屏 + logcat）
@@ -33,8 +33,7 @@ while [ $# -gt 0 ]; do
     --allow-real-send) ALLOW_SEND=1; shift ;;
     --wechat-to) WECHAT_TO="$2"; shift 2 ;;
     --wechat-body) WECHAT_BODY="$2"; shift 2 ;;
-    --send-xy) SEND_XY="$2"; shift 2 ;;
-    --task-timeout) TASK_TIMEOUT="$2"; shift 2 ;;
+      --task-timeout) TASK_TIMEOUT="$2"; shift 2 ;;
     --out) OUT="$2"; shift 2 ;;
     -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
@@ -151,29 +150,30 @@ done
 # ---- 任务 ----
 prompt_for() {
   case "$1" in
-    wechat) echo "打开微信，找到联系人「$WECHAT_TO」，给他发一条消息，内容是：$WECHAT_BODY" ;;
+    wechat) echo "打开微信，找到联系人「${WECHAT_TO}」，给他发一条消息，内容是：${WECHAT_BODY}" ;;
     pdd) echo "打开拼多多，查看我最近的订单，告诉我每个订单的商品和状态。只查看，不要下单、付款、催发货或修改任何东西。" ;;
     jd) echo "打开京东，搜索 Mac mini M4 和 Mac mini M6，比较它们的价格和性能，最后给我一个结论。只查看，不要加购物车或下单。" ;;
   esac
 }
-send_prompt() {  # debug 包：draft+autoSend（不带 autoApproveCrossApp）；release 包：分享预填 + 点发送
-  local text="$1" q xy
+send_prompt() {  # debug build only: draft + autoSend (never autoApproveCrossApp). No blind taps: on a release build the
+  # composer's right button is the voice-call button when the prefill misses, and that started a loud call (11-30).
+  local text="$1" q
   q="$(printf '%s' "$text" | sed "s/'/'\\\\''/g")"
-  if [ "$DEBUGGABLE" = 1 ]; then
-    leave_app; $ADB shell "am start -n $PKG/$ACT --ez skipWelcome true --es draft '$q' --ez autoSend true" >/dev/null
-  else
-    leave_app; $ADB shell "am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT '$q' --ez skipWelcome true -n $PKG/$ACT" >/dev/null
-    sleep 3; shot 0-prefilled
-    xy="${SEND_XY:-$((W*89/100)),$((H*914/1000))}"
-    $ADB shell input tap "${xy%,*}" "${xy#*,}"
-  fi
+  # draft/autoSend are read in onCreate only, so the task needs a fresh process: force-stop, then rebind M0cService
+  # (a force-stop unbinds it on OriginOS); MainActivity waits up to 15 s for the service before it sends.
+  $ADB shell am force-stop "$PKG"; sleep 1; rebind_a11y; sleep 1
+  $ADB shell "am start -n $PKG/$ACT --ez skipWelcome true --es draft '$q' --ez autoSend true" >/dev/null
 }
+if [ -n "$TASKS" ] && [ "$DEBUGGABLE" != 1 ]; then
+  echo "[capture] tasks need the debug APK (draft+autoSend); install it with --apk appui/build/outputs/apk/debug/appui-debug.apk" >&2
+  printf 'task\t-\tSKIPPED\t0\trelease build: no autoSend\n' >> "$SUMMARY"; TASKS=""
+fi
 for t in $TASKS; do
   if [ "$t" = wechat ] && [ "$ALLOW_SEND" != 1 ]; then
     echo "[capture] skip wechat: 真实发送需要 --allow-real-send"; printf 'task\twechat\tSKIPPED\t0\tneeds --allow-real-send\n' >> "$SUMMARY"; continue
   fi
   text="$(prompt_for "$t")"; echo "[capture] task $t: $text"
-  [ "$t" = wechat ] && echo "[capture] >>> 这条会真的发给「$WECHAT_TO」。审批卡出来时请你在手机上亲手确认；不想发就点拒绝。"
+  [ "$t" = wechat ] && echo "[capture] >>> 这条会真的发给「${WECHAT_TO}」。审批卡出来时请你在手机上亲手确认；不想发就点拒绝。"
   t0=$(date +%s); dir="$OUT/tasks/$t"
   start_case "$dir"; printf '%s\n' "$text" > "$dir/prompt.txt"
   send_prompt "$text"; sleep 4; shot 1-sent
