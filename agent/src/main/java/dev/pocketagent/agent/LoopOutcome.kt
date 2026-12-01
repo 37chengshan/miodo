@@ -108,6 +108,7 @@ object LoopOutcome {
         LoopHandback.STRANDED -> TextKey.ReasonStranded
         LoopHandback.STALLED -> TextKey.ReasonStalled
         LoopHandback.ENGINE -> TextKey.ReasonEngine
+        LoopHandback.INTERNAL -> TextKey.ReasonInternal
         LoopHandback.UNCERTAIN -> TextKey.ReasonUncertain
         LoopHandback.NO_VIEW -> TextKey.ReasonNoView
         // b16: the display is gone, which is a dropped connection — not a screen that went unreadable.
