@@ -263,6 +263,10 @@ object AdbShell {
             }
         }
 
+        override fun readyBytes(): Int = synchronized(io) {
+            inbox.size() + runCatching { input.available() }.getOrDefault(0)
+        }
+
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int = synchronized(io) {
             if (inbox.size() > 0) return drain(buffer, offset, length)
             while (true) {
@@ -323,6 +327,11 @@ object AdbShell {
         fun write(data: ByteArray, length: Int)
         /** Reads up to [length] bytes; returns -1 at end of stream. */
         fun read(buffer: ByteArray, offset: Int, length: Int): Int
+        /**
+         * Bytes a [read] would hand back without waiting, or -1 when this stream cannot tell. [read] itself waits up
+         * to half a second when nothing is there, so a caller that only wants what is already waiting asks this first.
+         */
+        fun readyBytes(): Int = -1
         fun close()
     }
 

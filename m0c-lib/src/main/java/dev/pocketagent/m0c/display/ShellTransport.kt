@@ -69,6 +69,12 @@ interface ShellSession {
      */
     fun readLine(timeoutMs: Int): String?
 
+    /**
+     * False only when nothing is waiting to be read, so a caller draining old replies can stop without a blocking
+     * read. A session that cannot tell answers true and the caller falls back to a timed [readLine].
+     */
+    fun hasBufferedInput(): Boolean = true
+
     /** True when the underlying process/socket has ended. */
     fun isAlive(): Boolean
 

@@ -439,8 +439,12 @@ class LeaseVirtualDisplayDevice(
         replyLock.lock()
         try {
             // Drain any stale lines without unlocking replyLock so stream commands cannot interleave.
-            repeat(STALE_REPLY_MAX) {
-                val stale = runCatching { active.readLine(NOFRAME_PROBE_MS) }.getOrNull() ?: return@repeat
+            // tt 11-30: this was `?: return@repeat`, which skips to the next turn instead of stopping, and each
+            // empty read waits the socket's own 500 ms (not the 30 ms asked) — 16 x 500 ms, the flat ~8 s every
+            // screenshot cost on the vivo. Stop at the first empty read, and do not wait at all when nothing is there.
+            for (i in 0 until STALE_REPLY_MAX) {
+                if (!active.hasBufferedInput()) break
+                val stale = runCatching { active.readLine(NOFRAME_PROBE_MS) }.getOrNull() ?: break
                 (HelperProtocol.parse(stale) as? HelperProtocol.Reply.Heartbeat)?.let { VdDiagnostics.beat(it.displayId, clock()) }
             }
             val sent = runCatching {
@@ -452,6 +456,11 @@ class LeaseVirtualDisplayDevice(
                 return refuseCapture("inline_send_refused", "inline")
             }
             val deadline = clock() + timeoutMs
+            // tt 11-30: one still cost 7.6 s on the emulator's virtual display. Which half — the helper answering,
+            // or the lines arriving — goes in the ok line.
+            val sentAt = clock()
+            var beginAt = 0L
+            var dataLines = 0
             var expectedBytes = -1
             var width = 0
             var height = 0
@@ -476,6 +485,7 @@ class LeaseVirtualDisplayDevice(
                         return refuseCapture("helper_error:${reply.detail.take(64)}", "inline")
                     }
                     is HelperProtocol.Reply.FrameB64Begin -> {
+                        beginAt = clock()
                         expectedBytes = reply.byteCount
                         width = reply.width
                         height = reply.height
@@ -490,6 +500,7 @@ class LeaseVirtualDisplayDevice(
                             return refuseCapture("inline_overflow", "inline")
                         }
                         buf.append(reply.chunk)
+                        dataLines++
                     }
                     HelperProtocol.Reply.FrameB64End -> {
                         val buf = b64 ?: return refuseCapture("inline_missing_begin", "inline")
@@ -509,7 +520,8 @@ class LeaseVirtualDisplayDevice(
                         lastCaptureAgeMs = ageMs
                         lastCaptureSeq = seq
                         log("frame-inline-ok bytes=${decoded.size} expected=$expectedBytes dims=${width}x${height} " +
-                            "at=${capturedAtMs ?: "unknown"} ageMs=${ageMs ?: "unknown"} seq=${seq ?: "unknown"}")
+                            "at=${capturedAtMs ?: "unknown"} ageMs=${ageMs ?: "unknown"} seq=${seq ?: "unknown"} " +
+                            "waitMs=${beginAt - sentAt} xferMs=${clock() - beginAt} lines=$dataLines")
                         if (ageMs != null && ageMs >= STALE_FRAME_LOG_MS) {
                             // A diagnostic, not a refusal: the newest accepted frame is old. If the page is moving,
                             // this plus an unchanged sequence is the capture-stall signal; a static page is not a bug.
@@ -767,6 +779,7 @@ class LeaseVirtualDisplayDevice(
         if (!replyLock.tryLock()) return
         try {
             repeat(STALE_REPLY_MAX) {
+                if (!active.hasBufferedInput()) return
                 val line = runCatching { active.readLine(NOFRAME_PROBE_MS) }.getOrNull() ?: return
                 (HelperProtocol.parse(line) as? HelperProtocol.Reply.Heartbeat)?.let { VdDiagnostics.beat(it.displayId, clock()) }
             }
