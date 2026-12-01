@@ -135,13 +135,14 @@ class FourCoreTasksEndToEndTest {
     }
 
     private fun obs(
+        taskId: String,
         pkg: String,
         elements: List<Element>,
         gen: Long = 1L,
         displayId: Int = 2,
         winId: Int = 100,
     ): Observation = Observation(
-        taskId = "e2e",
+        taskId = taskId,
         epoch = 1L,
         capturedAt = 10_000L + gen * 100L,
         generation = gen,
@@ -203,6 +204,7 @@ class FourCoreTasksEndToEndTest {
         val pkg = "com.tencent.mm"
         val messageBody = "我是37,现在正从miaodoapp操控手机测试信息发送"
         val chatEmpty = obs(
+            "wx",
             pkg,
             listOf(
                 el(pkg, "$pkg:id/title", "爸", Bounds(0, 0, 1080, 120), role = ElementRole.TEXT, actionable = false),
@@ -212,6 +214,7 @@ class FourCoreTasksEndToEndTest {
             gen = 1L,
         )
         val chatDraft = obs(
+            "wx",
             pkg,
             listOf(
                 el(pkg, "$pkg:id/title", "爸", Bounds(0, 0, 1080, 120), role = ElementRole.TEXT, actionable = false),
@@ -221,6 +224,7 @@ class FourCoreTasksEndToEndTest {
             gen = 2L,
         )
         val chatSent = obs(
+            "wx",
             pkg,
             listOf(
                 el(pkg, "$pkg:id/title", "爸", Bounds(0, 0, 1080, 120), role = ElementRole.TEXT, actionable = false),
@@ -282,6 +286,7 @@ class FourCoreTasksEndToEndTest {
                 capabilities = MIKA_CAPABILITIES,
                 observe = { world.current },
                 bindsTo = { it.displayId == 2 },
+                clock = { world.now },
                 engine = world.engine,
                 settleSend = { _, _, after ->
                     settleCalled = true
@@ -294,6 +299,8 @@ class FourCoreTasksEndToEndTest {
         ).runInline()
 
         assertTrue("WeChat send must succeed after approval, got ${finished.status}", finished.status is TaskState.Succeeded)
+        assertTrue("WeChat draft typing must reach engine", world.prepared.any { it.first.params is ActionParams.SetText })
+        assertTrue("WeChat send tap must reach engine", world.prepared.any { it.first.params is ActionParams.Tap })
         assertEquals("send must require exactly 1 owner approval", 1, world.approvals.size)
         assertTrue("approval must be classified as send", world.approvals.single().isSend)
         assertTrue("send settlement must run", settleCalled)
@@ -303,6 +310,7 @@ class FourCoreTasksEndToEndTest {
     fun pinduoduoOrderLookupIsReadOnlyWithoutApprovals() = runBlocking {
         val pkg = "com.xunmeng.pinduoduo"
         val home = obs(
+            "pdd",
             pkg,
             listOf(
                 el(pkg, "path:100:0.1", "首页", Bounds(0, 2200, 270, 2360)),
@@ -311,6 +319,7 @@ class FourCoreTasksEndToEndTest {
             gen = 1L,
         )
         val orders = obs(
+            "pdd",
             pkg,
             listOf(
                 el(pkg, "path:100:1.1", "我的订单", Bounds(0, 100, 1080, 200), role = ElementRole.TEXT, actionable = false),
@@ -360,12 +369,14 @@ class FourCoreTasksEndToEndTest {
                 capabilities = MIKA_CAPABILITIES,
                 observe = { world.current },
                 bindsTo = { it.displayId == 2 },
+                clock = { world.now },
                 engine = world.engine,
             ),
             dev.pocketagent.agent.runui.TaskRunLedger(clock = { world.now }),
         ).runInline()
 
         assertTrue(finished.status is TaskState.Succeeded)
+        assertTrue("read-only tap must reach engine", world.prepared.any { it.first.params is ActionParams.Tap })
         assertTrue("read-only lookup triggers zero approvals", world.approvals.isEmpty())
         assertTrue(finished.answer.orEmpty().contains("机械键盘"))
         assertTrue(finished.answer.orEmpty().contains("待收货"))
@@ -376,6 +387,7 @@ class FourCoreTasksEndToEndTest {
         val pkg = "com.jingdong.app.mall"
         // Unlabeled clickable container (like JD's home fake search bar) -> opens real EditText -> results page.
         val jdHome = obs(
+            "jd",
             pkg,
             listOf(
                 el(pkg, "path:100:0.1", null, Bounds(80, 120, 960, 220), role = ElementRole.OTHER, actionable = true),
@@ -383,6 +395,7 @@ class FourCoreTasksEndToEndTest {
             gen = 1L,
         )
         val jdSearchPage = obs(
+            "jd",
             pkg,
             listOf(
                 el(pkg, "$pkg:id/search_input", null, Bounds(80, 120, 860, 220), role = ElementRole.EDIT_TEXT, focused = true, searchField = true),
@@ -391,6 +404,7 @@ class FourCoreTasksEndToEndTest {
             gen = 2L,
         )
         val jdResults = obs(
+            "jd",
             pkg,
             listOf(
                 el(pkg, "path:100:2.1", "Apple Mac mini M4 16GB+256GB 京东自营 ¥4499", Bounds(40, 300, 1040, 440), role = ElementRole.TEXT, actionable = false),
@@ -449,6 +463,7 @@ class FourCoreTasksEndToEndTest {
                 capabilities = MIKA_CAPABILITIES,
                 observe = { world.current },
                 bindsTo = { it.displayId == 2 },
+                clock = { world.now },
                 engine = world.engine,
             ),
             dev.pocketagent.agent.runui.TaskRunLedger(clock = { world.now }),
@@ -458,6 +473,7 @@ class FourCoreTasksEndToEndTest {
         val tapPair = world.prepared.first { it.first.params is ActionParams.Tap }
         assertTrue("unlabeled non-sensitive search box must carry unlabeledTapAllowed=true", tapPair.second.unlabeledTapAllowed)
         assertTrue("fake search bar must automatically transition to SetText on real EditText", world.prepared.any { it.first.params is ActionParams.SetText })
+        assertTrue("unlabeled search bar must not require human confirmation", world.approvals.none { it.requiresHumanConfirmation })
         assertTrue(finished.answer.orEmpty().contains("¥4499"))
         assertTrue(finished.answer.orEmpty().contains("结论"))
     }
@@ -466,7 +482,7 @@ class FourCoreTasksEndToEndTest {
     fun railway12306SingleEntryLaunchesDynamicallyAndSummarizesTrains() = runBlocking {
         val railPkg = "com.MobileTicket"
         val emptyStart = Observation(
-            taskId = "rail",
+            taskId = "rail-init",
             epoch = 1L,
             capturedAt = 10_000L,
             generation = 1L,
@@ -475,6 +491,7 @@ class FourCoreTasksEndToEndTest {
             elements = emptyList(),
         )
         val railHome = obs(
+            "rail-rebound",
             railPkg,
             listOf(
                 el(railPkg, "$railPkg:id/from", "上海", Bounds(40, 300, 440, 400)),
@@ -485,6 +502,7 @@ class FourCoreTasksEndToEndTest {
             gen = 2L,
         )
         val railResults = obs(
+            "rail-rebound",
             railPkg,
             listOf(
                 el(
@@ -559,6 +577,7 @@ class FourCoreTasksEndToEndTest {
                 capabilities = MIKA_CAPABILITIES,
                 observe = { currentObs },
                 bindsTo = { it.displayId == 2 },
+                clock = { initialWorld.now },
                 engine = initialWorld.engine,
                 installedApps = listOf(railPkg to "铁路12306"),
                 openApp = { pkg, _ ->
@@ -578,6 +597,7 @@ class FourCoreTasksEndToEndTest {
         assertTrue("12306 lookup must succeed, got ${finished.status}", finished.status is TaskState.Succeeded)
         assertEquals(railPkg, launchedPkg)
         assertEquals(railPkg, reboundPkg)
+        assertTrue("12306 query tap must reach rebound engine", reboundWorld.prepared.any { it.first.params is ActionParams.Tap })
         assertFalse("read-only 12306 query needs zero approvals", reboundWorld.approvals.isNotEmpty())
         assertTrue(finished.answer.orEmpty().contains("G1228"))
         assertTrue(finished.answer.orEmpty().contains("¥831"))
