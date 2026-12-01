@@ -79,8 +79,9 @@ rebind_a11y() {  # 只去掉再加回我们自己的服务，保留手机上其�
 
 if [ -n "$APK" ]; then
   echo "[capture] install -r $APK"; $ADB install -r "$APK" > "$OUT/install.log" 2>&1 || { cat "$OUT/install.log"; exit 5; }
-  rebind_a11y; sleep 2
 fi
+# Always rebind: an install, or anything that force-stopped the app earlier, leaves M0cService unbound on OriginOS.
+rebind_a11y; sleep 2
 DEBUGGABLE=0
 $ADB shell dumpsys package "$PKG" | grep -q 'pkgFlags=.*DEBUGGABLE' && DEBUGGABLE=1
 $ADB shell dumpsys package "$PKG" | grep -m1 versionName | tr -d ' \r' > "$OUT/app-version.txt"
@@ -129,7 +130,10 @@ stop_case() {
   CASE_DIR=""
 }
 
-open_app() { $ADB shell am start -S -n "$PKG/$ACT" --ez skipWelcome true "$@" >/dev/null; }
+# Never force-stop (am start -S): on OriginOS a force-stop unbinds M0cService and it does not come back by itself.
+# Back out to the launcher instead, so the next start is a fresh activity in the same process.
+leave_app() { for _ in 1 2 3; do $ADB shell input keyevent KEYCODE_BACK; sleep 0.3; done; }
+open_app() { leave_app; $ADB shell am start -n "$PKG/$ACT" --ez skipWelcome true "$@" >/dev/null; }
 
 # ---- 页面 ----
 for p in $PAGES; do
@@ -156,9 +160,9 @@ send_prompt() {  # debug 包：draft+autoSend（不带 autoApproveCrossApp）；
   local text="$1" q xy
   q="$(printf '%s' "$text" | sed "s/'/'\\\\''/g")"
   if [ "$DEBUGGABLE" = 1 ]; then
-    $ADB shell "am start -S -n $PKG/$ACT --ez skipWelcome true --es draft '$q' --ez autoSend true" >/dev/null
+    leave_app; $ADB shell "am start -n $PKG/$ACT --ez skipWelcome true --es draft '$q' --ez autoSend true" >/dev/null
   else
-    $ADB shell "am start -S -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT '$q' --ez skipWelcome true -n $PKG/$ACT" >/dev/null
+    leave_app; $ADB shell "am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT '$q' --ez skipWelcome true -n $PKG/$ACT" >/dev/null
     sleep 3; shot 0-prefilled
     xy="${SEND_XY:-$((W*89/100)),$((H*914/1000))}"
     $ADB shell input tap "${xy%,*}" "${xy#*,}"
