@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   unit-tests:
-    name: Unit tests + debug APK
+    name: Unit tests + debug/release APKs
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
@@ -33,6 +33,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       # -Pmiodo.unseeded: the build never opens the local model-credential file, so CI needs no secrets.
+      # assembleRelease runs R8 and verifyReleaseHasNoSeedKey: the release path is a CI gate, not a hand test.
       - name: Test and assemble
         run: >
           ./gradlew --continue -Pmiodo.unseeded
@@ -43,6 +44,7 @@ jobs:
           :appui:testDebugUnitTest
           :voice:testDebugUnitTest
           :appui:assembleDebug
+          :appui:assembleRelease
 
       - name: Upload test reports
         if: failure()
