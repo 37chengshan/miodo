@@ -95,4 +95,78 @@ class UnlabeledTapPolicyTest {
         assertEquals(1, policies.size)
         assertFalse(policies.single().unlabeledTapAllowed)
     }
+
+    @Test
+    fun unlabeledTapAtWithNothingSensitiveIsAllowedAndMapsToCoordinateTap() {
+        val physical = FakeInputBackend()
+        val policies = mutableListOf<InputPolicy>()
+        val input = object : InputBackend by physical {
+            override fun prepare(
+                request: ActionRequest,
+                sensitive: Boolean,
+                policy: InputPolicy,
+                cancelled: () -> Boolean,
+            ): InputPreparationResult {
+                policies += policy
+                return physical.prepare(request, sensitive, policy, cancelled)
+            }
+        }
+        val engine = ApprovalEngine(
+            EngineConfig(taskId = TASK_ID, targetPackage = pkg, ownPackage = OWN_PKG, recipientRef = "none", epoch = 1L),
+            FakeObservationBackend { screen() },
+            input,
+            FakeAuthenticator { AuthResult.SUCCESS },
+            clock,
+            InMemoryJournalStore(),
+        )
+        val tapAt = tapBox().copy(params = ActionParams.TapAt(500, 150))
+        engine.submit(tapAt)
+        assertEquals(1, policies.size)
+        assertTrue(policies.single().unlabeledTapAllowed)
+        assertEquals(
+            dev.pocketagent.engine.TapPrimitive.COORDINATE_TAP,
+            dev.pocketagent.engine.SemanticClickPolicy.primitiveFor(
+                sensitive = true,
+                params = ActionParams.TapAt(500, 150),
+                unlabeledTapAllowed = policies.single().unlabeledTapAllowed,
+            ),
+        )
+    }
+
+    @Test
+    fun unlabeledTapAtOverlappingSensitiveWordStillRefuses() {
+        val send = Element("send", ElementRole.BUTTON, "提交订单", pkg = pkg, windowId = 10, bounds = Bounds(800, 120, 880, 180), displayId = MAIN_DISPLAY_ID)
+        val physical = FakeInputBackend()
+        val policies = mutableListOf<InputPolicy>()
+        val input = object : InputBackend by physical {
+            override fun prepare(
+                request: ActionRequest,
+                sensitive: Boolean,
+                policy: InputPolicy,
+                cancelled: () -> Boolean,
+            ): InputPreparationResult {
+                policies += policy
+                return physical.prepare(request, sensitive, policy, cancelled)
+            }
+        }
+        val engine = ApprovalEngine(
+            EngineConfig(taskId = TASK_ID, targetPackage = pkg, ownPackage = OWN_PKG, recipientRef = "none", epoch = 1L),
+            FakeObservationBackend { screen(send) },
+            input,
+            FakeAuthenticator { AuthResult.SUCCESS },
+            clock,
+            InMemoryJournalStore(),
+        )
+        engine.submit(tapBox().copy(params = ActionParams.TapAt(500, 150)))
+        assertEquals(1, policies.size)
+        assertFalse(policies.single().unlabeledTapAllowed)
+        assertEquals(
+            dev.pocketagent.engine.TapPrimitive.NONE,
+            dev.pocketagent.engine.SemanticClickPolicy.primitiveFor(
+                sensitive = true,
+                params = ActionParams.TapAt(500, 150),
+                unlabeledTapAllowed = policies.single().unlabeledTapAllowed,
+            ),
+        )
+    }
 }

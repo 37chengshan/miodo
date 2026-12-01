@@ -77,13 +77,13 @@ internal class ScreenQuietWaiter(
     }
 
     companion object {
-        /** Quiet window matching Mika's `ScreenCapture.QUIET_MS`. */
-        const val DEFAULT_QUIET_MS = 500L
+        /** Quiet window tuned for fast post-action settle (~15 frames at 60Hz with zero a11y events). */
+        const val DEFAULT_QUIET_MS = 200L
 
         /** Polling cadence for [waitStable] (inside Mika's 10–100 ms range). */
-        const val DEFAULT_POLL_MS = 50L
+        const val DEFAULT_POLL_MS = 40L
 
         /** Polling cadence for `appear`/`disappear`/`activity` checks. */
-        const val WAIT_FOR_POLL_MS = 100L
+        const val WAIT_FOR_POLL_MS = 80L
     }
 }

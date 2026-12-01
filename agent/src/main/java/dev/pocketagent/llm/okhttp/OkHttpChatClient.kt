@@ -291,8 +291,10 @@ class OkHttpChatClient(
             var effort = reasoningEffort?.takeUnless { retryWithoutReasoningEffort && baseUrlKey in endpointsWithoutEffort }
             var payload = RequestJson.encode(request, effort, toolChoice)
             var droppedRequired = false
+            // Watchdog enforces firstByteTimeoutMs and idleTimeoutMs independently; OkHttp's readTimeout is only a
+            // socket safety net and must use maxOrNull() so a shorter idleTimeoutMs never kills a slow first byte early.
             val socketReadBudget = if (request.stream) {
-                listOf(idleTimeoutMs, firstByteTimeoutMs).filter { it > 0L }.minOrNull()
+                listOf(idleTimeoutMs, firstByteTimeoutMs).filter { it > 0L }.maxOrNull()
             } else {
                 null
             }
@@ -431,7 +433,8 @@ class OkHttpChatClient(
                             !effectiveOutputEmitted &&
                             stallRetryCount < maxStallRetries &&
                             (resolved is LlmError.Truncated ||
-                                (resolved is LlmError.Timeout && stallTimeoutKind == "first-byte")) &&
+                                (resolved is LlmError.Timeout &&
+                                    (stallTimeoutKind == "first-byte" || resolved.phase == "first-byte"))) &&
                             remainingMillis(deadlineAt) > 100L
                         if (canRecoverHalfOpen) {
                             stallRetryCount++

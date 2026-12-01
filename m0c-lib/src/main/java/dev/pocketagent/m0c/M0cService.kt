@@ -1384,9 +1384,9 @@ class M0cService : AccessibilityService() {
 
     /** Cancellable preparation delay; no target input happens here. */
     fun settleBeforeCommit(cancelled: () -> Boolean): Boolean {
-        repeat(8) {
+        repeat(3) {
             if (cancelled()) return false
-            Thread.sleep(40)
+            Thread.sleep(30)
         }
         return !cancelled()
     }

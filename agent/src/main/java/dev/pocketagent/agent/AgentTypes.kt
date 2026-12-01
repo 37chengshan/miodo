@@ -278,6 +278,13 @@ data class AgentPlan(
 }
 
 interface Planner {
+    /**
+     * Whether this planner is the production LLM pre-planner that Mika single-entry mode
+     * bypasses so user turns go straight into [com.wangzan101.mika.core.agent.AgentLoop]
+     * without an extra planning round-trip. Test fakes and [FixedPlanner] keep `false`.
+     */
+    val bypassForSingleEntryMika: Boolean get() = false
+
     /** Blocking; called on an IO dispatcher. May throw PlannerUnavailable. */
     fun plan(userText: String, context: PlanContext): AgentPlan
 }

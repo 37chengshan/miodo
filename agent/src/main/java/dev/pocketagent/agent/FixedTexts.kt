@@ -74,7 +74,8 @@ object FixedTexts : Texts {
         TextKey.ReasonModelCredit -> "the model account is out of credit. Top it up with the provider"
         TextKey.ReasonModelRate -> "the model service is rate-limiting requests. Try again in a moment"
         TextKey.ReasonModelServer -> "the model service reported an error on its side. Try again later"
-        TextKey.ReasonModelUnreachable -> "I could not reach the model service. Check the connection"
+        TextKey.ReasonModelUnreachable ->
+            "I could not reach the model service after retries (network error or timeout). Check the network and model endpoint, then try again"
         TextKey.ReasonModelReply -> "the model sent a reply I could not use. Try again"
         // c15: words are not actions. The screen is fine; the model never asked it to change.
         TextKey.ReasonModelNoAction ->

@@ -74,6 +74,14 @@ class InstalledApps(private val context: Context) {
         return dev.pocketagent.agent.knowledge.AppNameResolver.resolve(said, installed(), knowledge)
     }
 
+    fun resolveFromSentence(
+        sentence: String,
+        knowledge: dev.pocketagent.agent.knowledge.KnowledgeStore? = null,
+    ): dev.pocketagent.agent.knowledge.AppNameResolver.Result? {
+        if (sentence.isBlank()) return null
+        return dev.pocketagent.agent.knowledge.AppNameResolver.resolveFromSentence(sentence, installed(), knowledge)
+    }
+
     /** Resolves the plan's app, or reports why it may not be opened. */
     fun resolve(pkg: String): Result {
         if (dev.pocketagent.engine.AppBlocklist.blocked(pkg)) {

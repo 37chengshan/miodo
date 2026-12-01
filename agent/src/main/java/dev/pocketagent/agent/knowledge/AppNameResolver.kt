@@ -81,6 +81,111 @@ object AppNameResolver {
         }
     }
 
+    /**
+     * Extracts a single clearly-named installed app from a natural-language sentence without calling an LLM.
+     *
+     * Prefers the longest alias match so a specific app wins over a shorter prefix (e.g. WeCom over WeChat),
+     * enforces ASCII word boundaries, and returns [Failure.NoSuchApp] when zero or multiple distinct apps match.
+     */
+    fun resolveFromSentence(
+        sentence: String,
+        installed: List<InstalledApp>,
+        knowledge: KnowledgeStore? = null,
+    ): Result {
+        if (sentence.isBlank() || installed.isEmpty()) return Result.Unresolved(Failure.NoSuchApp)
+        val exact = resolve(sentence, installed, knowledge)
+        if (exact is Result.Resolved) return exact
+
+        val byPkg = installed.associateBy { it.pkg }
+        val foldedSentence = sentence.lowercase()
+        val compactSentence = key(sentence)
+
+        val candidates = LinkedHashMap<String, MutableSet<String>>()
+        fun addAlias(pkg: String, raw: String) {
+            if (pkg !in byPkg) return
+            val trimmed = raw.trim()
+            if (trimmed.length < 2) return
+            candidates.getOrPut(pkg) { LinkedHashSet() }.add(trimmed)
+        }
+
+        installed.forEach { app -> addAlias(app.pkg, app.label) }
+        KnownApps.all.forEach { app -> app.names.forEach { alias -> addAlias(app.pkg, alias) } }
+        knowledge?.let { store ->
+            installed.forEach { app ->
+                store.byPackage(app.pkg)?.let { entry ->
+                    addAlias(app.pkg, entry.display)
+                    entry.aliases.forEach { alias -> addAlias(app.pkg, alias) }
+                }
+            }
+        }
+
+        data class Hit(val pkg: String, val aliasLen: Int)
+        val hits = ArrayList<Hit>()
+        for ((pkg, aliases) in candidates) {
+            var bestLen = 0
+            for (alias in aliases) {
+                val folded = alias.lowercase()
+                val compact = key(alias)
+                if (compact.length < 2) continue
+                if (compact in GENERIC_SENTENCE_ALIASES && !matchesGenericAppReference(foldedSentence, compact)) {
+                    continue
+                }
+                val matched = if (alias.all { it.code < 128 }) {
+                    matchesAsciiBoundary(foldedSentence, folded)
+                } else {
+                    compact in compactSentence
+                }
+                if (matched && compact.length > bestLen) {
+                    bestLen = compact.length
+                }
+            }
+            if (bestLen > 0) hits += Hit(pkg, bestLen)
+        }
+        if (hits.isEmpty()) return Result.Unresolved(Failure.NoSuchApp)
+        val maxLen = hits.maxOf { it.aliasLen }
+        val top = hits.filter { it.aliasLen == maxLen }
+        if (top.size != 1 || (hits.size > 1 && hits.any { it.pkg != top[0].pkg && it.aliasLen >= maxLen - 1 })) {
+            return Result.Unresolved(Failure.NoSuchApp)
+        }
+        val chosen = byPkg[top[0].pkg] ?: return Result.Unresolved(Failure.NoSuchApp)
+        return Result.Resolved(chosen.pkg, chosen.label)
+    }
+
+    private fun matchesAsciiBoundary(sentence: String, token: String): Boolean {
+        var idx = sentence.indexOf(token)
+        while (idx >= 0) {
+            val leftOk = idx == 0 || !sentence[idx - 1].isAsciiWordChar()
+            val end = idx + token.length
+            val rightOk = end >= sentence.length || !sentence[end].isAsciiWordChar()
+            if (leftOk && rightOk) return true
+            idx = sentence.indexOf(token, idx + 1)
+        }
+        return false
+    }
+
+    private fun Char.isAsciiWordChar(): Boolean =
+        this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9' || this == '_'
+
+    private fun matchesGenericAppReference(sentence: String, alias: String): Boolean {
+        if (alias !in GENERIC_SENTENCE_ALIASES) return true
+        return GENERIC_PREFIXES.any { prefix -> "$prefix$alias" in sentence } ||
+            GENERIC_SUFFIXES.any { suffix -> "$alias$suffix" in sentence }
+    }
+
+    private val GENERIC_SENTENCE_ALIASES = setOf(
+        "设置", "設定", "settings", // i18n-allow: app name disambiguation token, never shown
+        "浏览器", "browser", "相机", "camera", "相册", "日历", "calendar", "时钟", "clock", // i18n-allow: app name disambiguation token, never shown
+        "短信", "电话", "邮件", "文件", "天气", "音乐", "视频", // i18n-allow: app name disambiguation token, never shown
+    )
+
+    private val GENERIC_PREFIXES = listOf(
+        "打开", "进入", "去", "在", "系统", "手机", "open ", "in ", // i18n-allow: app name disambiguation token, never shown
+    )
+
+    private val GENERIC_SUFFIXES = listOf(
+        "里", "中", "页面", "页", "应用", "app", // i18n-allow: app name disambiguation token, never shown
+    )
+
     /** Whitespace and case do not distinguish two app names. */
     private fun key(s: String) = s.filterNot(Char::isWhitespace).lowercase()
 }

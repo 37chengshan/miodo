@@ -175,9 +175,9 @@ object ProviderClients {
     const val MAX_TOKENS = "max_tokens"
     const val MAX_COMPLETION_TOKENS = "max_completion_tokens"
 
-    /** F10: 20s TTFB ceiling, 18s inter-chunk silence ceiling, 12s slow stall indicator threshold. */
-    const val STREAM_FIRST_BYTE_TIMEOUT_MS = 20_000L
-    const val STREAM_IDLE_TIMEOUT_MS = 18_000L
+    /** B5: 35s TTFB ceiling (fits reasoning first-token latency), 25s inter-chunk silence ceiling, 12s slow indicator. */
+    const val STREAM_FIRST_BYTE_TIMEOUT_MS = 35_000L
+    const val STREAM_IDLE_TIMEOUT_MS = 25_000L
     const val STREAM_SLOW_THRESHOLD_MS = 12_000L
     const val STREAM_STALL_RETRIES = 1
 
