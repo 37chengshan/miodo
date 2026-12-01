@@ -598,8 +598,10 @@ internal class MikaRun(
         }
         // D6/C1: the model-facing port is the gated V-28 action plus the AlarmManager readback; the run's own port
         // stays raw for Stop and the observation guards. C4: the sandbox port comes from the session's options.
-        val toolScreen: com.wangzan101.mika.core.uistate.ScreenPort =
-            options.readNextAlarm?.let { read -> AlarmReadbackPort(port, read) } ?: port
+        val toolScreen: com.wangzan101.mika.core.uistate.ScreenPort = TimedScreenPort(
+            options.readNextAlarm?.let { read -> AlarmReadbackPort(port, read) } ?: port,
+            log = { DisplayPlanningView.logger(it) },
+        )
         // D6/C3: the browser App route rides the same one chain; the open callback is the host's task-display launch
         // (not SystemIntent.OpenLink), and the URLs the browser really showed are recorded from its URL bar.
         val browserActions = options.browserOpen?.let { open ->
