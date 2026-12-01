@@ -160,17 +160,28 @@ internal fun Conversation(
         }
     }
     val atBottom by remember { derivedStateOf { !list.canScrollForward } }
+    // U4 (tt 11-30): following a turn scrolls no further than its first row (the owner's message) at the top. The
+    // reply grows below it instead of pushing the card and the answer's head under the top bar and the mascot (no
+    // veil there, by design). A turn that still fits is followed to the end as before (the list stops at its end);
+    // once the owner has scrolled past that row themselves, following goes on to the end.
+    fun followTarget(): Int {
+        val start = shown.indexOfLast { it is Row.User }
+        if (start < 0) return shown.size
+        val passed = list.firstVisibleItemIndex > start ||
+            (list.firstVisibleItemIndex == start && list.firstVisibleItemScrollOffset > 0)
+        return if (passed) shown.size else start
+    }
     var unseen by remember { mutableStateOf(false) }
     val dragged by list.interactionSource.collectIsDraggedAsState()
     LaunchedEffect(atBottom, dragged) {
         when {
             atBottom -> { unseen = false; wasAtBottom = true }
             dragged -> wasAtBottom = false
-            wasAtBottom && shown.isNotEmpty() && !list.isScrollInProgress -> list.animateScrollToItem(shown.size)
+            wasAtBottom && shown.isNotEmpty() && !list.isScrollInProgress -> list.animateScrollToItem(followTarget())
         }
     }
     val stickToBottom = wasAtBottom
-    LaunchedEffect(bottomPad) { if (stickToBottom && shown.isNotEmpty()) list.scrollToItem(shown.size) }
+    LaunchedEffect(bottomPad) { if (stickToBottom && shown.isNotEmpty()) list.scrollToItem(followTarget()) }
     val lastUserId = rows.lastOrNull { it is Row.User }?.id
     var seenUserId by remember { mutableStateOf(lastUserId) }
     var justSent by remember { mutableStateOf(false) }
@@ -183,7 +194,7 @@ internal fun Conversation(
         justSent = sent
         if (shown.isEmpty()) return@LaunchedEffect
         if (batch && !sent) { list.scrollToItem(shown.size); wasAtBottom = true; return@LaunchedEffect }
-        if (sent || wasAtBottom) list.animateScrollToItem(shown.size) else unseen = true
+        if (sent || wasAtBottom) list.animateScrollToItem(followTarget()) else unseen = true
     }
     val liveLen = (rows.lastOrNull { it is Row.Thought } as? Row.Thought)?.takeIf { it.endedAt == null }?.text?.length
     val liveActivity = (rows.lastOrNull { it is Row.Task } as? Row.Task)?.activity?.lastOrNull()?.id
@@ -192,7 +203,7 @@ internal fun Conversation(
         val hasDelta = liveLen != null || liveActivity != null || lastAssistantLen != null
         if (shouldAutoScrollOnStreamDelta(hasDelta, shown.isNotEmpty(), justSent, wasAtBottom)) {
             justSent = false
-            list.animateScrollToItem(shown.size)
+            list.animateScrollToItem(followTarget())
         }
     }
     Box(Modifier.fillMaxSize()) {
