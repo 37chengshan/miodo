@@ -23,7 +23,15 @@ import java.util.concurrent.atomic.AtomicReference
  * 3. **An invalid URL is a typed failure, not an exception** — the router can then fall back to the
  *    phone's own voice, which is exactly what a user with a malformed settings field wants.
  */
-class TtsInput(private val context: Context) : TtsEngine {
+class TtsInput(
+    private val context: Context,
+    val forCall: Boolean = false,
+) : TtsEngine {
+
+    /** The [android.media.AudioAttributes] usage applied to TTS playback (`USAGE_VOICE_COMMUNICATION` when [forCall]). */
+    val audioUsage: Int get() = AudioTrackSink.usageFor(forCall)
+
+    internal fun sinkFactory(): AudioSinkFactory = AudioTrackSink.factory(forCall = forCall)
 
     override fun speak(text: String, voice: String?): Playback {
         val app = context.applicationContext
@@ -44,12 +52,13 @@ class TtsInput(private val context: Context) : TtsEngine {
             DeepSeekTts(
                 baseUrl = endpoint,
                 key = { keys.forTts(endpoint, asrProvider) },
+                sinks = sinkFactory(),
             )
         }
         val system: TtsEngine? = if (wantsFallback) {
             // The platform engine is created on first use and cached; every utterance would otherwise
             // bind a new service connection and none would ever be released.
-            SystemTts.singleton(app)
+            SystemTts.singleton(app)?.also { it.setForCall(forCall) }
         } else {
             null
         }

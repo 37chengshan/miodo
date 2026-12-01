@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- The window under Compose: same colour as Tint.page, so a cold start or a frame before the first draw is never white in the dark (H1). -->
-    <color name="window_page">#F5F8FC</color>
+    <color name="window_page">#EDEFF3</color>
     <style name="Theme.Miodo" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/window_page</item>
         <item name="android:windowSplashScreenBackground">@color/window_page</item>

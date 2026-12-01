@@ -17,8 +17,14 @@ import org.json.JSONArray
  *
  * Fixed geometry is part of the E2E harness: 720x170 px at (20, 200); button
  * centers are (140, 285), (380, 285), (620, 285) on the emulator.
+ *
+ * Uses `TYPE_ACCESSIBILITY_OVERLAY` directly on [M0cService] so no `SYSTEM_ALERT_WINDOW` permission is needed.
  */
-class CapsuleApprovalUi(private val service: M0cService) : ApprovalUi {
+class CapsuleApprovalUi(
+    private val service: M0cService,
+    /** Optional unified host bridge when shared with [BallApprovalUi]. */
+    val hostBridge: dev.pocketagent.m0c.ui.CapsuleHostBridge? = null,
+) : ApprovalUi {
     companion object {
         const val LEFT = 20
         const val TOP = 200

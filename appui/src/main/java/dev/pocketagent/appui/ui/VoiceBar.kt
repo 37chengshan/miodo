@@ -550,3 +550,26 @@ class VoiceBar(
     /** The page is going away (left, rotated, backgrounded) or the call took over: release without sending. */
     fun abandon() = runner.abandon()
 }
+
+/**
+ * Compact streaming transcript pill shown above [RecordingBar] when live ASR words arrive mid-utterance.
+ */
+@Composable
+fun VoiceStreamingPreview(partialText: String, modifier: Modifier = Modifier) {
+    if (partialText.isBlank()) return
+    val t = tint
+    Box(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = Space.m, vertical = Space.xs)
+            .clip(RoundedCornerShape(Radius.row))
+            .background(t.tertiaryFill)
+            .padding(horizontal = Space.m, vertical = 6.dp),
+    ) {
+        BasicText(
+            partialText,
+            maxLines = 2,
+            style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote),
+        )
+    }
+}

@@ -118,9 +118,27 @@ class FakeAgentSession(
     // ---- the screen contract (ENGINE-1124 §1) ----
     private val screen = MutableStateFlow(ScreenStatus())
     private val degraded = MutableStateFlow<DegradeNotice?>(null)
+    private val mutableStallState = MutableStateFlow<NetworkStallState?>(null)
+    val steeredMessages = mutableListOf<String>()
+    val resumedRunIds = mutableListOf<String>()
 
     override val screenStatus: kotlinx.coroutines.flow.StateFlow<ScreenStatus> = screen.asStateFlow()
     override val degrade: kotlinx.coroutines.flow.StateFlow<DegradeNotice?> = degraded.asStateFlow()
+    override val stallState: StateFlow<NetworkStallState?> = mutableStallState.asStateFlow()
+
+    override fun steer(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || !state.value.busy) return false
+        steeredMessages += trimmed
+        add(Row.User(++seq, trimmed))
+        return true
+    }
+
+    override fun resumeRun(runId: String): Boolean {
+        if (runId.isBlank() || state.value.busy) return false
+        resumedRunIds += runId
+        return true
+    }
 
     /** Mirrors the production shape: a no ends the task, a yes records that it draws on the main screen. */
     override fun answerDegrade(allowMain: Boolean) {
@@ -136,4 +154,5 @@ class FakeAgentSession(
     /** Drives the contract from a test or a preview: what the session would publish. */
     fun publishScreen(status: ScreenStatus) { screen.value = status }
     fun publishDegrade(notice: DegradeNotice?) { degraded.value = notice }
+    fun publishStallState(stall: NetworkStallState?) { mutableStallState.value = stall }
 }

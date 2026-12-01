@@ -55,6 +55,12 @@ data class BubbleActions(
     val askAgain: (() -> Unit)? = null,
     /** Speak a reply with the phone's own voice. */
     val readAloud: (() -> Unit)? = null,
+    /** Put the user's message back in the composer to edit and resend. */
+    val editAndResend: (() -> Unit)? = null,
+    /** Speak action entry alias when routed independently of reply footer. */
+    val speak: (() -> Unit)? = null,
+    /** Save prompt text into quick shortcuts on Home. */
+    val saveAsShortcut: (() -> Unit)? = null,
 )
 
 /**
@@ -62,8 +68,9 @@ data class BubbleActions(
  * right, hairlines between rows. Only the actions this bubble really has are listed.
  */
 @Composable
-fun BubbleMenu(actions: BubbleActions, onDismiss: () -> Unit) {
+fun BubbleMenu(actions: BubbleActions, outgoing: Boolean = false, onDismiss: () -> Unit) {
     val t = tint
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     val shape = RoundedCornerShape(Radius.row)
     // AUDIT-H-FIX1: every action its own glyph (Reply is not Share, Copy is not "edit").
     val items = bubbleMenuItems(actions)
@@ -75,7 +82,7 @@ fun BubbleMenu(actions: BubbleActions, onDismiss: () -> Unit) {
             .widthIn(min = MENU_MIN, max = MENU_MAX)
             .shadow(18.dp, shape, ambientColor = Color.Black.copy(alpha = .16f), spotColor = Color.Black.copy(alpha = .16f))
             .clip(shape).background(if (t.dark) Color(0xFF2C2C2E).copy(alpha = .97f) else Color.White.copy(alpha = .97f))
-            .semantics { customActions = accessibilityActions(actions, onDismiss) },
+            .semantics { customActions = accessibilityActions(actions, onDismiss, ctx) },
     ) {
         items.forEachIndexed { i, (label, glyph, run) ->
             if (i > 0) Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(if (t.dark) Color.White.copy(alpha = .12f) else t.line))
@@ -95,21 +102,33 @@ fun BubbleMenu(actions: BubbleActions, onDismiss: () -> Unit) {
     }
 }
 
+/** Lazily samples anchor/hole bounds for scrim hole positioning. */
+object BubbleMenu {
+    fun <T> sampleHoleBounds(provider: () -> T): T = provider()
+}
+
 /**
- * The same four actions as TalkBack custom actions, so the menu is reachable without a long-press gesture at all —
+ * The same actions as TalkBack custom actions, so the menu is reachable without a long-press gesture at all —
  * and so a screen reader hears what the long press can do instead of a bubble that appears to do nothing.
  */
-fun accessibilityActions(actions: BubbleActions, onDismiss: () -> Unit = {}): List<CustomAccessibilityAction> = buildList {
+fun accessibilityActions(
+    actions: BubbleActions,
+    onDismiss: () -> Unit = {},
+    context: android.content.Context? = null,
+): List<CustomAccessibilityAction> = buildList {
+    fun label(resId: Int, fallback: String): String = context?.getString(resId) ?: fallback
     fun add(label: String, run: (() -> Unit)?) {
         if (run != null) add(CustomAccessibilityAction(label) { onDismiss(); run(); true })
     }
-    // Glossed here instead of at each call site: a label a screen reader reads must not need a Context to exist.
-    add("Reply", actions.reply)
-    add("Copy", actions.copy)
-    add("Select text", actions.selectText)
-    add("Ask again", actions.askAgain)
-    add("Read aloud", actions.readAloud)
-    add("Share", actions.share)
+    add(label(R.string.a11y_bubble_reply, "Reply"), actions.reply)
+    add(label(R.string.a11y_bubble_copy, "Copy"), actions.copy)
+    add(label(R.string.a11y_bubble_select, "Select text"), actions.selectText)
+    add(label(R.string.a11y_bubble_edit_resend, "Edit and resend"), actions.editAndResend)
+    add(label(R.string.a11y_bubble_ask_again, "Ask again"), actions.askAgain)
+    add(label(R.string.a11y_bubble_read_aloud, "Read aloud"), actions.readAloud)
+    add(label(R.string.action_speak, "Speak"), actions.speak)
+    add(label(R.string.a11y_bubble_save_shortcut, "Save as shortcut"), actions.saveAsShortcut)
+    add(label(R.string.a11y_bubble_share, "Share"), actions.share)
 }
 
 /** AUDIT-H-FIX1: the menu's own width. Content-sized within these, so it reads as a card, not a band. */
@@ -125,7 +144,10 @@ fun bubbleMenuItems(actions: BubbleActions): List<Triple<Int, Glyph, () -> Unit>
         actions.reply?.let { add(Triple(R.string.bubble_reply, Glyph.Reply, it)) }
         actions.copy?.let { add(Triple(R.string.bubble_copy, Glyph.Copy2, it)) }
         actions.selectText?.let { add(Triple(R.string.bubble_select, Glyph.TextCursor, it)) }
+        actions.editAndResend?.let { add(Triple(R.string.action_edit_resend, Glyph.Pencil, it)) }
         actions.askAgain?.let { add(Triple(R.string.reply_ask_again, Glyph.Retry, it)) }
         actions.readAloud?.let { add(Triple(R.string.reply_read_aloud, Glyph.Speaker, it)) }
+        actions.speak?.let { add(Triple(R.string.action_speak, Glyph.Wave, it)) }
+        actions.saveAsShortcut?.let { add(Triple(R.string.action_save_shortcut, Glyph.Bolt, it)) }
         actions.share?.let { add(Triple(R.string.bubble_share, Glyph.Share, it)) }
     }

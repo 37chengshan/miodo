@@ -79,6 +79,8 @@ class MikaEvidenceBridge(
     private var observations = 0
     private var outcome: String? = null
     private var verdict: Grounding.Record? = null
+    private var lastModelText: String? = null
+    private var lastFinalAnswerText: String? = null
 
     /** The run's evidence so far. Safe to read while the loop runs. */
     fun state(): State = synchronized(lock) {
@@ -96,7 +98,15 @@ class MikaEvidenceBridge(
                     latencyMs = e.latencyMs, retryWaitMs = e.retryWaitMs, repliedAtMs = e.repliedAtMs,
                     inputTokens = e.inputTokens, outputTokens = e.outputTokens,
                 )
-                synchronized(lock) { rows += row }
+                synchronized(lock) {
+                    rows += row
+                    if (e.text.isNotBlank()) {
+                        lastModelText = e.text
+                        if (e.tool == null) {
+                            lastFinalAnswerText = e.text
+                        }
+                    }
+                }
                 onModelRow?.invoke(row)
             }
             is RunEvent.ToolResult -> {
@@ -116,9 +126,22 @@ class MikaEvidenceBridge(
                 }
             }
             is RunEvent.AnswerCheck -> {
-                // The loop's own check, kept as the verdict when it has claims to judge.
+                // F12: Check the actual answer text produced by the model against the ledger, NEVER ledgerText()
+                // against itself (which was a self-check bug that always marked ungrounded claims as Verified).
                 if (e.claims > 0 || e.unmatched.isNotEmpty()) {
-                    val match = Grounding.check(ledgerText(), ledger.checkable())
+                    val candidateAnswer = synchronized(lock) { lastFinalAnswerText ?: lastModelText }
+                    val entries = ledger.checkable()
+                    val match = if (!candidateAnswer.isNullOrBlank()) {
+                        Grounding.check(candidateAnswer, entries)
+                    } else if (e.unmatched.isNotEmpty()) {
+                        Grounding.Record(
+                            verdict = Grounding.Verdict.Unverified,
+                            ungrounded = e.unmatched.map { Grounding.Claim(it, Grounding.Claim.Kind.QUOTE) },
+                            sources = emptyList(),
+                        )
+                    } else {
+                        Grounding.Record(Grounding.Verdict.NothingToCheck, emptyList(), emptyList())
+                    }
                     synchronized(lock) { verdict = match }
                 }
             }
@@ -134,7 +157,4 @@ class MikaEvidenceBridge(
             else -> Unit
         }
     }
-
-    /** The ledger's text, for a caller that only wants to re-run the check. */
-    private fun ledgerText(): String = ledger.checkable().joinToString("\n") { it.text }
 }

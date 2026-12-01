@@ -108,6 +108,10 @@ fun TaskCard(
     fresh: Boolean = false,
     /** F4: the projected run for this row, when a producer feeds one. Null keeps the pre-F4 card exactly. */
     projected: TaskRunCard? = null,
+    /** F19: resume interrupted/failed run from checkpoint by runId. */
+    onResumeRun: ((String) -> Unit)? = null,
+    /** F19: restart a failed/stopped task from its prompt. */
+    onRestartTask: ((Row.Task) -> Unit)? = null,
 ) {
     val t = tint
     val reduce = rememberReducedMotion()
@@ -137,6 +141,11 @@ fun TaskCard(
     val shape = RoundedCornerShape(if (over) Radius.choice else Radius.task)
     val needsYouCd = stringResource(R.string.needs_you)
     val now by produceState(System.currentTimeMillis(), state) { while (blue || waits) { value = System.currentTimeMillis(); delay(1000) } } // clock: a 1 s ticker
+    var previewFrame by remember { mutableStateOf<dev.pocketagent.agent.LiveFrame?>(null) }
+    var timelineRunId by remember { mutableStateOf<String?>(null) }
+
+    previewFrame?.let { f -> FramePreviewDialog(f) { previewFrame = null } }
+    timelineRunId?.let { rid -> RunTimelineSheet(runId = rid, onDismiss = { timelineRunId = null }) }
 
     Column(
         Modifier.fillMaxWidth()
@@ -230,8 +239,8 @@ fun TaskCard(
                     style = TextStyle(color = t.label, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
             }
         }
-        // VD result (tt 2026-11-18): the last frame the agent saw, and a way to see it for real on this phone.
-        if (state == TaskState.Done && lastFrame != null) ResultFrame(task, lastFrame)
+        // VD result (tt 2026-11-18): the last frame the agent saw, and a way to inspect it or open the app.
+        if (over && lastFrame != null) ResultFrame(task, lastFrame, onInspect = { previewFrame = lastFrame })
         // Figma A (tt 11-28): one process view for both producers — the rail and the live thought while it runs, a
         // summary line once it is over that opens to every step and the whole log.
         val process = remember(task, projected) { if (projected != null) processOf(projected) else processOf(task) }
@@ -241,25 +250,83 @@ fun TaskCard(
         if (isOpen && projectedReason != null && projected?.phase == TaskRunPhase.Result) {
             BasicText(projectedReason, style = TextStyle(color = soft, fontSize = IosType.footnote))
         }
+        val runId = projected?.runId
+        if (isOpen && over && (state == TaskState.Failed || state == TaskState.Stopped || runId != null)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                if ((state == TaskState.Failed || state == TaskState.Stopped) && onResumeRun != null && runId != null) {
+                    CardButton(
+                        stringResource(R.string.task_resume_checkpoint),
+                        t.solid,
+                        t.onSolid,
+                        Modifier.weight(1f),
+                        onClick = { onResumeRun(runId) },
+                    )
+                }
+                if ((state == TaskState.Failed || state == TaskState.Stopped) && onRestartTask != null) {
+                    CardButton(
+                        stringResource(R.string.task_restart),
+                        t.tertiaryFill,
+                        t.label,
+                        Modifier.weight(1f),
+                        onClick = { onRestartTask(task) },
+                    )
+                }
+                if (runId != null) {
+                    BasicText(
+                        stringResource(R.string.task_view_timeline),
+                        Modifier.heightIn(min = 36.dp).clip(CircleShape).background(t.tertiaryFill)
+                            .clickable(role = Role.Button) { timelineRunId = runId }
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                        style = TextStyle(color = t.label, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold),
+                    )
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun ResultFrame(task: Row.Task, frame: dev.pocketagent.agent.LiveFrame) {
+private fun ResultFrame(task: Row.Task, frame: dev.pocketagent.agent.LiveFrame, onInspect: () -> Unit) {
     val t = tint
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val launch = remember(task.pkg) { ctx.packageManager.getLaunchIntentForPackage(task.pkg) }
     val lastFrameCd = stringResource(R.string.live_last_frame)
+    val openShotCd = stringResource(R.string.task_open_shot)
     val imageShape = RoundedCornerShape(Radius.image)
     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-        FramePicture(frame, Modifier.width(76.dp).aspectRatio(frameAspect(frame)).clip(imageShape)
-            .border(0.5.dp, if (t.dark) Color.White.copy(alpha = .12f) else Color.Black.copy(alpha = .08f), imageShape)
-            .semantics { contentDescription = lastFrameCd }, showTap = false)
+        FramePicture(
+            frame,
+            Modifier.width(76.dp).aspectRatio(frameAspect(frame)).clip(imageShape)
+                .border(0.5.dp, if (t.dark) Color.White.copy(alpha = .12f) else Color.Black.copy(alpha = .08f), imageShape)
+                .clickable(role = Role.Button, onClickLabel = openShotCd, onClick = onInspect)
+                .semantics { contentDescription = "$lastFrameCd, $openShotCd" },
+            showTap = false,
+        )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.s)) {
             if (launch != null) BasicText(stringResource(R.string.live_open_on_phone, task.app),
                 Modifier.heightIn(min = 36.dp).clip(CircleShape).background(t.tertiaryFill)
                     .clickable(role = Role.Button) { runCatching { ctx.startActivity(launch) } }.padding(horizontal = 14.dp, vertical = 9.dp),
                 style = TextStyle(color = t.label, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
+        }
+    }
+}
+
+@Composable
+private fun FramePreviewDialog(frame: dev.pocketagent.agent.LiveFrame, onDismiss: () -> Unit) {
+    val t = tint
+    val closeCd = stringResource(R.string.task_shot_close)
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        val shape = RoundedCornerShape(Radius.card)
+        Column(
+            Modifier.fillMaxWidth().clip(shape).background(t.card).padding(Space.m),
+            verticalArrangement = Arrangement.spacedBy(Space.m),
+        ) {
+            FramePicture(
+                frame,
+                Modifier.fillMaxWidth().aspectRatio(frameAspect(frame)).clip(RoundedCornerShape(Radius.image)),
+                showTap = true,
+            )
+            CardButton(closeCd, t.tertiaryFill, t.label, Modifier.fillMaxWidth(), onDismiss)
         }
     }
 }
@@ -319,13 +386,17 @@ fun ApprovalCard(a: Waiting.Approve, deny: () -> Unit, allow: () -> Unit, enable
         }
         // VD (tt 2026-11-18): the screen the send will happen on, beside what will be sent. The engine leaves the
         // picture out when the screen held anything sensitive.
+        var previewApproveFrame by remember { mutableStateOf<dev.pocketagent.agent.LiveFrame?>(null) }
+        previewApproveFrame?.let { f -> FramePreviewDialog(f) { previewApproveFrame = null } }
         Row(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalAlignment = Alignment.Top) {
             a.frame?.let { f ->
                 val shot = stringResource(R.string.live_approve_shot)
+                val openShot = stringResource(R.string.task_open_shot)
                 val thumbShape = RoundedCornerShape(Radius.image)
                 FramePicture(f, Modifier.width(72.dp).aspectRatio(frameAspect(f)).clip(thumbShape)
                     .border(0.5.dp, if (t.dark) Color.White.copy(alpha = .12f) else Color.Black.copy(alpha = .08f), thumbShape)
-                    .semantics { contentDescription = shot })
+                    .clickable(role = Role.Button, onClickLabel = openShot) { previewApproveFrame = f }
+                    .semantics { contentDescription = "$shot, $openShot" })
             }
             Column(Modifier.weight(1f).clip(RoundedCornerShape(Radius.row)).background(t.fill).padding(horizontal = Space.m, vertical = Space.s), verticalArrangement = Arrangement.spacedBy(Space.s)) {
                 Fact(stringResource(R.string.fact_app), a.app)

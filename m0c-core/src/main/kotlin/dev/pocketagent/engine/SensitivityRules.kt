@@ -103,6 +103,33 @@ object SensitivityRules {
         return RiskLabels.find(text)?.term
     }
 
+    private val SEND_CJK_ROOTS = listOf(
+        "发送",
+        "發送",
+        "傳送",
+        "送信",
+        "发表",
+        "發表",
+        "发布",
+        "發布",
+        "發佈",
+        "转发",
+        "轉發",
+        "回复",
+        "回覆",
+        "投稿",
+        "게시",
+        "보내기",
+        "전송",
+        "보내",
+    )
+
+    fun matchesSendRoot(text: String?): Boolean {
+        if (text.isNullOrBlank()) return false
+        val normalized = normalize(text)
+        return SEND_CJK_ROOTS.any { root -> normalized.contains(root) }
+    }
+
     /**
      * True when [request] writes into a credential field.
      *
@@ -190,12 +217,22 @@ object SensitivityRules {
             }
         }
         return when (val params = request.params) {
-            ActionParams.Tap -> classifyElementTap(request, observation, skipObservedSemantics, unknownAsSafe)
+            ActionParams.Tap -> classifyElementTap(
+                request,
+                observation,
+                skipObservedSemantics,
+                unknownAsSafe,
+            )
             // A hold is *more* consequential than a tap on the same element (a row menu can offer delete), so it is
             // classified exactly like the tap on that element rather than being waved through.
             ActionParams.LongPress,
             ActionParams.DoubleTap,
-            -> classifyElementTap(request, observation, skipObservedSemantics, unknownAsSafe)
+            -> classifyElementTap(
+                request,
+                observation,
+                skipObservedSemantics,
+                unknownAsSafe,
+            )
             is ActionParams.TapAt -> classifyPointTap(
                 params.x,
                 params.y,
@@ -203,6 +240,8 @@ object SensitivityRules {
                 skipObservedSemantics,
                 unknownAsSafe,
                 anyHitLabelMakesSafe,
+                displayId = request.target.displayId,
+                pkg = request.target.pkg,
             )
             is ActionParams.SetTextAt -> classifyPointTap(
                 params.x,
@@ -211,6 +250,8 @@ object SensitivityRules {
                 skipObservedSemantics,
                 unknownAsSafe,
                 anyHitLabelMakesSafe,
+                displayId = request.target.displayId,
+                pkg = request.target.pkg,
             )
             // A swipe is judged where the finger lands, not where it ends or what it "meant": the element under the
             // start point is the one the gesture touches first, and a gesture that begins on 提交订单 is the very
@@ -223,6 +264,8 @@ object SensitivityRules {
                     skipObservedSemantics,
                     unknownAsSafe,
                     anyHitLabelMakesSafe,
+                    displayId = request.target.displayId,
+                    pkg = request.target.pkg,
                 )
                 // "Nobody can read this row" is a reason not to tap it. A long vertical drag does not tap what it
                 // starts on, it moves the page — and a settings row keeps its words in a child, so without this every
@@ -267,6 +310,9 @@ object SensitivityRules {
         if (element.role == ElementRole.EDIT_TEXT) return SensitivityReason.NONE
         if (SmsObservationEvidence.isRecipientChoice(element, observation)) return SensitivityReason.NONE
         if (matchesTerm(element.label)) return SensitivityReason.TERM
+        if (element.label.isNullOrBlank() && hasUnlabeledSensitiveClue(element)) {
+            return SensitivityReason.TERM
+        }
         if (skipObservedSemantics) return SensitivityReason.NONE
         val overlapsSensitive = observation.elements.any { other ->
             other !== element &&
@@ -292,9 +338,14 @@ object SensitivityRules {
         skipObservedSemantics: Boolean,
         unknownAsSafe: Boolean,
         anyHitLabelMakesSafe: Boolean,
+        displayId: Int = observation.displayId,
+        pkg: String? = null,
     ): SensitivityReason {
         val hits = observation.elements.filter {
-            it.visible && it.bounds.contains(x, y)
+            it.displayId == displayId &&
+                (pkg.isNullOrBlank() || it.pkg == pkg) &&
+                it.visible &&
+                it.bounds.contains(x, y)
         }
         if (hits.isEmpty()) return SensitivityReason.UNKNOWN
         // Classify the actionable hit, not unrelated enclosing text.
@@ -306,6 +357,9 @@ object SensitivityRules {
         if (hit.role == ElementRole.EDIT_TEXT) return SensitivityReason.NONE
         if (SmsObservationEvidence.isRecipientChoice(hit, observation)) return SensitivityReason.NONE
         if (matchesTerm(hit.label)) return SensitivityReason.TERM
+        if (hit.label.isNullOrBlank() && hasUnlabeledSensitiveClue(hit)) {
+            return SensitivityReason.TERM
+        }
         if (skipObservedSemantics) return SensitivityReason.NONE
         val overlapsSensitive = observation.elements.any { other ->
             other !== hit &&
@@ -329,7 +383,64 @@ object SensitivityRules {
         bounds.width().toLong() * bounds.height().toLong()
 
     fun hasSensitiveSemantics(element: Element): Boolean =
-        element.sensitive || matchesTerm(element.label)
+        element.sensitive ||
+            matchesTerm(element.label) ||
+            (element.label.isNullOrBlank() && hasUnlabeledSensitiveClue(element))
+
+    private fun hasUnlabeledSensitiveClue(element: Element): Boolean {
+        if (matchesTerm(element.hint) || matchesTerm(element.stateDescription)) return true
+        // Only inspect explicit Android resource IDs (`:id/...`) so synthetic test refs like "send"/"send_icon"
+        // without readable semantics still fail closed as UNKNOWN (preserving T5 G31/G31b).
+        val idPart = element.ref.substringAfter(":id/", missingDelimiterValue = "")
+        if (idPart.isEmpty()) return false
+        val normalizedId = idPart.lowercase()
+        if (NON_SEND_RESOURCE_ID_TOKENS.any { normalizedId.contains(it) }) {
+            return NON_SEND_SENSITIVE_RESOURCE_ID_TOKENS.any { token -> normalizedId.contains(token) }
+        }
+        return normalizedId == "send" ||
+            SENSITIVE_RESOURCE_ID_TOKENS.any { token -> normalizedId.contains(token) }
+    }
+
+    private val NON_SEND_RESOURCE_ID_TOKENS = listOf(
+        "send_to",
+        "recipient",
+        "sender",
+        "send_code",
+    )
+
+    private val NON_SEND_SENSITIVE_RESOURCE_ID_TOKENS = listOf(
+        "submit_order",
+        "confirm_order",
+        "place_order",
+        "checkout",
+        "buy_now",
+        "pay_now",
+        "btn_pay",
+        "pay_btn",
+        "clear_data",
+        "factory_reset",
+        "uninstall",
+        "delete_account",
+        "withdraw",
+        "recharge",
+    )
+
+    private val SENSITIVE_RESOURCE_ID_TOKENS = NON_SEND_SENSITIVE_RESOURCE_ID_TOKENS + listOf(
+        "send_message",
+        "send_btn",
+        "btn_send",
+        "button_send",
+        "tv_send",
+        "send_button",
+        "iv_send",
+        "img_send",
+        "ib_send",
+        "fab_send",
+        "action_send",
+        "send_icon",
+        "send_msg",
+        "msg_send",
+    )
 
     private fun Bounds.width(): Int = right - left
 
@@ -348,6 +459,11 @@ object SensitivityRules {
         unknownAsSafe: Boolean = false,
         anyHitLabelMakesSafe: Boolean = false,
     ): Boolean =
-        classify(request, observation, skipObservedSemantics, unknownAsSafe, anyHitLabelMakesSafe) !=
-            SensitivityReason.NONE
+        classify(
+            request,
+            observation,
+            skipObservedSemantics,
+            unknownAsSafe,
+            anyHitLabelMakesSafe,
+        ) != SensitivityReason.NONE
 }

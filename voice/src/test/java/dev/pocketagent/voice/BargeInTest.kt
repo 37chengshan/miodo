@@ -204,4 +204,54 @@ class BargeInTest {
         assertTrue(gate().decide(frame(0.1), config.frameSamples, 0f).isSpeech)
         assertNotEquals(half.threshold, 0f)
     }
+
+    @Test
+    fun defaultHangoverWindowIs200Ms() {
+        assertEquals(200, BargeInDetector.DEFAULT_HANGOVER_MS)
+    }
+
+    @Test
+    fun reverbWithin200msHangoverDoesNotSelfTriggerBargeIn() {
+        val detector = BargeInDetector(config)
+        val loudPlayback = FrameLevels.displayFromLinear(0.12f)
+        val reverbFrame = frame(0.06) // above energyFloor (0.015), below echo allowance of 0.12 * 1.5
+        val preRoll = AudioFixtures.speech(config.preRollMs, 0.05)
+
+        // Play at loud level for 2 frames, then playback level drops abruptly to 0 (TTS pause/tail).
+        repeat(2) {
+            assertEquals(
+                BargeInDetector.Action.Ignore,
+                detector.observe(reverbFrame, reverbFrame.size, loudPlayback, preRoll),
+            )
+        }
+        // 10 frames = 200 ms hangover window: reverb must still be suppressed throughout.
+        val hangoverFrames = config.frames(BargeInDetector.DEFAULT_HANGOVER_MS)
+        assertTrue("hangover should cover >= bargeFrames to suppress tail echo", hangoverFrames >= config.bargeFrames)
+        repeat(hangoverFrames) { index ->
+            val action = detector.observe(reverbFrame, reverbFrame.size, 0f, preRoll)
+            assertEquals("reverb frame #$index inside 200ms hangover must not trigger", BargeInDetector.Action.Ignore, action)
+        }
+        assertFalse(detector.triggered)
+    }
+
+    @Test
+    fun speechAfter200msHangoverExpiresTriggersBargeIn() {
+        val detector = BargeInDetector(config)
+        val loudPlayback = FrameLevels.displayFromLinear(0.12f)
+        val userSpeech = frame(0.06)
+        val preRoll = AudioFixtures.speech(config.preRollMs, 0.05)
+
+        detector.observe(AudioFixtures.silence(config.frameMs), config.frameSamples, loudPlayback, preRoll)
+        // Wait out the 200 ms hangover window with silence.
+        repeat(config.frames(BargeInDetector.DEFAULT_HANGOVER_MS)) {
+            detector.observe(AudioFixtures.silence(config.frameMs), config.frameSamples, 0f, preRoll)
+        }
+        // Now real user speech at 0.06 (above energyFloor 0.015) triggers barge-in cleanly.
+        var fired: BargeInDetector.Action.StopPlayback? = null
+        repeat(config.bargeFrames) {
+            val action = detector.observe(userSpeech, userSpeech.size, 0f, preRoll)
+            if (action is BargeInDetector.Action.StopPlayback) fired = action
+        }
+        assertTrue("user speech after 200ms hangover must barge in", fired != null)
+    }
 }

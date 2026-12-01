@@ -204,6 +204,121 @@ class WeChatIdentityProofTest {
         assertTrue(line.contains("kind=contact"))
     }
 
+    @Test
+    fun binderAndMediaProducerCloseW2LoopAndRejectForgeriesAndReplays() = kotlinx.coroutines.runBlocking {
+        val screen = chat("妈妈")
+        val frame = WeChatIdentityFrame.of(screen, leaseId = "lease-a", frameId = "f-1", navigationId = "nav-1")
+        val fact = WeChatHostIdentityFact(
+            accountRef = "synthetic-account-a",
+            kind = WeChatConversationKind.CONTACT,
+            keyRef = "synthetic-conversation-a",
+            source = WeChatIdentitySource.HOST_NAVIGATION,
+            binding = frame,
+            capturedAtMs = 1_700_000_000_000L,
+        )
+        val media = dev.pocketagent.agent.mika.ScreenObservationMedia(
+            leaseIdProvider = { "lease-a" },
+            weChatIdentityProducer = WeChatIdentityProducer { _, f -> fact.copy(binding = f) },
+        )
+        val probed = media.probeWeChatIdentity(screen, frameId = "f-1", navigationId = "nav-1")
+        assertTrue(probed != null)
+        val binder = WeChatIdentityBinder()
+        val bound = binder.bind(fact, nowMs = 1_000L)
+        assertTrue(bound != null)
+        val read = WeChatConversation.read(screen, proof = binder.proofFor(screen, frame, nowMs = 2_000L), frame = frame)
+        assertTrue(read is ConversationRead.Found)
+        val route = (read as ConversationRead.Found).ref.route
+        assertTrue(route.startsWith("wechat-id:v1:"))
+        assertFalse(route.contains("synthetic-account-a"))
+        assertFalse(route.contains("synthetic-conversation-a"))
+
+        // Reject OCR / MODEL_TEXT / TITLE_ONLY sources in both Binder and ScreenObservationMedia.
+        for (badSource in listOf(WeChatIdentitySource.OCR, WeChatIdentitySource.MODEL_TEXT, WeChatIdentitySource.TITLE_ONLY)) {
+            assertNull("binder must reject $badSource", binder.bind(fact.copy(source = badSource), nowMs = 1_000L))
+            val spoofMedia = dev.pocketagent.agent.mika.ScreenObservationMedia(
+                leaseIdProvider = { "lease-a" },
+                weChatIdentityProducer = WeChatIdentityProducer { _, f -> fact.copy(source = badSource, binding = f) },
+            )
+            assertNull("media probe must reject $badSource", spoofMedia.probeWeChatIdentity(screen, frameId = "f-1", navigationId = "nav-1"))
+        }
+
+        // Re-bind valid fact, then test cross-frame / cross-window / cross-lease / cross-display / TTL expiry rejections.
+        assertTrue(binder.bind(fact, ttlMs = 5_000L, nowMs = 1_000L) != null)
+        assertNull(binder.proofFor(screen, frame.copy(frameId = "f-2"), nowMs = 2_000L))
+        assertTrue(binder.bind(fact, ttlMs = 5_000L, nowMs = 1_000L) != null)
+        assertNull(binder.proofFor(screen, frame.copy(windowId = 99), nowMs = 2_000L))
+        assertTrue(binder.bind(fact, ttlMs = 5_000L, nowMs = 1_000L) != null)
+        assertNull(binder.proofFor(screen, frame.copy(leaseId = "lease-b"), nowMs = 2_000L))
+        assertTrue(binder.bind(fact, ttlMs = 5_000L, nowMs = 1_000L) != null)
+        assertNull(binder.proofFor(screen, frame.copy(displayId = 0), nowMs = 2_000L))
+        assertTrue(binder.bind(fact, ttlMs = 5_000L, nowMs = 1_000L) != null)
+        assertNull(binder.proofFor(screen, frame, nowMs = 6_001L))
+
+        // Unknown window (windowId = -1) & multiple candidates rejected.
+        val noWindow = screen.copy(windows = emptyList())
+        assertNull(media.probeWeChatIdentity(noWindow, frameId = "f-1", navigationId = "nav-1"))
+        assertNull(binder.bind(fact.copy(candidates = setOf("cand-a", "cand-b")), nowMs = 1_000L))
+    }
+
+    @Test
+    fun binderAndProbeRejectMissingFrameNavigationLeaseIdsBlockedAppAndObservationMismatch() = kotlinx.coroutines.runBlocking {
+        val screen = chat("妈妈")
+        val validFrame = WeChatIdentityFrame.of(screen, leaseId = "lease-a", frameId = "f-1", navigationId = "nav-1")
+        val validFact = WeChatHostIdentityFact(
+            accountRef = "synthetic-account-a",
+            kind = WeChatConversationKind.CONTACT,
+            keyRef = "synthetic-conversation-a",
+            source = WeChatIdentitySource.HOST_NAVIGATION,
+            binding = validFrame,
+            capturedAtMs = 1_700_000_000_000L,
+        )
+        val media = dev.pocketagent.agent.mika.ScreenObservationMedia(
+            leaseIdProvider = { "lease-a" },
+            weChatIdentityProducer = WeChatIdentityProducer { _, f -> validFact.copy(binding = f) },
+        )
+        val binder = WeChatIdentityBinder()
+
+        // C7a: null/blank frameId, navigationId, or virtual-display leaseId must be refused.
+        assertNull(media.probeWeChatIdentity(screen, frameId = null, navigationId = "nav-1"))
+        assertNull(media.probeWeChatIdentity(screen, frameId = " ", navigationId = "nav-1"))
+        assertNull(media.probeWeChatIdentity(screen, frameId = "f-1", navigationId = null))
+        assertNull(media.probeWeChatIdentity(screen, frameId = "f-1", navigationId = " "))
+
+        assertNull(binder.bind(validFact.copy(binding = validFrame.copy(frameId = null)), nowMs = 1_000L))
+        assertNull(binder.bind(validFact.copy(binding = validFrame.copy(navigationId = null)), nowMs = 1_000L))
+        assertNull(binder.bind(validFact.copy(binding = validFrame.copy(leaseId = null)), nowMs = 1_000L))
+
+        val nullFrameProof = validFact.toProof().copy(binding = validFrame.copy(frameId = null, navigationId = null))
+        assertEquals(WeChatIdentityStrength.REFUSE, nullFrameProof.assess(true, nullFrameProof.binding))
+
+        // Main display (displayId = 0) allows null leaseId when frameId and navigationId are present.
+        val mainScreen = screen.copy(
+            displayId = 0,
+            windows = listOf(Window(pkg, WindowType.APPLICATION, windowId = 10, displayId = 0)),
+            elements = screen.elements.map { it.copy(displayId = 0) },
+        )
+        val mainFrame = WeChatIdentityFrame.of(mainScreen, leaseId = null, frameId = "f-main", navigationId = "nav-main")
+        assertTrue(binder.bind(validFact.copy(binding = mainFrame), nowMs = 1_000L) != null)
+        assertTrue(binder.proofFor(mainScreen, mainFrame, nowMs = 2_000L) != null)
+
+        // C7b: proofFor must reject blockedApp=true and mismatched observation display/window.
+        assertTrue(binder.bind(validFact, nowMs = 1_000L) != null)
+        assertNull(binder.proofFor(screen.copy(blockedApp = true), validFrame, nowMs = 2_000L))
+
+        assertTrue(binder.bind(validFact, nowMs = 1_000L) != null)
+        val otherWindowObs = screen.copy(
+            windows = listOf(Window(pkg, WindowType.APPLICATION, windowId = 99, displayId = 4)),
+        )
+        assertNull(binder.proofFor(otherWindowObs, validFrame, nowMs = 2_000L))
+
+        assertTrue(binder.bind(validFact, nowMs = 1_000L) != null)
+        val otherDisplayObs = screen.copy(
+            displayId = 0,
+            windows = listOf(Window(pkg, WindowType.APPLICATION, windowId = 10, displayId = 0)),
+        )
+        assertNull(binder.proofFor(otherDisplayObs, validFrame, nowMs = 2_000L))
+    }
+
     private fun fixture(name: String): WeChatIdentityProof {
         val values = readResource("wechat-id/synthetic/$name")
         val source = WeChatIdentitySource.valueOf(values.getValue("source"))

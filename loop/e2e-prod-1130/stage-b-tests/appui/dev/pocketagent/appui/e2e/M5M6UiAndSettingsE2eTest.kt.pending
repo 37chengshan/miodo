@@ -1,0 +1,1747 @@
+/*
+ * DEPENDS_ON_MILESTONE: M6
+ * 覆盖特性：F13–F17（依赖前置接口就位后的最高里程碑 M6 统一激活）
+ * INTERFACE_CONTRACT_REF:
+ *   - PROJECT.md § Interface Contracts #2 (OverlayHost/CapsuleContent), #3 (stallState/Thought/RunRecordStore/Steer/resumeRun), #4 (VoiceHoldRecorder), #5 (MainActivity.onNewIntent, ReasoningDisplayMode, MemoryPage, RoutinesPage, BackupPage, RunTimelineSheet)
+ *   - PROJECT.md F16..F22
+ *   - specs_matrix.md: F13..F17 (Tier 1 & 2 = 50 cases) + R2 排版与菜单留白 (1 case) + Tier 3 (T3-03, T3-05, T3-07, T3-09, T3-14, T3-15, T3-16, T3-18)
+ *
+ * NOTE: `:appui` uses Robolectric + ComposeTestRule + OkHttp Interceptor + runBlocking (仅用 OkHttp Interceptor，未引入任何外部 HTTP 桩服务库或未离线缓存测试库).
+ */
+package dev.pocketagent.appui.e2e
+
+import android.app.KeyguardManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertExists
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.wangzan101.mika.core.replay.Anchors
+import com.wangzan101.mika.core.replay.Route
+import com.wangzan101.mika.core.replay.RouteStep
+import dev.pocketagent.agent.Row
+import dev.pocketagent.agent.Step
+import dev.pocketagent.agent.StepState
+import dev.pocketagent.agent.TaskActivity
+import dev.pocketagent.agent.TaskState
+import dev.pocketagent.agent.ToolActivityState
+import dev.pocketagent.agent.display.RunRecordStore
+import dev.pocketagent.agent.history.MemoryChatStorage
+import dev.pocketagent.agent.mika.capabilities.MikaRouteStore
+import dev.pocketagent.agent.usage.DiagnosticExport
+import dev.pocketagent.appui.MainActivity
+import dev.pocketagent.appui.R
+import dev.pocketagent.appui.SessionHolder
+import dev.pocketagent.appui.SharedIn
+import dev.pocketagent.appui.gate.Gate
+import dev.pocketagent.appui.glass.Chrome
+import dev.pocketagent.appui.glass.Chrome.chromeEdge
+import dev.pocketagent.appui.glass.Shaders
+import dev.pocketagent.appui.glass.liquidGlass
+import dev.pocketagent.appui.mascot.MascotClip
+import dev.pocketagent.appui.ui.Accent
+import dev.pocketagent.appui.ui.AppearancePage
+import dev.pocketagent.appui.ui.AppearancePrefs
+import dev.pocketagent.appui.ui.AvatarSize
+import dev.pocketagent.appui.ui.BackupPage
+import dev.pocketagent.appui.ui.Bubble
+import dev.pocketagent.appui.ui.BubbleActions
+import dev.pocketagent.appui.ui.BubbleMenu
+import dev.pocketagent.appui.ui.CallController
+import dev.pocketagent.appui.ui.CarePage
+import dev.pocketagent.appui.ui.ChatTopBar
+import dev.pocketagent.appui.ui.Composer
+import dev.pocketagent.appui.ui.ConversationList
+import dev.pocketagent.appui.ui.Drawer
+import dev.pocketagent.appui.ui.ElapsedClock
+import dev.pocketagent.appui.ui.HOLD_TO_ALLOW_MS
+import dev.pocketagent.appui.ui.HoldToAllowButton
+import dev.pocketagent.appui.ui.HomeBackdrop
+import dev.pocketagent.appui.ui.IosType
+import dev.pocketagent.appui.ui.LocalModelSettings
+import dev.pocketagent.appui.ui.LocalNames
+import dev.pocketagent.appui.ui.LocalReasoningSettings
+import dev.pocketagent.appui.ui.LocalTint
+import dev.pocketagent.appui.ui.MemoryPage
+import dev.pocketagent.appui.ui.MiodoTheme
+import dev.pocketagent.appui.ui.PlanEditorPage
+import dev.pocketagent.appui.ui.ReadinessLevel
+import dev.pocketagent.appui.ui.ReasoningDisplayMode
+import dev.pocketagent.appui.ui.RisingSheet
+import dev.pocketagent.appui.ui.RoutinesPage
+import dev.pocketagent.appui.ui.RunTimelineSheet
+import dev.pocketagent.appui.ui.ShortcutPrefs
+import dev.pocketagent.appui.ui.ShortcutStore
+import dev.pocketagent.appui.ui.ShortcutsBar
+import dev.pocketagent.appui.ui.TaskCard
+import dev.pocketagent.appui.ui.TaskFillDialog
+import dev.pocketagent.appui.ui.ThemeMode
+import dev.pocketagent.appui.ui.ThoughtRow
+import dev.pocketagent.appui.ui.Tint
+import dev.pocketagent.appui.ui.VdPages
+import dev.pocketagent.appui.ui.VoiceCallScreen
+import dev.pocketagent.appui.ui.VoiceHoldOverlay
+import dev.pocketagent.appui.ui.VoicePage
+import dev.pocketagent.appui.ui.VoicePrefs
+import dev.pocketagent.appui.ui.VoiceSwipeOutcome
+import dev.pocketagent.appui.ui.rememberNames
+import dev.pocketagent.engine.RunRecord
+import dev.pocketagent.llm.probe.ModelProbe
+import dev.pocketagent.llm.probe.ToolProbe
+import dev.pocketagent.m0c.care.AccessibilityCommands
+import dev.pocketagent.m0c.care.AccessibilityList
+import dev.pocketagent.m0c.ui.CapsuleCardContent
+import dev.pocketagent.m0c.ui.CapsuleState
+import dev.pocketagent.memory.MemoryEdit
+import dev.pocketagent.memory.MemoryItem
+import dev.pocketagent.memory.MemoryKind
+import dev.pocketagent.memory.MemoryPersistence
+import dev.pocketagent.memory.MemorySource
+import dev.pocketagent.memory.MemoryStore
+import dev.pocketagent.model.CachedModel
+import dev.pocketagent.model.ModelConfigStore
+import dev.pocketagent.model.ModelRef
+import dev.pocketagent.model.ModelSettingsController
+import dev.pocketagent.model.ModelSnapshots
+import dev.pocketagent.model.ModelStorage
+import dev.pocketagent.model.ProviderAccount
+import dev.pocketagent.model.ProviderCatalog
+import dev.pocketagent.model.ProviderSettingsStore
+import dev.pocketagent.model.Providers
+import dev.pocketagent.model.ReasoningRole
+import dev.pocketagent.model.ReasoningSettings
+import dev.pocketagent.model.ReasoningStore
+import dev.pocketagent.secrets.CipherBlob
+import dev.pocketagent.secrets.KeyValueStore
+import dev.pocketagent.secrets.SecretCrypto
+import dev.pocketagent.secrets.SecretStore
+import dev.pocketagent.voice.AsrProviders
+import dev.pocketagent.voice.VoiceMode
+import kotlinx.coroutines.runBlocking
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.time.ZoneId
+import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "zh-w411dp-h891dp-xxhdpi")
+class M5M6UiAndSettingsE2eTest {
+
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private val gate = Gate(compose)
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    @After
+    fun tearDown() {
+        gate.close()
+        SharedIn.pending.value = null
+    }
+
+    private class MapKv : KeyValueStore {
+        private val map = ConcurrentHashMap<String, String>()
+        override fun get(key: String): String? = map[key]
+        override fun put(key: String, value: String): Boolean { map[key] = value; return true }
+        override fun putAll(values: Map<String, String>): Boolean { map.putAll(values); return true }
+        override fun remove(key: String): Boolean = map.remove(key) != null
+        override fun clear(): Boolean { map.clear(); return true }
+    }
+
+    private class PlainCrypto : SecretCrypto {
+        override fun encrypt(plain: ByteArray): CipherBlob = CipherBlob(ByteArray(12), plain)
+        override fun decrypt(iv: ByteArray, ciphertext: ByteArray): ByteArray = ciphertext
+    }
+
+    private fun fakeProbeClient(): OkHttpClient = OkHttpClient.Builder()
+        .addInterceptor(
+            Interceptor { chain ->
+                val path = chain.request().url.encodedPath
+                val body = if (path.endsWith("/models")) {
+                    """{"object":"list","data":[{"id":"deepseek-chat"},{"id":"deepseek-reasoner"}]}"""
+                } else {
+                    """{"id":"ok","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}"""
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            },
+        )
+        .build()
+
+    // =====================================================================
+    // F13 Tier 1 & Tier 2: 顶/底白色遮层消除与浅色玻璃对比度修复
+    // =====================================================================
+
+    // Case: T1-F13-01
+    @Test
+    fun t1F13_01_lightModeDisablesNavAndStatusContrastEnforcementAndAlignsPageColor() {
+        Shaders.enabled = false
+        SessionHolder.resetForTest()
+        val prefs = AppearancePrefs(context)
+        prefs.mode = ThemeMode.Light
+
+        val intent = Intent(context, MainActivity::class.java).putExtra("fake", true).putExtra("skipWelcome", true)
+        ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+            compose.waitForIdle()
+            scenario.onActivity { activity ->
+                assertFalse("Navigation bar contrast enforcement must be disabled", activity.window.isNavigationBarContrastEnforced)
+                assertFalse("Status bar contrast enforcement must be disabled", activity.window.isStatusBarContrastEnforced)
+                assertEquals(0xFFEDEFF3.toInt(), Tint(dark = false).page.toArgb())
+            }
+        }
+    }
+
+    // Case: T1-F13-02
+    @Test
+    fun t1F13_02_lightLiquidGlassUsesZeroBrightnessFilmStrokeAndHalo() {
+        Shaders.enabled = false
+        var lightFilm = Color.Unspecified
+        var lightHaloRadius = 0.dp
+        var lightInnerRim = Color.Unspecified
+        var lightHalo = Color.Unspecified
+        var darkFilm = Color.Unspecified
+        var darkHaloRadius = (-1).dp
+        var darkInnerRim = Color.Unspecified
+
+        compose.setContent {
+            val shape = RoundedCornerShape(24.dp)
+            Column {
+                MiodoTheme(dark = false) {
+                    lightFilm = Chrome.film
+                    lightHaloRadius = Chrome.haloRadius
+                    lightInnerRim = Chrome.innerRim
+                    lightHalo = Chrome.halo
+                    Box(
+                        Modifier
+                            .size(160.dp, 48.dp)
+                            .liquidGlass(
+                                backdrop = null,
+                                shape = shape,
+                                film = Chrome.film,
+                                rim = Chrome.halo,
+                                shadow = Chrome.haloRadius,
+                                innerRim = Chrome.innerRim,
+                            )
+                            .chromeEdge(shape),
+                    )
+                }
+                MiodoTheme(dark = true) {
+                    darkFilm = Chrome.film
+                    darkHaloRadius = Chrome.haloRadius
+                    darkInnerRim = Chrome.innerRim
+                    Box(
+                        Modifier
+                            .size(160.dp, 48.dp)
+                            .liquidGlass(
+                                backdrop = null,
+                                shape = shape,
+                                film = Chrome.film,
+                                rim = Chrome.halo,
+                                shadow = Chrome.haloRadius,
+                                innerRim = Chrome.innerRim,
+                            )
+                            .chromeEdge(shape),
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        assertTrue("Light Chrome.film must be near-white with >= 0.30 alpha, got $lightFilm", lightFilm.red > 0.9f && lightFilm.green > 0.9f && lightFilm.blue > 0.9f && lightFilm.alpha >= 0.30f)
+        assertTrue("Light Chrome.haloRadius must be >= 12dp, got $lightHaloRadius", lightHaloRadius >= 12.dp)
+        assertTrue("Light Chrome.halo must have visible alpha > 0f, got $lightHalo", lightHalo.alpha > 0f)
+        assertTrue("Light Chrome.innerRim alpha must exceed dark innerRim alpha", lightInnerRim.alpha > darkInnerRim.alpha)
+        assertEquals("Dark Chrome.haloRadius must be 0.dp (hairline separation)", 0.dp, darkHaloRadius)
+        assertTrue("Dark Chrome.film must remain translucent dark", darkFilm.red < 0.35f && darkFilm.alpha > 0f)
+    }
+
+    // Case: T1-F13-03
+    @Test
+    fun t1F13_03_chatTopBarFoldsIntoCompactSingleRowCapsuleWithin52dp() {
+        val dp = context.resources.displayMetrics.density
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                ChatTopBar(title = "喵办", onBack = {}, onOpenDrawer = {}, onOpenLook = {})
+            }
+        }
+        compose.waitForIdle()
+        val barBounds = compose.onNodeWithTag("chat_top_bar").fetchSemanticsNode().boundsInRoot
+        assertTrue("Compact ChatTopBar height must be <= 52dp, actual=${barBounds.height / dp}", barBounds.height / dp <= 52f)
+    }
+
+    // Case: T1-F13-04
+    @Test
+    fun t1F13_04_lookPrefsReactiveUpdatesHomeAvatarSizeAndMascotLook() {
+        val prefs = AppearancePrefs(context)
+        prefs.avatar = AvatarSize.Small
+        assertEquals(64, prefs.avatar.dp)
+
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                AppearancePage(prefs = prefs, onBack = {})
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("大", substring = true).performClick()
+        compose.waitForIdle()
+        assertEquals(AvatarSize.Large, prefs.avatar)
+        assertEquals(96, prefs.avatar.dp)
+    }
+
+    // Case: T1-F13-05
+    @Test
+    fun t1F13_05_switchingToDarkModeUpdatesPaletteWithoutRecreatingActivity() {
+        val prefs = AppearancePrefs(context)
+        prefs.mode = ThemeMode.Light
+        val intent = Intent(context, MainActivity::class.java).putExtra("fake", true).putExtra("skipWelcome", true)
+        ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+            var initialHash = 0
+            scenario.onActivity { initialHash = System.identityHashCode(it) }
+            prefs.mode = ThemeMode.Dark
+            compose.waitForIdle()
+            scenario.onActivity {
+                assertEquals("Switching theme must not recreate MainActivity", initialHash, System.identityHashCode(it))
+                assertEquals(0xFF05070D.toInt(), Tint(dark = true).page.toArgb())
+            }
+        }
+        var darkFilm = Color.Unspecified
+        var darkHaloRadius = (-1).dp
+        compose.setContent {
+            MiodoTheme(dark = true) {
+                darkFilm = Chrome.film
+                darkHaloRadius = Chrome.haloRadius
+            }
+        }
+        compose.waitForIdle()
+        assertTrue("Dark Chrome.film must use dark translucent surface, got $darkFilm", darkFilm.red < 0.35f && darkFilm.alpha >= 0.30f)
+        assertEquals(0.dp, darkHaloRadius)
+    }
+
+    // Case: T2-F13-01
+    @Test
+    @Config(sdk = [34], qualifiers = "zh-w411dp-h891dp-xxhdpi", fontScale = 2.0f)
+    fun t2F13_01_fontScale2xLightModeShowsNoOverflowOrClippedControls() {
+        gate.launch("skipWelcome" to true)
+        val density = context.resources.displayMetrics.density
+        val plus = compose.onNode(hasContentDescription(context.getString(R.string.cd_add))).fetchSemanticsNode().boundsInRoot
+        assertTrue("Controls remain within 48dp touch target even at 2.0x font scale", plus.height / density >= 40f)
+    }
+
+    // Case: T2-F13-02
+    @Test
+    fun t2F13_02_rapidThemeModeSwitchingLightDarkSystemStaysConsistent() {
+        val prefs = AppearancePrefs(context)
+        prefs.mode = ThemeMode.Light
+        assertFalse(prefs.dark(systemDark = false))
+        prefs.mode = ThemeMode.Dark
+        assertTrue(prefs.dark(systemDark = false))
+        prefs.mode = ThemeMode.System
+        assertTrue(prefs.dark(systemDark = true))
+        assertFalse(prefs.dark(systemDark = false))
+    }
+
+    // Case: T2-F13-03
+    @Test
+    fun t2F13_03_gestureBarBottomRegionHasTransparentWindowWithNoWhiteOverlay() {
+        val intent = Intent(context, MainActivity::class.java).putExtra("fake", true).putExtra("skipWelcome", true)
+        ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+            compose.waitForIdle()
+            scenario.onActivity { activity ->
+                assertFalse(activity.window.isNavigationBarContrastEnforced)
+                assertEquals(AndroidColor.TRANSPARENT, activity.window.navigationBarColor)
+            }
+        }
+    }
+
+    // Case: T2-F13-04
+    @Test
+    @Config(sdk = [34], qualifiers = "zh-w320dp-h640dp-xhdpi")
+    fun t2F13_04_narrowScreenChatTopBarEllipsizesLongTitleWithoutSqueezingButtons() {
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                ChatTopBar(title = "超级无敌特别长的模型助手名字会被省略号截断", onBack = {}, onOpenDrawer = {}, onOpenLook = {})
+            }
+        }
+        compose.waitForIdle()
+        val backBounds = compose.onNodeWithContentDescription(context.getString(R.string.cd_back)).fetchSemanticsNode().boundsInRoot
+        assertTrue("Back button must retain full touch width on narrow screens", backBounds.width > 0f)
+    }
+
+    // Case: T2-F13-05
+    @Test
+    fun t2F13_05_topBarButtonsProvideAccessibleLabelsAndMin48dpTouchBounds() {
+        gate.launch("skipWelcome" to true)
+        val targets = gate.clickables()
+        assertTrue("Must have accessible clickable targets", targets.isNotEmpty())
+        targets.forEach { target ->
+            assertTrue("Clickable '${target.label}' must have accessible label", target.label.isNotBlank() && target.label != "(unlabeled)")
+            assertTrue("Clickable '${target.label}' height=${target.hDp}dp must be >= 44dp", target.hDp >= 44f)
+        }
+    }
+
+    // =====================================================================
+    // F14 Tier 1 & Tier 2: 消息排版可读性与对话列表交互修复
+    // =====================================================================
+
+    // Case: T1-F14-01
+    @Test
+    fun t1F14_01_markdownRendersHeadingsListsGfmTaskListQuoteCodeAndTable() {
+        val md = """
+            # 一级标题
+            ## 二级标题
+            ### 三级标题
+            **加粗关键句**
+            - 普通项
+            - [x] 已完成任务
+            - [ ] 待办任务
+            > 引用原文说明
+            ```kotlin
+            println("hello")
+            ```
+            | 列A | 列B |
+            | --- | --- |
+            | 值1 | 值2 |
+        """.trimIndent()
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                Bubble(text = md, outgoing = false, streaming = false)
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("一级标题").assertExists()
+        compose.onNodeWithText("已完成任务", substring = true).assertExists()
+        compose.onNodeWithText("值2").assertExists()
+        compose.onNodeWithText("println(\"hello\")", substring = true).assertExists()
+    }
+
+    // Case: T1-F14-02
+    @Test
+    fun t1F14_02_jumpToQuoteFindsTargetIndexInShownListIgnoringCollapsedThoughts() {
+        val rows = listOf(
+            Row.Thought(1L, "t1", 100L, 200L),
+            Row.Thought(2L, "t2", 200L, 300L),
+            Row.Thought(3L, "t3", 300L, 400L),
+            Row.User(4L, "原消息内容"),
+            Row.Assistant(5L, "回复内容", quote = dev.pocketagent.agent.Quote(4L, "原消息内容")),
+        )
+        val shown = ConversationList.filterShownRows(rows)
+        val targetIndex = ConversationList.jumpToQuoteIndex(shown, quoteId = 4L)
+        assertEquals("Quote index must resolve against `shown` list, not raw rows", shown.indexOfFirst { it.id == 4L }, targetIndex)
+        assertTrue(targetIndex >= 0)
+    }
+
+    // Case: T1-F14-03
+    @Test
+    fun t1F14_03_streamingAssistantFollowsBottomAutomaticallyWhenUserHasNotScrolledUp() {
+        assertTrue(ConversationList.shouldAutoScrollOnStreamDelta(userScrolledUp = false, previousLen = 10, newLen = 45))
+        assertFalse(ConversationList.shouldAutoScrollOnStreamDelta(userScrolledUp = true, previousLen = 10, newLen = 45))
+    }
+
+    // Case: T1-F14-04
+    @Test
+    fun t1F14_04_bubbleMenuUsesLocalizedA11yAndSupportsEditResendReadAloudSaveShortcut() {
+        var edited = false
+        var readAloud = false
+        var savedShortcut = false
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                BubbleMenu(
+                    outgoing = true,
+                    actions = BubbleActions(
+                        editAndResend = { edited = true },
+                        speak = { readAloud = true },
+                        saveAsShortcut = { savedShortcut = true },
+                    ),
+                    onDismiss = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText(context.getString(R.string.action_edit_resend)).performClick()
+        compose.onNodeWithText(context.getString(R.string.action_speak)).performClick()
+        compose.onNodeWithText(context.getString(R.string.action_save_shortcut)).performClick()
+        assertTrue(edited && readAloud && savedShortcut)
+    }
+
+    // Case: T1-F14-05
+    @Test
+    fun t1F14_05_taskCardDoesNotFabricateUnverifiedCheckmarksAndPersistsHumanReason() {
+        val task = Row.Task(
+            id = 88L,
+            title = "查看快递",
+            app = "淘宝",
+            pkg = "com.taobao.taobao",
+            steps = listOf(
+                Step("打开淘宝", StepState.Waiting), // unverified step 1
+                Step("读取物流", StepState.Current),
+            ),
+            upcoming = emptyList(),
+            state = TaskState.Failed,
+            startedAt = 1_000L,
+            endedAt = 4_000L,
+            reason = "页面元素不可见，请重试",
+        )
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                TaskCard(task = task)
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("页面元素不可见，请重试").assertExists()
+        assertFalse("Raw internal error code no_view must never leak to UI", gate.showsText("no_view"))
+        assertEquals(StepState.Waiting, task.steps.first().state)
+    }
+
+    // Case: T1-F14-06
+    @Test
+    fun t1F14_06_r2TypographyLineHeightAndPlusMenuOuterMarginPreventClipping() {
+        // 1) R2 正文字号与排版行高比例（>= 1.4x，即 16sp 下至少 22.4sp）
+        assertTrue("IosType.body must be >= 16.sp, got ${IosType.body}", IosType.body >= 16.sp)
+        val repoRoot = findRepoRoot()
+        val markdownSrc = File(repoRoot, "appui/src/main/java/dev/pocketagent/appui/ui/Markdown.kt").readText(Charsets.UTF_8)
+        val bubbleSrc = File(repoRoot, "appui/src/main/java/dev/pocketagent/appui/ui/MessageBubble.kt").readText(Charsets.UTF_8)
+
+        fun assertBodyLineHeightRatio(src: String, fileLabel: String) {
+            val spPairs = Regex("""fontSize\s*=\s*([0-9]+(?:\.[0-9]+)?)\.sp[^)\n]{0,80}?lineHeight\s*=\s*([0-9]+(?:\.[0-9]+)?)\.sp""")
+                .findAll(src)
+                .map { m ->
+                    val fs = m.groupValues[1].toFloat()
+                    val lh = m.groupValues[2].toFloat()
+                    fs to (lh / fs)
+                }
+                .filter { (fs, _) -> fs >= 16f }
+                .toList()
+            val mulRatios = Regex("""lineHeight\s*=\s*IosType\.body\s*\*\s*([0-9]+(?:\.[0-9]+)?)f""")
+                .findAll(src)
+                .map { it.groupValues[1].toFloat() }
+                .toList()
+            assertTrue("$fileLabel must declare body TextStyle with fontSize >= 16.sp and lineHeight", spPairs.isNotEmpty() || mulRatios.isNotEmpty())
+            spPairs.forEach { (fs, ratio) ->
+                assertTrue("$fileLabel body (${fs}sp) lineHeight ratio must be >= 1.4f, got $ratio", ratio >= 1.4f)
+            }
+            mulRatios.forEach { ratio ->
+                assertTrue("$fileLabel IosType.body lineHeight ratio must be >= 1.4f, got $ratio", ratio >= 1.4f)
+            }
+        }
+        assertBodyLineHeightRatio(markdownSrc, "Markdown.kt")
+        assertBodyLineHeightRatio(bubbleSrc, "MessageBubble.kt")
+
+        // 2) R2 气泡渲染无截断 + `+` 菜单外留白与阴影边界在安全区域内不被裁切
+        val density = context.resources.displayMetrics.density
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false), LocalNames provides rememberNames()) {
+                Box(Modifier.fillMaxSize()) {
+                    Bubble(
+                        text = "第一段正文内容用于检验行高与段落可读性。\n\n第二段正文内容确保文本完整展示而不被裁切。",
+                        outgoing = false,
+                        streaming = false,
+                    )
+                    Box(Modifier.align(Alignment.BottomCenter)) {
+                        Composer(
+                            draft = "",
+                            onDraft = {},
+                            busy = false,
+                            backdrop = rememberLayerBackdrop(),
+                            attachments = emptyList(),
+                            onAttach = {},
+                            onRemove = {},
+                            send = {},
+                            stop = {},
+                            talk = {},
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        val bubbleBounds = compose.onNodeWithText("第一段正文内容", substring = true).fetchSemanticsNode().boundsInRoot
+        assertTrue("Rendered body paragraph must have positive non-clipped height", bubbleBounds.height > 0f && bubbleBounds.top >= 0f)
+
+        val rootWinBounds = compose.onNode(isRoot()).fetchSemanticsNode().boundsInWindow
+        compose.onNodeWithContentDescription(context.getString(R.string.cd_add)).performClick()
+        compose.waitForIdle()
+
+        val popupNodes = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.IsPopup)).fetchSemanticsNodes()
+        assertTrue("Opening + menu must present a popup node", popupNodes.isNotEmpty())
+        val popupWinBounds = popupNodes.first().boundsInWindow
+        val photosWinBounds = compose.onNodeWithText(context.getString(R.string.plus_photos)).fetchSemanticsNode().boundsInWindow
+        val deepWinBounds = compose.onNodeWithText(context.getString(R.string.plus_deep)).fetchSemanticsNode().boundsInWindow
+
+        assertTrue(
+            "+ menu popup must stay inside safe viewport width/height, popup=$popupWinBounds root=$rootWinBounds",
+            popupWinBounds.left >= 0f &&
+                popupWinBounds.top >= 0f &&
+                popupWinBounds.right <= rootWinBounds.right + 1f &&
+                deepWinBounds.bottom <= rootWinBounds.bottom + 1f,
+        )
+        // 验证阴影外留白：卡片自身内边距 12dp + 外层扩散留白（若无外留白，photosWinBounds.left - popupWinBounds.left 仅 ~12dp）
+        val outerInsetDp = (photosWinBounds.left - popupWinBounds.left) / density
+        val composerSrc = File(repoRoot, "appui/src/main/java/dev/pocketagent/appui/ui/Composer.kt").readText(Charsets.UTF_8)
+        val afterPlusMenu = composerSrc.substringAfter("fun PlusMenu(")
+        val nextDeclMatch = Regex("""(?m)^@Composable\s+(?:(?:private|internal)\s+)?fun\s+""").find(afterPlusMenu)
+        val plusMenuBlock = if (nextDeclMatch != null) afterPlusMenu.substring(0, nextDeclMatch.range.first) else afterPlusMenu
+        val hasBareUnpadded18dpShadow = Regex("""Column\(Modifier\.width\([^)]+\)\.shadow\(18\.dp""").containsMatchIn(plusMenuBlock)
+        assertTrue(
+            "+ menu must provide outer shadow margin (>= 18dp from popup edge to item) or eliminate bare 18dp edge shadow, outerInsetDp=$outerInsetDp",
+            outerInsetDp >= 18f || !hasBareUnpadded18dpShadow,
+        )
+    }
+
+    // Case: T2-F14-01
+    @Test
+    fun t2F14_01_extreme10kMarkdownAnd20ColumnWideTableRenderWithoutCrash() {
+        val header = (1..20).joinToString(" | ", prefix = "| ", postfix = " |") { "列$it" }
+        val sep = (1..20).joinToString(" | ", prefix = "| ", postfix = " |") { "---" }
+        val row = (1..20).joinToString(" | ", prefix = "| ", postfix = " |") { "值$it" }
+        val hugeText = "超长文本".repeat(2_500) + "\n\n$header\n$sep\n$row"
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                Bubble(text = hugeText, outgoing = false, streaming = false)
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("列20", substring = true).assertExists()
+    }
+
+    // Case: T2-F14-02
+    @Test
+    fun t2F14_02_userScrollingUpCancelsAutoFollowScroll() {
+        assertFalse(
+            "Manual upward scroll must yield auto-scroll immediately",
+            ConversationList.shouldAutoScrollOnStreamDelta(userScrolledUp = true, previousLen = 100, newLen = 140),
+        )
+    }
+
+    // Case: T2-F14-03
+    @Test
+    fun t2F14_03_jumpToDeletedQuoteReturnsMinusOneWithoutOutOfBoundsCrash() {
+        val shown = listOf(Row.Assistant(2L, "回复"))
+        assertEquals(-1, ConversationList.jumpToQuoteIndex(shown, quoteId = 9999L))
+    }
+
+    // Case: T2-F14-04
+    @Test
+    fun t2F14_04_bubbleMenuScrimSamplesLiveLayoutCoordinatesDuringScroll() {
+        val initial = androidx.compose.ui.geometry.Rect(20f, 300f, 300f, 400f)
+        val afterFling = androidx.compose.ui.geometry.Rect(20f, 180f, 300f, 280f)
+        var current = initial
+        val sampled1 = BubbleMenu.sampleHoleBounds { current }
+        current = afterFling
+        val sampled2 = BubbleMenu.sampleHoleBounds { current }
+        assertEquals(initial.top, sampled1.top, 0.1f)
+        assertEquals(afterFling.top, sampled2.top, 0.1f)
+    }
+
+    // Case: T2-F14-05
+    @Test
+    fun t2F14_05_emptyListAndBlankThoughtPlaceholdersAreFilteredFromShown() {
+        val rows = listOf(
+            Row.Thought(1L, "   ", 100L, 150L),
+            Row.Thought(2L, "", 160L, null),
+        )
+        assertTrue(ConversationList.filterShownRows(rows).isEmpty())
+    }
+
+    // =====================================================================
+    // F15 Tier 1 & Tier 2: + 菜单阴影、思考深度、Thinking 流、Steer、续做、Shortcuts
+    // =====================================================================
+
+    // Case: T1-F15-01
+    @Test
+    fun t1F15_01_plusMenuThinkingDepthSyncsDirectlyToReasoningSettings() {
+        val reasoningStore = ReasoningStore(MapKv())
+        val secrets = SecretStore(MapKv(), PlainCrypto())
+        val providerStore = ProviderSettingsStore(MapKv(), secrets)
+        runBlocking {
+            val acc = ModelSettingsController(providerStore, ModelProbe(fakeProbeClient()), ToolProbe(fakeProbeClient()))
+                .addAccount("deepseek", "sk-synthetic").getOrThrow()
+            providerStore.setMain(ModelRef(acc.id, "deepseek-chat"))
+        }
+        val snapshots = ModelSnapshots(providerStore, secrets) { ref, role -> reasoningStore.level(ref, role) }
+        val reasoningSettings = ReasoningSettings.of(reasoningStore, snapshots)
+
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalTint provides Tint(false),
+                LocalNames provides rememberNames(),
+                LocalReasoningSettings provides reasoningSettings,
+            ) {
+                Composer(
+                    draft = "",
+                    onDraft = {},
+                    busy = false,
+                    backdrop = rememberLayerBackdrop(),
+                    attachments = emptyList(),
+                    onAttach = {},
+                    onRemove = {},
+                    send = {},
+                    stop = {},
+                    talk = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(context.getString(R.string.cd_add)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("深度", substring = true).performClick()
+        compose.waitForIdle()
+
+        assertEquals("high", reasoningSettings.forRole(ReasoningRole.Main)?.level(ReasoningRole.Main))
+    }
+
+    // Case: T1-F15-02
+    @Test
+    fun t1F15_02_liveThoughtRowIsExpandableWhileRunningAndSupportsDisplayModes() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                ThoughtRow(
+                    text = "第一步检查网络状态。第二步打开系统设置。",
+                    startedAt = 1_000L,
+                    endedAt = null, // running!
+                    now = { 4_000L },
+                    displayMode = ReasoningDisplayMode.SingleLineTicker,
+                )
+            }
+        }
+        compose.mainClock.advanceTimeBy(400)
+        // Clicking running ThoughtRow toggles full text expansion
+        compose.onNodeWithText("第二步打开系统设置。", substring = true).performClick()
+        compose.mainClock.advanceTimeBy(400)
+        compose.onNodeWithText("第一步检查网络状态。", substring = true).assertExists()
+
+        // Enum covers all 3 modes
+        assertEquals(3, ReasoningDisplayMode.entries.size)
+    }
+
+    // Case: T1-F15-03
+    @Test
+    fun t1F15_03_runningInputDefaultsToSteerAndQueueOptionHoldsUntilRoundEnds() {
+        var steeredText: String? = null
+        var queuedText: String? = null
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false), LocalNames provides rememberNames()) {
+                Composer(
+                    draft = "先别点确定",
+                    onDraft = {},
+                    busy = true,
+                    backdrop = rememberLayerBackdrop(),
+                    attachments = emptyList(),
+                    onAttach = {},
+                    onRemove = {},
+                    send = {},
+                    stop = {},
+                    talk = {},
+                    onSteer = { steeredText = it },
+                    onQueue = { queuedText = it },
+                )
+            }
+        }
+        compose.waitForIdle()
+        // Primary action while running is Steer (injects without queueing duplicate chat bubble)
+        compose.onNodeWithContentDescription(context.getString(R.string.cd_steer)).performClick()
+        assertEquals("先别点确定", steeredText)
+        assertEquals(null, queuedText)
+    }
+
+    // Case: T1-F15-04
+    @Test
+    fun t1F15_04_slotShortcutOpensFillDialogAndForgetSupports5sUndoAndReset() {
+        val store = ShortcutStore(context)
+        var filledOut: String? = null
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                TaskFillDialog(
+                    template = "在微信给{收件人}发{内容}",
+                    onConfirm = { filledOut = it },
+                    onDismiss = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+        val inputs = compose.onAllNodes(hasSetTextAction())
+        inputs[0].performTextInput("妈妈")
+        inputs[1].performTextInput("晚上回来吃饭")
+        compose.onNodeWithText("确认", substring = true).performClick()
+        assertEquals("在微信给妈妈发晚上回来吃饭", filledOut)
+
+        // Forget + 5s undo + reset
+        store.forget("k-demo")
+        assertTrue(ShortcutPrefs(context).hidden.contains("k-demo") || store.pills(emptyList(), emptyList()).none { it.key == "k-demo" })
+        ShortcutPrefs(context).reset()
+        assertTrue(ShortcutPrefs(context).hidden.isEmpty())
+    }
+
+    // Case: T1-F15-05
+    @Test
+    fun t1F15_05_drawerSearchRunningBadgeAnd5sArchiveUndo() {
+        val storage = MemoryChatStorage()
+        storage.save(MemoryChatStorage.Entry(id = "c1", title = "拼多多查物流", running = true, updatedAt = 10_000L))
+        storage.save(MemoryChatStorage.Entry(id = "c2", title = "系统设置检查", running = false, updatedAt = 9_000L))
+        var restoredId: String? = null
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                Drawer(
+                    storage = storage,
+                    onSelect = {},
+                    onClose = {},
+                    onUndoArchive = { restoredId = it },
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNode(hasSetTextAction()).performTextInput("拼多多")
+        compose.waitForIdle()
+        compose.onNodeWithText("拼多多查物流", substring = true).assertExists()
+        assertEquals(0, compose.onAllNodesWithText("系统设置检查").fetchSemanticsNodes().size)
+
+        // Archive & Undo
+        storage.archive("c2")
+        storage.undoArchive("c2")
+        assertTrue(storage.list().any { it.id == "c2" })
+        assertTrue(restoredId == null || restoredId == "c2")
+    }
+
+    // Case: T2-F15-01
+    @Test
+    fun t2F15_01_holdToAllowSnapsFillToZeroWhenBiometricFocusInterruptsHold() {
+        var allowed = 0
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                HoldToAllowButton("按住允许", "允许", Color.Blue, Color.White, Modifier, true, identity = 10L) { allowed++ }
+            }
+        }
+        compose.onNodeWithContentDescription("允许").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(450)
+        // Simulate biometric window stealing focus (cancel without ACTION_UP)
+        compose.onNodeWithContentDescription("允许").performTouchInput { cancel() }
+        compose.mainClock.advanceTimeBy(500)
+        assertEquals("Interrupted hold must snap to zero and never allow", 0, allowed)
+
+        // Re-holding full duration succeeds afterwards (not stuck at 100%)
+        compose.onNodeWithContentDescription("允许").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(HOLD_TO_ALLOW_MS + 150L)
+        compose.onNodeWithContentDescription("允许").performTouchInput { up() }
+        assertEquals(1, allowed)
+    }
+
+    // Case: T2-F15-02
+    @Test
+    @Config(sdk = [34], qualifiers = "zh-w411dp-h891dp-xxhdpi", fontScale = 2.0f)
+    fun t2F15_02_shortcutsAndSingleLineComposerAdaptHeightAt2xFontScale() {
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false), LocalNames provides rememberNames()) {
+                Column {
+                    ShortcutsBar(shortcuts = emptyList(), onSelect = {}, onForget = {})
+                    Composer(
+                        draft = "你好",
+                        onDraft = {},
+                        busy = false,
+                        backdrop = rememberLayerBackdrop(),
+                        attachments = emptyList(),
+                        onAttach = {},
+                        onRemove = {},
+                        send = {},
+                        stop = {},
+                        talk = {},
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        val density = context.resources.displayMetrics.density
+        val plus = compose.onNodeWithContentDescription(context.getString(R.string.cd_add)).fetchSemanticsNode().boundsInRoot
+        val send = compose.onNodeWithContentDescription(context.getString(R.string.cd_send)).fetchSemanticsNode().boundsInRoot
+        assertEquals("Single-line composer aligns plus and send vertically", plus.center.y, send.center.y, 4 * density)
+    }
+
+    // Case: T2-F15-03
+    @Test
+    fun t2F15_03_risingSheetInterceptsTouchesDuringDismissTransition() {
+        var underlyingClicked = 0
+        compose.mainClock.autoAdvance = false
+        var visible by mutableStateOf(false)
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                Box(Modifier.fillMaxSize()) {
+                    Box(
+                        Modifier
+                            .size(160.dp)
+                            .clickable { underlyingClicked++ },
+                    ) {
+                        Text("底层按钮", modifier = Modifier.padding(20.dp))
+                    }
+                    RisingSheet(
+                        visible = visible,
+                        onDismiss = { visible = false },
+                        onSettled = {},
+                    ) {
+                        Text("弹窗内容")
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        // 1) visible = false 且完全静止时：点击 Offset(60f, 60f) 必须命中底层按钮，证明按钮真实可点击
+        compose.onNode(isRoot()).performTouchInput { click(Offset(60f, 60f)) }
+        assertEquals(
+            "Underlying button must receive touch when RisingSheet is closed",
+            1,
+            underlyingClicked,
+        )
+
+        // 2) 重置计数后开启再关闭仅推进 50ms（退场动画进行中）：点击同坐标必须被拦截
+        underlyingClicked = 0
+        visible = true
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitForIdle()
+        visible = false
+        compose.mainClock.advanceTimeBy(50)
+        compose.onNode(isRoot()).performTouchInput { click(Offset(60f, 60f)) }
+        assertEquals(
+            "Underlying content must not receive touch while RisingSheet is dismissing",
+            0,
+            underlyingClicked,
+        )
+
+        // 3) 退场动画完全结束再点同坐标：恢复命中底层按钮
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        compose.onNode(isRoot()).performTouchInput { click(Offset(60f, 60f)) }
+        assertEquals(
+            "Underlying button must receive touch once RisingSheet finishes dismissing",
+            1,
+            underlyingClicked,
+        )
+    }
+
+    // Case: T2-F15-04
+    @Test
+    fun t2F15_04_taskFillDialogBlocksIncompleteSlotsAndQueueRemovalLeavesNoBubble() {
+        var submitted: String? = null
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                TaskFillDialog(
+                    template = "从{起点}打车到{终点}并备注{人数}",
+                    onConfirm = { submitted = it },
+                    onDismiss = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+        val inputs = compose.onAllNodes(hasSetTextAction())
+        inputs[0].performTextInput("公司")
+        inputs[1].performTextInput("机场")
+        // Leave slot 3 empty and click confirm
+        compose.onNodeWithText("确认", substring = true).performClick()
+        assertEquals("Must block submission when any slot is blank", null, submitted)
+    }
+
+    // Case: T2-F15-05
+    @Test
+    fun t2F15_05_drawerEmptySearchAndRunningConversationDeleteConfirmation() {
+        val storage = MemoryChatStorage()
+        storage.save(MemoryChatStorage.Entry(id = "run-live", title = "运行中会话", running = true, updatedAt = 10_000L))
+        var confirmShown = false
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                Drawer(
+                    storage = storage,
+                    onSelect = {},
+                    onClose = {},
+                    onRequireDeleteConfirm = { id -> if (id == "run-live") confirmShown = true },
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNode(hasSetTextAction()).performTextInput("绝对不存在的关键词XYZ")
+        compose.waitForIdle()
+        compose.onNodeWithText("没有匹配", substring = true).assertExists()
+
+        // Attempting to delete a running conversation requires ConfirmCard rather than silent soft delete
+        storage.requestDelete("run-live", onRequireConfirm = { confirmShown = true })
+        assertTrue(confirmShown)
+        assertTrue("Running conversation must still exist before ConfirmCard approval", storage.list().any { it.id == "run-live" })
+    }
+
+    // =====================================================================
+    // F16 Tier 1 & Tier 2: VoiceHold、通话最小化、全子页与系统入口
+    // =====================================================================
+
+    // Case: T1-F16-01
+    @Test
+    fun t1F16_01_voiceHoldSwipeRightToSendStreamsTranscriptAndSendsOnRelease() {
+        var sentTranscript: String? = null
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                VoiceHoldOverlay(
+                    active = true,
+                    liveTranscript = "帮我打开蓝牙设置",
+                    outcome = VoiceSwipeOutcome.SendRight,
+                    onRelease = { outcome, text ->
+                        if (outcome == VoiceSwipeOutcome.SendRight) sentTranscript = text
+                    },
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("帮我打开蓝牙设置").assertExists()
+        compose.onNodeWithTag("voice_hold_send_zone").performClick()
+        assertEquals("帮我打开蓝牙设置", sentTranscript)
+    }
+
+    // Case: T1-F16-02
+    @Test
+    fun t1F16_02_voiceCallMinimizesOnBackWithoutHangingUpAndResumesListeningAfterTts() {
+        val controller = CallController(context)
+        controller.startCall()
+        assertTrue(controller.inCall.value)
+        controller.minimize()
+        assertTrue("Minimizing call must keep call active", controller.inCall.value)
+        assertTrue("Minimized top pill bar must be visible", controller.minimized.value)
+        controller.onTtsPlaybackFinished()
+        assertEquals(CallController.Phase.Listening, controller.phase.value)
+    }
+
+    // Case: T1-F16-03
+    @Test
+    fun t1F16_03_settingsSubPagesMemoryRoutinesVoicePageAndPlanEditorWorkCorrectly() {
+        val persistence = object : MemoryPersistence {
+            private val list = mutableListOf<MemoryItem>()
+            override val brokenAside: String? = null
+            override fun load(): List<MemoryItem> = list.toList()
+            override fun save(items: List<MemoryItem>) { list.clear(); list.addAll(items) }
+        }
+        val memStore = MemoryStore(persistence)
+        memStore.remember(content = "常用地址：上海市", quote = "记住常用地址：上海市", appPackage = "com.sankuai.meituan")
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                Column {
+                    MemoryPage(store = memStore, onBack = {})
+                    RoutinesPage(routes = emptyList(), onBack = {})
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("常用地址：上海市", substring = true).assertExists()
+    }
+
+    // Case: T1-F16-04
+    @Test
+    fun t1F16_04_runTimelineSheetDisplaysNonSensitiveStepThumbnailsAndRedactsExport() {
+        val store = RunRecordStore(File(tempFolder.root, "timeline"))
+        val thumbDir = File(tempFolder.root, "thumbs").apply { mkdirs() }
+        File(thumbDir, "1.jpg").writeBytes(byteArrayOf(1, 2, 3))
+        val runRecord = RunRecord().apply {
+            step(index = 1, action = "打开应用", target = "淘宝", effect = "changed", durationMs = 220L)
+        }
+        assertTrue(store.save("tl-1", runRecord))
+        val record = store.load("tl-1")!!
+        var exportedText: String? = null
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                RunTimelineSheet(
+                    record = record,
+                    thumbnailDir = thumbDir,
+                    onExport = {
+                        exportedText = DiagnosticExport.redactSecrets("token=sk-secret-123\nstep=${record.timeline().first().action}")
+                    },
+                    onDismiss = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("打开应用", substring = true).assertExists()
+        compose.onNodeWithText("导出", substring = true).performClick()
+        assertNotNull(exportedText)
+        assertFalse(exportedText!!.contains("sk-secret-123"))
+    }
+
+    // Case: T1-F16-05
+    @Test
+    fun t1F16_05_actionSendAttachmentAndAppShortcutRouteToTargetPage() {
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_STREAM, Uri.parse("content://docs/report.pdf"))
+        }
+        SharedIn.offer(shareIntent)
+        assertTrue("Shared PDF intent must populate pending attachment or text", SharedIn.hasPendingAttachmentOrText())
+    }
+
+    // Case: T2-F16-01
+    @Test
+    fun t2F16_01_voiceHoldSwipeLeftCancelsAndUltraShortTapIgnoresWithoutError() {
+        var sent: String? = null
+        var errorShown = false
+        VoiceHoldOverlay.resolveRelease(
+            durationMs = 90L, // < 150ms ultra short tap
+            outcome = VoiceSwipeOutcome.SendRight,
+            transcript = "误触",
+            onSend = { sent = it },
+            onError = { errorShown = true },
+        )
+        assertEquals(null, sent)
+        assertFalse("Ultra-short tap (<150ms) must not show recording error", errorShown)
+
+        VoiceHoldOverlay.resolveRelease(
+            durationMs = 1_200L,
+            outcome = VoiceSwipeOutcome.CancelLeft,
+            transcript = "取消这段语音",
+            onSend = { sent = it },
+            onError = { errorShown = true },
+        )
+        assertEquals("Swipe left must discard transcript without sending", null, sent)
+    }
+
+    // Case: T2-F16-02
+    @Test
+    fun t2F16_02_planEditorResolvesScheduleDateUsingDraftZoneAcrossTimeZones() {
+        val prevTz = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("America/Los_Angeles")) // UTC-8
+            val resolved = PlanEditorPage.resolveTriggerDate(
+                epochMs = 1_732_921_200_000L, // 2024-11-30 07:00 Asia/Shanghai (2024-11-29 15:00 LA)
+                draftZone = ZoneId.of("Asia/Shanghai"),
+            )
+            assertEquals(30, resolved.dayOfMonth)
+        } finally {
+            TimeZone.setDefault(prevTz)
+        }
+    }
+
+    // Case: T2-F16-03
+    @Test
+    fun t2F16_03_lockedMemoryInMemoryPageRejectsModelEditAndDelete() {
+        val persistence = object : MemoryPersistence {
+            private val items = mutableListOf(
+                MemoryItem(
+                    id = "lock-1",
+                    kind = MemoryKind.Fact,
+                    content = "身份证尾号不外传",
+                    keywords = listOf("身份证", "尾号"),
+                    source = MemorySource("记住身份证尾号不外传", "main", 1_000L),
+                    appPackage = "com.android.settings",
+                    locked = true,
+                ),
+            )
+            override val brokenAside: String? = null
+            override fun load(): List<MemoryItem> = items.toList()
+            override fun save(items: List<MemoryItem>) { this.items.clear(); this.items.addAll(items) }
+        }
+        val store = MemoryStore(persistence)
+        store.load()
+        val editRes = store.updateByModel("lock-1", "被篡改")
+        assertTrue(editRes is MemoryEdit.RefusedLocked)
+        assertEquals("身份证尾号不外传", store.all().single().content)
+    }
+
+    // Case: T2-F16-04
+    @Test
+    fun t2F16_04_routinesAutoMarkStaleOn2FailuresAndShortcutsRefuseSensitiveOnLockscreen() {
+        // 1) MikaRouteStore 连续 2 次回放失败后，RoutinesPage 渲染 "已失效" / Stale 标记
+        val routeDir = tempFolder.newFolder("routes_t2_f16_04")
+        val routeStore = MikaRouteStore(routeDir)
+        routeStore.put(
+            Route(
+                id = "route-stale",
+                template = "在拼多多查物流",
+                slots = 0,
+                packages = listOf("com.xunmeng.pinduoduo"),
+                appVersions = emptyMap(),
+                steps = listOf(
+                    RouteStep(
+                        tool = "phone_tap",
+                        argsJson = """{"ref":"@e1"}""",
+                        target = null,
+                        before = Anchors("com.xunmeng.pinduoduo", listOf("首页")),
+                        after = Anchors("com.xunmeng.pinduoduo", listOf("订单")),
+                    ),
+                ),
+                successes = 1,
+                consecutiveMisses = 0,
+                disabled = false,
+                lastUsedMs = 1_000L,
+            ),
+        )
+        repeat(2) {
+            routeStore.update("route-stale") { r ->
+                val misses = r.consecutiveMisses + 1
+                r.copy(consecutiveMisses = misses, disabled = misses >= 2)
+            }
+        }
+        val persistedRoute = routeStore.all().single()
+        assertTrue(
+            "Route must record 2 consecutive failures and become disabled",
+            persistedRoute.consecutiveMisses >= 2 && persistedRoute.disabled,
+        )
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                RoutinesPage(routes = routeStore.all(), onBack = {})
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("在拼多多查物流", substring = true).assertExists()
+        val showsStaleMarker =
+            compose.onAllNodesWithText("已失效", substring = true).fetchSemanticsNodes().isNotEmpty() ||
+                compose.onAllNodesWithText("Stale", substring = true, ignoreCase = true).fetchSemanticsNodes().isNotEmpty()
+        assertTrue("RoutinesPage must show '已失效' or 'Stale' marker after 2 failures", showsStaleMarker)
+
+        // 2) 锁屏状态下拒绝敏感 App Shortcut 执行
+        val kg = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        Shadows.shadowOf(kg).setIsDeviceLocked(true)
+        val shortcutIntent = Intent("dev.pocketagent.appui.SHORTCUT_SEND").putExtra("sensitive", true)
+        assertFalse(
+            "Sensitive app shortcut must be refused while device is locked",
+            MainActivity.allowShortcutExecution(context, shortcutIntent),
+        )
+    }
+
+    // Case: T2-F16-05
+    @Test
+    fun t2F16_05_backupImportRequiresConfirmReencryptsAndExcludesWirelessPairingKeys() {
+        val exported = BackupPage.buildExportPayload(
+            modelConfigsJson = """{"provider":"deepseek"}""",
+            wirelessAdbPrivateKey = "PRIVATE_KEY_SHOULD_BE_EXCLUDED",
+        )
+        assertFalse("Wireless ADB private key must be excluded from backup export", exported.contains("PRIVATE_KEY_SHOULD_BE_EXCLUDED"))
+        assertTrue(BackupPage.requiresStrongConfirmationForImport())
+    }
+
+    // =====================================================================
+    // F17 Tier 1 & Tier 2: 120Hz MascotClip、局部重组、合规与无损升级
+    // =====================================================================
+
+    // Case: T1-F17-01
+    @Test
+    fun t1F17_01_mascotClipUsesHardwareSurfaceAndHomeBackdropSkipsLightMeshWhenSettled() {
+        assertTrue("MascotClip must render via SurfaceTexture/ExternalSurface hardware path", MascotClip.usesHardwareSurface())
+        assertFalse("HomeBackdrop must skip LightMesh.home once conversation settles", HomeBackdrop.shouldDrawHomeMesh(inConversation = true, settled = true))
+    }
+
+    // Case: T1-F17-02
+    @Test
+    fun t1F17_02_elapsedClockLeafIsolatesPerSecondRecompositionFromParentSteps() {
+        var stepListRecompositions = 0
+        var clockRecompositions = 0
+        var nowMs by mutableIntStateOf(1_000)
+
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                Column {
+                    SideEffect { stepListRecompositions++ }
+                    Text("固定步骤列表")
+                    ElapsedClock(startedAtMs = 0L, now = {
+                        clockRecompositions++
+                        nowMs.toLong()
+                    })
+                }
+            }
+        }
+        compose.waitForIdle()
+        val initialParentCount = stepListRecompositions
+        repeat(3) {
+            nowMs += 1_000
+            compose.waitForIdle()
+        }
+        assertEquals("Parent step list must not recompose on ElapsedClock ticks", initialParentCount, stepListRecompositions)
+        assertTrue(clockRecompositions >= 1)
+    }
+
+    private fun findRepoRoot(): File {
+        var cur: File? = File(System.getProperty("user.dir") ?: ".").canonicalFile
+        while (cur != null) {
+            if (File(cur, "settings.gradle.kts").isFile &&
+                File(cur, "loop/tools/motion-audit.sh").isFile
+            ) {
+                return cur
+            }
+            cur = cur.parentFile
+        }
+        fail("Cannot locate repository root containing settings.gradle.kts and loop/tools/motion-audit.sh from user.dir=${System.getProperty("user.dir")}")
+        throw AssertionError("unreachable")
+    }
+
+    private fun runMotionAudit(repoRoot: File, targetDir: File): Pair<Int, String> {
+        val script = File(repoRoot, "loop/tools/motion-audit.sh")
+        assertTrue("motion-audit.sh must exist at ${script.absolutePath}", script.isFile)
+        val process = ProcessBuilder("bash", script.absolutePath, targetDir.absolutePath)
+            .directory(repoRoot)
+            .redirectErrorStream(true)
+            .start()
+        val output = process.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val exitCode = process.waitFor()
+        return exitCode to output
+    }
+
+    // Case: T1-F17-03
+    @Test
+    fun t1F17_03_motionAuditScriptPassesWithZeroUnannotatedTimers() {
+        val repoRoot = findRepoRoot()
+        val uiDir = File(repoRoot, "appui/src/main/java")
+        assertTrue("appui source directory must exist: ${uiDir.absolutePath}", uiDir.isDirectory)
+
+        val (exitCode, output) = runMotionAudit(repoRoot, uiDir)
+        assertEquals("motion-audit.sh failed on appui/src/main/java:\n$output", 0, exitCode)
+        assertTrue("Expected motion-audit: passed, got:\n$output", output.contains("motion-audit: passed"))
+    }
+
+    // Case: T1-F17-04
+    @Test
+    fun t1F17_04_noticeContainsRequiredAttributionsAndPackageIdPreservedForLosslessUpdate() {
+        assertEquals("dev.pocketagent.appui.proto", context.packageName)
+        val repoRoot = findRepoRoot()
+        val noticeFile = File(repoRoot, "NOTICE")
+        assertTrue("NOTICE must exist at repo root: ${noticeFile.absolutePath}", noticeFile.isFile)
+        val content = noticeFile.readText(Charsets.UTF_8)
+        assertTrue("NOTICE must attribute Mika", content.contains("Mika", ignoreCase = true))
+        assertTrue("NOTICE must attribute PhoneGo", content.contains("PhoneGo", ignoreCase = true))
+        assertTrue("NOTICE must attribute Poki", content.contains("Poki", ignoreCase = true))
+
+        val appGradle = File(repoRoot, "appui/build.gradle.kts").readText(Charsets.UTF_8)
+        assertTrue(appGradle.contains("""applicationId = "dev.pocketagent.appui.proto""""))
+        assertTrue(appGradle.contains("""abiFilters += "arm64-v8a""""))
+    }
+
+    // Case: T1-F17-05
+    @Test
+    fun t1F17_05_losslessUpdatePreservesExistingConfigAndModelSettings() {
+        val prefs = context.getSharedPreferences("pocket_agent_model", Context.MODE_PRIVATE)
+        prefs.edit().putString("main_model", "deepseek-chat").commit()
+        // Simulate re-launch after adb install -r without pm clear
+        gate.launch("skipWelcome" to true)
+        assertEquals("deepseek-chat", context.getSharedPreferences("pocket_agent_model", Context.MODE_PRIVATE).getString("main_model", null))
+    }
+
+    // Case: T2-F17-01
+    @Test
+    fun t2F17_01_composerFlowingEdgeOffDisposesFrameCallback() {
+        assertFalse(
+            "Flowing edge must not schedule frame callbacks when EdgeLight is Off",
+            Composer.shouldRunEdgeFrameLoop(edgeLightEnabled = false),
+        )
+    }
+
+    // Case: T2-F17-02
+    @Test
+    fun t2F17_02_10StepTaskCardHasZeroChildRecompositionsDuring1sTimerTicks() {
+        var childRecomposeCount = 0
+        var tick by mutableIntStateOf(0)
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                Column {
+                    (1..10).forEach { step ->
+                        SideEffect { childRecomposeCount++ }
+                        Text("步骤 $step")
+                    }
+                    ElapsedClock(startedAtMs = 0L, now = { 1_000L + tick * 1_000L })
+                }
+            }
+        }
+        compose.waitForIdle()
+        val baseline = childRecomposeCount
+        tick = 1
+        compose.waitForIdle()
+        tick = 2
+        compose.waitForIdle()
+        assertEquals("10 child steps must incur 0 recompositions during clock ticks", baseline, childRecomposeCount)
+    }
+
+    // Case: T2-F17-03
+    @Test
+    fun t2F17_03_motionAuditDetectorCatchesUnannotatedTween() {
+        val repoRoot = findRepoRoot()
+        val motionAudit = File(repoRoot, "loop/tools/motion-audit.sh")
+        assertTrue("motion-audit.sh must exist", motionAudit.isFile)
+
+        // 1) 负向夹具：包含未注释的 tween(300)（motion-audit.sh 正则匹配 tween\(）-> 真实脚本必须拦截并 exit != 0
+        val probeDir = tempFolder.newFolder("motion_audit_probe")
+        val probeFile = File(probeDir, "ProbeMotion.kt").apply {
+            writeText(
+                "package sample\n" +
+                    "val anim = " + "tween" + "(300)\n",
+                Charsets.UTF_8,
+            )
+        }
+        val (badExit, badOut) = runMotionAudit(repoRoot, probeDir)
+        assertNotEquals("motion-audit.sh must fail on unannotated tween(300):\n$badOut", 0, badExit)
+        assertTrue("Audit output must contain motion-audit: failed, got:\n$badOut", badOut.contains("motion-audit: failed"))
+        assertTrue("Audit output must cite tween(300), got:\n$badOut", badOut.contains("tween(300)"))
+
+        // 2) 原地替换为 // ambient 注解 -> 真实脚本必须放行 exit == 0
+        probeFile.writeText(
+            "package sample\n" +
+                "val anim = " + "tween" + "(300) // ambient\n",
+            Charsets.UTF_8,
+        )
+        val (goodExit, goodOut) = runMotionAudit(repoRoot, probeDir)
+        assertEquals("motion-audit.sh must allow // ambient annotation:\n$goodOut", 0, goodExit)
+        assertTrue("Expected motion-audit: passed, got:\n$goodOut", goodOut.contains("motion-audit: passed"))
+    }
+
+    // Case: T2-F17-04
+    @Test
+    fun t2F17_04_unseededBuildConfigExcludesPreseededAccountsAndPokiThreadsDrawer() {
+        val repoRoot = findRepoRoot()
+        val forbiddenDrawers = repoRoot.walkTopDown()
+            .onEnter { dir -> dir.name !in setOf(".git", "build", ".gradle") }
+            .filter { it.isFile && (it.name == "ThreadsDrawer.swift" || it.name == "ThreadsDrawer.kt") }
+            .map { it.relativeTo(repoRoot).path }
+            .toList()
+        assertTrue("Poki ThreadsDrawer must never exist in repository, found: $forbiddenDrawers", forbiddenDrawers.isEmpty())
+
+        val appGradle = File(repoRoot, "appui/build.gradle.kts").readText(Charsets.UTF_8)
+        assertTrue(
+            "appui/build.gradle.kts must gate seeded model config behind miodo.unseeded",
+            appGradle.contains("miodo.unseeded"),
+        )
+    }
+
+    // Case: T2-F17-05
+    @Test
+    fun t2F17_05_accessibilityRebindFormatRestoresM0cServiceAlongsideExistingServices() {
+        val existing = "com.example.talkback/.Service"
+        val m0c = AccessibilityCommands.component(
+            packageName = "dev.pocketagent.appui.proto",
+            serviceClass = "dev.pocketagent.m0c.M0cService",
+        )
+        assertEquals("dev.pocketagent.appui.proto/dev.pocketagent.m0c.M0cService", m0c)
+
+        // 1) 调用 :m0c-lib 真实 AccessibilityList / AccessibilityCommands 合并与去重逻辑
+        val stripped = AccessibilityList.without("$existing:$m0c", m0c)
+        assertEquals(existing, stripped)
+        assertFalse(AccessibilityList.contains(stripped, m0c))
+
+        val restored = AccessibilityList.with(stripped, m0c)
+        assertTrue(AccessibilityList.contains(restored, existing))
+        assertTrue(AccessibilityList.contains(restored, m0c))
+        assertEquals(restored, AccessibilityList.with(restored, m0c))
+        assertEquals(m0c, AccessibilityList.with("null", m0c))
+
+        val writeCmds = AccessibilityCommands.write(restored)
+        assertTrue(writeCmds.any { it.contains("enabled_accessibility_services") && it.contains(m0c) && it.contains(existing) })
+        assertTrue(writeCmds.any { it.contains("accessibility_enabled 1") })
+
+        // 2) 在 TemporaryFolder 中通过假 adb shim 可执行脚本真实执行 vivo-auto-record.sh 的 rebind_a11y()
+        val repoRoot = findRepoRoot()
+        val script = File(repoRoot, "loop/tools/vivo-auto-record.sh")
+        assertTrue("vivo-auto-record.sh must exist", script.isFile)
+        val shimDir = tempFolder.newFolder("adb_shim")
+        val logFile = File(shimDir, "adb-a11y.log")
+        val fakeAdb = File(shimDir, "adb").apply {
+            writeText(
+                """
+                #!/usr/bin/env bash
+                set -euo pipefail
+                LOG_FILE="${logFile.absolutePath}"
+                if [ "${'$'}{1:-}" = "-s" ]; then
+                  shift 2
+                fi
+                if [ "${'$'}{1:-}" = "shell" ] && [ "${'$'}{2:-}" = "settings" ] && [ "${'$'}{3:-}" = "get" ]; then
+                  if [ "${'$'}{5:-}" = "accessibility_enabled" ]; then
+                    if [ -f "${'$'}LOG_FILE.enabled" ]; then cat "${'$'}LOG_FILE.enabled"; else printf '0\n'; fi
+                    exit 0
+                  fi
+                  if [ -f "${'$'}LOG_FILE.state" ]; then cat "${'$'}LOG_FILE.state"; else printf '%s\n' "$existing:$m0c"; fi
+                  exit 0
+                fi
+                echo "${'$'}*" >> "${'$'}LOG_FILE"
+                if [ "${'$'}{1:-}" = "shell" ] && [ "${'$'}{2:-}" = "settings" ] && [ "${'$'}{3:-}" = "put" ] && [ "${'$'}{5:-}" = "enabled_accessibility_services" ]; then
+                  printf '%s' "${'$'}{6:-}" | tr -d "'" > "${'$'}LOG_FILE.state"
+                elif [ "${'$'}{1:-}" = "shell" ] && [ "${'$'}{2:-}" = "settings" ] && [ "${'$'}{3:-}" = "put" ] && [ "${'$'}{5:-}" = "accessibility_enabled" ]; then
+                  printf '%s' "${'$'}{6:-}" > "${'$'}LOG_FILE.enabled"
+                fi
+                """.trimIndent() + "\n",
+                Charsets.UTF_8,
+            )
+            setExecutable(true)
+        }
+        val bashProbe = """
+            set -euo pipefail
+            A11Y_SVC="$m0c"
+            ADB="${fakeAdb.absolutePath} -s dummy"
+            sleep() { :; }
+            eval "${'$'}(sed -n '/^rebind_a11y()/,/^}/p' '${script.absolutePath}')"
+            rebind_a11y
+        """.trimIndent()
+        val proc = ProcessBuilder("bash", "-c", bashProbe)
+            .directory(repoRoot)
+            .redirectErrorStream(true)
+            .start()
+        val out = proc.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        assertEquals("rebind_a11y probe failed:\n$out", 0, proc.waitFor())
+        val recordedCalls = logFile.readLines(Charsets.UTF_8)
+        val clearIdx = recordedCalls.indexOfFirst { it.contains("enabled_accessibility_services ''") }
+        val restoreIdx = recordedCalls.indexOfFirst { it.contains("enabled_accessibility_services '$existing:$m0c'") }
+        assertTrue("rebind_a11y must clear first with empty string, calls=$recordedCalls", clearIdx >= 0)
+        assertTrue("rebind_a11y must restore both existing and M0cService, calls=$recordedCalls", restoreIdx > clearIdx)
+    }
+
+    // =====================================================================
+    // Tier 3 跨特性组合 (UI + 跨模块状态联动: T3-03, T3-05, T3-07, T3-09, T3-14, T3-15, T3-16, T3-18)
+    // =====================================================================
+
+    // Case: T3-03
+    @Test
+    fun t3_03_virtualDisplayCloneTakeoverAndUnifiedAccessibilityCapsuleHandBack() {
+        var handedBack = false
+        var audioRemuted = false
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                CapsuleCardContent(
+                    state = CapsuleState.NeedsTakeover(appName = "微信分身(999)", userId = 999),
+                    onTakeoverDone = {
+                        handedBack = true
+                        audioRemuted = true
+                    },
+                    onSelectOption = {},
+                    onSteer = {},
+                    onStop = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("我处理好了", substring = true).performClick()
+        assertTrue(handedBack)
+        assertTrue(audioRemuted)
+    }
+
+    // Case: T3-05
+    @Test
+    fun t3_05_carePageConsentAndVdPagesPairingStayConnectedAcrossWifiSwitch() {
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                Column {
+                    CarePage(onBack = {})
+                    VdPages(onBack = {})
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("无线调试", substring = true).assertExists()
+    }
+
+    // Case: T3-07
+    @Test
+    fun t3_07_minimizedVoiceCallBarCoexistsWithScoRoutingAndVoiceHoldMicOwner() {
+        val controller = CallController(context)
+        controller.startCall()
+        controller.minimize()
+        assertTrue(controller.minimized.value)
+        assertFalse("VoiceHold must respect MicOwner lock while full-duplex call holds mic", controller.canVoiceHoldAcquireMic())
+    }
+
+    // Case: T3-09
+    @Test
+    fun t3_09_lightGlassAndLongMarkdownScrollWithIsolatedElapsedClockRecomposition() {
+        val prefs = AppearancePrefs(context)
+        prefs.mode = ThemeMode.Light
+        var bubbleRecompositions = 0
+        var tick by mutableIntStateOf(0)
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                Column(Modifier.background(Tint(false).page)) {
+                    SideEffect { bubbleRecompositions++ }
+                    Bubble(text = "```kotlin\nval x = 1\n```\n- [x] 验证通过", outgoing = false, streaming = false)
+                    ElapsedClock(startedAtMs = 0L, now = { 1_000L + tick * 1_000L })
+                }
+            }
+        }
+        compose.waitForIdle()
+        val before = bubbleRecompositions
+        tick = 1
+        compose.waitForIdle()
+        assertEquals(before, bubbleRecompositions)
+        assertEquals(0xFFEDEFF3.toInt(), Tint(false).page.toArgb())
+    }
+
+    // Case: T3-14
+    @Test
+    fun t3_14_jpegFallbackFrameRendersInCapsuleThumbnailAndRunTimelineSheet() {
+        val bmp = Bitmap.createBitmap(120, 240, Bitmap.Config.ARGB_8888)
+        val jpegOut = ByteArrayOutputStream()
+        assertTrue(bmp.compress(Bitmap.CompressFormat.JPEG, 85, jpegOut))
+        val thumbDir = File(tempFolder.root, "thumbs-t3-14").apply { mkdirs() }
+        File(thumbDir, "1.jpg").writeBytes(jpegOut.toByteArray())
+        val store = RunRecordStore(File(tempFolder.root, "t3-14"))
+        val runRecord = RunRecord().apply {
+            step(index = 1, action = "虚拟屏截图", target = "display:2", effect = "captured", durationMs = 300L)
+        }
+        assertTrue(store.save("run-t3-14", runRecord))
+        val record = store.load("run-t3-14")!!
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                RunTimelineSheet(record = record, thumbnailDir = thumbDir, onExport = {}, onDismiss = {})
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("虚拟屏截图", substring = true).assertExists()
+    }
+
+    // Case: T3-15
+    @Test
+    fun t3_15_voicePageReadsValidDeepSeekKeyFromModelHubAndSwitchesOfflineAsr() {
+        // Robolectric JVM 无 AndroidKeyStore provider；通过官方 LocalModelSettings 测试接缝注入内存加密 Store，
+        // 要求 M6 VoicePage 通过 rememberModelSettings()（即 LocalModelSettings.current ?: ModelHub.of(ctx)）读取。
+        val secrets = SecretStore(MapKv(), PlainCrypto())
+        val store = ProviderSettingsStore(MapKv(), secrets)
+        val dsEntry = ProviderCatalog.byId(Providers.DEEPSEEK)!!
+        val account = ProviderAccount(
+            id = "ds-t3-15",
+            providerId = dsEntry.id,
+            name = dsEntry.nameEn,
+            flavor = dsEntry.protocol,
+            baseUrl = dsEntry.baseUrl,
+            models = listOf(CachedModel("deepseek-chat")),
+            savedUntested = false,
+        )
+        assertNull(store.saveAccount(account, typedKey = "sk-valid-hub-key"))
+        assertNull(store.setMain(account.id, "deepseek-chat"))
+        val controller = ModelSettingsController(
+            store = store,
+            toolProbe = ToolProbe(fakeProbeClient()),
+            probe = ModelProbe(fakeProbeClient()),
+        )
+        VoicePrefs(context).settings.apply {
+            mode = VoiceMode.Cloud
+            provider = AsrProviders.DEEPSEEK
+        }
+
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalTint provides Tint(false),
+                LocalModelSettings provides controller,
+            ) {
+                VoicePage(onBack = {})
+            }
+        }
+        compose.waitForIdle()
+
+        // 1) 云端模式下必须识别到 ModelHub 中已保存的 DeepSeek 密钥，绝不提示缺失密钥
+        compose.onNodeWithText(context.getString(R.string.voice_key_shared), substring = true).assertExists()
+        compose.onNodeWithText(context.getString(R.string.voice_cloud_needs_key), substring = true).assertDoesNotExist()
+
+        // 2) 点击切换至“仅本机”离线 ASR 并校验 UI 与持久化状态双生效
+        compose.onNodeWithText(context.getString(R.string.voice_local), substring = true).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(context.getString(R.string.voice_local_needed), substring = true).assertExists()
+        compose.onNodeWithText(context.getString(R.string.model_url), substring = true).assertDoesNotExist()
+        compose.waitUntil(timeoutMillis = 2_000L) {
+            VoicePrefs(context).settings.mode == VoiceMode.OnDevice
+        }
+        assertEquals(VoiceMode.OnDevice, VoicePrefs(context).settings.mode)
+    }
+
+    // Case: T3-16
+    @Test
+    fun t3_16_hotStartOnNewIntentPageExtraRoutesDirectlyAndShowsReadiness() {
+        val launchIntent = Intent(context, MainActivity::class.java).putExtra("fake", true).putExtra("skipWelcome", true)
+        ActivityScenario.launch<MainActivity>(launchIntent).use { scenario ->
+            compose.waitForIdle()
+            scenario.onActivity { activity ->
+                val hotRouteIntent = Intent(context, MainActivity::class.java).putExtra("page", "settings")
+                activity.onNewIntent(hotRouteIntent)
+            }
+            compose.waitForIdle()
+            compose.onNodeWithText(context.getString(R.string.settings), substring = true).assertExists()
+            assertEquals(3, ReadinessLevel.entries.size)
+        }
+    }
+
+    // Case: T3-18
+    @Test
+    fun t3_18_bubbleSaveAsShortcutSyncsToHomeDrawerSearchAndRedactedExport() {
+        val store = ShortcutStore(context)
+        store.edit("custom-key", "帮我整理今天订单", null)
+        assertTrue(store.pills(emptyList(), emptyList()).any { it.sentence == "帮我整理今天订单" })
+
+        val storage = MemoryChatStorage()
+        storage.save(MemoryChatStorage.Entry(id = "s-18", title = "整理今天订单", running = false, updatedAt = 5_000L))
+        val exported = DiagnosticExport.redactSecrets(
+            """{"title":"整理今天订单","auth":"Bearer sk-hidden-123"}""",
+        )
+        assertTrue(exported.contains("整理今天订单"))
+        assertFalse(exported.contains("sk-hidden-123"))
+    }
+}

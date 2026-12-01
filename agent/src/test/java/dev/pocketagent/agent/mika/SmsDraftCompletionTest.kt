@@ -72,4 +72,29 @@ class SmsDraftCompletionTest {
             assertEquals(BeforeAccept.Accept, check.check())
         }
     }
+
+    @Test fun vivoMmsDraftCompletionSupportsInlineDraftPrefixAndDynamicPackage() = runBlocking {
+        val vivoPkg = SmsObservationEvidence.VIVO_PACKAGE
+        fun vivoRow(ref: String, text: String, y: Int = 100, role: ElementRole = ElementRole.TEXT) = Element(
+            "$vivoPkg:id/$ref", role, label = text, value = text.takeIf { role == ElementRole.EDIT_TEXT },
+            pkg = vivoPkg, windowId = 9, bounds = Bounds(0, y, 900, y + 40),
+        )
+        fun vivoScreen(vararg rows: Element) = Observation(
+            "t", 1, 1, 1, windows = listOf(Window(vivoPkg, WindowType.APPLICATION, windowId = 9)), elements = rows.toList(),
+        )
+        var current = vivoScreen(vivoRow("embedded_text_editor", "see you Friday", role = ElementRole.EDIT_TEXT))
+        var backs = 0
+        val check = SmsDraftCompletion(goal, vivoPkg, { current }, defaultSmsPkg = vivoPkg) {
+            backs++
+            if (backs == 2) {
+                current = vivoScreen(
+                    vivoRow("from", "555-1234", y = 100),
+                    vivoRow("subject", "[草稿] see you Friday", y = 140),
+                )
+            }
+            ActionResult.Ok(true)
+        }
+        assertEquals(BeforeAccept.Accept, check.check())
+        assertEquals(2, backs)
+    }
 }

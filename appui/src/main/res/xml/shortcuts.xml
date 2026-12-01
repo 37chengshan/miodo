@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_task"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_new_task_short"
+        android:shortcutLongLabel="@string/shortcut_new_task_long">
+        <intent
+            android:action="dev.pocketagent.appui.SHORTCUT_SEND"
+            android:targetPackage="dev.pocketagent.appui.proto"
+            android:targetClass="dev.pocketagent.appui.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_settings"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_settings_short"
+        android:shortcutLongLabel="@string/shortcut_settings_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="dev.pocketagent.appui.proto"
+            android:targetClass="dev.pocketagent.appui.MainActivity">
+            <extra android:name="page" android:value="settings" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_routines"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_routines_short"
+        android:shortcutLongLabel="@string/shortcut_routines_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="dev.pocketagent.appui.proto"
+            android:targetClass="dev.pocketagent.appui.MainActivity">
+            <extra android:name="page" android:value="schedules" />
+        </intent>
+    </shortcut>
+</shortcuts>

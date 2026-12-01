@@ -160,6 +160,8 @@ data class Window(
     /** Platform window id; matches [Element.windowId] for elements of this window. */
     val windowId: Int = 0,
     val displayId: Int = MAIN_DISPLAY_ID,
+    /** Optional window bounds in display pixels when supplied by the observation backend. */
+    val bounds: Bounds? = null,
 )
 
 /** Result of probing one device capability the task needs (accessibility, IME, ...). */

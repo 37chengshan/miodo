@@ -31,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -60,67 +61,92 @@ import dev.pocketagent.appui.markdown.MdSpan
  * whole. Copy, share, ask again and the saved history always use the raw text, never this.
  */
 @Composable
-internal fun MarkdownReply(raw: String, streaming: Boolean, modifier: Modifier = Modifier) {
+internal fun MarkdownReply(raw: String, streaming: Boolean, modifier: Modifier = Modifier, containerGround: Color = tint.page) {
     val blocks = remember(raw, streaming) { if (streaming) MarkdownModel.parseStreaming(raw) else MarkdownModel.parse(raw) }
     // A one-paragraph reply (most of them) is one text node, as before Markdown: the bubble's own edges are the
     // text's, which is what the group-spacing gate measures.
     val only = blocks.singleOrNull() as? MdBlock.Para
-    if (only != null) BasicText(spans(only.spans), modifier, style = bodyStyle) else MdBlocks(blocks, modifier)
+    if (only != null) BasicText(spans(only.spans), modifier, style = bodyStyle) else MdBlocks(blocks, modifier, containerGround = containerGround)
 }
 
 @Composable
-private fun MdBlocks(blocks: List<MdBlock>, modifier: Modifier = Modifier, depth: Int = 0) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        blocks.forEach { MdBlockView(it, depth) }
+private fun MdBlocks(blocks: List<MdBlock>, modifier: Modifier = Modifier, depth: Int = 0, containerGround: Color = tint.page) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(if (depth == 0) 14.dp else 8.dp)) {
+        blocks.forEachIndexed { index, b ->
+            val topHeadingGap = if (depth == 0 && index > 0 && b is MdBlock.Heading) Modifier.padding(top = 4.dp) else Modifier
+            Box(topHeadingGap) { MdBlockView(b, depth, containerGround) }
+        }
     }
 }
 
-// Reading type (Grok reference, tt 11-29): 16sp on a 26sp line in a soft near-black, so a long reply reads as a page.
-private val bodyStyle @Composable get() = TextStyle(color = tint.greetingInk, fontSize = 16.sp, lineHeight = 26.sp)
+// Reading type: 16sp on a 25sp line (ratio 1.56x >= 1.4x) in a soft near-black, so a long reply reads cleanly.
+private val bodyStyle @Composable get() = TextStyle(color = tint.greetingInk, fontSize = 16.sp, lineHeight = 25.sp)
 
 @Composable
-private fun MdBlockView(b: MdBlock, depth: Int) {
+private fun MdBlockView(b: MdBlock, depth: Int, containerGround: Color) {
     val t = tint
     when (b) {
         is MdBlock.Para -> BasicText(spans(b.spans), style = bodyStyle)
         is MdBlock.Heading -> BasicText(spans(b.spans), style = bodyStyle.copy(
-            fontSize = when (b.level) { 1 -> 19.sp; 2 -> 18.sp; else -> 16.sp },
-            lineHeight = when (b.level) { 1 -> 28.sp; 2 -> 27.sp; else -> 26.sp },
+            fontSize = when (b.level) { 1 -> 20.sp; 2 -> 18.sp; 3 -> 17.sp; else -> 16.sp },
+            lineHeight = when (b.level) { 1 -> 28.sp; 2 -> 26.sp; 3 -> 25.sp; else -> 24.sp },
             fontWeight = FontWeight.Bold,
         ))
-        is MdBlock.Code -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.image)).background(t.fill)
-            // A hairline in the text's own colour: in dark the fill alone was the bubble's grey (device walk 11-28).
-            .border(0.5.dp, t.label.copy(alpha = .12f), RoundedCornerShape(Radius.image))) {
-            // The language and a copy for this block alone (Gemini UI P0-6: the reply's copy took the table and the
-            // prose with it). The mark turns into a check for a moment instead of a toast.
-            Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                BasicText(b.language, Modifier.weight(1f), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
-                CopyMark(b.code.trimEnd('\n'), stringResource(R.string.code_copy))
-            }
-            // Long lines scroll sideways instead of wrapping: code read wrapped is code read wrong. The right edge
-            // fades while there is more, so a cut line reads as "scrolls", not as "broken".
-            val sc = rememberScrollState()
-            Box(Modifier.fadeEnd(sc, t.fill)) {
-                BasicText(b.code.trimEnd('\n'), Modifier.horizontalScroll(sc).padding(start = 12.dp, end = 12.dp, bottom = 12.dp, top = 2.dp),
-                    style = TextStyle(color = t.label, fontSize = IosType.footnote, lineHeight = IosType.footnote * 1.4f, fontFamily = FontFamily.Monospace),
-                    softWrap = false)
-            }
-        }
-        is MdBlock.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
-            Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(t.line))
-            MdBlocks(b.blocks, Modifier.padding(start = 10.dp), depth)
-        }
-        is MdBlock.ListBlock -> Column(verticalArrangement = Arrangement.spacedBy(if (b.tight) 6.dp else 10.dp)) {
-            b.items.forEachIndexed { i, item ->
-                Row {
-                    val mark = b.start?.let { "${it + i}." } ?: if (depth == 0) "•" else "◦"
-                    BasicText(mark, Modifier.widthIn(min = if (b.start != null) 22.dp else 16.dp),
-                        style = bodyStyle.copy(color = t.secondaryLabel, fontFeatureSettings = "tnum"))
-                    MdBlocks(item, Modifier.padding(start = 2.dp), depth + 1)
+        is MdBlock.Code -> {
+            val codeSurface = if (t.dark) Color(0xFF1A1E26) else Color(0xFFF7F8FA)
+            val codeBorder = if (t.dark) Color.White.copy(alpha = 0.14f) else t.label.copy(alpha = 0.12f)
+            val headerBg = if (t.dark) Color.White.copy(alpha = 0.04f) else Color.Black.copy(alpha = 0.03f)
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.image)).background(codeSurface)
+                .border(0.5.dp, codeBorder, RoundedCornerShape(Radius.image))) {
+                Row(Modifier.fillMaxWidth().background(headerBg).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    BasicText(b.language, Modifier.weight(1f), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption, fontWeight = FontWeight.Medium))
+                    CopyMark(b.code.trimEnd('\n'), stringResource(R.string.code_copy))
+                }
+                Box(Modifier.fillMaxWidth().height(0.5.dp).background(codeBorder))
+                val sc = rememberScrollState()
+                Box(Modifier.fadeEnd(sc, codeSurface)) {
+                    BasicText(b.code.trimEnd('\n'), Modifier.horizontalScroll(sc).padding(start = 12.dp, end = 12.dp, bottom = 12.dp, top = 8.dp),
+                        style = TextStyle(color = t.label, fontSize = IosType.footnote, lineHeight = IosType.footnote * 1.45f, fontFamily = FontFamily.Monospace),
+                        softWrap = false)
                 }
             }
         }
-        is MdBlock.Table -> MdTable(b)
+        is MdBlock.Quote -> {
+            val quoteBar = if (t.dark) t.blue.copy(alpha = 0.65f) else t.secondaryLabel.copy(alpha = 0.45f)
+            Row(Modifier.height(IntrinsicSize.Min).padding(vertical = 2.dp)) {
+                Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(quoteBar))
+                MdBlocks(b.blocks, Modifier.padding(start = 12.dp), depth, containerGround)
+            }
+        }
+        is MdBlock.ListBlock -> Column(
+            Modifier.padding(start = if (depth == 0) 4.dp else 2.dp),
+            verticalArrangement = Arrangement.spacedBy(if (b.tight) 6.dp else 10.dp),
+        ) {
+            b.items.forEachIndexed { i, item ->
+                val taskChecked = b.checked.getOrNull(i)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                    if (taskChecked != null) {
+                        val boxShape = RoundedCornerShape(4.dp)
+                        Box(
+                            Modifier.padding(top = 4.dp).size(16.dp).clip(boxShape)
+                                .then(
+                                    if (taskChecked) Modifier.background(t.blue)
+                                    else Modifier.border(1.5.dp, t.secondaryLabel.copy(alpha = 0.7f), boxShape),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (taskChecked) GlyphIcon(Glyph.Check, Color.White, size = 10.dp, weight = IconStroke.bold)
+                        }
+                    } else {
+                        val mark = b.start?.let { "${it + i}." } ?: if (depth == 0) "•" else "◦"
+                        BasicText(mark, Modifier.widthIn(min = if (b.start != null) 24.dp else 14.dp),
+                            style = bodyStyle.copy(color = t.secondaryLabel, fontFeatureSettings = "tnum"))
+                    }
+                    MdBlocks(item, Modifier.weight(1f, fill = false), depth + 1, containerGround)
+                }
+            }
+        }
+        is MdBlock.Table -> MdTable(b, containerGround)
         MdBlock.Rule -> Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(0.5.dp).background(t.line))
     }
 }
@@ -130,12 +156,12 @@ private fun MdBlockView(b: MdBlock, depth: Int) {
  * guessed from character counts, so Chinese and Latin both fit) up to a cap; a wide table scrolls sideways.
  */
 @Composable
-private fun MdTable(b: MdBlock.Table) {
+private fun MdTable(b: MdBlock.Table, containerGround: Color = tint.page) {
     val t = tint
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val style = bodyStyle.copy(fontSize = IosType.subheadline, lineHeight = 21.sp)
-    val head = style.copy(fontWeight = FontWeight.SemiBold, color = t.secondaryLabel)
+    val head = style.copy(fontWeight = FontWeight.SemiBold, color = t.label)
     val pad = 12.dp
     val widths: List<Dp> = remember(b, style) {
         (0 until b.columns).map { c ->
@@ -155,6 +181,9 @@ private fun MdTable(b: MdBlock.Table) {
         }
     }
     val shape = RoundedCornerShape(Radius.image)
+    val tableHeadBg = if (t.dark) Color(0xFF232730) else Color(0xFFE5E8EE)
+    val tableRowBg = if (t.dark) Color(0xFF161920) else Color.White.copy(alpha = 0.72f)
+    val tableBorder = if (t.dark) Color.White.copy(alpha = 0.14f) else t.line
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
     // Fit the bubble first (device walk 11-28: a third column sat off-screen with nothing saying it was there): cap
     // the widest columns, which then wrap, so the whole table shows; only a table that cannot fit even at a readable
@@ -162,12 +191,12 @@ private fun MdTable(b: MdBlock.Table) {
     val avail = maxWidth
     val widths = remember(widths, wordFloors, avail) { fitColumns(widths, avail, wordFloors = wordFloors) }
     val sc = rememberScrollState()
-    Box(Modifier.fadeEnd(sc, t.page)) {
+    Box(Modifier.fadeEnd(sc, containerGround)) {
     Box(Modifier.horizontalScroll(sc)) {
-        Column(Modifier.clip(shape).border(0.5.dp, t.line, shape)) {
-            TableRow(b.header, widths, b.align, head, Modifier.background(t.fill))
+        Column(Modifier.clip(shape).background(tableRowBg).border(0.5.dp, tableBorder, shape)) {
+            TableRow(b.header, widths, b.align, head, Modifier.background(tableHeadBg))
             b.rows.forEach { r ->
-                Box(Modifier.width(widths.fold(0.dp) { a, w -> a + w }).height(0.5.dp).background(t.line))
+                Box(Modifier.width(widths.fold(0.dp) { a, w -> a + w }).height(0.5.dp).background(tableBorder))
                 TableRow(r, widths, b.align, style)
             }
         }

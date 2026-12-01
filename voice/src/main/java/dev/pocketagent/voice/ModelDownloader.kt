@@ -6,6 +6,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -14,6 +16,9 @@ import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
@@ -103,9 +108,12 @@ class ModelDownloader(
         ModelFiles.MODEL to SenseVoiceModel.MODEL_SHA256,
         ModelFiles.TOKENS to SenseVoiceModel.TOKENS_SHA256,
     ),
+    /** File name -> exact byte count required on disk (defaults to SenseVoice constants when matching SHA-256). */
+    private val expectedBytes: Map<String, Long> = defaultExpectedBytes(expected),
 ) {
 
     private val cache = File(dir, ".part")
+    private val extracting = File(dir, ".extracting")
     private val _progress = MutableStateFlow(DownloadState(DownloadPhase.Idle))
     val progress: StateFlow<DownloadState> = _progress.asStateFlow()
 
@@ -114,21 +122,23 @@ class ModelDownloader(
 
     fun isInstalled(): Boolean = installed(dir)
 
-    /** Downloads and installs; throws [ModelDownloadException] when every source failed. */
+    /** Downloads and installs under the global [downloadMutex]; throws [ModelDownloadException] when every source failed. */
     suspend fun download() {
-        cancelled = false
-        if (isInstalled()) {
-            _progress.value = DownloadState(DownloadPhase.Done)
-            return
-        }
-        try {
-            withContext(Dispatchers.IO) { run() }
-        } catch (e: CancellationException) {
-            _progress.value = DownloadState(DownloadPhase.Cancelled)
-            throw e
-        } catch (e: ModelDownloadException) {
-            _progress.value = DownloadState(DownloadPhase.Failed, message = e.message)
-            throw e
+        downloadMutex.withLock {
+            cancelled = false
+            if (isInstalled()) {
+                _progress.value = DownloadState(DownloadPhase.Done)
+                return
+            }
+            try {
+                withContext(Dispatchers.IO) { run() }
+            } catch (e: CancellationException) {
+                _progress.value = DownloadState(DownloadPhase.Cancelled)
+                throw e
+            } catch (e: ModelDownloadException) {
+                _progress.value = DownloadState(DownloadPhase.Failed, message = e.message)
+                throw e
+            }
         }
     }
 
@@ -136,10 +146,11 @@ class ModelDownloader(
         cancelled = true
     }
 
-    /** Removes the installed model and any partial download. */
+    /** Removes the installed model and any partial download or staging directory. */
     fun delete() {
         cancel()
         cache.deleteRecursively()
+        extracting.deleteRecursively()
         dir.listFiles()?.forEach { if (!it.name.startsWith(".")) it.deleteRecursively() }
         _progress.value = DownloadState(DownloadPhase.Idle)
     }
@@ -174,21 +185,34 @@ class ModelDownloader(
                 val part = File(cache, source.file.name + ".part")
                 fetch(source.file, part, label = "GitHub")
                 _progress.value = DownloadState(DownloadPhase.Verifying, detail = "GitHub")
-                verify(part, source.file.sha256)
+                verify(part, source.file.sha256, source.file.bytes)
                 _progress.value = DownloadState(DownloadPhase.Extracting, detail = "GitHub")
-                extract(part, dir)
+                extractAtomically(part, dir)
                 part.delete()
             }
 
             is ModelSource.Direct -> {
-                val total = source.files.sumOf { it.bytes }.coerceAtLeast(1)
-                var doneBefore = 0L
-                for (file in source.files) {
-                    val part = File(cache, file.name + ".part")
-                    fetch(file, part, label = "镜像", baseBytes = doneBefore, totalBytes = total)
-                    verify(part, file.sha256)
-                    moveIntoPlace(part, File(dir, file.name))
-                    doneBefore += file.bytes
+                extracting.deleteRecursively()
+                extracting.mkdirs()
+                try {
+                    val total = source.files.sumOf { it.bytes }.coerceAtLeast(1)
+                    var doneBefore = 0L
+                    val staged = ArrayList<Pair<File, File>>(source.files.size)
+                    for (file in source.files) {
+                        val part = File(cache, file.name + ".part")
+                        fetch(file, part, label = "镜像", baseBytes = doneBefore, totalBytes = total)
+                        verify(part, file.sha256, file.bytes)
+                        val stageFile = File(extracting, file.name)
+                        moveIntoPlace(part, stageFile)
+                        staged += stageFile to File(dir, file.name)
+                        doneBefore += file.bytes
+                    }
+                    verifyDirectory(extracting)
+                    for ((stageFile, target) in staged) {
+                        moveIntoPlace(stageFile, target)
+                    }
+                } finally {
+                    extracting.deleteRecursively()
                 }
             }
         }
@@ -247,8 +271,12 @@ class ModelDownloader(
         }
     }
 
-    private fun verify(file: File, sha256: String) {
+    private fun verify(file: File, sha256: String, expectedLength: Long? = null) {
         if (!file.isFile) throw ModelDownloadException("文件缺失：${file.name}")
+        if (expectedLength != null && file.length() != expectedLength) {
+            file.delete()
+            throw ModelDownloadException("校验失败：${file.name} 大小异常 (${file.length()}/$expectedLength)")
+        }
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
             val buffer = ByteArray(256 * 1024)
@@ -265,46 +293,86 @@ class ModelDownloader(
         }
     }
 
-    private fun extract(archive: File, dest: File) {
+    /**
+     * Extracts [archive] into an isolated `.extracting` staging folder, verifies all expected files
+     * (size + SHA-256) inside staging, and only then atomically moves them into [dest]. A failed or
+     * cancelled extraction never leaves a half-written model in [dest].
+     */
+    private fun extractAtomically(archive: File, dest: File) {
         dest.mkdirs()
-        val root = dest.canonicalFile
-        BufferedInputStream(archive.inputStream()).use { input ->
-            BZip2CompressorInputStream(input, true).use { bzip ->
-                TarArchiveInputStream(bzip).use { tar ->
-                    while (true) {
-                        val entry = tar.nextEntry ?: break
-                        val name = entry.name.removePrefix("./")
-                        if (entry.isDirectory) continue
-                        val stripped = if (name.contains('/')) name.substringAfter('/') else name
-                        if (stripped.isEmpty()) continue
-                        val out = File(dest, stripped)
-                        if (!out.canonicalPath.startsWith(root.path + File.separator)) {
-                            throw ModelDownloadException("压缩包路径非法")
+        extracting.deleteRecursively()
+        extracting.mkdirs()
+        try {
+            val stagingRoot = extracting.canonicalFile
+            val extractedFiles = LinkedHashSet<String>()
+            BufferedInputStream(archive.inputStream()).use { input ->
+                BZip2CompressorInputStream(input, true).use { bzip ->
+                    TarArchiveInputStream(bzip).use { tar ->
+                        while (true) {
+                            if (cancelled) throw CancellationException("cancelled")
+                            val entry = tar.nextEntry ?: break
+                            val name = entry.name.removePrefix("./")
+                            if (entry.isDirectory) continue
+                            val stripped = if (name.contains('/')) name.substringAfter('/') else name
+                            if (stripped.isEmpty()) continue
+                            val out = File(extracting, stripped)
+                            if (!out.canonicalPath.startsWith(stagingRoot.path + File.separator)) {
+                                throw ModelDownloadException("压缩包路径非法")
+                            }
+                            out.parentFile?.mkdirs()
+                            out.outputStream().use { tar.copyTo(it) }
+                            extractedFiles += stripped
                         }
-                        out.parentFile?.mkdirs()
-                        out.outputStream().use { tar.copyTo(it) }
                     }
                 }
+            }
+            verifyDirectory(extracting)
+            val toPromote = if (expected.isNotEmpty()) expected.keys else extractedFiles
+            for (name in toPromote) {
+                val stagedFile = File(extracting, name)
+                if (stagedFile.isFile) {
+                    moveIntoPlace(stagedFile, File(dest, name))
+                }
+            }
+        } finally {
+            extracting.deleteRecursively()
+        }
+    }
+
+    private fun verifyDirectory(target: File) {
+        _progress.value = DownloadState(DownloadPhase.Verifying, fraction = 1f, detail = "校验模型")
+        try {
+            for ((name, sha256) in expected) {
+                verify(File(target, name), sha256, expectedBytes[name])
+            }
+        } catch (e: ModelDownloadException) {
+            throw ModelDownloadException("模型校验失败：${e.message}")
+        }
+        if (!installed(target)) throw ModelDownloadException("模型安装不完整")
+    }
+
+    private fun moveIntoPlace(part: File, target: File) {
+        target.parentFile?.mkdirs()
+        try {
+            Files.move(
+                part.toPath(),
+                target.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+        } catch (e: AtomicMoveNotSupportedException) {
+            Files.move(part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        } catch (e: Exception) {
+            target.delete()
+            if (!part.renameTo(target)) {
+                part.copyTo(target, overwrite = true)
+                part.delete()
             }
         }
     }
 
-    private fun moveIntoPlace(part: File, target: File) {
-        target.delete()
-        if (!part.renameTo(target)) {
-            part.copyTo(target, overwrite = true)
-            part.delete()
-        }
-    }
-
     private fun verifyInstalled() {
-        _progress.value = DownloadState(DownloadPhase.Verifying, fraction = 1f, detail = "校验模型")
-        try {
-            for ((name, sha256) in expected) verify(File(dir, name), sha256)
-        } catch (e: ModelDownloadException) {
-            throw ModelDownloadException("模型校验失败：${e.message}")
-        }
-        if (!installed(dir)) throw ModelDownloadException("模型安装不完整")
+        verifyDirectory(dir)
     }
 
     private fun requiredBytes(source: ModelSource): Long {
@@ -317,9 +385,31 @@ class ModelDownloader(
     }
 
     private fun installed(target: File): Boolean {
-        val model = File(target, ModelFiles.MODEL)
-        val tokens = File(target, ModelFiles.TOKENS)
-        return model.length() > 0 && tokens.length() > 0
+        if (expected.isEmpty()) {
+            val model = File(target, ModelFiles.MODEL)
+            val tokens = File(target, ModelFiles.TOKENS)
+            return model.length() > 0 && tokens.length() > 0
+        }
+        return expected.keys.all { name ->
+            val file = File(target, name)
+            if (!file.isFile || file.length() <= 0L) return@all false
+            val requiredBytes = expectedBytes[name]
+            requiredBytes == null || file.length() == requiredBytes
+        }
+    }
+
+    companion object {
+        /** Global mutex serializing downloads and atomic extraction across callers. */
+        private val downloadMutex = Mutex()
+
+        private fun defaultExpectedBytes(expected: Map<String, String>): Map<String, Long> = buildMap {
+            if (expected[ModelFiles.MODEL] == SenseVoiceModel.MODEL_SHA256) {
+                put(ModelFiles.MODEL, SenseVoiceModel.MODEL_BYTES)
+            }
+            if (expected[ModelFiles.TOKENS] == SenseVoiceModel.TOKENS_SHA256) {
+                put(ModelFiles.TOKENS, SenseVoiceModel.TOKENS_BYTES)
+            }
+        }
     }
 }
 

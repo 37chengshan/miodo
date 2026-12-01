@@ -52,6 +52,7 @@ class DuplexSession(
     }
 
     private val segmenter = UtteranceSegmenter(config)
+    private val tailHangover = EchoHangover(config.frames(BargeInDetector.DEFAULT_HANGOVER_MS))
     private val effectState = MutableStateFlow(EffectStates(EffectState.Unavailable, EffectState.Unavailable))
     private val playingState = MutableStateFlow(false)
 
@@ -76,6 +77,8 @@ class DuplexSession(
     fun attach(playback: Playback) {
         this.playback = playback
         playingState.value = true
+        tailFramesLeft = 0
+        tailHangover.reset()
         detector.reset()
     }
 
@@ -98,9 +101,12 @@ class DuplexSession(
         val settled = if (tailFramesLeft > 0) BargeInGate.TailState.Settling else BargeInGate.TailState.None
         if (tailFramesLeft > 0) tailFramesLeft--
 
-        val segmenterSpeech = isSegmenterSpeech(pcm, count)
-
         if (playback == null) {
+            val tailLevel = if (settled == BargeInGate.TailState.Settling) tailHangover.update(0f) else {
+                tailHangover.reset()
+                0f
+            }
+            val segmenterSpeech = isSegmenterSpeech(pcm, count, tailLevel, settled)
             segmenter.accept(pcm, count, segmenterSpeech)?.let { finished ->
                 return Event.UtteranceReady(finished.pcm, finished.truncated)
             }
@@ -111,11 +117,17 @@ class DuplexSession(
         if (level <= 0f && playback.state.value.terminal()) {
             // The sentence finished between frames; nothing to barge into.
             released()
+            val afterEndSettled = if (tailFramesLeft > 0) BargeInGate.TailState.Settling else BargeInGate.TailState.None
+            if (tailFramesLeft > 0) tailFramesLeft--
+            val tailLevel = if (afterEndSettled == BargeInGate.TailState.Settling) tailHangover.update(0f) else 0f
+            val segmenterSpeech = isSegmenterSpeech(pcm, count, tailLevel, afterEndSettled)
             segmenter.accept(pcm, count, segmenterSpeech)?.let { finished ->
                 return Event.UtteranceReady(finished.pcm, finished.truncated)
             }
             return Event.None
         }
+
+        tailHangover.update(level)
 
         // The ring always ends at this frame, so a barge-in that fires here has the user's first
         // syllable in it — including the frames that played before the threshold was reached.
@@ -137,21 +149,23 @@ class DuplexSession(
     }
 
     /** The segmenter's own VAD answer: echo-aware, so the cat's voice is not collected as speech. */
-    private fun isSegmenterSpeech(pcm: ShortArray, count: Int): Boolean {
-        val level = playback?.level?.value ?: 0f
-        val decision = gate.decide(
-            pcm = pcm,
-            count = count,
-            playbackLevel = level,
-            tail = if (tailFramesLeft > 0) BargeInGate.TailState.Settling else BargeInGate.TailState.None,
-        )
-        return decision.isSpeech
-    }
+    private fun isSegmenterSpeech(
+        pcm: ShortArray,
+        count: Int,
+        playbackLevel: Float,
+        tail: BargeInGate.TailState,
+    ): Boolean = gate.decide(
+        pcm = pcm,
+        count = count,
+        playbackLevel = playbackLevel,
+        tail = tail,
+    ).isSpeech
 
     /** Ends the session: no utterance is emitted, everything is dropped. */
     fun reset() {
         segmenter.reset()
         detector.reset()
+        tailHangover.reset()
         playback = null
         playingState.value = false
         tailFramesLeft = 0

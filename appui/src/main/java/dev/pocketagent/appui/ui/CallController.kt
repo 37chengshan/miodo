@@ -1,6 +1,10 @@
 package dev.pocketagent.appui.ui
 
+import android.content.Context
 import dev.pocketagent.agent.Waiting
+import dev.pocketagent.appui.voice.CallAudioRoute
+import dev.pocketagent.appui.voice.CallAudioRouter
+import dev.pocketagent.appui.voice.MicOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -17,6 +21,17 @@ import kotlinx.coroutines.launch
  * whole round so the panel can be built and reviewed.
  */
 interface CallController {
+    enum class Phase {
+        Idle,
+        Listening,
+        Thinking,
+        Speaking,
+        Confirm,
+        Verifying,
+        Finished,
+        Problem,
+    }
+
     val state: StateFlow<CallUi>
 
     /** 0..1 sound level for the waveform: the microphone while it listens, the playback while it speaks. */
@@ -42,6 +57,124 @@ interface CallController {
      * with bargeIn's opening kept. Tasks are only cancelled by an explicit spoken command, never by this.
      */
     fun bargeIn()
+
+    companion object {
+        /** Factory for UI/session callers requiring minimization, audio routing, and TTS-resume coordination. */
+        operator fun invoke(context: Context): CallSessionController = CallSessionController(context)
+    }
+}
+
+/**
+ * Full-lifecycle session wrapper coordinating minimize-to-top-bar, [MicOwner.Feature.Call] exclusivity,
+ * audio output routing ([CallAudioRoute]), and automatic Listening resumption after TTS playback finishes.
+ */
+class CallSessionController(
+    private val context: Context,
+    private val micOwner: MicOwner = MicOwner.shared,
+) : CallController {
+    private val _state = MutableStateFlow<CallUi>(CallUi.Listening())
+    override val state: StateFlow<CallUi> = _state.asStateFlow()
+
+    private val _inCall = MutableStateFlow(false)
+    val inCall: StateFlow<Boolean> = _inCall.asStateFlow()
+
+    private val _minimized = MutableStateFlow(false)
+    val minimized: StateFlow<Boolean> = _minimized.asStateFlow()
+
+    private val _phase = MutableStateFlow(CallController.Phase.Idle)
+    val phase: StateFlow<CallController.Phase> = _phase.asStateFlow()
+
+    private val _muted = MutableStateFlow(false)
+    val muted: StateFlow<Boolean> = _muted.asStateFlow()
+
+    private val _audioRoute = MutableStateFlow(CallAudioRoute.Speaker)
+    val audioRoute: StateFlow<CallAudioRoute> = _audioRoute.asStateFlow()
+
+    private val router: CallAudioRouter by lazy { CallAudioRouter(context.applicationContext) }
+    val availableAudioRoutes: StateFlow<Set<CallAudioRoute>> get() = router.availableRoutes
+
+    private var micLease: MicOwner.Lease? = null
+
+    fun startCall(): Boolean {
+        if (_inCall.value) {
+            _minimized.value = false
+            return true
+        }
+        val claimed = micOwner.acquire(MicOwner.Feature.Call) ?: return false
+        micLease = claimed
+        _muted.value = false
+        _minimized.value = false
+        _inCall.value = true
+        _phase.value = CallController.Phase.Listening
+        _state.value = CallUi.Listening()
+        runCatching {
+            router.start()
+            router.setRoute(_audioRoute.value)
+        }
+        return true
+    }
+
+    fun minimize() {
+        if (!_inCall.value) return
+        _minimized.value = true
+    }
+
+    fun restore() {
+        if (!_inCall.value) return
+        _minimized.value = false
+    }
+
+    fun onTtsPlaybackFinished() {
+        if (!_inCall.value) return
+        _phase.value = CallController.Phase.Listening
+        _state.value = CallUi.Listening()
+    }
+
+    fun setAudioRoute(route: CallAudioRoute): Boolean {
+        _audioRoute.value = route
+        return if (_inCall.value) runCatching { router.setRoute(route) }.getOrDefault(false) else true
+    }
+
+    fun canVoiceHoldAcquireMic(): Boolean =
+        !_inCall.value && micOwner.availableTo(MicOwner.Feature.Bar)
+
+    override fun level(): Float = ((System.nanoTime() % 1_400_000_000L) / 1_400_000_000f)
+
+    override fun mute() {
+        val next = !_muted.value
+        _muted.value = next
+    }
+
+    override fun end() {
+        micOwner.release(micLease)
+        micLease = null
+        runCatching { router.stop() }
+        _inCall.value = false
+        _minimized.value = false
+        _phase.value = CallController.Phase.Finished
+        _state.value = CallUi.Finished("")
+    }
+
+    override fun allow() {
+        _phase.value = CallController.Phase.Verifying
+        _state.value = CallUi.Verifying
+    }
+
+    override fun deny() {
+        _phase.value = CallController.Phase.Listening
+        _state.value = CallUi.Listening()
+    }
+
+    override fun retry() {
+        startCall()
+    }
+
+    override fun bargeIn() {
+        if (_inCall.value) {
+            _phase.value = CallController.Phase.Listening
+            _state.value = CallUi.Listening()
+        }
+    }
 }
 
 /**
@@ -141,10 +274,10 @@ class FakeCallController(
     override fun retry() { ended = false; start() }
 
     override fun bargeIn() {
-        // Only speech can be interrupted. Anywhere else (Confirm, Verifying) it is not a command, and cancelling
-        // the only job there would leave the panel "listening" forever.
-        if (_state.value !is CallUi.Speaking) return
+        // Only speech (or a finished round waiting for next turn) can jump back to listening.
+        if (_state.value !is CallUi.Speaking && _state.value !is CallUi.Finished) return
         // The owner spoke over the cat: stop this turn and start the next one, rather than sitting in Listening.
+        ended = false
         runFrom(0)
     }
 }

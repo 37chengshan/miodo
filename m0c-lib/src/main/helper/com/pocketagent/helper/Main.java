@@ -295,7 +295,9 @@ public final class Main {
                     .getMethod("getDisplayInfo", int.class)
                     .invoke(displayManagerGlobal, displayId);
             if (info == null) return null;
-            return info.getClass().getField("displayGroupId").getInt(info);
+            java.lang.reflect.Field field = info.getClass().getDeclaredField("displayGroupId");
+            field.setAccessible(true);
+            return field.getInt(info);
         } catch (Throwable ignored) {
             return null;
         }
@@ -323,11 +325,13 @@ public final class Main {
             if (power == null || userActivity == null) {
                 android.util.Log.w(DisplayAwake.LOG_TAG,
                         "unavailable display=" + displayId + " reason=no_per_display_userActivity");
+                emit("NOTE awake_failed display=" + displayId + " reason=no_per_display_userActivity");
                 return;
             }
         } catch (Throwable t) {
             android.util.Log.w(DisplayAwake.LOG_TAG,
                     "unavailable display=" + displayId + " reason=" + t.getClass().getSimpleName());
+            emit("NOTE awake_failed display=" + displayId + " reason=" + t.getClass().getSimpleName());
             return;
         }
         java.util.concurrent.ScheduledExecutorService exec =
@@ -359,6 +363,7 @@ public final class Main {
         awakeExecutor = exec;
         displayAwake = awake;
         if (!awake.start(displayId)) {
+            emit("NOTE awake_failed display=" + displayId + " reason=start_rejected");
             displayAwake = null;
             awakeExecutor = null;
             exec.shutdownNow();
@@ -691,6 +696,16 @@ public final class Main {
                             java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream(1 << 17);
                             snapshot.compress(Bitmap.CompressFormat.PNG, 100, buffer);
                             png = buffer.toByteArray();
+                            final int jpegFallbackThresholdBytes = 3 * 1024 * 1024;
+                            if (png.length > jpegFallbackThresholdBytes) {
+                                java.io.ByteArrayOutputStream jpegBuf = new java.io.ByteArrayOutputStream(1 << 17);
+                                snapshot.compress(Bitmap.CompressFormat.JPEG, 85, jpegBuf);
+                                byte[] jpeg = jpegBuf.toByteArray();
+                                if (jpeg.length > 0 && jpeg.length < png.length) {
+                                    emit("NOTE frame-inline-jpeg png_bytes=" + png.length + " jpeg_bytes=" + jpeg.length);
+                                    png = jpeg;
+                                }
+                            }
                         } catch (Throwable t) {
                             emit("ERROR frame-encode " + t.getClass().getSimpleName() + ":" + t.getMessage());
                             return;
@@ -882,6 +897,16 @@ public final class Main {
                     if (toDraw != null) encoder.draw(toDraw, true);
                 });
                 emit("KEYFRAME");
+                System.out.flush();
+                continue;
+            }
+            if (line.startsWith("movetask ")) {
+                emit(handleMoveTask(line.substring("movetask ".length()).trim()));
+                System.out.flush();
+                continue;
+            }
+            if (line.equals("list-tasks")) {
+                handleListTasks();
                 System.out.flush();
                 continue;
             }
@@ -1117,5 +1142,123 @@ public final class Main {
                 }
             }
         }
+    }
+
+    private static String handleMoveTask(String args) {
+        String[] parts = args.split("\\s+");
+        if (parts.length < 2) {
+            return "MOVETASK_ERR usage";
+        }
+        try {
+            int taskId = Integer.parseInt(parts[0]);
+            int targetDisplayId = Integer.parseInt(parts[1]);
+            Object atm = Class.forName("android.app.ActivityTaskManager")
+                    .getMethod("getService").invoke(null);
+            if (atm == null) {
+                return "MOVETASK_ERR atm_null";
+            }
+            Method moveMethod = null;
+            for (Method m : atm.getClass().getMethods()) {
+                String name = m.getName();
+                Class<?>[] params = m.getParameterTypes();
+                if (("moveRootTaskToDisplay".equals(name) || "moveStackToDisplay".equals(name))
+                        && params.length == 2
+                        && params[0] == int.class
+                        && params[1] == int.class) {
+                    moveMethod = m;
+                    if ("moveRootTaskToDisplay".equals(name)) {
+                        break;
+                    }
+                }
+            }
+            if (moveMethod == null) {
+                return "MOVETASK_ERR method_unavailable";
+            }
+            moveMethod.invoke(atm, taskId, targetDisplayId);
+            return "MOVETASK_OK " + taskId + " " + targetDisplayId;
+        } catch (Throwable t) {
+            Throwable cause = t.getCause() != null ? t.getCause() : t;
+            String msg = cause.getMessage() != null ? cause.getMessage().replace('\n', ' ') : "";
+            return "MOVETASK_ERR " + cause.getClass().getSimpleName() + ":" + msg;
+        }
+    }
+
+    private static void handleListTasks() {
+        try {
+            Object atm = Class.forName("android.app.ActivityTaskManager")
+                    .getMethod("getService").invoke(null);
+            if (atm == null) {
+                emit("LISTTASKS_END");
+                return;
+            }
+            Method listMethod = null;
+            for (Method m : atm.getClass().getMethods()) {
+                if ("getAllRootTaskInfos".equals(m.getName()) && m.getParameterTypes().length == 0) {
+                    listMethod = m;
+                    break;
+                }
+            }
+            if (listMethod == null) {
+                emit("LISTTASKS_END");
+                return;
+            }
+            Object raw = listMethod.invoke(atm);
+            if (raw instanceof java.util.List<?>) {
+                for (Object info : (java.util.List<?>) raw) {
+                    if (info == null) continue;
+                    Integer taskId = readIntField(info, "taskId", "stackId");
+                    Integer dispId = readIntField(info, "displayId");
+                    Integer userId = readIntField(info, "userId");
+                    String pkg = readComponentPackage(info, "topActivity", "realActivity", "origActivity");
+                    if (taskId != null && dispId != null) {
+                        emit("TASK id=" + taskId + " display=" + dispId
+                                + " user=" + (userId != null ? userId : 0)
+                                + " pkg=" + (pkg != null ? pkg : "-"));
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Throwable cause = t.getCause() != null ? t.getCause() : t;
+            emit("NOTE list-tasks-err " + cause.getClass().getSimpleName());
+        }
+        emit("LISTTASKS_END");
+    }
+
+    private static Integer readIntField(Object target, String... names) {
+        for (String name : names) {
+            Class<?> c = target.getClass();
+            while (c != null) {
+                try {
+                    java.lang.reflect.Field f = c.getDeclaredField(name);
+                    f.setAccessible(true);
+                    Object v = f.get(target);
+                    if (v instanceof Number) {
+                        return ((Number) v).intValue();
+                    }
+                } catch (Throwable ignored) {
+                }
+                c = c.getSuperclass();
+            }
+        }
+        return null;
+    }
+
+    private static String readComponentPackage(Object target, String... names) {
+        for (String name : names) {
+            Class<?> c = target.getClass();
+            while (c != null) {
+                try {
+                    java.lang.reflect.Field f = c.getDeclaredField(name);
+                    f.setAccessible(true);
+                    Object v = f.get(target);
+                    if (v instanceof android.content.ComponentName) {
+                        return ((android.content.ComponentName) v).getPackageName();
+                    }
+                } catch (Throwable ignored) {
+                }
+                c = c.getSuperclass();
+            }
+        }
+        return null;
     }
 }

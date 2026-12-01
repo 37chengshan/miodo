@@ -50,7 +50,7 @@ object RealCallFactory {
             config = config,
             source = source,
             asr = asr,
-            tts = TtsInput(app),
+            tts = TtsInput(app, forCall = true),
             onUserSaid = { text ->
                 // What the user said *is* the task: the same path the text field uses.
                 session.send(text)

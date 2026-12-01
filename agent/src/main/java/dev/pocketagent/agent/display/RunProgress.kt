@@ -133,7 +133,6 @@ val WaitReason.textKey: TextKey
         WaitReason.ResultUnknown -> TextKey.WaitResultUnknown
         WaitReason.MainDisplayFallback -> TextKey.WaitMainDisplayFallback
         WaitReason.VisionUnavailable -> TextKey.WaitVisionUnavailable
-        WaitReason.VisionUnavailable -> TextKey.WaitVisionUnavailable
     }
 
 /** The resource name each reason's sentence must have. Exported for the copy test rather than duplicated there. */

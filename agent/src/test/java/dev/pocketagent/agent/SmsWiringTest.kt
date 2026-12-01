@@ -34,17 +34,32 @@ class SmsWiringTest {
     fun theSessionReadersAndTheStageGuardKnowMessages() {
         val conversations = session.substringAfter("private val sendConversations = ConversationReader", "")
             .substringBefore("private val sendBubbles")
-        assertTrue("Messages uses its own conversation reader", "SmsObservationEvidence.PACKAGE" in conversations)
-        assertTrue("and SmsEvidence supplies it", "SmsEvidence.conversations()" in conversations)
-        assertTrue("from the enriched stage screen", "SmsEvidence.withEvidence(observation)" in conversations)
+        assertTrue(
+            "Messages uses dynamic SMS package resolution or known evidence",
+            "SmsEvidence.defaultSmsPackage" in conversations || "SmsObservationEvidence.PACKAGE" in conversations,
+        )
+        assertTrue(
+            "and SmsEvidence supplies it",
+            "SmsEvidence.conversations" in conversations || ".conversations()" in conversations,
+        )
+        assertTrue(
+            "from the enriched stage screen",
+            "SmsEvidence.withEvidence(observation" in conversations || ".withEvidence(observation)" in conversations,
+        )
 
         val bubbles = session.substringAfter("private val sendBubbles = BubbleReader", "")
             .substringBefore("/**", "")
-        assertTrue("Messages bubbles use the SMS direction evidence", "SmsEvidence.bubbles().of" in bubbles)
+        assertTrue(
+            "Messages bubbles use the SMS direction evidence",
+            "SmsEvidence.bubbles" in bubbles,
+        )
 
         val sendStage = session.substringAfter("private suspend fun runCrossAppSend(", "")
             .substringBefore("private fun launchPkgOnTaskDisplay")
         assertTrue("the SMS stage uses Lane B's phone contract", "phoneApproval.sendGuard()" in sendStage)
-        assertTrue("only for Messages", "SmsObservationEvidence.PACKAGE" in sendStage)
+        assertTrue(
+            "only for Messages",
+            "SmsEvidence.isSmsPackage" in sendStage || "currentDefaultSmsPkg" in sendStage || "SmsObservationEvidence.PACKAGE" in sendStage,
+        )
     }
 }

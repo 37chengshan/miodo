@@ -6,6 +6,7 @@ import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -48,23 +49,45 @@ class OfflineAsr(
         }
         if (pcm.isEmpty()) return AsrResult("", AsrEngineKind.Offline, 0)
         val samples = FloatArray(pcm.size) { pcm[it] / 32768f }
-        val engine = engine()
-        val text = calls.withLock { withContext(Dispatchers.IO) { engine.recognize(samples) } }
+        // Both lazy creation and native recognition run under `calls` so `close()` can never release
+        // the underlying JNI recognizer while a call is in flight or after an engine reference was obtained.
+        val text = calls.withLock {
+            withContext(Dispatchers.IO) {
+                val engine = synchronized(lock) {
+                    recognizer ?: open(model, tokens).also { recognizer = it }
+                }
+                engine.recognize(samples)
+            }
+        }
         return AsrResult(text.trim(), AsrEngineKind.Offline, (System.nanoTime() - started) / 1_000_000L)
     }
 
-    private suspend fun engine(): OnDeviceRecognizer {
-        recognizer?.let { return it }
-        return withContext(Dispatchers.IO) {
-            synchronized(lock) {
-                recognizer ?: open(model, tokens).also { recognizer = it }
-            }
+    /** Releases the native recognizer under [calls] lock so it never races with [transcribe]. */
+    suspend fun closeAsync() {
+        calls.withLock {
+            closeLocked()
         }
     }
 
     override fun close() {
+        if (calls.tryLock()) {
+            try {
+                closeLocked()
+            } finally {
+                calls.unlock()
+            }
+            return
+        }
+        runBlocking {
+            calls.withLock {
+                closeLocked()
+            }
+        }
+    }
+
+    private fun closeLocked() {
         synchronized(lock) {
-            recognizer?.close()
+            recognizer?.let { runCatching { it.close() } }
             recognizer = null
         }
     }

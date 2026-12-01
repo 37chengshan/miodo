@@ -88,7 +88,7 @@ private const val GlassContrast = 1.15f
  * white, so the pane only "saw" dark text . Dark keeps +0.03 —
  * it lifts the blacks a hair and nothing in a dark page sits near white.
  */
-private const val GlassBrightnessLight = -0.075f
+private const val GlassBrightnessLight = 0.0f
 private const val GlassBrightnessDark = 0.03f
 private const val GlassSaturation = 1.35f
 /** Rim edge shadow alpha in light mode: a hair firmer so the pane has an edge on white. */
@@ -113,16 +113,17 @@ object Chrome {
      */
     private val isDark: Boolean @Composable get() = glassPalette.isDark || dev.pocketagent.appui.ui.LocalTint.current.dark
     // tt 11-23: the chrome over the chat is xiaopiao's tuned glass, unchanged (messages now scroll under it).
-    val film: Color @Composable get() = if (isDark) Color(0xFF2C2C2E).copy(alpha = 0.36f) else Color.White.copy(alpha = 0.30f)
+    val film: Color @Composable get() = if (isDark) Color(0xFF2C2C2E).copy(alpha = 0.58f) else Color.White.copy(alpha = 0.82f)
     /** The lit inner edge every chrome capsule had before (invisible on white, reads as glass over content). */
-    val innerRim: Color @Composable get() = Color.White.copy(alpha = if (isDark) 0.22f else 0.55f)
+    val innerRim: Color @Composable get() = Color.White.copy(alpha = if (isDark) 0.22f else 0.70f)
     /** Ambient halo colour ([liquidGlass]'s rim) — light only; dark separates by its hairline instead. */
-    val halo: Color @Composable get() = Color.Black.copy(alpha = if (isDark) 0f else 0.04f)
-    val haloRadius: Dp @Composable get() = if (isDark) 0.dp else 14.dp
-    /** Hairline: dark only. */
+    val halo: Color @Composable get() = Color.Black.copy(alpha = if (isDark) 0f else 0.07f)
+    val haloRadius: Dp @Composable get() = if (isDark) 0.dp else 12.dp
+    /** Hairline micro-border on both light and dark glass surfaces for clear separation. */
     @Composable
     fun Modifier.chromeEdge(shape: Shape): Modifier =
-        if (isDark) this.border(0.5.dp, Color.White.copy(alpha = 0.12f), shape) else this
+        if (isDark) this.border(0.5.dp, Color.White.copy(alpha = 0.14f), shape)
+        else this.border(0.5.dp, Color.Black.copy(alpha = 0.08f), shape)
 }
 
 @Composable

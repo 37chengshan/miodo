@@ -1,6 +1,5 @@
 package dev.pocketagent.appui.ui
 
-import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 
@@ -83,8 +82,8 @@ data class Attachment(val uri: Uri?, val kind: Kind, val name: String, val thumb
 
 private const val MOST = 6
 
-private suspend fun readAttachment(ctx: android.content.Context, uri: Uri): Attachment? = withContext(Dispatchers.IO) {
-    val type = ctx.contentResolver.getType(uri).orEmpty()
+internal suspend fun readAttachment(ctx: android.content.Context, uri: Uri, mimeOverride: String? = null): Attachment? = withContext(Dispatchers.IO) {
+    val type = ctx.contentResolver.getType(uri)?.takeIf { it.isNotBlank() } ?: mimeOverride.orEmpty()
     val name = uri.lastPathSegment?.substringAfterLast('/') ?: "file"
     runCatching {
         when {
@@ -129,6 +128,12 @@ fun Composer(
     voiceCallBusy: String? = null,
     /** Long press on Send: send this once with another run mode (tt 2026-11-18). Null: no menu. */
     sendWith: ((dev.pocketagent.agent.RunMode) -> Unit)? = null,
+    /** F19 / E2E Stage A: steer active run mid-flight when busy instead of queueing a duplicate bubble. */
+    onSteer: ((String) -> Unit)? = null,
+    /** F19 / E2E Stage A: queue follow-up text until the active round ends. */
+    onQueue: ((String) -> Unit)? = null,
+    /** F19: long-press microphone gesture hook for push-to-talk / VoiceHold overlay. */
+    onVoiceHoldGesture: (() -> Unit)? = null,
 ) {
     val t = tint
     val ctx = LocalContext.current
@@ -149,11 +154,18 @@ fun Composer(
     val reducedMotion = rememberReducedMotion()
     val link = vdLink()
     var runMode by remember { mutableStateOf(RunModePref.get(ctx)) }
-    val modelConfig = remember(ctx) { dev.pocketagent.model.ModelStorage.config(ctx) }
-    var depth by remember { mutableStateOf(modelConfig.thinkingDepth()) }
-    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+    val givenReasoning = LocalReasoningSettings.current
+    val reasoning = givenReasoning ?: remember(ctx) { dev.pocketagent.model.ReasoningSettings.forApp(ctx) }
+    fun readMainDepth(): dev.pocketagent.model.ThinkingDepth {
+        val fm = reasoning.forRole(dev.pocketagent.model.ReasoningRole.Main)
+            ?: return dev.pocketagent.model.ModelStorage.config(ctx).thinkingDepth()
+        val levels = fm.options(dev.pocketagent.model.ReasoningRole.Main).levels
+        return wireToThinkingDepth(fm.level(dev.pocketagent.model.ReasoningRole.Main), levels)
+    }
+    var depth by remember(reasoning) { mutableStateOf(readMainDepth()) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(reasoning) {
         runMode = RunModePref.get(ctx)
-        depth = modelConfig.thinkingDepth()
+        depth = readMainDepth()
         onPauseOrDispose { }
     }
     val linkWarning = when {
@@ -195,9 +207,11 @@ fun Composer(
         // FIX1 #9: the primary action becomes Send once there is something to send, and dictation must not
         // disappear with it — otherwise typing a word first makes the microphone unreachable, and a second take
         // after "stop" (which puts the first take into the draft) is impossible too.
-        // While a task runs the button is Stop, unless there is a line to queue behind it (Mika's follow-up rule):
+        // While a task runs the button is Stop, unless there is a line to steer/queue behind it:
         // clearing the field brings Stop back, so stopping is never more than one gesture away.
-        val mode = when { busy && !(canQueue && canSend) -> 2; canSend -> 1; else -> 0 }
+        val busyCanSubmit = onSteer != null || onQueue != null || canQueue
+        val mode = when { busy && !(busyCanSubmit && canSend) -> 2; canSend -> 1; else -> 0 }
+        val steerActive = busy && mode == 1 && onSteer != null
         // iOS parity (tt 2026-11-18): dictation is a plain microphone right of the field, before the main button,
         // and hidden while a task runs. Words go into the draft; nothing is sent until Send.
         val plus: @Composable () -> Unit = {
@@ -213,7 +227,7 @@ fun Composer(
                     .clickable(plusSource, null, role = Role.Button) {
                         if (!menu) {
                             runMode = RunModePref.get(ctx)
-                            depth = modelConfig.thinkingDepth()
+                            depth = readMainDepth()
                         }
                         menu = !menu
                     }
@@ -228,7 +242,25 @@ fun Composer(
                 PlusMenu(menu = menu, onDismiss = { menu = false },
                     canAdd = attachments.size < MOST, runMode = runMode, depth = depth, linkWarning = linkWarning,
                     onMode = { mode -> RunModePref.set(ctx, mode); runMode = mode },
-                    onDepth = { next -> if (modelConfig.setThinkingDepth(next)) depth = next },
+                    onDepth = { next ->
+                        val fm = reasoning.forRole(dev.pocketagent.model.ReasoningRole.Main)
+                        if (fm != null) {
+                            val levels = fm.options(dev.pocketagent.model.ReasoningRole.Main).levels
+                            val wire = thinkingDepthToWire(next, levels)
+                            when (fm.writeLevel(dev.pocketagent.model.ReasoningRole.Main, wire)) {
+                                is dev.pocketagent.model.ReasoningStore.LevelWrite.Written -> {
+                                    depth = next
+                                    if (givenReasoning == null) dev.pocketagent.model.ModelStorage.config(ctx).setThinkingDepth(next)
+                                }
+                                is dev.pocketagent.model.ReasoningStore.LevelWrite.Refused -> {
+                                    depth = readMainDepth()
+                                }
+                            }
+                        } else {
+                            if (givenReasoning == null) dev.pocketagent.model.ModelStorage.config(ctx).setThinkingDepth(next)
+                            depth = next
+                        }
+                    },
                     onPair = { menu = false; onPair?.invoke() },
                     photos = { menu = false; photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                     camera = { menu = false; cameraOpen = true },
@@ -239,30 +271,101 @@ fun Composer(
         val mic: @Composable () -> Unit = {
             // UIAUDIT P1: the microphone folds away when a task starts instead of vanishing and jumping the buttons.
             AnimatedVisibility(!busy, enter = fadeIn(Physics.quick()) + expandHorizontally(Physics.fold()), exit = fadeOut(Physics.quick()) + shrinkHorizontally(Physics.fold())) {
-                Box(Modifier.size(Space.x4).clip(CircleShape)
-                    .clickable(role = Role.Button, onClickLabel = ctx.getString(R.string.cd_talk), onClick = talk)
-                    .semantics { contentDescription = ctx.getString(R.string.cd_talk) },
+                val micSource = remember { MutableInteractionSource() }
+                val voiceHold = LocalVoiceHoldController.current
+                val micTouch = if (voiceHold != null) {
+                    Modifier.size(Space.x4).clip(CircleShape)
+                        .clickable(micSource, null, role = Role.Button, onClick = talk)
+                        .voiceHoldGesture(
+                            controller = voiceHold,
+                            enabled = !busy,
+                            onSend = { text ->
+                                val clean = text.trim()
+                                if (clean.isNotEmpty()) {
+                                    onDraft(clean)
+                                    send()
+                                }
+                            },
+                            onKeep = { text ->
+                                val clean = text.trim()
+                                if (clean.isNotEmpty()) onDraft(mergeDraft(draft, clean))
+                            },
+                        )
+                } else {
+                    Modifier.size(Space.x4).clip(CircleShape)
+                        .combinedClickable(
+                            micSource,
+                            null,
+                            role = Role.Button,
+                            onLongClick = onVoiceHoldGesture?.let { hold -> { haptics.performHapticFeedback(HapticFeedbackType.LongPress); hold() } },
+                            onClick = talk,
+                        )
+                }
+                Box(micTouch.semantics { contentDescription = ctx.getString(R.string.cd_talk) },
                     contentAlignment = Alignment.Center) {
                     GlyphIcon(Glyph.Mic, t.label, size = IconSize.medium, weight = IconStroke.regular)
                 }
             }
         }
         val main: @Composable () -> Unit = {
-            // One main button, as on iOS: stop while running, send when there is something to send, and otherwise the
+            // One main button, as on iOS: stop while running, send/steer when there is something to send, and otherwise the
             // waveform, which opens the spoken conversation. While the recording bar holds the microphone the waveform
             // cannot start a call and says why.
             val callBlocked = mode == 0 && voiceCallBusy != null
             val source = remember { MutableInteractionSource() }
             val ground by animateColorAsState(t.solid.copy(alpha = if (callBlocked) .4f else 1f), Physics.quick(), label = "btn")
             var modeMenu by remember { mutableStateOf(false) }
+            var busySendMenu by remember { mutableStateOf(false) }
             if (sendWith != null) RunModeMenu(modeMenu, onDismiss = { modeMenu = false }) { m -> modeMenu = false; haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); sendWith(m) }
+            if (busy && mode == 1 && (onSteer != null || onQueue != null)) {
+                BusySendMenu(
+                    open = busySendMenu,
+                    onDismiss = { busySendMenu = false },
+                    onSteerPick = { busySendMenu = false; val text = draft.trim(); if (text.isNotEmpty()) { onSteer?.invoke(text); onDraft("") } },
+                    onQueuePick = { busySendMenu = false; val text = draft.trim(); if (text.isNotEmpty()) { (onQueue ?: { send() })(text); onDraft("") } },
+                    hasSteer = onSteer != null,
+                    hasQueue = onQueue != null || canQueue,
+                )
+            }
+            val canLongClick = mode == 1 && (sendWith != null || (busy && (onSteer != null || onQueue != null)))
             Box(Modifier.size(Space.x4).clip(CircleShape)
                 .combinedClickable(source, null, enabled = !callBlocked, role = Role.Button,
-                    onLongClickLabel = if (mode == 1 && sendWith != null) ctx.getString(R.string.run_once) else null,
-                    onLongClick = if (mode == 1 && sendWith != null) ({ haptics.performHapticFeedback(HapticFeedbackType.LongPress); modeMenu = true }) else null,
-                ) { when (mode) { 1 -> send(); 2 -> stop(); else -> (onVoiceCall ?: talk)() } }
+                    onLongClickLabel = if (canLongClick) ctx.getString(if (busy) R.string.queue_label else R.string.run_once) else null,
+                    onLongClick = if (canLongClick) ({
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        if (busy) busySendMenu = true else modeMenu = true
+                    }) else null,
+                ) {
+                    when (mode) {
+                        1 -> if (busy) {
+                            val text = draft.trim()
+                            if (onSteer != null) {
+                                onSteer(text)
+                                onDraft("")
+                            } else if (onQueue != null) {
+                                onQueue(text)
+                                onDraft("")
+                            } else {
+                                send()
+                            }
+                        } else {
+                            send()
+                        }
+                        2 -> stop()
+                        else -> (onVoiceCall ?: talk)()
+                    }
+                }
                 .semantics {
-                    contentDescription = ctx.getString(when { mode == 2 -> R.string.cd_stop; mode == 1 -> R.string.cd_send; onVoiceCall != null -> R.string.cd_voice_call; else -> R.string.cd_talk })
+                    contentDescription = ctx.getString(
+                        when {
+                            mode == 2 -> R.string.cd_stop
+                            steerActive -> R.string.cd_steer
+                            busy && mode == 1 -> R.string.cd_queue
+                            mode == 1 -> R.string.cd_send
+                            onVoiceCall != null -> R.string.cd_voice_call
+                            else -> R.string.cd_talk
+                        },
+                    )
                     if (callBlocked) stateDescription = voiceCallBusy.orEmpty()
                 },
                 contentAlignment = Alignment.Center) {
@@ -275,8 +378,7 @@ fun Composer(
         }
         Column(
             Modifier.fillMaxWidth().padding(horizontal = COMPOSER_FIELD_INSET)
-                .then(if (reducedMotion) Modifier else Modifier.animateContentSize(spring(1f, 700f)))
-                // Clear glass (tt 11-28): the chat shows through, no frosted sheet; the same film as the top bar.
+                // Clear glass (tt 11-28): no animateContentSize on outer capsule so IME insets never fight spring height.
                 .liquidGlass(backdrop, sheet, film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false, lensHeight = Chrome.softLensHeight, lensAmount = Chrome.softLensAmount)
                 .chromeEdge(sheet) // tt 11-28: no edge light for now (flowingEdge kept for a later redesign)
                 // AUDIT C1: the whole capsule is the text field's target. The plus and send consume their own taps,
@@ -285,10 +387,19 @@ fun Composer(
                 .pointerInput(barPhase == null) { if (barPhase == null) detectTapGestures { runCatching { field.requestFocus() }; keyboard?.show() } }
                 .padding(horizontal = 2.dp),
         ) {
-            // UIREVIEW2 §3: one branch only (no AnimatedContent); the new content fades in while the glass springs its height.
+            // Avoid snapping to 0f on first frame so VoiceBar/Composer toggle never flashes blank white.
             val barOpen = barPhase != null
+            var prevBarOpen by remember { mutableStateOf(barOpen) }
             val swapAlpha = remember { Animatable(1f) }
-            LaunchedEffect(barOpen) { if (reducedMotion) swapAlpha.snapTo(1f) else { swapAlpha.snapTo(0f); swapAlpha.animateTo(1f, Physics.quick()) } }
+            LaunchedEffect(barOpen) {
+                if (prevBarOpen != barOpen) {
+                    prevBarOpen = barOpen
+                    if (reducedMotion) swapAlpha.snapTo(1f) else {
+                        swapAlpha.snapTo(0.45f)
+                        swapAlpha.animateTo(1f, Physics.quick())
+                    }
+                }
+            }
             Column(Modifier.fillMaxWidth().graphicsLayer { alpha = swapAlpha.value }) { // a Column: the two rows stack, not overlap
             if (barPhase != null) {
                 RecordingBar(
@@ -300,7 +411,11 @@ fun Composer(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                 )
             } else {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = if (expanded) Alignment.Bottom else Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     if (!expanded) plus()
             Box(Modifier.weight(1f).heightIn(min = Space.x4).padding(start = if (expanded) 14.dp else 4.dp, end = if (expanded) 10.dp else 0.dp, top = if (expanded) 10.dp else 13.dp, bottom = if (expanded) 6.dp else 13.dp), contentAlignment = Alignment.CenterStart) {
                 // Text put in from outside (a pill, "rename") leaves the caret at its end (SoftField).
@@ -309,7 +424,7 @@ fun Composer(
                     hintColor = t.homePlaceholder, singleLine = false, maxLines = 5, onLines = { lines = it },
                     textStyle = TextStyle(color = t.label, fontSize = IosType.body, lineHeight = IosType.body * 1.25f))
             }
-                    if (!expanded) Row(verticalAlignment = Alignment.Bottom) { mic(); main() }
+                    if (!expanded) Row(verticalAlignment = Alignment.CenterVertically) { mic(); main() }
                 }
                 if (expanded) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     plus()
@@ -396,18 +511,26 @@ private fun PlusMenu(
     files: () -> Unit,
 ) {
     val t = tint
-    val gap = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.roundToPx() }
-    val edge = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.roundToPx() }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val gap = with(density) { 8.dp.roundToPx() }
+    val edge = with(density) { 12.dp.roundToPx() }
+    val shadowPad = 18.dp
+    val padPx = with(density) { shadowPad.roundToPx() }
     MenuPopup(
         visible = menu,
         onDismissRequest = onDismiss,
         origin = androidx.compose.ui.graphics.TransformOrigin(0f, 1f),
         positioner = positionedAt { anchor, window, _, popup ->
-            IntOffset(anchor.left.coerceAtMost((window.width - popup.width - edge).coerceAtLeast(0)),
-                (anchor.top - popup.height - gap).coerceAtLeast(0))
+            val minX = edge - padPx
+            val maxX = (window.width - popup.width - edge + padPx).coerceAtLeast(minX)
+            IntOffset(
+                (anchor.left - padPx).coerceIn(minX, maxX),
+                (anchor.top - popup.height + padPx - gap).coerceAtLeast(0),
+            )
         },
     ) {
         val shape = RoundedCornerShape(Radius.card)
+        Box(Modifier.padding(shadowPad)) {
         Column(Modifier.width(304.dp).shadow(18.dp, shape).clip(shape).background(t.card).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val pickerRow = rememberMenuRow(2)
@@ -443,6 +566,102 @@ private fun PlusMenu(
                 }, onDepth)
             }
         }
+        }
+    }
+}
+
+@Composable
+private fun BusySendMenu(
+    open: Boolean,
+    onDismiss: () -> Unit,
+    onSteerPick: () -> Unit,
+    onQueuePick: () -> Unit,
+    hasSteer: Boolean,
+    hasQueue: Boolean,
+) {
+    val t = tint
+    val gap = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.roundToPx() }
+    val shape = RoundedCornerShape(Radius.card)
+    MenuPopup(
+        visible = open,
+        onDismissRequest = onDismiss,
+        reduceMotion = rememberReducedMotion(),
+        origin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f),
+        positioner = positionedAt { anchor, _, _, popup -> IntOffset((anchor.right - popup.width).coerceAtLeast(0), (anchor.top - popup.height - gap).coerceAtLeast(0)) },
+    ) {
+        Column(Modifier.width(200.dp)
+            .shadow(18.dp, shape, ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f))
+            .clip(shape).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f)).padding(vertical = 6.dp)) {
+            if (hasSteer) Row(
+                Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onSteerPick).padding(horizontal = 18.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BasicText(stringResource(R.string.steer_label), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.body))
+            }
+            if (hasQueue) Row(
+                Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onQueuePick).padding(horizontal = 18.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BasicText(stringResource(R.string.queue_label), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.body))
+            }
+        }
+    }
+}
+
+internal fun wireToThinkingDepth(wire: String?, levels: List<String>): dev.pocketagent.model.ThinkingDepth {
+    if (wire == null) return dev.pocketagent.model.ThinkingDepth.Standard
+    val lower = wire.trim().lowercase()
+    return when {
+        lower in setOf("none", "off", "minimal", "low") -> dev.pocketagent.model.ThinkingDepth.Fast
+        lower in setOf("medium", "auto", "default") -> dev.pocketagent.model.ThinkingDepth.Standard
+        lower in setOf("high", "xhigh", "max", "deep") -> dev.pocketagent.model.ThinkingDepth.Deep
+        lower == "on" -> dev.pocketagent.model.ThinkingDepth.Deep
+        lower.startsWith("budget:") -> {
+            val budget = lower.removePrefix("budget:").toIntOrNull() ?: return dev.pocketagent.model.ThinkingDepth.Standard
+            val budgets = levels.mapNotNull { it.lowercase().removePrefix("budget:").toIntOrNull() }.sorted()
+            if (budgets.size >= 2) {
+                when {
+                    budget <= budgets.first() -> dev.pocketagent.model.ThinkingDepth.Fast
+                    budget >= budgets.last() -> dev.pocketagent.model.ThinkingDepth.Deep
+                    else -> dev.pocketagent.model.ThinkingDepth.Standard
+                }
+            } else when {
+                budget <= 2048 -> dev.pocketagent.model.ThinkingDepth.Fast
+                budget >= 16384 -> dev.pocketagent.model.ThinkingDepth.Deep
+                else -> dev.pocketagent.model.ThinkingDepth.Standard
+            }
+        }
+        else -> {
+            val idx = levels.indexOfFirst { it.equals(wire, ignoreCase = true) }
+            when {
+                idx < 0 || levels.size <= 1 -> dev.pocketagent.model.ThinkingDepth.Standard
+                idx == 0 -> dev.pocketagent.model.ThinkingDepth.Fast
+                idx == levels.lastIndex -> dev.pocketagent.model.ThinkingDepth.Deep
+                else -> dev.pocketagent.model.ThinkingDepth.Standard
+            }
+        }
+    }
+}
+
+internal fun thinkingDepthToWire(depth: dev.pocketagent.model.ThinkingDepth, levels: List<String>): String? {
+    if (levels.isEmpty()) return when (depth) {
+        dev.pocketagent.model.ThinkingDepth.Fast -> "low"
+        dev.pocketagent.model.ThinkingDepth.Standard -> "medium"
+        dev.pocketagent.model.ThinkingDepth.Deep -> "high"
+    }
+    return when (depth) {
+        dev.pocketagent.model.ThinkingDepth.Fast ->
+            levels.firstOrNull { it.equals("low", ignoreCase = true) }
+                ?: levels.firstOrNull { it.equals("minimal", ignoreCase = true) || it.equals("off", ignoreCase = true) || it.equals("none", ignoreCase = true) }
+                ?: levels.first()
+        dev.pocketagent.model.ThinkingDepth.Standard ->
+            levels.firstOrNull { it.equals("medium", ignoreCase = true) }
+                ?: levels.getOrNull(levels.size / 2)?.takeIf { levels.size >= 3 }
+                ?: levels.firstOrNull { it.equals("on", ignoreCase = true) }
+        dev.pocketagent.model.ThinkingDepth.Deep ->
+            levels.firstOrNull { it.equals("high", ignoreCase = true) }
+                ?: levels.lastOrNull { it.equals("xhigh", ignoreCase = true) || it.equals("max", ignoreCase = true) || it.equals("on", ignoreCase = true) }
+                ?: levels.last()
     }
 }
 

@@ -1,12 +1,18 @@
 package dev.pocketagent.m0c.ui
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.PixelFormat
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
@@ -53,9 +59,19 @@ class OverlayHost(
     private val onOpen: () -> Unit,
     /** Called when the set of placed buttons changes; read positions with [currentCenters]. */
     private val onButtons: (Set<CapsuleButton>) -> Unit,
+    val hostModel: CapsuleHostModel = CapsuleHostModel(),
 ) {
     val state = mutableStateOf<CapsuleState>(CapsuleState.Hidden)
     private var view: ComposeView? = null
+    private var snapAnimator: ValueAnimator? = null
+    private var dragging: Boolean = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val dimRunnable = Runnable {
+        val hs = hostModel.state.value
+        if (state.value is CapsuleState.Host && !hs.expanded && hs.phase == CapsulePhase.RUNNING) {
+            hostModel.setDimmed(true)
+        }
+    }
     /** The language and light the window was built with; it is built again when either changes. */
     private var look: String? = null
     private fun lookNow(): Pair<Context, String> {
@@ -72,9 +88,10 @@ class OverlayHost(
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
         PixelFormat.TRANSLUCENT,
     ).apply {
-        // Dock at the end edge of the current language direction, resolved to an absolute side.
-        gravity = Gravity.TOP or Gravity.getAbsoluteGravity(Gravity.END, context.resources.configuration.layoutDirection)
-        x = 0
+        gravity = Gravity.TOP or Gravity.LEFT
+        val screenW = context.resources.displayMetrics.widthPixels
+        val approxBall = (56 * context.resources.displayMetrics.density).toInt()
+        x = (screenW - approxBall).coerceAtLeast(0)
         y = (context.resources.displayMetrics.heightPixels * 0.28f).toInt()
         title = TITLE
     }
@@ -83,25 +100,59 @@ class OverlayHost(
         coords.clear()
         if (view != null && state.value is CapsuleState.Hidden && lookNow().second != look) destroy()
         if (next is CapsuleState.Review) liftForCard()
+        if (next !is CapsuleState.Host) setInputFocusable(false)
         state.value = next
+        if (next is CapsuleState.Host) {
+            if (next.host.fullscreenHidden || next.host.phase == CapsulePhase.HIDDEN) {
+                view?.visibility = View.GONE
+                return
+            } else {
+                view?.visibility = View.VISIBLE
+            }
+            scheduleIdleDim()
+        } else {
+            view?.visibility = View.VISIBLE
+            mainHandler.removeCallbacks(dimRunnable)
+        }
         if (view == null) attach()
+    }
+
+    /** Refreshes the unified host overlay whenever [CapsuleHostModel] changes and no [CapsuleState.Review] is active. */
+    fun syncHostState(ownChatVisible: Boolean = false) {
+        if (state.value is CapsuleState.Review) return
+        val hs = hostModel.state.value
+        if (hs.phase == CapsulePhase.HIDDEN || hs.fullscreenHidden || ownChatVisible) {
+            setInputFocusable(false)
+            if (state.value is CapsuleState.Host) {
+                hide()
+            }
+            return
+        }
+        show(CapsuleState.Host(hs))
     }
 
     /** The task ended: say so for a moment (a tick or the reason), then go. */
     fun finish(ok: Boolean, text: String) {
         coords.clear()
+        setInputFocusable(false)
         state.value = CapsuleState.Finished(ok, text)
         if (view == null) attach()
+        view?.visibility = View.VISIBLE
         val shown = state.value
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ if (state.value === shown) hide() }, FINISH_MS)
+        mainHandler.postDelayed({ if (state.value === shown) hide() }, FINISH_MS)
     }
 
     fun hide() {
+        mainHandler.removeCallbacks(dimRunnable)
+        setInputFocusable(false)
         state.value = CapsuleState.Hidden
         coords.clear()
     }
 
     fun destroy() {
+        mainHandler.removeCallbacks(dimRunnable)
+        snapAnimator?.cancel()
+        snapAnimator = null
         view?.let { runCatching { windowManager.removeView(it) } }
         owner?.destroy()
         view = null
@@ -120,20 +171,76 @@ class OverlayHost(
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             setViewTreeLifecycleOwner(o)
             setViewTreeSavedStateRegistryOwner(o)
+            addOnLayoutChangeListener { changedView, _, _, _, _, _, _, _, _ ->
+                if (!dragging && (snapAnimator == null || snapAnimator?.isRunning != true)) {
+                    val curW = context.resources.displayMetrics.widthPixels
+                    val side = hostModel.state.value.dockSide
+                    val targetX = OverlayDockMath.snapTargetX(side, curW, changedView.width)
+                    if (params.x != targetX) {
+                        params.x = targetX
+                        runCatching { windowManager.updateViewLayout(changedView, params) }
+                    }
+                }
+            }
             setContent {
                 val density = LocalDensity.current
+                val hostSnapshot by hostModel.state.collectAsState()
+                val effectiveState = when (val s = state.value) {
+                    is CapsuleState.Host -> CapsuleState.Host(hostSnapshot)
+                    else -> s
+                }
                 val maxH = with(density) { (context.resources.displayMetrics.heightPixels - params.y - MIN_BOTTOM.dp.roundToPx()).toDp() }
                 val maxCard = with(density) { (screenW - Size.ball.roundToPx() - (Space.s * 4).roundToPx()).toDp() }
                     .coerceAtMost(Size.cardMaxWidth)
                 CompositionLocalProvider(LocalCapsuleColors provides if (dark) DarkCapsule else LightCapsule) {
                     Capsule(
-                        state = state.value,
+                        state = effectiveState,
                         onAllow = onAllow,
                         onDeny = onDeny,
                         onStop = onStop,
                         onOpen = onOpen,
                         onButtonPlaced = ::placed,
-                        onBallDrag = ::drag,
+                        onBallDrag = { dy -> dragDelta(0f, dy) },
+                        onBallDragDelta = ::dragDelta,
+                        onBallDragEnd = ::snapToEdge,
+                        onBallDoubleTap = {
+                            wakeCapsule()
+                            hostModel.dispatchCaptureScreenshot()
+                        },
+                        onHostToggleExpanded = {
+                            wakeCapsule()
+                            hostModel.toggleExpanded()
+                            if (!hostModel.state.value.expanded) setInputFocusable(false)
+                        },
+                        onHostTogglePause = {
+                            wakeCapsule()
+                            hostModel.dispatchTogglePause()
+                        },
+                        onHostStop = {
+                            wakeCapsule()
+                            hostModel.dispatchStop()
+                        },
+                        onHostHandBack = {
+                            wakeCapsule()
+                            hostModel.dispatchHandBack()
+                        },
+                        onHostSelectOption = { optId ->
+                            wakeCapsule()
+                            hostModel.dispatchOption(optId)
+                        },
+                        onHostSendFollowUp = { text, mode ->
+                            wakeCapsule()
+                            hostModel.dispatchFollowUp(text, mode)
+                        },
+                        onHostFollowUpModeChange = { mode ->
+                            wakeCapsule()
+                            hostModel.setFollowUpMode(mode)
+                        },
+                        onHostScreenshot = {
+                            wakeCapsule()
+                            hostModel.dispatchCaptureScreenshot()
+                        },
+                        onHostFocusInput = ::setInputFocusable,
                         maxCardWidth = maxCard,
                         maxCardHeight = maxH,
                     )
@@ -245,12 +352,62 @@ class OverlayHost(
         const val MIN_CARD = 420
         const val MIN_BOTTOM = 56
         const val FINISH_MS = 1800L
+        const val IDLE_DIM_MS = 4000L
     }
 
-    private fun drag(dy: Float) {
+    private fun wakeCapsule() {
+        hostModel.setDimmed(false)
+        scheduleIdleDim()
+    }
+
+    private fun scheduleIdleDim() {
+        mainHandler.removeCallbacks(dimRunnable)
+        val hs = hostModel.state.value
+        if (!hs.expanded && hs.phase == CapsulePhase.RUNNING) {
+            mainHandler.postDelayed(dimRunnable, IDLE_DIM_MS)
+        }
+    }
+
+    private fun setInputFocusable(focusable: Boolean) {
         val v = view ?: return
-        val maxY = context.resources.displayMetrics.heightPixels - v.height
-        params.y = (params.y + dy.toInt()).coerceIn(0, maxY.coerceAtLeast(0))
+        val flag = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        val next = if (focusable) params.flags and flag.inv() else params.flags or flag
+        if (next == params.flags) return
+        params.flags = next
         runCatching { windowManager.updateViewLayout(v, params) }
+    }
+
+    private fun dragDelta(dx: Float, dy: Float) {
+        val v = view ?: return
+        dragging = true
+        snapAnimator?.cancel()
+        wakeCapsule()
+        val dm = context.resources.displayMetrics
+        params.x = OverlayDockMath.clampX(params.x + dx.toInt(), v.width, dm.widthPixels)
+        params.y = OverlayDockMath.clampY(params.y + dy.toInt(), v.height, dm.heightPixels)
+        runCatching { windowManager.updateViewLayout(v, params) }
+    }
+
+    private fun snapToEdge() {
+        val v = view ?: return
+        dragging = false
+        val screenW = context.resources.displayMetrics.widthPixels
+        val centerX = params.x + v.width / 2
+        val side = OverlayDockMath.resolveSnapDock(centerX, screenW)
+        hostModel.setDockSide(side)
+        val targetX = OverlayDockMath.snapTargetX(side, screenW, v.width)
+        val startX = params.x
+        if (startX == targetX) return
+        snapAnimator?.cancel()
+        snapAnimator = ValueAnimator.ofInt(startX, targetX).apply {
+            duration = 220L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { anim ->
+                val curView = view ?: return@addUpdateListener
+                params.x = anim.animatedValue as Int
+                runCatching { windowManager.updateViewLayout(curView, params) }
+            }
+            start()
+        }
     }
 }

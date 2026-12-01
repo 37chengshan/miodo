@@ -1,12 +1,15 @@
 package dev.pocketagent.voice
 
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -18,7 +21,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The downloader against MockWebServer: plain files and the tar.bz2, checksum verification, Range
@@ -279,5 +284,80 @@ class ModelDownloaderTest {
         val second = archiveBytes()
 
         assertArrayEquals("a fixture with a build time is not a fixture", first, second)
+    }
+
+    @Test
+    fun extractionFailureInStagingLeavesDestinationCleanAndDeletesExtractingDir() {
+        val target = dir()
+        val archiveData = tarBz2(
+            mapOf(
+                ModelFiles.MODEL to modelBytes,
+                ModelFiles.TOKENS to "wrong-tokens".toByteArray(),
+            ),
+        )
+        val archiveSha = sha256(archiveData)
+        server.enqueue(MockResponse().setResponseCode(200).setBody(okio.Buffer().write(archiveData)))
+
+        val downloader = downloader(
+            target,
+            listOf(ModelSource.Archive(RemoteFile("bad-tokens.tar.bz2", "${base()}/a.tar.bz2", archiveSha, archiveData.size.toLong()))),
+        )
+
+        assertThrows(ModelDownloadException::class.java) { runBlocking { downloader.download() } }
+        assertFalse("destination must not retain partially promoted model", File(target, ModelFiles.MODEL).exists())
+        assertFalse("destination must not retain bad tokens", File(target, ModelFiles.TOKENS).exists())
+        assertFalse("temporary .extracting directory must be cleaned up", File(target, ".extracting").exists())
+        assertFalse(downloader.isInstalled())
+    }
+
+    @Test
+    fun concurrentDownloadsAreSerializedByGlobalMutex() = runBlocking {
+        val target = dir()
+        val firstStarted = CountDownLatch(1)
+        val allowFinish = CountDownLatch(1)
+        val requests = AtomicInteger(0)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val count = requests.incrementAndGet()
+                return when (request.path) {
+                    "/model.int8.onnx" -> {
+                        if (count == 1) {
+                            firstStarted.countDown()
+                            allowFinish.await(5, TimeUnit.SECONDS)
+                        }
+                        MockResponse().setResponseCode(200).setBody(okio.Buffer().write(modelBytes))
+                    }
+                    "/tokens.txt" -> MockResponse().setResponseCode(200).setBody(okio.Buffer().write(tokensBytes))
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        val firstDownloader = downloader(target, listOf(direct(base())))
+        val secondDownloader = downloader(target, listOf(direct(base())))
+
+        val job1 = async(kotlinx.coroutines.Dispatchers.Default) { firstDownloader.download() }
+        assertTrue(firstStarted.await(5, TimeUnit.SECONDS))
+        val job2 = async(kotlinx.coroutines.Dispatchers.Default) { secondDownloader.download() }
+        Thread.sleep(50)
+        allowFinish.countDown()
+
+        job1.await()
+        job2.await()
+
+        assertTrue(firstDownloader.isInstalled())
+        assertTrue(secondDownloader.isInstalled())
+        assertEquals("second download sees installed model under mutex without re-fetching", 2, requests.get())
+    }
+
+    @Test
+    fun defaultSenseVoiceSizeCheckRejectsTruncatedModelFile() {
+        val target = dir()
+        target.mkdirs()
+        // Write tiny/truncated files when using default SenseVoice SHA/size expectations.
+        File(target, ModelFiles.MODEL).writeBytes(ByteArray(1_024))
+        File(target, ModelFiles.TOKENS).writeBytes(ByteArray(64))
+
+        val defaultDownloader = ModelDownloader(dir = target)
+        assertFalse("truncated model must not pass MODEL_BYTES check", defaultDownloader.isInstalled())
     }
 }

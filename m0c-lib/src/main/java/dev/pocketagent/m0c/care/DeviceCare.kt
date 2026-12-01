@@ -71,6 +71,15 @@ class RunCare internal constructor(
 
     fun unmute(packageName: String): Boolean = muter.unmute(packageName)
 
+    /** Temporarily unmute during human takeover without marking [packageName] permanently user-unmuted. */
+    fun unmuteForTakeover(packageName: String, user: Int? = null): Boolean =
+        if (packageName == ownPackage) true else muter.release(packageName, user)
+
+    /** Re-mute after human takeover ends and the task returns to the virtual display. */
+    fun remuteAfterTakeover(packageName: String, user: Int? = null) {
+        if (packageName != ownPackage) muter.opened(packageName, user)
+    }
+
     /**
      * Every way out of a run calls this: done, failed, asked, stopped, thrown.
      *
@@ -80,9 +89,12 @@ class RunCare internal constructor(
     fun close() {
         if (closed) return
         closed = true
+        onClosed()
         runCatching { muter.releaseAll() }.onFailure { Log.w(TAG, "mute release failed: ${it.javaClass.simpleName}") }
         runCatching { cpu.release() }
     }
+
+    internal var onClosed: () -> Unit = {}
 
     private companion object {
         const val TAG = "RunCare"
@@ -112,6 +124,9 @@ class DeviceCare private constructor(
 
     /** The accessibility switch the settings page writes. */
     val accessibilityConsent: AccessibilityConsentPrefs by lazy { AccessibilityConsentPrefs(context) }
+
+    /** The wireless debugging auto-recovery switch the settings page writes. */
+    val wirelessConsent: WirelessDebuggingConsentPrefs by lazy { WirelessDebuggingConsentPrefs(context) }
 
     /** What the last repair attempt did, for the settings page. */
     private val _lastRepair = MutableStateFlow<RepairOutcome?>(null)
@@ -145,9 +160,85 @@ class DeviceCare private constructor(
     /** What the accessibility repair does when the owner has allowed it. */
     private val repair: AccessibilityRepair by lazy {
         AccessibilityRepair(
-            runner = { shell()?.let { transport -> shellRunner(transport, 12_000) } },
+            runner = {
+                inProcessSecureSettingsRunner()
+                    ?: shell()?.let { transport -> shellRunner(transport, 12_000) }
+            },
             component = AccessibilityCommands.component(packageName, serviceClass),
         )
+    }
+
+    /**
+     * 当用户已授予 `WRITE_SECURE_SETTINGS` 时，直接走进程内 `ContentResolver` 读写无障碍设置，
+     * 无需依赖外置无线调试 ADB shell 通道。
+     */
+    private fun inProcessSecureSettingsRunner(): ShellRunner? {
+        if (!canWriteSecureSettings) return null
+        val resolver = context.applicationContext.contentResolver
+        return object : ShellRunner {
+            override fun exec(command: String): String = run(command).text
+
+            override fun run(command: String): ShellOutput {
+                return runCatching {
+                    val trimmed = command.trim()
+                    when {
+                        trimmed == AccessibilityCommands.READ -> {
+                            val raw = android.provider.Settings.Secure.getString(
+                                resolver,
+                                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                            ) ?: "null"
+                            ShellOutput(raw, 0)
+                        }
+                        trimmed == "settings delete secure enabled_accessibility_services" -> {
+                            val ok = android.provider.Settings.Secure.putString(
+                                resolver,
+                                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                                null,
+                            )
+                            ShellOutput("", if (ok) 0 else 1)
+                        }
+                        trimmed.startsWith("settings put secure enabled_accessibility_services ") -> {
+                            val rawArg = trimmed
+                                .removePrefix("settings put secure enabled_accessibility_services ")
+                                .trim()
+                            val unquoted = unquoteShellArg(rawArg)
+                            val ok = android.provider.Settings.Secure.putString(
+                                resolver,
+                                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                                unquoted,
+                            )
+                            ShellOutput("", if (ok) 0 else 1)
+                        }
+                        trimmed == "settings put secure accessibility_enabled 0" -> {
+                            val ok = android.provider.Settings.Secure.putInt(
+                                resolver,
+                                android.provider.Settings.Secure.ACCESSIBILITY_ENABLED,
+                                0,
+                            )
+                            ShellOutput("", if (ok) 0 else 1)
+                        }
+                        trimmed == "settings put secure accessibility_enabled 1" -> {
+                            val ok = android.provider.Settings.Secure.putInt(
+                                resolver,
+                                android.provider.Settings.Secure.ACCESSIBILITY_ENABLED,
+                                1,
+                            )
+                            ShellOutput("", if (ok) 0 else 1)
+                        }
+                        else -> ShellOutput("unsupported_in_process_cmd", 1)
+                    }
+                }.getOrElse {
+                    ShellOutput(it.javaClass.simpleName, 1)
+                }
+            }
+        }
+    }
+
+    private fun unquoteShellArg(arg: String): String {
+        if (arg.length >= 2 && arg.startsWith("'") && arg.endsWith("'")) {
+            return arg.substring(1, arg.length - 1).replace("'\\''", "'")
+        }
+        return arg
     }
 
     private val audio: ShellAudio by lazy {
@@ -183,6 +274,8 @@ class DeviceCare private constructor(
      * stay quiet when the owner's own copy was skipped. Every attempt also gets one line in the device log: the
      * outcome and the command's exit code, never anything from a screen.
      */
+    private val activeRuns = java.util.concurrent.CopyOnWriteArrayList<RunCare>()
+
     fun forRun(
         onOwnerScreen: (String) -> Boolean = { false },
         onMuteOutcome: (MuteOutcome, String) -> Unit = { _, _ -> },
@@ -200,12 +293,35 @@ class DeviceCare private constructor(
             onOutcome = onMuteOutcome,
             log = { line -> Log.i("M0C", line) },
         )
-        return RunCare(
+        val run = RunCare(
             cpu = CpuWakeLock(context),
             gate = gate,
             muter = muter,
             ownPackage = packageName,
         )
+        activeRuns.add(run)
+        run.onClosed = { activeRuns.remove(run) }
+        return run
+    }
+
+    /** Temporarily unmute [targetPackage] across active runs when moved to the main display for human takeover. */
+    fun unmutePackageForTakeover(targetPackage: String, user: Int? = null): Boolean {
+        if (targetPackage == packageName) return true
+        val runs = activeRuns.toList()
+        if (runs.isEmpty()) {
+            val key = AppAudioKey.of(targetPackage, user)
+            return newLedger.restoreAll { k, mode ->
+                if (k != key) false
+                else audio.writeMode(targetPackage, user, mode).failure == null
+            }
+        }
+        return runs.all { it.unmuteForTakeover(targetPackage, user) }
+    }
+
+    /** Re-mute [targetPackage] across active runs when returned to the virtual display after takeover. */
+    fun remutePackageAfterTakeover(targetPackage: String, user: Int? = null) {
+        if (targetPackage == packageName) return
+        activeRuns.forEach { it.remuteAfterTakeover(targetPackage, user) }
     }
 
     /**
@@ -248,7 +364,7 @@ class DeviceCare private constructor(
         if (!AccessibilityRepairPolicy.mayRepair(
                 consent = accessibilityConsent.consent,
                 loss = loss,
-                shellAvailable = shell() != null,
+                shellAvailable = canWriteSecureSettings || shell() != null,
                 userUnlocked = userUnlocked,
                 attemptsSoFar = attemptsSoFar,
             )
@@ -282,10 +398,54 @@ class DeviceCare private constructor(
         _accessibility.value = observation
         val loss = observation.loss ?: return AccessibilityNotice.None
         if (accessibilityConsent.consent == RepairConsent.AskFirst) return AccessibilityNotice.AskToRepair(loss)
-        if (shell() == null) return AccessibilityNotice.NoChannel
+        if (!canWriteSecureSettings && shell() == null) return AccessibilityNotice.NoChannel
         val outcome = repairAccessibilityIfAllowed(userUnlocked = userUnlocked)
             ?: return AccessibilityNotice.AskToRepair(loss)
         return if (outcome.restarted) AccessibilityNotice.Repaired else AccessibilityNotice.RepairFailed(loss)
+    }
+
+    /**
+     * 在获得配对 shell 且用户允许自动恢复开关时，执行一次性的 `WRITE_SECURE_SETTINGS` 与电池白名单授权。
+     */
+    fun grantRecoveryPermissionsIfAllowed(): RecoveryPermissions.GrantOutcome {
+        val consentAllowed =
+            accessibilityConsent.consent == RepairConsent.Allowed || wirelessConsent.allowed
+        val runner = shell()?.let { transport -> shellRunner(transport, 10_000) }
+        return RecoveryPermissions.ensureInitialPermissions(
+            packageName = packageName,
+            alreadyGranted = canWriteSecureSettings,
+            consentAllowed = consentAllowed,
+            shell = runner,
+            verifyGranted = { canWriteSecureSettings },
+        )
+    }
+
+    /**
+     * 若用户允许，通过 `WRITE_SECURE_SETTINGS` 进程内直写或 shell 拉起无线调试，并做 3s 回读防踢回确认。
+     */
+    fun turnOnWirelessDebuggingIfAllowed(): SwitchResult {
+        val allowed = wirelessConsent.allowed
+        if (!allowed) return SwitchResult.NoChannel
+        if (canWriteSecureSettings) {
+            return WirelessDebuggingAutoOn.ensureOnInProcess(
+                context = context,
+                consentAllowed = true,
+                canWriteSecureSettings = true,
+            )
+        }
+        val runner = shell()?.let { transport -> shellRunner(transport, 10_000) }
+            ?: return SwitchResult.NoChannel
+        return WirelessDebuggingAutoOn.ensureOn(
+            consentAllowed = true,
+            hasChannel = true,
+            readSetting = { runner.exec(WirelessDebuggingSetting.READ) },
+            writeSetting = {
+                WirelessDebuggingSetting.TURN_ON.all { cmd ->
+                    val out = runner.run(cmd)
+                    out.exitCode == 0
+                }
+            },
+        )
     }
 
     /** Records that the UI asked the owner, so it does not ask again on every launch. */
@@ -388,6 +548,13 @@ class CareSettings(context: Context) {
     var keepAwakeEnabled: Boolean
         get() = prefs.getBoolean(KEEP_AWAKE_KEY, true)
         set(value) { prefs.edit().putBoolean(KEEP_AWAKE_KEY, value).apply() }
+
+    /** 是否允许无障碍在系统设置配对弹窗出现时自动读取 6 位配对码。默认 true。 */
+    var autoReadPairingCodeEnabled: Boolean
+        get() = dev.pocketagent.m0c.display.PairingCodeConsentPrefs.isEnabled(appContext)
+        set(value) { dev.pocketagent.m0c.display.PairingCodeConsentPrefs.setEnabled(appContext, value) }
+
+    private val appContext = context.applicationContext
 
     companion object {
         /** A task that beeps in a meeting is a task that failed. */

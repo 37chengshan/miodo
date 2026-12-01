@@ -48,6 +48,8 @@ data class CapturedWindow(
     val elements: List<Element>,
     /** S3: the display this window was read from. 0 is the main display (the hands-off path). */
     val displayId: Int = 0,
+    /** True when the platform withheld `window.root` (`accessibilityDataSensitive`) and only bounds + pkg exist. */
+    val rootless: Boolean = false,
 )
 
 /**
@@ -95,6 +97,7 @@ class DeviceObservationBackend(
 
     override fun observe(taskId: String, epoch: Long): Observation {
         val deadline = SystemClock.uptimeMillis() + timeoutMillis
+        var firstRootlessAt: Long = -1L
         var captured: List<CapturedWindow> = emptyList()
         val stability = ObservationStability()
         var lastContentVersion = service.currentContentVersion()
@@ -179,6 +182,46 @@ class DeviceObservationBackend(
                     if (active.pkg == targetPkg) service.noteTargetObservable()
                     return observation(taskId, epoch, captured, active, imeKey, lastContentVersion)
                 }
+                if (captured.isEmpty() && service.lastCaptureRootless) {
+                    val nowUptime = SystemClock.uptimeMillis()
+                    if (firstRootlessAt < 0L) firstRootlessAt = nowUptime
+                    if (nowUptime - firstRootlessAt >= 350L || nowUptime >= deadline) {
+                        val rootless = service.captureRootlessAppWindowsOn(
+                            dev.pocketagent.contracts.MAIN_DISPLAY_ID,
+                            targetPkg.takeIf { it.isNotBlank() },
+                        )
+                        if (rootless.isNotEmpty()) {
+                            generation++
+                            contentVersion = lastContentVersion
+                            val imeWindows = service.captureInputMethodWindowsOn(dev.pocketagent.contracts.MAIN_DISPLAY_ID)
+                            val built = RootlessObservation.build(
+                                taskId = taskId,
+                                epoch = epoch,
+                                capturedAt = System.currentTimeMillis(),
+                                generation = generation,
+                                contentVersion = lastContentVersion,
+                                incarnation = incarnation,
+                                displayId = dev.pocketagent.contracts.MAIN_DISPLAY_ID,
+                                rootlessApps = rootless,
+                                imeWindows = imeWindows,
+                                capabilities = listOf(
+                                    Capability("accessibility", CapabilityStatus.AVAILABLE),
+                                    Capability("gestures", CapabilityStatus.AVAILABLE),
+                                ),
+                            )
+                            if (built != null) {
+                                stamp = built.stamp()
+                                Log.i(
+                                    M0cService.TAG,
+                                    "main-observe rootless_with_bounds windows=${built.windows.joinToString { it.pkg }}; allowing ocr",
+                                )
+                                return built
+                            }
+                        }
+                    }
+                } else {
+                    firstRootlessAt = -1L
+                }
                 // Nothing worth reading yet. Before the deadline the caller waits for a page to draw; after it,
                 // the read is reported as empty so the loop can say so instead of hanging.
                 if (stable && SystemClock.uptimeMillis() >= deadline) {
@@ -229,6 +272,7 @@ class DeviceObservationBackend(
                 },
             ),
         )
+        val imeWindows = service.captureInputMethodWindowsOn(dev.pocketagent.contracts.MAIN_DISPLAY_ID)
         // App-blocklist: a bank, wallet or password manager is never read. The rule itself lives on the
         // observation (see withoutBlockedApp, which filters per element), so this backend only supplies what it read.
         return Observation(
@@ -239,8 +283,15 @@ class DeviceObservationBackend(
             contentVersion = snapshotContentVersion,
             incarnation = incarnation,
             windows = dev.pocketagent.engine.ActiveWindowChoice.chosenInFront(captured, active) { it.pkg }.map {
-                Window(it.pkg, WindowType.APPLICATION, ownedByUs = false, activity = it.activity, windowId = it.windowId)
-            },
+                Window(
+                    pkg = it.pkg,
+                    type = WindowType.APPLICATION,
+                    ownedByUs = false,
+                    activity = it.activity,
+                    windowId = it.windowId,
+                    bounds = Bounds.orNull(it.rootLeft, it.rootTop, it.rootRight, it.rootBottom),
+                )
+            } + imeWindows,
             elements = elements,
             imeKey = imeKey,
             capabilities = listOf(

@@ -78,6 +78,10 @@ class Chats(
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     val list = mutableStateListOf<SavedChat>()
+    val pinnedIds = mutableStateSetOf<Long>()
+    val archivedIds = mutableStateSetOf<Long>()
+    private var lastRemovedChat: SavedChat? = null
+    private var lastArchivedId: Long? = null
 
     /**
      * Ids are local to this list, and the wall clock is not enough: two conversations started in the same
@@ -177,6 +181,9 @@ class Chats(
     fun delete(session: AgentSession, chat: SavedChat, confirmed: Boolean = false): ChatAction {
         val isCurrent = chat.id == current
         if (isCurrent && !confirmed && session.busy) return ChatAction.RunningNeedsStop
+        lastRemovedChat = chat
+        pinnedIds.remove(chat.id)
+        archivedIds.remove(chat.id)
         list.removeAll { it.id == chat.id }
         if (isCurrent) {
             session.reset()
@@ -185,6 +192,87 @@ class Chats(
         persist()
         return ChatAction.Done
     }
+
+    fun isPinned(chatId: Long): Boolean = chatId in pinnedIds
+
+    fun togglePin(chat: SavedChat) {
+        if (chat.id in pinnedIds) pinnedIds.remove(chat.id) else pinnedIds.add(chat.id)
+    }
+
+    fun rename(chat: SavedChat, title: String) {
+        val cleaned = title.trim().take(60)
+        if (cleaned.isEmpty()) return
+        val idx = list.indexOfFirst { it.id == chat.id }
+        if (idx >= 0) {
+            list[idx] = list[idx].copy(title = cleaned)
+            persist()
+        }
+    }
+
+    fun archive(chat: SavedChat) {
+        archivedIds.add(chat.id)
+        lastArchivedId = chat.id
+    }
+
+    fun undoArchive(chatId: Long? = lastArchivedId): Boolean {
+        val target = chatId ?: return false
+        val removed = archivedIds.remove(target)
+        if (lastArchivedId == target) lastArchivedId = null
+        return removed
+    }
+
+    fun undoDelete(): Boolean {
+        val restored = lastRemovedChat ?: return false
+        lastRemovedChat = null
+        if (list.none { it.id == restored.id }) {
+            list.add(0, restored)
+            persist()
+        }
+        return true
+    }
+}
+
+internal data class DrawerSection(val key: String, val label: String, val items: List<SavedChat>)
+
+internal fun drawerSectionedChats(
+    chats: List<SavedChat>,
+    query: String,
+    pinnedIds: Set<Long>,
+    archivedIds: Set<Long>,
+    activeRunningChatId: Long?,
+    activeLabel: String,
+    pinnedLabel: String,
+    todayLabel: String,
+    yesterdayLabel: String,
+    earlierLabel: String,
+    dayOf: (Long) -> String = { at -> dayLabel(at, todayLabel, yesterdayLabel, earlierLabel) },
+): List<DrawerSection> {
+    val q = query.trim()
+    val visible = chats.asSequence()
+        .filter { it.id !in archivedIds }
+        .filter { c ->
+            q.isEmpty() || c.title.contains(q, ignoreCase = true) || c.rows.any { row ->
+                when (row) {
+                    is Row.User -> row.text.contains(q, ignoreCase = true)
+                    is Row.Assistant -> row.text.contains(q, ignoreCase = true)
+                    is Row.Task -> row.title.contains(q, ignoreCase = true) || row.app.contains(q, ignoreCase = true)
+                    is Row.Thought -> false
+                }
+            }
+        }
+        .toList()
+    if (visible.isEmpty()) return emptyList()
+    val out = mutableListOf<DrawerSection>()
+    val active = activeRunningChatId?.let { id -> visible.filter { it.id == id } }.orEmpty()
+    if (active.isNotEmpty()) out += DrawerSection("active", activeLabel, active)
+    val activeSet = active.map { it.id }.toSet()
+    val pinned = visible.filter { it.id in pinnedIds && it.id !in activeSet }
+    if (pinned.isNotEmpty()) out += DrawerSection("pinned", pinnedLabel, pinned)
+    val pinnedSet = pinned.map { it.id }.toSet()
+    visible.filter { it.id !in activeSet && it.id !in pinnedSet }
+        .groupBy { dayOf(it.at) }
+        .forEach { (day, items) -> out += DrawerSection("day-$day", day, items) }
+    return out
 }
 
 /** Drawer progress 0..1 lives in an Animatable so a drag can hold it anywhere and let go into a spring. */
@@ -321,7 +409,52 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
     val haptics = LocalHapticFeedback.current
     val reduce = rememberReducedMotion()
     val today = stringResource(R.string.drawer_today); val yesterday = stringResource(R.string.drawer_yesterday); val earlier = stringResource(R.string.drawer_earlier)
-    val grouped = remember(chats.list.toList()) { chats.list.groupBy { dayLabel(it.at, today, yesterday, earlier) } }
+    val activeLabel = stringResource(R.string.drawer_section_active)
+    val pinnedLabel = stringResource(R.string.drawer_section_pinned)
+    var searchQuery by remember { mutableStateOf("") }
+    var renamingChat by remember { mutableStateOf<SavedChat?>(null) }
+    var undoNotice by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    val archivedMsg = stringResource(R.string.drawer_archived_undo)
+    val deletedMsg = stringResource(R.string.drawer_deleted_undo)
+    val undoWord = stringResource(R.string.shortcut_undo)
+    LaunchedEffect(undoNotice) {
+        if (undoNotice != null) {
+            kotlinx.coroutines.delay(5000) // clock: 5s undo bar timeout
+            undoNotice = null
+        }
+    }
+    val sessionBusy = dev.pocketagent.appui.SessionHolder.session?.busy == true
+    val activeRunningId = if (sessionBusy) chats.current else null
+    val sections = remember(chats.list.toList(), searchQuery, chats.pinnedIds.toSet(), chats.archivedIds.toSet(), activeRunningId, today, yesterday, earlier, activeLabel, pinnedLabel) {
+        drawerSectionedChats(
+            chats = chats.list.toList(),
+            query = searchQuery,
+            pinnedIds = chats.pinnedIds.toSet(),
+            archivedIds = chats.archivedIds.toSet(),
+            activeRunningChatId = activeRunningId,
+            activeLabel = activeLabel,
+            pinnedLabel = pinnedLabel,
+            todayLabel = today,
+            yesterdayLabel = yesterday,
+            earlierLabel = earlier,
+        )
+    }
+    renamingChat?.let { target ->
+        var draftTitle by remember(target.id) { mutableStateOf(target.title) }
+        androidx.compose.ui.window.Dialog(onDismissRequest = { renamingChat = null }) {
+            val shape = RoundedCornerShape(Radius.card)
+            Column(Modifier.fillMaxWidth().clip(shape).background(t.card).padding(Space.xl), verticalArrangement = Arrangement.spacedBy(Space.m)) {
+                BasicText(stringResource(R.string.drawer_rename), style = TextStyle(color = t.label, fontSize = 18.sp, fontWeight = FontWeight.SemiBold))
+                Box(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.row)).background(t.fill).padding(horizontal = 12.dp, vertical = 10.dp), contentAlignment = Alignment.CenterStart) {
+                    SoftField(draftTitle, { draftTitle = it }, Modifier.fillMaxWidth(), hint = target.title, hintColor = t.homePlaceholder, singleLine = true, textStyle = TextStyle(color = t.label, fontSize = IosType.body))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    dev.pocketagent.appui.ui.kit.MiodoButton(stringResource(R.string.shortcut_fill_cancel), { renamingChat = null }, Modifier.weight(1f), groundOverride = t.tertiaryFill, inkOverride = t.label)
+                    dev.pocketagent.appui.ui.kit.MiodoButton(stringResource(R.string.drawer_rename), { chats.rename(target, draftTitle); renamingChat = null }, Modifier.weight(1f), enabled = draftTitle.isNotBlank())
+                }
+            }
+        }
+    }
     Column(Modifier.fillMaxHeight().fillMaxWidth(0.82f).background(t.page).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             BasicText(stringResource(R.string.cd_conversations), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = 22.sp, fontWeight = FontWeight.Bold))
@@ -329,6 +462,32 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
             Box(Modifier.size(Space.x4).clip(CircleShape).clickable(role = Role.Button, onClickLabel = newLabel, onClick = onNew)
                 .semantics { contentDescription = newLabel }, contentAlignment = Alignment.Center) {
                 GlyphIcon(Glyph.Compose, t.label, size = IconSize.regular, weight = IconStroke.regular)
+            }
+        }
+        // Drawer search box
+        Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().heightIn(min = 40.dp)
+                .clip(RoundedCornerShape(Radius.row)).background(t.fill).padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            GlyphIcon(Glyph.Search, t.secondaryLabel, size = IconSize.small)
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                SoftField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    hint = stringResource(R.string.drawer_search_hint),
+                    hintColor = t.homePlaceholder,
+                    singleLine = true,
+                    textStyle = TextStyle(color = t.label, fontSize = IosType.subheadline),
+                )
+            }
+            if (searchQuery.isNotEmpty()) {
+                val clearCd = stringResource(R.string.drawer_search_clear)
+                Box(Modifier.size(24.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = clearCd) { searchQuery = "" }, contentAlignment = Alignment.Center) {
+                    GlyphIcon(Glyph.Cross, t.secondaryLabel, size = 10.dp)
+                }
             }
         }
         // tt 11-23: scheduled tasks are their own place beside the conversations, not a row deep in settings.
@@ -346,24 +505,27 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
         }
         Box(Modifier.padding(horizontal = 20.dp, vertical = 6.dp).fillMaxWidth().height(0.5.dp).background(t.line))
         if (chats.list.isEmpty()) {
-            // First empty: unified empty state component.
             MiodoEmptyState(
                 message = stringResource(R.string.drawer_empty),
                 modifier = Modifier.weight(1f),
                 leading = { PocketPicture(MascotState.Sleep, 88.dp) },
             )
+        } else if (sections.isEmpty()) {
+            MiodoEmptyState(
+                message = stringResource(R.string.drawer_empty_search),
+                modifier = Modifier.weight(1f),
+            )
         } else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
-            grouped.forEach { (day, items) ->
-                item(key = "h-$day") {
-                    BasicText(day, Modifier.animateItem(placementSpec = if (reduce) null else spring()).padding(start = 10.dp, top = 14.dp, bottom = 6.dp), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
+            sections.forEach { section ->
+                item(key = "h-${section.key}") {
+                    BasicText(section.label, Modifier.animateItem(placementSpec = if (reduce) null else spring()).padding(start = 10.dp, top = 14.dp, bottom = 6.dp), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
                 }
-                items(items, key = { it.id }) { c ->
+                items(section.items, key = { it.id }) { c ->
                     var menu by remember { mutableStateOf(false) }
                     val on = c.id == chats.current
+                    val pinned = chats.isPinned(c.id)
                     Box(Modifier.animateItem(fadeInSpec = Physics.quick(), placementSpec = if (reduce) null else Physics.pop(androidx.compose.ui.unit.IntOffset(1, 1)), fadeOutSpec = Physics.quick())) {
                         Row(
-                            // F9: the open conversation reads as selected (Poki's sidebarSelected: blue at 8 % light / 18 % dark); t.fill
-                            // was nearly the page colour and did not show.
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.row)).background(if (on) t.blue.copy(alpha = if (t.dark) .18f else .08f) else Color.Transparent)
                                 .combinedClickable(onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = true }) { onPick(c) }
                                 .padding(horizontal = 10.dp, vertical = 11.dp),
@@ -371,8 +533,9 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
                         ) {
                             val titleStyle = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
                             val timeStyle = TextStyle(color = t.tertiaryLabel, fontSize = IosType.footnote)
-                            // Large text: the time took ~40 % of the row and every title read "不用操作手机…" (Gemini UI
-                            // P1-9). The title gets the row, the time a line of its own.
+                            if (section.key == "active") {
+                                Box(Modifier.padding(end = 8.dp).size(8.dp).clip(CircleShape).background(t.blue))
+                            }
                             if (androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.5f) Column(Modifier.weight(1f)) {
                                 BasicText(c.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = titleStyle)
                                 BasicText(clock(c.at), Modifier.padding(top = 2.dp), style = timeStyle)
@@ -384,21 +547,61 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
                         MenuPopup(
                             visible = menu,
                             onDismissRequest = { menu = false },
-                            // The row's right end: the delete comes out of the row it deletes.
                             origin = androidx.compose.ui.graphics.TransformOrigin(1f, .5f),
                             positioner = positionedAt { anchor, _, _, popup -> IntOffset(anchor.right - popup.width, anchor.top + (anchor.height - popup.height) / 2) },
                         ) {
-                            BasicText(stringResource(R.string.drawer_delete), Modifier.shadow(12.dp, RoundedCornerShape(Radius.image)).clip(RoundedCornerShape(Radius.image)).background(t.card)
-                                // Guarded by the menu's own state: a tap that dismisses the menu and then lands on
-                                // this item (it is still fading over the row) must never delete the conversation.
-                                .clickable(role = Role.Button, enabled = menu) {
-                                    menu = false
-                                    onDelete(c)
-                                }.padding(horizontal = 18.dp, vertical = 12.dp),
-                                style = TextStyle(color = t.red, fontSize = IosType.body))
+                            val shape = RoundedCornerShape(Radius.image)
+                            Column(Modifier.width(168.dp).shadow(12.dp, shape).clip(shape).background(t.card).padding(vertical = 4.dp)) {
+                                BasicText(
+                                    stringResource(if (pinned) R.string.drawer_unpin else R.string.drawer_pin),
+                                    Modifier.fillMaxWidth().clickable(role = Role.Button, enabled = menu) { menu = false; chats.togglePin(c) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                                    style = TextStyle(color = t.label, fontSize = IosType.body),
+                                )
+                                BasicText(
+                                    stringResource(R.string.drawer_rename),
+                                    Modifier.fillMaxWidth().clickable(role = Role.Button, enabled = menu) { menu = false; renamingChat = c }.padding(horizontal = 16.dp, vertical = 10.dp),
+                                    style = TextStyle(color = t.label, fontSize = IosType.body),
+                                )
+                                BasicText(
+                                    stringResource(R.string.drawer_archive),
+                                    Modifier.fillMaxWidth().clickable(role = Role.Button, enabled = menu) {
+                                        menu = false
+                                        chats.archive(c)
+                                        undoNotice = archivedMsg to { chats.undoArchive(c.id); undoNotice = null }
+                                    }.padding(horizontal = 16.dp, vertical = 10.dp),
+                                    style = TextStyle(color = t.label, fontSize = IosType.body),
+                                )
+                                BasicText(
+                                    stringResource(R.string.drawer_delete),
+                                    Modifier.fillMaxWidth().clickable(role = Role.Button, enabled = menu) {
+                                        menu = false
+                                        val willConfirm = c.id == chats.current && sessionBusy
+                                        onDelete(c)
+                                        if (!willConfirm) {
+                                            undoNotice = deletedMsg to { chats.undoDelete(); undoNotice = null }
+                                        }
+                                    }.padding(horizontal = 16.dp, vertical = 10.dp),
+                                    style = TextStyle(color = t.red, fontSize = IosType.body),
+                                )
+                            }
                         }
                     }
                 }
+            }
+        }
+        undoNotice?.let { (msg, undo) ->
+            Row(
+                Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth()
+                    .clip(RoundedCornerShape(Radius.row)).background(t.card)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BasicText(msg, Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.footnote))
+                BasicText(
+                    undoWord,
+                    Modifier.clickable(role = Role.Button, onClick = undo).padding(horizontal = 8.dp, vertical = 4.dp),
+                    style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold),
+                )
             }
         }
         Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(0.5.dp).background(t.line))
@@ -418,7 +621,8 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
     }
 }
 
-private fun clock(at: Long): String = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(at))
+private fun clock(at: Long, locale: java.util.Locale = java.util.Locale.getDefault()): String =
+    java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT, locale).format(java.util.Date(at))
 
 private fun dayLabel(at: Long, today: String, yesterday: String, earlier: String): String {
     fun day(ms: Long) = Calendar.getInstance().apply { timeInMillis = ms }.let { it.get(Calendar.YEAR) * 400 + it.get(Calendar.DAY_OF_YEAR) }

@@ -126,6 +126,8 @@ class PairingWirelessDebugging(
     @Volatile
     private var pairingPort: Int = -1
 
+    fun currentPairingPort(): Int = pairingPort
+
     @Volatile
     private var pairing = false
 
@@ -189,6 +191,7 @@ class PairingWirelessDebugging(
     fun onRetry() {
         if (pairing) return
         pairing = true
+        PairingCodeReader.setPairingActive(true)
         mutableState.value = DebugConnectionState.Pairing
         mutableEnding.value = null
     }
@@ -196,12 +199,15 @@ class PairingWirelessDebugging(
     override fun beginPairing() {
         if (pairing) return
         pairing = true
+        PairingCodeReader.setPairingActive(true)
         mutableState.value = DebugConnectionState.Pairing
         pairingPort = -1
         // A fresh attempt has no ending: leaving the previous "it expired" here would show it over the new attempt.
         mutableEnding.value = null
         startPairingService()
     }
+
+    fun awaitingCode(): Boolean = pairing
 
     /**
      * Our own window on the owner's time ran out (or the service was stopped by the system before they finished).
@@ -213,6 +219,7 @@ class PairingWirelessDebugging(
     fun onWaitExpired() {
         if (!pairing) return
         pairing = false
+        PairingCodeReader.setPairingActive(false)
         pairingPort = -1
         stopPairingService()
         // The service may not be running (a wait that expired after the process was recreated, a pairing completed
@@ -225,6 +232,7 @@ class PairingWirelessDebugging(
     override fun cancelPairing() {
         if (!pairing) return
         pairing = false
+        PairingCodeReader.setPairingActive(false)
         pairingPort = -1
         stopPairingService()
         cancelPrompt()
@@ -291,6 +299,7 @@ class PairingWirelessDebugging(
      */
     fun finishPairing(port: Int, result: Pairing.Result) {
         pairing = false
+        PairingCodeReader.setPairingActive(false)
         pairingPort = -1
         if (!result.ok) {
             stopPairingService()
@@ -484,6 +493,7 @@ class PairingWirelessDebugging(
 
     override suspend fun forget() {
         pairing = false
+        PairingCodeReader.setPairingActive(false)
         pairingPort = -1
         // The pairing key is the credential; the proof is only how a connection is judged, so both go.
         runCatching { pairingKeyFile()?.delete() }

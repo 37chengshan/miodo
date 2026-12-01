@@ -1,0 +1,557 @@
+// DEPENDS_ON_MILESTONE: M1
+// INTERFACE_CONTRACT_REF: PROJECT.md § Interface Contracts #1; specs_matrix.md F2 (ApprovalEngine & AppBlocklist), F3 (SmsObservationEvidence)
+//
+// 离线 E2E 测试模板（阶段 B 由 activate-stage-b.sh 释放至 m0c-core/src/test/kotlin/dev/pocketagent/core/e2e/M1CoreSecurityE2eTest.kt）。
+// 测试框架：JUnit 5 (org.junit.jupiter.api.Test)，纯 JVM 标准库执行，零 Android / :agent 依赖。
+// 注：原 F1 (WeChatIdentityProof) 与 SendLedger 14 条用例已拆迁至 :agent (M1SendLedgerAndIdentityE2eTest.kt.pending)。
+
+package dev.pocketagent.core.e2e
+
+import dev.pocketagent.contracts.ActionParams
+import dev.pocketagent.contracts.ActionRequest
+import dev.pocketagent.contracts.ActionResult
+import dev.pocketagent.contracts.ActionStatus
+import dev.pocketagent.contracts.ActionTarget
+import dev.pocketagent.contracts.Approval
+import dev.pocketagent.contracts.ApprovalContract
+import dev.pocketagent.contracts.AuthResult
+import dev.pocketagent.contracts.Authenticator
+import dev.pocketagent.contracts.Bounds
+import dev.pocketagent.contracts.Clock
+import dev.pocketagent.contracts.EffectDigests
+import dev.pocketagent.contracts.Element
+import dev.pocketagent.contracts.ElementRole
+import dev.pocketagent.contracts.InputBackend
+import dev.pocketagent.contracts.InputCommit
+import dev.pocketagent.contracts.InputPolicy
+import dev.pocketagent.contracts.InputPreparation
+import dev.pocketagent.contracts.InputPreparationResult
+import dev.pocketagent.contracts.Observation
+import dev.pocketagent.contracts.ObservationBackend
+import dev.pocketagent.contracts.Stage
+import dev.pocketagent.contracts.Window
+import dev.pocketagent.contracts.WindowType
+import dev.pocketagent.engine.AppBlocklist
+import dev.pocketagent.engine.ApprovalEngine
+import dev.pocketagent.engine.BlockedCategory
+import dev.pocketagent.engine.EngineConfig
+import dev.pocketagent.engine.ObservationFacts
+import dev.pocketagent.engine.SendGuard
+import dev.pocketagent.engine.SensitivityReason
+import dev.pocketagent.engine.SensitivityRules
+import dev.pocketagent.engine.SmsObservationEvidence
+import dev.pocketagent.engine.TaskState
+import dev.pocketagent.journal.InMemoryJournalStore
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class M1CoreSecurityE2eTest {
+
+    // =========================================================================
+    // F2: ApprovalEngine 通用敏感动作拆分 & 金融黑名单 (6 纯 :m0c-core Cases)
+    // =========================================================================
+
+    // Case: T1-F02-01
+    @Test
+    fun t1_f02_01_chatSendUsesSendContractAndRecordsEffectDigest() {
+        val h = EngineHarness(recipientRef = "title")
+        val before = chatObservation(pkg = "com.example.chat", recipient = "李四", body = "下午三点开会")
+        h.current = before
+
+        val req = tapRequest(actionId = "send-1", pkg = "com.example.chat", ref = "send_btn", label = "发送")
+        h.onDispatch = {
+            h.current = chatObservation(
+                pkg = "com.example.chat",
+                recipient = "李四",
+                body = "",
+                extra = listOf(Element("b-new", ElementRole.TEXT, "下午三点开会", null, false, "com.example.chat", 10, Bounds(200, 500, 700, 560))),
+            )
+            ActionResult(ActionStatus.COMPLETED, "ok")
+        }
+
+        val result = h.engine.submit(req)
+        assertEquals(TaskState.COMPLETED, result.state)
+        assertEquals(1, h.auth.approvals.size)
+        assertEquals(EffectDigests.compute("李四", "下午三点开会"), result.approval?.effectDigest)
+        val requested = h.store.readAll().first { it.stage == Stage.APPROVAL_REQUESTED }
+        assertEquals("李四", requested.detail["recipient"])
+        assertEquals("下午三点开会", requested.detail["body"])
+    }
+
+    // Case: T1-F02-02
+    @Test
+    fun t1_f02_02_nonChatSensitiveActionWithoutEditTextUsesGenericContractInsteadOfEffectUnobservable() {
+        val h = EngineHarness(recipientRef = "title")
+        val checkoutPkg = "com.example.shop"
+        // 无 EDIT_TEXT 输入框、无 title 节点，仅有敏感按钮「提交订单」
+        h.current = Observation(
+            taskId = h.taskId,
+            epoch = 1L,
+            capturedAt = h.clock.now(),
+            generation = 1L,
+            windows = listOf(Window(checkoutPkg, WindowType.APPLICATION, windowId = 10)),
+            elements = listOf(
+                Element("order_summary", ElementRole.TEXT, "商品合计 ¥99.00", null, false, checkoutPkg, 10, Bounds(40, 200, 900, 280)),
+                Element("submit_order", ElementRole.BUTTON, "提交订单", null, false, checkoutPkg, 10, Bounds(600, 1800, 980, 1920)),
+            ),
+        )
+        h.onDispatch = {
+            // 提交后迁移至支付确认/订单已提交状态
+            h.current = Observation(
+                taskId = h.taskId,
+                epoch = 1L,
+                capturedAt = h.clock.now(),
+                generation = 2L,
+                windows = listOf(Window(checkoutPkg, WindowType.APPLICATION, windowId = 11)),
+                elements = listOf(
+                    Element("order_done", ElementRole.TEXT, "订单已提交，等待付款", null, false, checkoutPkg, 11, Bounds(40, 300, 900, 380)),
+                ),
+            )
+            ActionResult(ActionStatus.COMPLETED, "clicked")
+        }
+
+        val req = tapRequest(actionId = "act-submit-order", pkg = checkoutPkg, ref = "submit_order", label = "提交订单")
+        val flow = h.engine.submit(req)
+
+        assertNotEquals("effect_unobservable", flow.action.reason)
+        assertEquals(1, h.auth.approvals.size, "generic sensitive click must prompt approval card")
+        assertFalse(flow.approval!!.isSend, "non-chat sensitive click must be marked isSend=false")
+        assertTrue(flow.approval!!.contract is ApprovalContract.GenericSensitiveAction)
+        assertEquals(TaskState.COMPLETED, flow.state)
+        assertEquals(1, h.input.physicalInjections)
+    }
+
+    // Case: T1-F02-04
+    @Test
+    fun t1_f02_04_appBlocklistCoversExpandedCnBanksBrokersAndVendorWallets() {
+        val expectedBlocked = mapOf(
+            "com.icbc" to BlockedCategory.Bank,
+            "com.webank.wemoney" to BlockedCategory.Bank,
+            "com.mybank.android.phone" to BlockedCategory.Bank,
+            "com.eg.android.AlipayGphone" to BlockedCategory.Payment,
+            "com.vivo.wallet" to BlockedCategory.Payment,
+            "com.mipay.wallet" to BlockedCategory.Payment,
+            "com.huawei.wallet" to BlockedCategory.Payment,
+            "com.hexin.plat.android" to BlockedCategory.Brokerage,
+        )
+        for ((pkg, expectedCategory) in expectedBlocked) {
+            assertTrue(AppBlocklist.blocked(pkg), "$pkg must be blocked")
+            assertEquals(expectedCategory, AppBlocklist.categoryOf(pkg), "wrong category for $pkg")
+        }
+        // 扩充后的国行银行/券商/钱包总数应明显高于改造前基线（36 条）
+        assertTrue(AppBlocklist.apps.size > 36, "AppBlocklist should be expanded beyond baseline 36 entries, actual=${AppBlocklist.apps.size}")
+        assertFalse(AppBlocklist.blocked("com.tencent.mm"))
+    }
+
+    // Case: T1-F02-05
+    @Test
+    fun t1_f02_05_safeButtonInHandsOffExecutesWithoutApprovalCard() {
+        val h = EngineHarness(recipientRef = "title")
+        val pkg = "com.android.settings"
+        h.current = Observation(
+            taskId = h.taskId,
+            epoch = 1L,
+            capturedAt = h.clock.now(),
+            generation = 1L,
+            windows = listOf(Window(pkg, WindowType.APPLICATION, windowId = 10)),
+            elements = listOf(
+                Element("wifi_row", ElementRole.BUTTON, "WLAN", null, false, pkg, 10, Bounds(0, 200, 1080, 320)),
+            ),
+        )
+        val req = tapRequest(actionId = "tap-wifi", pkg = pkg, ref = "wifi_row", label = "WLAN")
+        val flow = h.engine.submit(req)
+
+        assertEquals(TaskState.COMPLETED, flow.state)
+        assertEquals(0, h.auth.approvals.size)
+        assertEquals(1, h.input.physicalInjections)
+    }
+
+    // Case: T2-F02-03
+    @Test
+    fun t2_f02_03_credentialFieldAlwaysRejectedWithoutCardWhileUnlabeledSafeAreaUnblocked() {
+        val h = EngineHarness(recipientRef = "title")
+        val pkg = "com.example.login"
+        h.current = Observation(
+            taskId = h.taskId,
+            epoch = 1L,
+            capturedAt = h.clock.now(),
+            generation = 1L,
+            windows = listOf(Window(pkg, WindowType.APPLICATION, windowId = 10)),
+            elements = listOf(
+                Element("pwd_box", ElementRole.EDIT_TEXT, "请输入密码", null, sensitive = true, pkg = pkg, windowId = 10, bounds = Bounds(40, 300, 900, 420), sensitiveField = true),
+                Element("search_icon", ElementRole.IMAGE, null, null, sensitive = false, pkg = pkg, windowId = 10, bounds = Bounds(920, 80, 1020, 160)),
+            ),
+        )
+
+        val pwdReq = ActionRequest(
+            actionId = "type-pwd",
+            toolCallId = "c-pwd",
+            observationGeneration = 1L,
+            target = ActionTarget("pwd_box", pkg, 10, WindowType.APPLICATION, ElementRole.EDIT_TEXT, null),
+            params = ActionParams.SetText("123456"),
+            deadline = h.clock.now() + 60_000L,
+        )
+        val pwdResult = h.engine.submit(pwdReq)
+        assertEquals(TaskState.REJECTED, pwdResult.state)
+        assertEquals("sensitive_field", pwdResult.action.reason)
+        assertEquals(0, h.auth.approvals.size)
+
+        // 纯图标点击非敏感区域走 GenericSensitiveAction 审批或直接识别放行，绝不以 effect_unobservable 拒死
+        val iconReq = tapRequest("tap-icon", pkg, "search_icon", label = null)
+        val iconResult = h.engine.submit(iconReq)
+        assertNotEquals("effect_unobservable", iconResult.action.reason)
+    }
+
+    // Case: T2-F02-05
+    @Test
+    fun t2_f02_05_windowMutatingToBlockedAppDuringApprovalDeniesCommit() {
+        val h = EngineHarness(recipientRef = "title")
+        val chatPkg = "com.example.chat"
+        h.current = chatObservation(pkg = chatPkg, recipient = "张三", body = "测试")
+        h.authBehavior = {
+            // 审批过程中前台窗口突变为支付宝黑名单应用
+            h.current = Observation(
+                taskId = h.taskId,
+                epoch = 1L,
+                capturedAt = h.clock.now(),
+                generation = 2L,
+                windows = listOf(Window("com.eg.android.AlipayGphone", WindowType.APPLICATION, windowId = 99)),
+                elements = emptyList(),
+                blockedApp = true,
+            )
+            AuthResult.SUCCESS
+        }
+
+        val flow = h.engine.submit(tapRequest("act-mutated", chatPkg, "send_btn", "发送"))
+        assertEquals(0, h.input.physicalInjections, "must never inject input into blocked app")
+        assertTrue(flow.state == TaskState.HANDOFF || flow.state == TaskState.REJECTED || flow.state == TaskState.NEEDS_OWNER)
+    }
+
+    // =========================================================================
+    // F3: vivo 国行短信动态识别 SmsObservationEvidence (10 Cases)
+    // =========================================================================
+
+    // Case: T1-F03-01
+    @Test
+    fun t1_f03_01_forPackageComAndroidMmsRecognizesSmsAndPrioritizesBodyEditor() {
+        val adapter = SmsObservationEvidence.forPackage("com.android.mms")
+        val obs = smsObservation(
+            pkg = "com.android.mms",
+            recipient = "13800138000",
+            body = "明天上午十点见面",
+            recipientRef = "com.android.mms:id/recipients_editor",
+            bodyRef = "com.android.mms:id/embedded_text_editor",
+        )
+
+        assertTrue(adapter.isSms(obs))
+        val enriched = adapter.withEvidence(obs)
+        assertEquals("明天上午十点见面", adapter.body(enriched))
+        val input = ObservationFacts.inputElement(enriched, "com.android.mms")
+        assertNotNull(input)
+        assertEquals("明天上午十点见面", input!!.value)
+    }
+
+    // Case: T1-F03-02
+    @Test
+    fun t1_f03_02_comAndroidMmsSynthesizesRecipientElementWithSmsRoute() {
+        val adapter = SmsObservationEvidence.forPackage("com.android.mms")
+        val obs = smsObservation(
+            pkg = "com.android.mms",
+            recipient = "13800138000",
+            body = "测试内容",
+            recipientRef = "com.android.mms:id/recipient_edit_text",
+            bodyRef = "com.android.mms:id/compose_message_text",
+        )
+
+        val enriched = adapter.withEvidence(obs)
+        val synthetic = enriched.elements.firstOrNull { it.ref == SmsObservationEvidence.RECIPIENT_REF }
+        assertNotNull(synthetic)
+        assertEquals("conv:sms:13800138000", synthetic!!.chatEvidence)
+        assertEquals("13800138000", adapter.recipient(enriched))
+    }
+
+    // Case: T1-F03-03
+    @Test
+    fun t1_f03_03_comAndroidMmsAnnotatesRightAlignedBubbleAsOutgoing() {
+        val adapter = SmsObservationEvidence.forPackage("com.android.mms")
+        val obs = Observation(
+            taskId = "t-sms-3",
+            epoch = 1L,
+            capturedAt = 1_000L,
+            generation = 1L,
+            windows = listOf(Window("com.android.mms", WindowType.APPLICATION, windowId = 10)),
+            elements = listOf(
+                Element("com.android.mms:id/recipient_text_view", ElementRole.TEXT, "13800138000", null, false, "com.android.mms", 10, Bounds(60, 80, 700, 140)),
+                Element("com.android.mms:id/msg_left", ElementRole.TEXT, "对方消息", null, false, "com.android.mms", 10, Bounds(40, 300, 420, 380)),
+                Element("com.android.mms:id/msg_right", ElementRole.TEXT, "我方发出", null, false, "com.android.mms", 10, Bounds(680, 420, 1040, 500)),
+                Element("com.android.mms:id/compose_message_text", ElementRole.EDIT_TEXT, null, "", false, "com.android.mms", 10, Bounds(40, 2100, 900, 2220)),
+            ),
+        )
+
+        val enriched = adapter.withEvidence(obs)
+        val outBubble = enriched.elements.first { it.ref == "com.android.mms:id/msg_right" }
+        val inBubble = enriched.elements.first { it.ref == "com.android.mms:id/msg_left" }
+        assertTrue(outBubble.chatEvidence?.startsWith("out:") == true)
+        assertTrue(inBubble.chatEvidence?.startsWith("in:") == true)
+    }
+
+    // Case: T1-F03-04
+    @Test
+    fun t1_f03_04_forPackageSwitchesCleanlyBetweenVivoAndGooglePackages() {
+        val vivoAdapter = SmsObservationEvidence.forPackage("com.vivo.message")
+        val googleAdapter = SmsObservationEvidence.forPackage("com.google.android.apps.messaging")
+
+        val vivoObs = smsObservation("com.vivo.message", "10086", "查询余额", "com.vivo.message:id/recipient", "com.vivo.message:id/message_input")
+        val googleObs = smsObservation("com.google.android.apps.messaging", "10086", "查询余额", "com.google.android.apps.messaging:id/recipient_text_view", "com.google.android.apps.messaging:id/compose_message_text")
+
+        assertTrue(vivoAdapter.isSms(vivoObs))
+        assertFalse(vivoAdapter.isSms(googleObs))
+        assertTrue(googleAdapter.isSms(googleObs))
+        assertFalse(googleAdapter.isSms(vivoObs))
+    }
+
+    // Case: T1-F03-05
+    @Test
+    fun t1_f03_05_chineseAndEnglishRecipientSuggestionRowIsExemptFromSendApproval() {
+        val adapter = SmsObservationEvidence.forPackage("com.android.mms")
+        val row = Element("com.android.mms:id/pick_row", ElementRole.LIST_ITEM, "发送给 张三 (13800138000)", null, false, "com.android.mms", 10, Bounds(0, 300, 1080, 420))
+        val obs = Observation(
+            taskId = "t-sms-5",
+            epoch = 1L,
+            capturedAt = 1_000L,
+            generation = 1L,
+            windows = listOf(Window("com.android.mms", WindowType.APPLICATION, windowId = 10)),
+            elements = listOf(
+                Element("com.android.mms:id/recipient_edit_text", ElementRole.EDIT_TEXT, null, "张三", false, "com.android.mms", 10, Bounds(40, 120, 900, 200)),
+                row,
+            ),
+        )
+
+        assertTrue(adapter.isRecipientChoice(row, obs))
+        val req = tapRequest("pick-contact", "com.android.mms", row.ref, row.label)
+        assertEquals(SensitivityReason.NONE, SensitivityRules.classify(req, obs))
+    }
+
+    // Case: T2-F03-01
+    @Test
+    fun t2_f03_01_postSendBodyGoneDemotesRecipientEditTextToTextSoBodyIsNull() {
+        val adapter = SmsObservationEvidence.forPackage("com.android.mms")
+        // 发送完成后正文输入框消失，仅剩收件人编辑框
+        val postSendObs = Observation(
+            taskId = "t-sms-post",
+            epoch = 1L,
+            capturedAt = 1_000L,
+            generation = 2L,
+            windows = listOf(Window("com.android.mms", WindowType.APPLICATION, windowId = 10)),
+            elements = listOf(
+                Element("com.android.mms:id/recipient_edit_text", ElementRole.EDIT_TEXT, null, "13800138000", false, "com.android.mms", 10, Bounds(40, 120, 900, 200)),
+                Element("com.android.mms:id/sent_bubble", ElementRole.TEXT, "已发送内容", null, false, "com.android.mms", 10, Bounds(600, 400, 1020, 480)),
+            ),
+        )
+
+        val enriched = adapter.withEvidence(postSendObs)
+        assertNull(adapter.body(enriched))
+        val recipientEl = enriched.elements.first { it.ref == "com.android.mms:id/recipient_edit_text" }
+        assertEquals(ElementRole.TEXT, recipientEl.role)
+        assertNull(ObservationFacts.inputElement(enriched, "com.android.mms"))
+    }
+
+    // Case: T2-F03-02
+    @Test
+    fun t2_f03_02_withEvidenceIsIdempotentOnAlreadyEnrichedObservation() {
+        val adapter = SmsObservationEvidence.forPackage("com.android.mms")
+        val obs = smsObservation("com.android.mms", "13800138000", "幂等测试", "com.android.mms:id/recipient_edit_text", "com.android.mms:id/compose_message_text")
+
+        val once = adapter.withEvidence(obs)
+        val twice = adapter.withEvidence(once)
+
+        assertEquals(1, twice.elements.count { it.ref == SmsObservationEvidence.RECIPIENT_REF })
+        assertEquals(once.elements.size, twice.elements.size)
+    }
+
+    // Case: T2-F03-03
+    @Test
+    fun t2_f03_03_formattedInternationalPhoneNumberIsNormalizedInRoute() {
+        val adapter = SmsObservationEvidence.forPackage("com.android.mms")
+        val key = SmsObservationEvidence.recipientKey("+86 (138)-0013 8000")
+        assertEquals("8613800138000", key)
+
+        val obs = smsObservation("com.android.mms", "+86 138-0013-8000", "测试国际号", "com.android.mms:id/recipient_edit_text", "com.android.mms:id/compose_message_text")
+        val enriched = adapter.withEvidence(obs)
+        val synthetic = enriched.elements.first { it.ref == SmsObservationEvidence.RECIPIENT_REF }
+        assertEquals("conv:sms:8613800138000", synthetic.chatEvidence)
+    }
+
+    // Case: T2-F03-04
+    @Test
+    fun t2_f03_04_blankOrUnknownSmsPackageDoesNotInjectEvidence() {
+        assertFalse(SmsObservationEvidence.isKnownSmsPackage(""))
+        assertFalse(SmsObservationEvidence.isKnownSmsPackage("com.unknown.app"))
+
+        val blankAdapter = SmsObservationEvidence.forPackage("")
+        val unknownAdapter = SmsObservationEvidence.forPackage("com.unknown.app")
+        val obs = smsObservation("com.android.mms", "13800138000", "正文", "com.android.mms:id/recipient", "com.android.mms:id/compose_message_text")
+        val unknownAppObs = smsObservation("com.unknown.app", "13800138000", "正文", "com.unknown.app:id/recipient", "com.unknown.app:id/compose_message_text")
+
+        // forPackage("") 归约 defaultPackage=null 并回退匹配 KNOWN_PACKAGES，但仍拒绝未知应用
+        assertNull(blankAdapter.defaultPackage)
+        assertFalse(blankAdapter.isSms(unknownAppObs))
+        assertEquals(unknownAppObs, blankAdapter.withEvidence(unknownAppObs))
+        assertTrue(blankAdapter.isSms(obs))
+        assertTrue(blankAdapter.withEvidence(obs).elements.any { it.ref == SmsObservationEvidence.RECIPIENT_REF })
+
+        // 显式注入未知包名时仅匹配该注入包名，拒绝 com.android.mms 且不注入证据
+        assertFalse(unknownAdapter.isSms(obs))
+        assertEquals(obs, unknownAdapter.withEvidence(obs))
+        assertFalse(SmsObservationEvidence.isSms(unknownAppObs))
+    }
+
+    // Case: T2-F03-05
+    @Test
+    fun t2_f03_05_nonNumericContactNameFallsBackToFoldedNameRoute() {
+        val key = SmsObservationEvidence.recipientKey("  张   三  ")
+        assertEquals("name:张 三", key)
+
+        val adapter = SmsObservationEvidence.forPackage("com.android.mms")
+        val obs = smsObservation("com.android.mms", "  张   三  ", "纯联系人路由测试", "com.android.mms:id/recipient_text_view", "com.android.mms:id/compose_message_text")
+        val enriched = adapter.withEvidence(obs)
+        val synthetic = enriched.elements.first { it.ref == SmsObservationEvidence.RECIPIENT_REF }
+        assertEquals("conv:sms:name:张 三", synthetic.chatEvidence)
+    }
+
+    // =========================================================================
+    // Test Harnesses & Fixtures (Opaque-Box, Self-Contained, Zero :agent deps)
+    // =========================================================================
+
+    private class TestClock(var nowMs: Long = 1_000_000L) : Clock {
+        override fun now(): Long = nowMs
+        override fun elapsedRealtime(): Long = nowMs
+    }
+
+    private class TestInputBackend(var onDispatch: (ActionRequest) -> ActionResult) : InputBackend {
+        var physicalInjections = 0
+
+        override fun prepare(
+            request: ActionRequest,
+            sensitive: Boolean,
+            policy: InputPolicy,
+            cancelled: () -> Boolean,
+        ): InputPreparationResult = InputPreparationResult.Ready(object : InputPreparation {
+            override val description: String = "prep:${request.actionId}"
+        })
+
+        override fun commit(
+            preparation: InputPreparation,
+            policy: InputPolicy,
+            guard: () -> Boolean,
+        ): InputCommit {
+            if (!guard()) {
+                return object : InputCommit {
+                    override fun awaitResult(): ActionResult = ActionResult(ActionStatus.NOT_DISPATCHED, "cancelled_at_commit")
+                }
+            }
+            physicalInjections++
+            val req = ActionRequest(
+                actionId = preparation.description.removePrefix("prep:"),
+                toolCallId = "tc",
+                observationGeneration = 1L,
+                target = ActionTarget("x", "pkg", 10, WindowType.APPLICATION),
+                params = ActionParams.Tap,
+                deadline = Long.MAX_VALUE,
+            )
+            return object : InputCommit {
+                override fun awaitResult(): ActionResult = onDispatch(req)
+            }
+        }
+    }
+
+    private class EngineHarness(recipientRef: String? = "title", sendGuard: SendGuard = SendGuard.NONE) {
+        val taskId = "e2e-core-task"
+        val clock = TestClock()
+        val store = InMemoryJournalStore()
+        lateinit var current: Observation
+        var authBehavior: (Approval) -> AuthResult = { AuthResult.SUCCESS }
+        var onDispatch: (ActionRequest) -> ActionResult = { ActionResult(ActionStatus.COMPLETED, "ok") }
+
+        inner class TestAuthenticator : Authenticator {
+            val approvals = mutableListOf<Approval>()
+            override fun requestAuth(approval: Approval): AuthResult {
+                approvals += approval
+                return authBehavior(approval)
+            }
+        }
+
+        val auth = TestAuthenticator()
+        val input = TestInputBackend { onDispatch(it) }
+        val obsBackend = object : ObservationBackend {
+            override fun observe(taskId: String, epoch: Long): Observation = current
+            override fun latestGeneration(): Long = current.generation
+            override fun latestContentVersion(): Long = current.contentVersion
+        }
+        val engine = ApprovalEngine(
+            config = EngineConfig(
+                taskId = taskId,
+                ownPackage = "dev.pocketagent.appui.proto",
+                targetPackage = "com.example.chat",
+                epoch = 1L,
+                recipientRef = recipientRef,
+                sendGuard = sendGuard,
+            ),
+            observationBackend = obsBackend,
+            inputBackend = input,
+            authenticator = auth,
+            clock = clock,
+            store = store,
+        )
+    }
+
+    private fun tapRequest(actionId: String, pkg: String, ref: String, label: String?): ActionRequest = ActionRequest(
+        actionId = actionId,
+        toolCallId = "call-$actionId",
+        observationGeneration = 1L,
+        target = ActionTarget(ref, pkg, 10, WindowType.APPLICATION, ElementRole.BUTTON, label),
+        params = ActionParams.Tap,
+        deadline = 2_000_000L,
+    )
+
+    private fun chatObservation(
+        pkg: String,
+        recipient: String,
+        body: String,
+        extra: List<Element> = emptyList(),
+    ): Observation = Observation(
+        taskId = "e2e-core-task",
+        epoch = 1L,
+        capturedAt = 1_000_000L,
+        generation = 1L,
+        windows = listOf(Window(pkg, WindowType.APPLICATION, windowId = 10)),
+        elements = listOf(
+            Element("title", ElementRole.TEXT, recipient, null, false, pkg, 10, Bounds(100, 60, 700, 140)),
+            Element("input", ElementRole.EDIT_TEXT, null, body, false, pkg, 10, Bounds(40, 1600, 820, 1720)),
+            Element("send_btn", ElementRole.BUTTON, "发送", null, false, pkg, 10, Bounds(840, 1600, 1020, 1720)),
+        ) + extra,
+    )
+
+    private fun smsObservation(
+        pkg: String,
+        recipient: String,
+        body: String,
+        recipientRef: String,
+        bodyRef: String,
+    ): Observation = Observation(
+        taskId = "t-sms",
+        epoch = 1L,
+        capturedAt = 1_000L,
+        generation = 1L,
+        windows = listOf(Window(pkg, WindowType.APPLICATION, windowId = 10)),
+        elements = listOf(
+            Element(recipientRef, ElementRole.EDIT_TEXT, null, recipient, false, pkg, 10, Bounds(40, 120, 900, 200)),
+            Element(bodyRef, ElementRole.EDIT_TEXT, null, body, false, pkg, 10, Bounds(40, 2100, 900, 2220)),
+        ),
+    )
+}

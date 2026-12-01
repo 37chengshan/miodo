@@ -47,9 +47,17 @@ class VoicePrefs(context: Context) {
     private val keys = VoiceKeys(secrets) { ModelStorage.settings(app).provider }
 
     val hasOwnKey: Boolean get() = keys.hasDedicatedKey()
-    /** DeepSeek speech, a DeepSeek chat model and its key saved: an empty key field means "use the chat key". */
-    fun sharesChatKey(spec: AsrProviderSpec): Boolean =
-        spec.flavor == AsrFlavor.DeepSeek && ModelStorage.settings(app).provider == Providers.DEEPSEEK && secrets.has(SecretStore.LLM)
+    /** DeepSeek speech, a DeepSeek chat model and its key saved in ModelHub or legacy store. */
+    fun sharesChatKey(spec: AsrProviderSpec): Boolean {
+        if (spec.flavor != AsrFlavor.DeepSeek) return false
+        val hubReady = runCatching {
+            val st = ModelHub.of(app).state.value
+            val mainAcc = st.account(st.roles.main?.accountId)
+            (mainAcc?.providerId == Providers.DEEPSEEK && st.keyPresent[mainAcc.id] == true) ||
+                st.accounts.any { it.providerId == Providers.DEEPSEEK && st.keyPresent[it.id] == true }
+        }.getOrDefault(false)
+        return hubReady || (ModelStorage.settings(app).provider == Providers.DEEPSEEK && secrets.has(SecretStore.LLM))
+    }
 
     fun save(provider: String, url: String, model: String, key: String?) {
         val spec = AsrProviders.spec(provider)
@@ -136,7 +144,7 @@ internal fun VoicePage(onBack: () -> Unit) {
             }
             VoiceSub.Form -> VoiceForm(
                 prefs, mode, provider, url, model, key, hasKey, saved, onBack,
-                onMode = { m -> mode = m; scope.launch { withContext(Dispatchers.IO) { s.mode = m } } },
+                onMode = { m -> mode = m; s.mode = m },
                 onUrl = { url = it; changed() }, onModel = { model = it; changed() }, onKey = { key = it; changed() },
                 openProvider = { sub = VoiceSub.Provider },
                 onSave = {
@@ -164,8 +172,16 @@ private fun VoiceForm(
     val spec = AsrProviders.spec(provider)
     val endpoint = runCatching { AsrProviders.endpoint(spec, url.ifBlank { spec.defaultBaseUrl }) }.getOrNull()?.takeIf { Providers.isUsable(it) }
     val keyProblem = key.trim().takeIf { it.isNotEmpty() }?.let { ApiKey.problem(it) }
-    // Reads the keystore: off the main thread, once per provider.
-    val shares by produceState(false, spec.id) { value = withContext(Dispatchers.IO) { prefs.sharesChatKey(spec) } }
+    val modelState by rememberModelSettings().state.collectAsState()
+    val hubSharesDeepSeek = spec.flavor == AsrFlavor.DeepSeek && (
+        (modelState.account(modelState.roles.main?.accountId)?.let {
+            it.providerId == Providers.DEEPSEEK && modelState.keyPresent[it.id] == true
+        } == true) ||
+            modelState.accounts.any { it.providerId == Providers.DEEPSEEK && modelState.keyPresent[it.id] == true }
+        )
+    // Reads the keystore / ModelHub state: off the main thread for legacy fallback.
+    val legacyShares by produceState(false, spec.id) { value = withContext(Dispatchers.IO) { prefs.sharesChatKey(spec) } }
+    val shares = hubSharesDeepSeek || legacyShares
     val download by VoiceModelDownload.of(ctx).progress.collectAsState()
     val installed = download.phase == DownloadPhase.Done || remember(download.phase) { ModelFiles.isInstalled(ctx) }
     var forgetArmed by remember { mutableStateOf(false) }

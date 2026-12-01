@@ -1,6 +1,7 @@
 package dev.pocketagent.voice
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
@@ -40,6 +41,12 @@ interface SystemSpeechEngine {
      */
     fun speak(text: String, voice: String?, onStart: () -> Unit, onDone: () -> Unit, onError: (Int) -> Unit)
 
+    /**
+     * Selects whether utterances route through the voice-communication stream (`USAGE_VOICE_COMMUNICATION`)
+     * for hardware AEC during calls, or `USAGE_ASSISTANT` for plain read-aloud.
+     */
+    fun setForCall(forCall: Boolean) = Unit
+
     /** Stops immediately and drops everything queued. Safe from any thread, repeatedly. */
     fun stop()
 
@@ -72,6 +79,9 @@ class SystemTts(
     }
 
     fun voices(): List<String> = engine.voices()
+
+    /** Configures platform TTS audio attributes for call mode (`USAGE_VOICE_COMMUNICATION`) vs assistant mode. */
+    fun setForCall(forCall: Boolean) = engine.setForCall(forCall)
 
     /** Releases the platform engine. The owner of a [SystemTts] must call this when done with it. */
     fun close() = engine.shutdown()
@@ -241,6 +251,18 @@ internal class AndroidSpeechEngine private constructor(private val tts: TextToSp
         if (queued == TextToSpeech.ERROR) {
             listeners.remove(id)
             onError(TextToSpeech.ERROR)
+        }
+    }
+
+    override fun setForCall(forCall: Boolean) {
+        if (!awaitReady()) return
+        runCatching {
+            tts.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioTrackSink.usageFor(forCall))
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build(),
+            )
         }
     }
 

@@ -319,12 +319,30 @@ fun PairingPage(onBack: () -> Unit) {
         // F9: the diagnostics only once there is something in them; three rows of "—" told the owner nothing (11-23 D3).
         if (diag.displayId != null || diag.lastBeatAtMs != null || diag.reconnects > 0) Section(stringResource(R.string.pair_diag)) {
             val none = stringResource(R.string.diag_none)
-            val now by produceState(System.currentTimeMillis()) { while (true) { value = System.currentTimeMillis(); kotlinx.coroutines.delay(1000) } } // clock: a 1 s ticker
             SettingRow(stringResource(R.string.diag_display), value = diag.displayId?.toString() ?: none, chevron = false)
-            SettingRow(stringResource(R.string.diag_beat), value = diag.lastBeatAtMs?.let { stringResource(R.string.diag_ago, ((now - it) / 1000).toInt().coerceAtLeast(0)) } ?: none, chevron = false)
+            DiagHeartbeatRow(diag.lastBeatAtMs, none)
             SettingRow(stringResource(R.string.diag_reconnects), value = diag.reconnects.toString(), chevron = false, last = true)
         }
     }
+}
+
+@Composable
+private fun DiagHeartbeatRow(lastBeatAtMs: Long?, none: String) {
+    val t = tint
+    SettingRow(
+        title = stringResource(R.string.diag_beat),
+        chevron = false,
+        trailing = {
+            if (lastBeatAtMs == null) {
+                BasicText(none, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.body))
+            } else {
+                ElapsedClock(
+                    sinceMs = lastBeatAtMs,
+                    style = TextStyle(color = t.secondaryLabel, fontSize = IosType.body),
+                ) { sec -> stringResource(R.string.diag_ago, sec) }
+            }
+        },
+    )
 }
 
 /** Developer options, scrolled to Wireless debugging where the skin honours the highlight key (AOSP does). */
@@ -420,23 +438,39 @@ object LiveFpsPref {
     fun set(ctx: Context, fps: Int) { prefs(ctx).edit().putInt(KEY, fps).apply(); current.value = fps }
 }
 
-/** Settings → 实时画面: the floating window outside the app, and the frame rate. */
+/** Settings → 实时画面: the unified accessibility floating capsule, vision fallback, and the frame rate. */
 @Composable
 fun LiveViewPage(onBack: () -> Unit) {
     val ctx = LocalContext.current
     var overlayOn by remember { mutableStateOf(LiveOverlay.enabled(ctx)) }
     var visionOn by remember { mutableStateOf(dev.pocketagent.agent.vision.VisionPref.enabled(ctx)) }
-    val canOverlay = remember(Readiness.missing.collectAsState().value) { Settings.canDrawOverlays(ctx) }
+    val a11yMissing = Need.Accessibility in Readiness.missing.collectAsState().value
     LaunchedEffect(Unit) { LiveFpsPref.load(ctx) }
     val fps by LiveFpsPref.current.collectAsState()
     GroupedPage(stringResource(R.string.live_view), onBack) {
-        Section(footer = if (canOverlay) null else stringResource(R.string.overlay_need)) {
-            SettingRow(stringResource(R.string.overlay_toggle), sub = stringResource(R.string.overlay_sub), chevron = false, last = true,
-                trailing = { SwitchDot(overlayOn && canOverlay) },
+        Section(footer = if (a11yMissing) stringResource(R.string.capsule_a11y_hint) else null) {
+            SettingRow(
+                stringResource(R.string.overlay_toggle),
+                sub = stringResource(R.string.capsule_overlay_sub),
+                chevron = false,
+                last = true,
+                trailing = {
+                    SwitchDot(overlayOn, stringResource(R.string.overlay_toggle)) {
+                        overlayOn = !overlayOn
+                        LiveOverlay.setEnabled(ctx, overlayOn)
+                    }
+                },
                 onClick = {
-                    if (!canOverlay) runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + ctx.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                    else { overlayOn = !overlayOn; LiveOverlay.setEnabled(ctx, overlayOn) }
-                })
+                    if (a11yMissing && !overlayOn) {
+                        overlayOn = true
+                        LiveOverlay.setEnabled(ctx, true)
+                        runCatching { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    } else {
+                        overlayOn = !overlayOn
+                        LiveOverlay.setEnabled(ctx, overlayOn)
+                    }
+                },
+            )
         }
         Section {
             SettingRow(stringResource(R.string.vision_fallback_toggle), sub = stringResource(R.string.vision_fallback_sub),

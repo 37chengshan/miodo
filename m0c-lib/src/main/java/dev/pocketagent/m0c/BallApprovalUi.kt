@@ -8,7 +8,9 @@ import dev.pocketagent.m0c.ui.Motion
 import org.json.JSONArray
 import dev.pocketagent.contracts.Approval
 import dev.pocketagent.m0c.ui.CapsuleButton
+import dev.pocketagent.m0c.ui.CapsuleHostBridge
 import dev.pocketagent.m0c.ui.CapsuleState
+import dev.pocketagent.m0c.ui.DefaultCapsuleHostBridge
 import dev.pocketagent.m0c.ui.Fact
 import dev.pocketagent.m0c.ui.OverlayHost
 
@@ -28,8 +30,12 @@ class BallApprovalUi(private val service: M0cService) : ApprovalUi {
     init {
         OwnChatVisibility.listener = { visible ->
             service.onMain {
-                val card = review ?: return@onMain
-                if (visible) host.hide() else host.show(card)
+                val card = review
+                if (card != null) {
+                    if (visible) host.hide() else host.show(card)
+                } else {
+                    host.syncHostState(ownChatVisible = visible)
+                }
             }
         }
     }
@@ -43,6 +49,18 @@ class BallApprovalUi(private val service: M0cService) : ApprovalUi {
             onStop = { if (review == null && stepStop != null) stepStop?.invoke() else tap("stop") { it.stop() } },
             onOpen = ::openApp,
             onButtons = ::published,
+        )
+    }
+
+    /** Public permission-free accessibility overlay bridge exposed to `:appui` via [M0cService.capsuleHost]. */
+    val bridge: CapsuleHostBridge by lazy {
+        DefaultCapsuleHostBridge(
+            model = host.hostModel,
+            onStateChanged = {
+                service.onMain {
+                    host.syncHostState(ownChatVisible = OwnChatVisibility.visible)
+                }
+            },
         )
     }
 
@@ -97,15 +115,22 @@ class BallApprovalUi(private val service: M0cService) : ApprovalUi {
     fun showStep(step: String, needsYou: Boolean, onStop: () -> Unit) {
         stepStop = onStop
         if (review != null) return
+        if (host.state.value is CapsuleState.Host) return
         val next = CapsuleState.Working(step, needsYou)
         if (host.state.value != next) host.show(next)
     }
 
     /** The task on the owner's screen ended. Main thread. */
-    fun finishStep(ok: Boolean, text: String) { stepStop = null; if (review == null) host.finish(ok, text) }
+    fun finishStep(ok: Boolean, text: String) {
+        stepStop = null
+        if (review == null && host.state.value !is CapsuleState.Host) host.finish(ok, text)
+    }
 
     /** The owner came back to the app, or the task left their screen. Main thread. */
-    fun hideStep() { stepStop = null; if (review == null && host.state.value is CapsuleState.Working) host.hide() }
+    fun hideStep() {
+        stepStop = null
+        if (review == null && host.state.value is CapsuleState.Working) host.hide()
+    }
 
     fun letThrough(on: Boolean): Boolean = host.letThrough(on)
 
@@ -130,8 +155,14 @@ class BallApprovalUi(private val service: M0cService) : ApprovalUi {
             newShow()
             review = null
             pendingRecord = null
-            // The task's end has the last word; it leaves by itself.
-            if (host.state.value !is CapsuleState.Finished) host.hide()
+            // The task's end has the last word; it leaves by itself; if the unified host overlay has active state, restore it.
+            if (host.state.value !is CapsuleState.Finished) {
+                if (host.hostModel.state.value.phase != dev.pocketagent.m0c.ui.CapsulePhase.HIDDEN) {
+                    host.syncHostState(ownChatVisible = OwnChatVisibility.visible)
+                } else {
+                    host.hide()
+                }
+            }
         }
     }
 

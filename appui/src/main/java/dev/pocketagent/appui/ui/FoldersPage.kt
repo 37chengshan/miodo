@@ -52,6 +52,7 @@ internal fun FoldersPage(onBack: () -> Unit) {
     // A version counter, not a remembered list: `grants()` is a platform call, and composition must not repeat it.
     var version by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
+    var pendingRevoke by remember { mutableStateOf<FolderGrant?>(null) }
     // Read here, not inside the picker callback: a launcher's lambda runs outside composition, where stringResource
     // is not available.
     val errorText = stringResource(R.string.folders_error)
@@ -89,12 +90,10 @@ internal fun FoldersPage(onBack: () -> Unit) {
                         ),
                         chevron = false,
                         last = index == rows.lastIndex,
-                        // Revoking is the whole safety story of a grant: the model's very next call is refused,
-                        // so the control sits on the row rather than behind an edit page.
+                        // Revoking is the whole safety story of a grant: confirm once with ConfirmCard before revoking.
                         trailing = {
                             FoldersRowAction(stringResource(R.string.folders_revoke)) {
-                                runCatching { grants.revoke(grant.uri) }
-                                version++
+                                pendingRevoke = grant
                             }
                         },
                     )
@@ -116,6 +115,21 @@ internal fun FoldersPage(onBack: () -> Unit) {
         error?.let { message ->
             Section(footer = message) {}
         }
+    }
+    val toRevoke = pendingRevoke
+    if (toRevoke != null && grants != null) {
+        ConfirmCard(
+            title = stringResource(R.string.folders_revoke_title),
+            body = toRevoke.name,
+            confirm = stringResource(R.string.folders_revoke),
+            cancel = stringResource(R.string.cancel),
+            onConfirm = {
+                pendingRevoke = null
+                runCatching { grants.revoke(toRevoke.uri) }
+                version++
+            },
+            onCancel = { pendingRevoke = null },
+        )
     }
 }
 

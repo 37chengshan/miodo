@@ -111,6 +111,7 @@ internal fun AppearancePage(onBack: () -> Unit) {
     var mode by remember { mutableStateOf(prefs.mode) }
     var accent by remember { mutableStateOf(prefs.accent) }
     var avatar by remember { mutableStateOf(prefs.avatar) }
+    var reasoningMode by remember { mutableStateOf(ReasoningDisplayMode.read(ctx)) }
     // The cat's little surprises (M13): the same switch the planner's delight.enabled writes.
     val delight = remember { dev.pocketagent.appui.mascot.DelightPrefs(dev.pocketagent.secrets.PrefsKeyValueStore(
         ctx.applicationContext.getSharedPreferences(dev.pocketagent.appui.mascot.DelightPrefs.PREFS, Context.MODE_PRIVATE))) }
@@ -176,6 +177,27 @@ internal fun AppearancePage(onBack: () -> Unit) {
             Box(Modifier.padding(Space.m)) {
                 Tabs(AvatarSize.entries.map { s -> stringResource(when (s) { AvatarSize.Small -> R.string.look_avatar_small; AvatarSize.Regular -> R.string.look_avatar_regular; AvatarSize.Large -> R.string.look_avatar_large }) },
                     AvatarSize.entries.indexOf(avatar)) { i -> val s = AvatarSize.entries[i]; avatar = s; prefs.avatar = s }
+            }
+        }
+
+        Section(header = stringResource(R.string.look_reasoning_mode), footer = stringResource(R.string.look_reasoning_mode_footer)) {
+            Box(Modifier.padding(Space.m)) {
+                Tabs(
+                    ReasoningDisplayMode.entries.map { rm ->
+                        stringResource(
+                            when (rm) {
+                                ReasoningDisplayMode.SingleLineTicker -> R.string.look_reasoning_stream
+                                ReasoningDisplayMode.Expanded -> R.string.look_reasoning_expanded
+                                ReasoningDisplayMode.Compact -> R.string.look_reasoning_compact
+                            },
+                        )
+                    },
+                    ReasoningDisplayMode.entries.indexOf(reasoningMode).coerceAtLeast(0),
+                ) { i ->
+                    val next = ReasoningDisplayMode.entries[i]
+                    reasoningMode = next
+                    ReasoningDisplayMode.write(ctx, next)
+                }
             }
         }
 

@@ -412,6 +412,15 @@ internal class DisplayRun(
             return LoopResult.HandedBack(dev.pocketagent.agent.display.LoopHandback.TIME, "task_time_budget")
         }
         submittedAny = ending.actions.any { mayHaveHadAnEffect(it.status) }
+        // F12: ensure RunObserver / RunRecordStore records Mika endings rather than bypassing persistence at run():217.
+        when (val st = ending.status) {
+            is com.wangzan101.mika.core.agent.TaskState.Succeeded ->
+                observer.onDone(st.answer)
+            is com.wangzan101.mika.core.agent.TaskState.Failed ->
+                observer.onStopped(ending.hostDetail ?: st.reason)
+            else ->
+                observer.onStopped(ending.hostDetail ?: ending.reason ?: "cancelled")
+        }
         // Mika's terminal states are Succeeded / Cancelled / Failed. A Cancelled run is one the owner stopped, and
         // the session's stop path already cancels this coroutine: `DisplayRun.run` never returns for it (the
         // CancellationException propagates, exactly as it does on the old path). So Cancelled is not mapped to a

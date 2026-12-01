@@ -42,6 +42,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -108,7 +109,12 @@ internal fun TopBar(
         Modifier.fillMaxWidth()
             // No veil: the bar is clear liquid glass and the chat shows through it while scrolling (tt 11-28).
             .statusBarsPadding()
-            .padding(start = Space.l, end = Space.l, top = Space.xs, bottom = Space.s)
+            .padding(
+                start = Space.l,
+                end = Space.l,
+                top = if (capsule) 0.dp else Space.xs,
+                bottom = if (capsule) 2.dp else Space.s,
+            )
             .onGloballyPositioned { bottom(it.positionInRoot().y + it.size.height) },
     ) {
         // Side glass buttons sit cleanly at the top edge, separated from the centred mascot anchor.
@@ -173,6 +179,42 @@ internal fun TopBar(
     }
 }
 
+/** Compact single-row ChatTopBar component (also used by navigation/look tests, <= 52dp bar height). */
+@Composable
+fun ChatTopBar(
+    title: String,
+    onBack: () -> Unit,
+    onOpenDrawer: () -> Unit,
+    onOpenLook: () -> Unit,
+    backdrop: Backdrop? = null,
+) {
+    val t = tint
+    Row(
+        Modifier.testTag("chat_top_bar")
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .heightIn(max = 52.dp)
+            .padding(horizontal = Space.l, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RoundGlassButton(Glyph.Menu, stringResource(R.string.cd_conversations), backdrop ?: com.kyant.backdrop.backdrops.rememberLayerBackdrop()) {
+            onOpenDrawer()
+        }
+        Box(Modifier.weight(1f).padding(horizontal = Space.s), contentAlignment = Alignment.Center) {
+            BasicText(
+                title,
+                Modifier.clickable(role = Role.Button, onClick = onOpenLook)
+                    .liquidGlass(backdrop, RoundedCornerShape(50), film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false)
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold),
+            )
+        }
+        RoundGlassButton(Glyph.Back, stringResource(R.string.cd_back), backdrop ?: com.kyant.backdrop.backdrops.rememberLayerBackdrop(), onClick = onBack)
+    }
+}
+
 /** Tapping the name: status summary, Edit Name, and Change Look. */
 @Composable
 internal fun NameMenu(
@@ -183,7 +225,16 @@ internal fun NameMenu(
     ctxApp: android.content.Context,
     onLook: () -> Unit = {},
 ) {
-    val look = remember { LookPrefs(ctxApp) }
+    val look = remember(ctxApp) { LookPrefs(ctxApp) }
+    var currentLook by remember(look) { mutableStateOf(look.look) }
+    androidx.compose.runtime.DisposableEffect(ctxApp) {
+        val prefs = ctxApp.getSharedPreferences("pocket_agent_look", android.content.Context.MODE_PRIVATE)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            currentLook = look.look
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
     val onPick = onLook
     val t = tint
     val gap = with(LocalDensity.current) { Space.s.roundToPx() }
@@ -235,14 +286,14 @@ internal fun NameMenu(
                 if (picking) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = Space.xs)) {
                         LOCALE_LOOKS.forEach { s ->
-                            val on = look.look == s
+                            val on = currentLook == s
                             Row(
-                                Modifier.fillMaxWidth().clickable(role = Role.Button) { look.look = s; onPick() }.padding(vertical = 7.dp),
+                                Modifier.fillMaxWidth().clickable(role = Role.Button) { look.look = s; currentLook = s; onPick() }.padding(vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 PocketPicture(s, Space.xxl)
-                                BasicText(lookName(s), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.subheadline))
+                                BasicText(lookName(s, ctxApp), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.subheadline))
                                 if (on) GlyphIcon(Glyph.Check, t.blue, size = Space.l)
                             }
                         }
@@ -256,13 +307,17 @@ internal fun NameMenu(
 /** The looks 换形象 offers: states this build already ships, so every entry really changes the cat. */
 val LOCALE_LOOKS = listOf(MascotState.Idle, MascotState.Peek, MascotState.Wave, MascotState.Thinking, MascotState.Sleep, MascotState.Working)
 
-internal fun lookName(s: MascotState): String = when (s) {
-    MascotState.Idle -> "Idle"
-    MascotState.Peek -> "Peek"
-    MascotState.Wave -> "Wave"
-    MascotState.Thinking -> "Thinking"
-    MascotState.PhonePickup, MascotState.PhoneUse -> "Phone"
-    MascotState.Working -> "Working"
-    MascotState.Sleep -> "Sleep"
-    else -> s.name
+internal fun lookName(s: MascotState, context: android.content.Context? = null): String {
+    val isZh = (context?.resources?.configuration?.locales?.get(0)?.language
+        ?: java.util.Locale.getDefault().language).startsWith("zh")
+    return when (s) {
+        MascotState.Idle -> if (isZh) "日常待机" else "Idle"
+        MascotState.Peek -> if (isZh) "探头张望" else "Peek"
+        MascotState.Wave -> if (isZh) "挥手问好" else "Wave"
+        MascotState.Thinking -> if (isZh) "托腮思考" else "Thinking"
+        MascotState.PhonePickup, MascotState.PhoneUse -> if (isZh) "手机协作" else "Phone"
+        MascotState.Working -> if (isZh) "专注干活" else "Working"
+        MascotState.Sleep -> if (isZh) "安静小憩" else "Sleep"
+        else -> s.name
+    }
 }

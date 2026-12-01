@@ -202,4 +202,71 @@ class SmsEvidenceTest {
         assertEquals(ConversationRead.Unreadable, SmsEvidence.conversations().of(titleOnly))
         assertFalse(titleOnly.elements.any { it.chatEvidence?.startsWith("conv:") == true })
     }
+
+    @Test
+    fun vivoMmsParameterizedAdapterHandlesChineseDraftAndLongOutgoingBubble() {
+        val vivoPkg = "com.android.mms"
+        val vivo = SmsEvidence.forPackage(vivoPkg)
+        fun vivoEl(ref: String, role: ElementRole, label: String? = null, value: String? = null, bounds: Bounds) =
+            Element("$vivoPkg:id/$ref", role, label = label, value = value, pkg = vivoPkg, windowId = 12, bounds = bounds, displayId = 4)
+
+        val beforeScreen = Observation(
+            taskId = "run-vivo", epoch = 1L, capturedAt = now, generation = 1, contentVersion = 1,
+            incarnation = "inc", displayId = 4,
+            windows = listOf(Window(vivoPkg, WindowType.APPLICATION, windowId = 12, displayId = 4)),
+            elements = listOf(
+                vivoEl("recipients_editor", ElementRole.EDIT_TEXT, value = "13800138000", bounds = Bounds(0, 100, 1080, 200)),
+                vivoEl("embedded_text_editor", ElementRole.EDIT_TEXT, value = "下午三点把合同发给你", bounds = Bounds(0, 2100, 820, 2240)),
+                vivoEl("send_button", ElementRole.BUTTON, label = "发送", bounds = Bounds(840, 2100, 1040, 2240)),
+            ),
+        )
+        val afterScreen = Observation(
+            taskId = "run-vivo", epoch = 1L, capturedAt = now + 1000, generation = 2, contentVersion = 2,
+            incarnation = "inc", displayId = 4,
+            windows = listOf(Window(vivoPkg, WindowType.APPLICATION, windowId = 12, displayId = 4)),
+            elements = listOf(
+                vivoEl("recipients_editor", ElementRole.EDIT_TEXT, value = "13800138000", bounds = Bounds(0, 100, 1080, 200)),
+                vivoEl("tv_msg", ElementRole.TEXT, label = "下午三点把合同发给你", bounds = Bounds(240, 800, 1020, 920)),
+                vivoEl("embedded_text_editor", ElementRole.EDIT_TEXT, value = "", bounds = Bounds(0, 2100, 820, 2240)),
+            ),
+        )
+
+        val before = vivo.withEvidence(beforeScreen)
+        val after = vivo.withEvidence(afterScreen)
+        assertEquals("下午三点把合同发给你", vivo.body(before))
+        assertEquals("13800138000", vivo.recipient(before))
+
+        val ticket = ApprovedSend(
+            runId = "run-vivo", approvalId = "ap-vivo", epoch = 1L, pkg = vivoPkg,
+            recipientRef = SmsEvidence.RECIPIENT_REF, recipient = "13800138000", body = "下午三点把合同发给你",
+            screenSourced = true, conversation = ConversationRef(vivoPkg, null, "sms:13800138000"),
+        )
+        assertEquals(
+            DeliveryResult.Delivered,
+            SendEvidence.classifyPostSend(before, after, ticket, bubbles = vivo.bubbles(), conversations = vivo.conversations()),
+        )
+    }
+
+    @Test
+    fun defaultSmsPackageFallsBackWhenContextProviderThrowsOrReturnsBlank() {
+        assertEquals(SmsEvidence.PACKAGE, SmsEvidence.forPackage(null).packageName)
+        assertEquals(SmsEvidence.PACKAGE, SmsEvidence.forPackage("   ").packageName)
+        assertEquals("com.android.mms", SmsEvidence.forPackage("com.android.mms").packageName)
+        val contract = PhoneApprovalContract(SendDraftBook())
+        assertEquals(SmsEvidence.RECIPIENT_REF, contract.recipientRef("com.android.mms"))
+        assertEquals(SmsEvidence.RECIPIENT_REF, contract.recipientRef(SmsEvidence.PACKAGE))
+        assertNull(contract.recipientRef("com.tencent.mm"))
+
+        val vivo = SmsEvidence.forPackage("com.android.mms")
+        val nonSms = Observation(
+            taskId = "run-other", epoch = 1L, capturedAt = now, generation = 1, contentVersion = 1,
+            incarnation = "inc", displayId = 4,
+            windows = listOf(Window("com.example.chat", WindowType.APPLICATION, windowId = 99, displayId = 4)),
+            elements = listOf(
+                Element("com.example.chat:id/msg", ElementRole.TEXT, label = "hi", pkg = "com.example.chat", windowId = 99, bounds = Bounds(0, 0, 500, 100), chatEvidence = "conv:sms:13800138000"),
+            ),
+        )
+        assertEquals(ConversationRead.Unreadable, vivo.conversations().of(nonSms))
+        assertEquals(BubbleDirection.Unknown, vivo.bubbles().of(nonSms.elements.single()))
+    }
 }

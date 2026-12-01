@@ -172,10 +172,51 @@ class CrossAppSendStageTest {
         assertTrue("the send card is checked against the composition", session.contains("CrossAppSendStage.cardProblem("))
         assertTrue("and so does the send stage", body.contains("actionIdPrefix = \"vd-send\""))
         val startAt = session.indexOf("private fun startCrossApp(")
-        assertTrue(
+        assertEquals(
             "a completed staged run sends only when the plan sends",
+            true,
             session.substring(startAt, at).contains("if (!p.sendsMessage)") &&
                 session.substring(startAt, at).contains("runCrossAppSend("),
         )
+    }
+
+    @Test
+    fun wechatStrongRouteIsPreservedAndTitleVerifiedWithoutPrefixRefusal() {
+        val wechatPkg = WeChatConversation.PACKAGE
+        val wechatPlan = AgentPlan(
+            title = "t", app = "微信", pkg = pkgA, to = "妈妈", body = "", steps = emptyList(),
+            subtasks = listOf(
+                Subtask("read", "A", pkgA, produces = slot),
+                Subtask("write", "微信", wechatPkg, needs = listOf(SlotNeed(slot, SlotShape.TEXT))),
+            ),
+        )
+        val wechatComposed = ComposedDraft("妈妈", "明天见", setOf(slot))
+        val proof = WeChatIdentityProof(
+            account = WeChatAccountScope("acct-1", WeChatIdentitySource.HOST_NAVIGATION),
+            conversation = WeChatConversationKey(WeChatConversationKind.CONTACT, "conv-1"),
+            source = WeChatIdentitySource.HOST_NAVIGATION,
+            binding = WeChatIdentityFrame(displayId = 4, leaseId = "lease-1", windowId = 7, pkg = wechatPkg, frameId = "f1", navigationId = "n1"),
+        )
+        fun wechatScreen(title: String) = Observation(
+            taskId = "task", epoch = 1L, capturedAt = 0L, generation = 1L, displayId = 4,
+            windows = listOf(Window(wechatPkg, WindowType.APPLICATION, windowId = 7, displayId = 4)),
+            elements = listOf(
+                Element("title", ElementRole.TEXT, label = title, pkg = wechatPkg, windowId = 7, bounds = Bounds(300, 80, 700, 150), displayId = 4),
+                Element("input", ElementRole.EDIT_TEXT, value = "明天见", pkg = wechatPkg, windowId = 7, bounds = Bounds(100, 2200, 800, 2300), displayId = 4),
+            ),
+        )
+        val strongReader = ConversationReader { obs ->
+            val frame = WeChatIdentityFrame.of(obs, leaseId = "lease-1", frameId = "f1", navigationId = "n1")
+            WeChatConversation.read(obs, requireInput = true, proof = proof, frame = frame)
+        }
+
+        val go = CrossAppSendStage.decide(wechatPlan, wechatComposed, wechatScreen("妈妈"), conversations = strongReader)
+        assertTrue(go is CrossAppSendStage.Decision.Go)
+        val goRef = (go as CrossAppSendStage.Decision.Go).conversation
+        assertTrue(WeChatConversation.isStrongRoute(goRef))
+        assertTrue(goRef!!.route.startsWith("wechat-id:v1:"))
+
+        val mismatch = CrossAppSendStage.decide(wechatPlan, wechatComposed, wechatScreen("爸爸"), conversations = strongReader)
+        assertEquals("recipient_on_screen", refusal(mismatch))
     }
 }

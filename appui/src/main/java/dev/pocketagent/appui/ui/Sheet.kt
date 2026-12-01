@@ -2,41 +2,67 @@ package dev.pocketagent.appui.ui
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Velocity
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
+ * Leaf 1-second stopwatch composable so ticking clocks never trigger parent card or whole-page recompositions (120Hz budget).
+ */
+@Composable
+fun ElapsedClock(
+    sinceMs: Long?,
+    modifier: Modifier = Modifier,
+    style: TextStyle = TextStyle.Default,
+    format: @Composable (elapsedSec: Int) -> String,
+) {
+    if (sinceMs == null) return
+    val now by produceState(System.currentTimeMillis(), sinceMs) {
+        while (true) {
+            value = System.currentTimeMillis()
+            delay(1_000) // clock: isolated 1s leaf ticker
+        }
+    }
+    val sec = ((now - sinceMs) / 1_000L).toInt().coerceAtLeast(0)
+    BasicText(format(sec), modifier = modifier, style = style)
+}
+
+/**
  * A full-height page that rises from the bottom on a spring and can be pulled back down (iOS sheet).
- * The pull only starts once the page's own list is at its top; a flick or a pull past a third of the
- * height lets it go, anything less springs back with the finger's speed. Grabbing it mid-spring catches it.
- * [onSettled] is true only while it fully covers what is underneath (so that can stop animating).
- *
- * BCD-D D5: a flick used to be thrown away — the page snapped back to the top and then left on a fixed spring,
- * so the sheet stopped dead under the finger before departing. Progress is one [Animatable] now (the shape the
- * drawer already uses): the pull, the spring back and the exit all continue from the current value carrying the
- * speed they had (motion-recipes §12: the gesture hands its velocity to the spring that finishes it).
+ * Respects reduced motion, renders a dimming scrim synced to [p], and swallows pointer input while dismissing.
  */
 @Composable
 fun RisingSheet(visible: Boolean, onDismiss: () -> Unit, onSettled: (Boolean) -> Unit, content: @Composable () -> Unit) {
+    val reduceMotion = dev.pocketagent.appui.glass.rememberReducedMotion()
     val p = remember { Animatable(0f) }
-    // Progress units per second handed over by a flick (a flick to close is negative).
     var flingV by remember { mutableFloatStateOf(0f) }
     val settle = spring<Float>(dampingRatio = 1f, stiffness = 380f)
-    LaunchedEffect(visible) { val v = flingV; flingV = 0f; p.animateTo(if (visible) 1f else 0f, settle, v) }
+    LaunchedEffect(visible, reduceMotion) {
+        val v = flingV
+        flingV = 0f
+        val target = if (visible) 1f else 0f
+        if (reduceMotion) p.snapTo(target) else p.animateTo(target, settle, v)
+    }
     val settled = p.value == 1f && !p.isRunning
     LaunchedEffect(settled) { onSettled(settled) }
 
@@ -45,22 +71,27 @@ fun RisingSheet(visible: Boolean, onDismiss: () -> Unit, onSettled: (Boolean) ->
     val scope = rememberCoroutineScope()
     var back by remember { mutableStateOf<Job?>(null) }
     fun move(dy: Float) {
-        if (dy == 0f) return
+        if (dy == 0f || !visible) return
         back?.cancel()
         pull = (pull + dy).coerceAtLeast(0f)
         val target = (1f - pull / height.coerceAtLeast(1f)).coerceIn(0f, 1f)
-        // Undispatched: the snap lands now, so a release's spring can never arrive late and cancel it.
         scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { p.snapTo(target) }
     }
     fun release(v: Float) {
         if (pull <= 0f) return
-        // v is px/s downward, so a flick to close is positive. feel: it closes if it would coast past a third of its
-        // height (Physics.project), so a quick flick from the top closes it and a flick back up keeps it, from anywhere.
-        if (Physics.project(pull, v) > height / 3) { flingV = -v / height.coerceAtLeast(1f); onDismiss() }
-        else back = scope.launch { p.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 420f), -v / height.coerceAtLeast(1f)) } // v down = p falling
+        if (Physics.project(pull, v) > height / 3) {
+            flingV = -v / height.coerceAtLeast(1f)
+            onDismiss()
+        } else {
+            back = scope.launch {
+                val target = 1f
+                if (reduceMotion) p.snapTo(target)
+                else p.animateTo(target, spring(dampingRatio = 0.82f, stiffness = 420f), -v / height.coerceAtLeast(1f))
+            }
+        }
         pull = 0f
     }
-    val link = remember {
+    val link = remember(visible) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (pull <= 0f || available.y >= 0f) return Offset.Zero
@@ -76,14 +107,28 @@ fun RisingSheet(visible: Boolean, onDismiss: () -> Unit, onSettled: (Boolean) ->
             }
         }
     }
-    // Composed while it is anywhere but fully closed; the position itself is only read while drawing.
     val showing by remember(visible) { derivedStateOf { visible || p.value > 0.001f } }
     if (!showing) return
-    Box(
-        Modifier.fillMaxSize().onSizeChanged { height = it.height.toFloat() }
-            .graphicsLayer { translationY = (1f - p.value) * height }
-            .nestedScroll(link)
-            // The bar and blank areas pull too (the list handles its own drags first).
-            .draggable(rememberDraggableState { move(it) }, Orientation.Vertical, onDragStopped = { release(it) }),
-    ) { content() }
+    val swallowExitTouches = if (!visible && p.value > 0f) {
+        Modifier.pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val ev = awaitPointerEvent(PointerEventPass.Initial)
+                    ev.changes.forEach { it.consume() }
+                }
+            }
+        }
+    } else Modifier
+
+    Box(Modifier.fillMaxSize().then(swallowExitTouches)) {
+        if (p.value > 0.001f) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.24f * p.value)))
+        }
+        Box(
+            Modifier.fillMaxSize().onSizeChanged { height = it.height.toFloat() }
+                .graphicsLayer { translationY = (1f - p.value) * height }
+                .nestedScroll(link)
+                .draggable(rememberDraggableState { move(it) }, Orientation.Vertical, onDragStopped = { release(it) }),
+        ) { content() }
+    }
 }

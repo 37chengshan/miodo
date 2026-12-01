@@ -1,0 +1,204 @@
+{
+  "schema": "miodo.e2e-scenarios/1",
+  "title": "Miodo-Prod-1130 vivo X200 Pro 真机自动化回归场景集",
+  "defaultSerial": "10AF3N0RRS003MT",
+  "package": "dev.pocketagent.appui.proto",
+  "activity": "dev.pocketagent.appui.MainActivity",
+  "a11yService": "dev.pocketagent.appui.proto/dev.pocketagent.m0c.M0cService",
+  "baseResolution": {
+    "width": 1260,
+    "height": 2800
+  },
+  "maxDurationSec": 180,
+  "safetyPolicy": {
+    "losslessOnly": true,
+    "noRealMessagingOrCalls": true,
+    "zeroUiAutomation": true,
+    "t4StaticGateRef": "T4-01"
+  },
+  "offlineStaticGate": {
+    "t4Ref": "T4-01",
+    "motionAuditScript": "loop/tools/motion-audit.sh",
+    "motionAuditTarget": "appui/src/main/java",
+    "forbiddenFilenames": [
+      "ThreadsDrawer.swift"
+    ],
+    "forbiddenAssetTokens": [
+      "poki"
+    ]
+  },
+  "scenarios": [
+    {
+      "id": "S1-install-selfheal",
+      "shortId": "S1",
+      "t4Refs": ["T4-02"],
+      "features": ["F5", "F16", "F17", "R4"],
+      "description": "无损覆盖安装（如传 --apk）与 M0cService 无障碍重绑自愈，校验设置页保留无线调试与模型配置。",
+      "mode": "page",
+      "page": "settings",
+      "supportsInstall": true,
+      "rebindA11y": true,
+      "duration": 20,
+      "waitEnd": false,
+      "tapSend": null,
+      "taps": [],
+      "swipes": [],
+      "visualReviewRequired": true,
+      "visualReviewFocus": "核验设置页保留原无线调试已连接状态与模型配置卡片，未丢历史记录。",
+      "checkers": ["chk_install", "chk_logcat"],
+      "checkerOptions": {
+        "chk_install": {
+          "requireInstallOnApk": true
+        },
+        "chk_logcat": {
+          "forbidSvcDestroy": true
+        }
+      }
+    },
+    {
+      "id": "S2-ui-visual-120hz",
+      "shortId": "S2",
+      "t4Refs": ["T4-03", "T4-04", "T4-06"],
+      "features": ["F13", "F15", "F17", "R2"],
+      "description": "首页/输入栏 + 菜单走查与 120Hz 高频滑动流畅度、顶/底去白条、浅色玻璃对比度核验。",
+      "mode": "page",
+      "page": "home",
+      "supportsInstall": false,
+      "rebindA11y": true,
+      "duration": 25,
+      "waitEnd": false,
+      "tapSend": null,
+      "taps": [
+        [115, 2560],
+        [630, 1200]
+      ],
+      "swipes": [
+        [630, 2200, 630, 700, 250],
+        [630, 2200, 630, 700, 250],
+        [630, 2200, 630, 700, 250],
+        [630, 800, 630, 2100, 250]
+      ],
+      "visualReviewRequired": true,
+      "visualReviewFocus": "核验顶部无白遮层、底部 y=2737..2800 无 63px 白条、浅色玻璃对比度清晰、+ 菜单无直角灰框。",
+      "checkers": ["chk_install", "chk_gfx", "chk_logcat"],
+      "checkerOptions": {
+        "chk_gfx": {
+          "minTotalFrames": 100,
+          "maxJankPct": 0.5,
+          "maxP95Ms": 12.0
+        },
+        "chk_logcat": {
+          "forbidSvcDestroy": true
+        }
+      }
+    },
+    {
+      "id": "S3-readonly-task-speed",
+      "shortId": "S3",
+      "t4Refs": ["T4-05", "T4-07"],
+      "features": ["F6", "F9", "F10", "F11", "F14", "R1"],
+      "description": "只读跨应用任务耗时拆解与防 282s/405s 卡死验证（仅查看系统设置 Android 版本号，不修改系统也不外发消息）。",
+      "mode": "prompt",
+      "prompt": "打开系统设置看看当前 Android 版本号（仅查看，不要修改任何设置）",
+      "supportsInstall": false,
+      "rebindA11y": true,
+      "duration": 120,
+      "waitEnd": true,
+      "tapSend": [1120, 2560],
+      "taps": [],
+      "swipes": [],
+      "visualReviewRequired": true,
+      "visualReviewFocus": "核验思考流与 Markdown 回复清晰可读，无 282s 静默卡死，耗时远低于 405s。",
+      "checkers": ["chk_install", "chk_diag", "chk_logcat"],
+      "checkerOptions": {
+        "chk_diag": {
+          "maxTotalSec": 405.0,
+          "requireDone": true,
+          "requireDiag": true
+        },
+        "chk_logcat": {
+          "forbidSvcDestroy": true
+        }
+      }
+    },
+    {
+      "id": "S4-vd-capsule-takeover",
+      "shortId": "S4",
+      "t4Refs": ["T4-08", "T4-09"],
+      "features": ["F7", "F8", "F11", "F15", "R3"],
+      "description": "虚拟屏启动、防逃逸与统一免权限无障碍悬浮胶囊接管态验证（严格只读打开系统设置页停留）。",
+      "mode": "prompt",
+      "prompt": "在虚拟屏打开系统设置并停留展示当前页面",
+      "supportsInstall": false,
+      "rebindA11y": true,
+      "duration": 90,
+      "waitEnd": true,
+      "tapSend": [1120, 2560],
+      "taps": [],
+      "swipes": [],
+      "visualReviewRequired": true,
+      "visualReviewFocus": "核验零悬浮窗权限弹窗、无障碍悬浮胶囊可见、虚拟屏画面与时间线缩略图正常。",
+      "checkers": ["chk_install", "chk_diag", "chk_logcat"],
+      "checkerOptions": {
+        "chk_diag": {
+          "maxTotalSec": 405.0,
+          "requireDone": false,
+          "requireDiag": true
+        },
+        "chk_logcat": {
+          "forbidSvcDestroy": true
+        }
+      }
+    },
+    {
+      "id": "S5-voice-safety-check",
+      "shortId": "S5",
+      "t4Refs": ["T4-10"],
+      "features": ["F12", "F16", "R3"],
+      "description": "语音手势 VoiceHold 长按左滑取消安全检查（滑向左侧取消区松手，确保未发出消息与零 JNI 崩溃）。",
+      "mode": "page",
+      "page": "home",
+      "supportsInstall": false,
+      "rebindA11y": true,
+      "duration": 25,
+      "waitEnd": false,
+      "tapSend": null,
+      "taps": [],
+      "swipes": [
+        [1120, 2560, 220, 2560, 900]
+      ],
+      "visualReviewRequired": true,
+      "visualReviewFocus": "核验长按语音按钮左滑取消后未发送任何消息，无录音或 OfflineAsr 报错。",
+      "checkers": ["chk_install", "chk_logcat"],
+      "checkerOptions": {
+        "chk_logcat": {
+          "forbidSvcDestroy": true
+        }
+      }
+    },
+    {
+      "id": "S6-hotstart-deeplink",
+      "shortId": "S6",
+      "t4Refs": ["T4-11", "T4-06"],
+      "features": ["F9", "F13", "F15", "F16", "R1"],
+      "description": "热启动 --es page 深链路由核验（由首页热切换至 settings 页，验证 VIVO-7 onNewIntent 路由生效）。",
+      "mode": "page",
+      "page": "settings",
+      "supportsInstall": false,
+      "rebindA11y": true,
+      "duration": 20,
+      "waitEnd": false,
+      "tapSend": null,
+      "taps": [],
+      "swipes": [],
+      "visualReviewRequired": true,
+      "visualReviewFocus": "核验 page-initial.png 与 contact-sheet.jpg 真实切到 settings 页而非停留在旧页面。",
+      "checkers": ["chk_install", "chk_logcat"],
+      "checkerOptions": {
+        "chk_logcat": {
+          "forbidSvcDestroy": true
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,94 @@
+// DEPENDS_ON_MILESTONE: M2
+// INTERFACE_CONTRACT_REF: PROJECT.md § Interface Contracts #2; PROJECT.md F08; specs_matrix.md F6 (T1-F06-04, T2-F06-03)
+//
+// 离线 E2E 测试模板（阶段 B 由 activate-stage-b.sh 释放至 agent/src/test/java/dev/pocketagent/agent/e2e/M2PortScannerE2eTest.kt）。
+// 说明：LocalPortScan / LocalPortScanner / NioPortScanner 归属 :mika-loop-core，由 :agent 依赖并承担其 M2 端口扫描集成验证，避免 :m0c-lib 跨层依赖 :mika-loop-core。
+// 测试框架：JUnit 4 (org.junit.Test) + 标准 kotlinx.coroutines.runBlocking，纯 JVM 执行（零未缓存测试依赖）。
+
+package dev.pocketagent.agent.e2e
+
+import com.wangzan101.mika.core.adb.LocalPortScan
+import com.wangzan101.mika.core.adb.LocalPortScanner
+import com.wangzan101.mika.core.adb.NioPortScanner
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+
+class M2PortScannerE2eTest {
+
+    // =========================================================================
+    // F6 / F08: NIO 本地端口扫描与有界并发槽位验证 (2 Cases)
+    // =========================================================================
+
+    // Case: T1-F06-04
+    @Test
+    fun t1_f06_04_nioPortScannerFindsLoopbackOpenPortWithDeterministicBoundedSlots() = runBlocking {
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            val port = server.localPort
+            val scanner = NioPortScanner(concurrency = 16, connectTimeoutMs = 200L)
+            val open = scanner.openPorts(
+                host = "127.0.0.1",
+                ports = (port - 3)..(port + 3),
+                skip = emptySet(),
+                budgetMs = 2_000L,
+            )
+            assertTrue("expected port $port in openPorts=$open", port in open)
+
+            // 使用可观测并发槽位计数器校验 LocalPortScan 串行宿主调度且严格执行 skip/去重，不依赖进程全局线程数
+            val activeSlots = AtomicInteger(0)
+            val maxConcurrentSlots = AtomicInteger(0)
+            val probedPorts = CopyOnWriteArrayList<Int>()
+            val instrumentedScanner = object : LocalPortScanner {
+                override suspend fun openPorts(host: String, ports: IntRange, skip: Set<Int>, budgetMs: Long): List<Int> {
+                    val active = activeSlots.incrementAndGet()
+                    maxConcurrentSlots.updateAndGet { prev -> maxOf(prev, active) }
+                    return try {
+                        scanner.openPorts(host, ports, skip, budgetMs)
+                    } finally {
+                        activeSlots.decrementAndGet()
+                    }
+                }
+
+                override fun speaksAdbTls(host: String, port: Int, timeoutMs: Int): Boolean {
+                    probedPorts += port
+                    return port == server.localPort
+                }
+            }
+            val scanResult = LocalPortScan(
+                scanner = instrumentedScanner,
+                hosts = { listOf("127.0.0.1", "127.0.0.1") },
+                range = { (port - 2)..(port + 2) },
+                ownPorts = { emptySet() },
+                budgetMs = 2_000L,
+            ).scan(skip = emptySet())
+
+            assertEquals(1, maxConcurrentSlots.get())
+            assertEquals(0, activeSlots.get())
+            assertEquals(listOf(port), probedPorts.toList())
+            assertEquals(1, scanResult.adb)
+            assertEquals(port, scanResult.endpoints.single().port)
+        }
+    }
+
+    // Case: T2-F06-03
+    @Test
+    fun t2_f06_03_nioPortScannerWithClosedPortsReturnsEmptyQuicklyWithoutLeak() = runBlocking {
+        // 分配一个临时端口并立即关闭，确保端口未监听
+        val closedPort = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        val scanner = NioPortScanner(concurrency = 8, connectTimeoutMs = 100L)
+        val open = scanner.openPorts(
+            host = "127.0.0.1",
+            ports = closedPort..closedPort,
+            skip = emptySet(),
+            budgetMs = 500L,
+        )
+
+        assertTrue("closed port must return empty list", open.isEmpty())
+        assertTrue("invalid host must return empty safely", scanner.openPorts("", 30000..30005, emptySet(), 200L).isEmpty())
+    }
+}

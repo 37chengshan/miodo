@@ -1,5 +1,6 @@
 package dev.pocketagent.llm
 
+import dev.pocketagent.agent.NetworkStallState
 import dev.pocketagent.llm.anthropic.AnthropicChatClient
 import dev.pocketagent.llm.anthropic.AnthropicProtocol
 import dev.pocketagent.llm.gemini.GeminiChatClient
@@ -88,6 +89,8 @@ object ProviderClients {
          * test can read every header and body a plan or a vision call would send.
          */
         wire: okhttp3.OkHttpClient? = null,
+        slowThresholdMs: Long = STREAM_SLOW_THRESHOLD_MS,
+        onStallStateChanged: ((NetworkStallState?) -> Unit)? = null,
     ): ChatClient {
         // The credential is a type so a speech key cannot be passed here; on the wire it is still a string.
         val key = apiKey.value
@@ -119,6 +122,10 @@ object ProviderClients {
                 },
                 retryWithoutReasoningEffort = spec.id == Providers.CUSTOM,
                 idleTimeoutMs = STREAM_IDLE_TIMEOUT_MS,
+                firstByteTimeoutMs = STREAM_FIRST_BYTE_TIMEOUT_MS,
+                slowThresholdMs = slowThresholdMs,
+                onStallStateChanged = onStallStateChanged,
+                maxStallRetries = STREAM_STALL_RETRIES,
             )
             ApiFlavor.Anthropic -> AnthropicChatClient(base, key, maxTokens, reasoningLevel = explicit)
             ApiFlavor.Gemini -> GeminiChatClient(
@@ -168,8 +175,11 @@ object ProviderClients {
     const val MAX_TOKENS = "max_tokens"
     const val MAX_COMPLETION_TOKENS = "max_completion_tokens"
 
-    /** Spec clause 4: 15 s to the first byte, 15 s of silence after it (the overall cap is 60 s). */
-    const val STREAM_IDLE_TIMEOUT_MS = 15_000L
+    /** F10: 20s TTFB ceiling, 18s inter-chunk silence ceiling, 12s slow stall indicator threshold. */
+    const val STREAM_FIRST_BYTE_TIMEOUT_MS = 20_000L
+    const val STREAM_IDLE_TIMEOUT_MS = 18_000L
+    const val STREAM_SLOW_THRESHOLD_MS = 12_000L
+    const val STREAM_STALL_RETRIES = 1
 
     /** tt's choice for DeepSeek (measured 2026-11-18: accepted, ~1.85 s, ~730 characters of reasoning). */
     const val REASONING_EFFORT_HIGH = "high"

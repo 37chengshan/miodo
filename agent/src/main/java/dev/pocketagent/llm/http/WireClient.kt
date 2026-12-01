@@ -1,5 +1,7 @@
 package dev.pocketagent.llm.http
 
+import dev.pocketagent.agent.NetworkStallPhase
+import dev.pocketagent.agent.NetworkStallState
 import dev.pocketagent.llm.ChatClient
 import dev.pocketagent.llm.ChatRequest
 import dev.pocketagent.llm.LlmError
@@ -28,6 +30,8 @@ import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.security.GeneralSecurityException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLException
@@ -46,6 +50,8 @@ internal class WireClient(
     baseUrl: String,
     private val protocol: WireProtocol,
     private val http: OkHttpClient = DEFAULT_WIRE_CLIENT,
+    private val slowThresholdMs: Long = DEFAULT_WIRE_SLOW_THRESHOLD_MS,
+    private val onStallStateChanged: ((NetworkStallState?) -> Unit)? = null,
 ) : ChatClient {
 
     private val base: HttpUrl = run {
@@ -70,6 +76,12 @@ internal class WireClient(
 
         @Volatile
         private var activeCall: Call? = null
+
+        @Volatile
+        private var watchdogFuture: ScheduledFuture<*>? = null
+
+        @Volatile
+        private var lastPublishedStall: NetworkStallState? = null
 
         @Volatile
         private var publishedTurn: Turn? = null
@@ -109,7 +121,9 @@ internal class WireClient(
 
         override fun cancel() {
             if (!cancelled.compareAndSet(false, true)) return
+            watchdogFuture?.cancel(false)
             activeCall?.cancel()
+            notifyStall(null)
             worker.interrupt()
             done.countDown()
             if (Thread.currentThread() !== worker) {
@@ -119,6 +133,12 @@ internal class WireClient(
                     Thread.currentThread().interrupt()
                 }
             }
+        }
+
+        private fun notifyStall(state: NetworkStallState?) {
+            if (lastPublishedStall == state) return
+            lastPublishedStall = state
+            onStallStateChanged?.let { cb -> runCatching { cb(state) } }
         }
 
         private fun executeSafely() {
@@ -183,49 +203,93 @@ internal class WireClient(
                 .build()
 
             var attempt = 0
-            while (true) {
-                attempt++
-                if (cancelled.get()) throw LlmError.Cancelled()
-                val remainingMs = remainingMillis(deadlineAt)
-                if (remainingMs <= 0L) throw LlmError.Timeout()
-                val call = client.newCall(buildRequest(endpoint, payload))
-                activeCall = call
-                if (remainingMs != NO_DEADLINE) {
-                    call.timeout().timeout(remainingMs, TimeUnit.MILLISECONDS)
-                }
-                if (cancelled.get()) {
-                    call.cancel()
-                    throw LlmError.Cancelled()
-                }
-                val response = try {
-                    call.execute()
-                } catch (e: IOException) {
-                    throw asLlmError(e)
-                }
-                response.use { received ->
-                    val code = received.code
-                    if (isRetryable(code) && attempt < RetryPolicy.MAX_ATTEMPTS) {
-                        received.body?.close()
-                        val delayMs = retryDelayMillis(received, attempt)
-                        if (cancelled.get()) throw LlmError.Cancelled()
-                        val remainingBeforeSleep = remainingMillis(deadlineAt)
-                        if (remainingBeforeSleep <= 0L || remainingBeforeSleep < delayMs) throw LlmError.Timeout()
-                        try {
-                            Thread.sleep(delayMs)
-                        } catch (e: InterruptedException) {
-                            throw LlmError.Cancelled()
+            var stallRetries = 0
+            try {
+                while (true) {
+                    attempt++
+                    if (cancelled.get()) throw LlmError.Cancelled()
+                    val remainingMs = remainingMillis(deadlineAt)
+                    if (remainingMs <= 0L) throw LlmError.Timeout()
+                    val call = client.newCall(buildRequest(endpoint, payload))
+                    activeCall = call
+                    if (remainingMs != NO_DEADLINE) {
+                        call.timeout().timeout(remainingMs, TimeUnit.MILLISECONDS)
+                    }
+                    if (cancelled.get()) {
+                        call.cancel()
+                        throw LlmError.Cancelled()
+                    }
+                    val startNanos = System.nanoTime()
+                    startSlowWatchdog(startNanos, stallRetries, request.model)
+                    val response = try {
+                        call.execute()
+                    } catch (e: IOException) {
+                        watchdogFuture?.cancel(false)
+                        val err = asLlmError(e)
+                        if (err is LlmError.Timeout || err is LlmError.Truncated) {
+                            evictPoolSafely(client)
+                            if (!cancelled.get() && stallRetries < 1 && remainingMillis(deadlineAt) > 100L) {
+                                stallRetries++
+                                val sec = ((System.nanoTime() - startNanos) / 1_000_000_000L).toInt().coerceAtLeast(1)
+                                notifyStall(NetworkStallState(NetworkStallPhase.Reconnecting, sec, stallRetries, request.model))
+                                continue
+                            }
                         }
-                        return@use
+                        throw err
                     }
-                    if (code !in 200..299) {
-                        throw LlmError.Http(code, protocol.redact(readErrorBody(received)), attempt)
+                    try {
+                        response.use { received ->
+                            val code = received.code
+                            if (isRetryable(code) && attempt < RetryPolicy.MAX_ATTEMPTS) {
+                                received.body?.close()
+                                val delayMs = retryDelayMillis(received, attempt)
+                                if (cancelled.get()) throw LlmError.Cancelled()
+                                val remainingBeforeSleep = remainingMillis(deadlineAt)
+                                if (remainingBeforeSleep <= 0L || remainingBeforeSleep < delayMs) throw LlmError.Timeout()
+                                try {
+                                    Thread.sleep(delayMs)
+                                } catch (e: InterruptedException) {
+                                    throw LlmError.Cancelled()
+                                }
+                                return@use
+                            }
+                            if (code !in 200..299) {
+                                throw LlmError.Http(code, protocol.redact(readErrorBody(received)), attempt)
+                            }
+                            val payloadText = try {
+                                decodeUtf8Strict(readBodyCapped(received.body ?: throw LlmError.Empty()), "response body")
+                            } catch (e: LlmError) {
+                                if (e is LlmError.Timeout || e is LlmError.Truncated) {
+                                    evictPoolSafely(client)
+                                }
+                                throw e
+                            }
+                            val turn = protocol.parse(payloadText, attempt)
+                            if (remainingMillis(deadlineAt) <= 0L) throw LlmError.Timeout()
+                            return turn
+                        }
+                    } finally {
+                        watchdogFuture?.cancel(false)
                     }
-                    val payloadText = decodeUtf8Strict(readBodyCapped(received.body ?: throw LlmError.Empty()), "response body")
-                    val turn = protocol.parse(payloadText, attempt)
-                    if (remainingMillis(deadlineAt) <= 0L) throw LlmError.Timeout()
-                    return turn
                 }
+            } finally {
+                watchdogFuture?.cancel(false)
+                notifyStall(null)
             }
+        }
+
+        private fun startSlowWatchdog(startNanos: Long, retryCount: Int, model: String) {
+            watchdogFuture?.cancel(false)
+            if (slowThresholdMs <= 0L || onStallStateChanged == null) return
+            val tickMs = (slowThresholdMs / 4L).coerceIn(25L, 250L)
+            watchdogFuture = WIRE_WATCHDOG_EXECUTOR.scheduleWithFixedDelay({
+                if (cancelled.get() || done.count == 0L) return@scheduleWithFixedDelay
+                val elapsed = System.nanoTime() - startNanos
+                if (elapsed >= slowThresholdMs.coerceAtMost(NO_DEADLINE / 1_000_000L) * 1_000_000L) {
+                    val sec = (elapsed / 1_000_000_000L).toInt().coerceAtLeast(1)
+                    notifyStall(NetworkStallState(NetworkStallPhase.WaitingFirstByte, sec, retryCount, model))
+                }
+            }, tickMs, tickMs, TimeUnit.MILLISECONDS)
         }
 
         private fun deadlineNanos(timeoutMs: Long): Long {
@@ -317,15 +381,32 @@ private const val NO_DEADLINE = Long.MAX_VALUE
 private const val MAX_BODY_BYTES = 8L * 1024 * 1024
 private const val MAX_ERROR_BODY_BYTES = 8L * 1024 * 1024
 private const val CANCEL_JOIN_MS = 1_000L
+private const val CONNECT_TIMEOUT_MS = 15_000L
+private const val WRITE_TIMEOUT_MS = 30_000L
+private const val DEFAULT_WIRE_SLOW_THRESHOLD_MS = 12_000L
 
-/** Same shape as the OpenAI client's shared client: the call deadline governs, not socket defaults. */
+private val WIRE_WATCHDOG_EXECUTOR = Executors.newScheduledThreadPool(1) { r ->
+    Thread(r, "pocket-agent-wire-watchdog").apply { isDaemon = true }
+}
+
+private val WIRE_EVICT_EXECUTOR = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+    Thread(r, "pocket-agent-wire-evict").apply { isDaemon = true }
+}
+
+private fun evictPoolSafely(client: OkHttpClient) {
+    WIRE_EVICT_EXECUTOR.execute {
+        runCatching { client.connectionPool.evictAll() }
+    }
+}
+
+/** Shared transport client with bounded connect/write timeouts; read timeout stays governed by request deadline. */
 internal val DEFAULT_WIRE_CLIENT: OkHttpClient = OkHttpClient.Builder()
     .followRedirects(false)
     .followSslRedirects(false)
     .retryOnConnectionFailure(false)
-    .connectTimeout(0, TimeUnit.MILLISECONDS)
+    .connectTimeout(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
     .readTimeout(0, TimeUnit.MILLISECONDS)
-    .writeTimeout(0, TimeUnit.MILLISECONDS)
+    .writeTimeout(WRITE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
     .build()
 
 internal fun decodeUtf8Strict(bytes: ByteArray, what: String): String {

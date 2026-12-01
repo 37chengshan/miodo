@@ -80,7 +80,7 @@ class PhoneApprovalContract(
     fun bubbles(): BubbleReader = SmsEvidence.bubbles()
 
     /** `EngineConfig.recipientRef` for the stage target; only Messages needs a synthetic recipient ref. */
-    fun recipientRef(pkg: String): String? = SmsEvidence.RECIPIENT_REF.takeIf { pkg == SmsEvidence.PACKAGE }
+    fun recipientRef(pkg: String): String? = SmsEvidence.RECIPIENT_REF.takeIf { SmsEvidence.isSmsPackage(pkg) }
 
     /** Build the SMS send request; the target is the real send control from the observed tree. */
     fun sms(

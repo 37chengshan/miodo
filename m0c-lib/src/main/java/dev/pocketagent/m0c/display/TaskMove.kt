@@ -33,7 +33,7 @@ package dev.pocketagent.m0c.display
 object TaskMove {
 
     /** One root task, as far as this code needs to know it. */
-    data class RootTask(val id: Int, val displayId: Int, val pkg: String?)
+    data class RootTask(val id: Int, val displayId: Int, val pkg: String?, val userId: Int = 0)
 
     /** The command that lists root tasks. */
     fun listCommand(): String = "cmd activity stack list"
@@ -127,4 +127,25 @@ object TaskMove {
         val landed = listing?.let { rootTasks(it).firstOrNull { t -> t.id == rootTaskId } }?.displayId == toDisplayId
         return MoveOutcome(rootTaskId, toDisplayId, refused = false, verified = landed, error = if (landed) null else "not_on_destination")
     }
+}
+
+/**
+ * Pure JVM decision helpers for singleTask virtual-display escape pull-back and self-closing takeover tasks (F08).
+ */
+object SingleTaskEscape {
+
+    /** Finds the topmost root task of [pkg] that escaped onto [mainDisplayId]. */
+    fun findEscapedOnMain(roots: List<TaskMove.RootTask>, pkg: String, mainDisplayId: Int = 0): TaskMove.RootTask? =
+        roots.lastOrNull { it.displayId == mainDisplayId && it.pkg == pkg }
+
+    /** Finds a background root task of [pkg] on [mainDisplayId] or any non-target display that can be pulled into [targetDisplayId]. */
+    fun findTaskToPull(roots: List<TaskMove.RootTask>, pkg: String, targetDisplayId: Int): TaskMove.RootTask? =
+        roots.lastOrNull { it.pkg == pkg && it.displayId != targetDisplayId }
+
+    /**
+     * When returning a takeover task to the virtual display, a task that already closed on its own (e.g. login sub-stack)
+     * is no longer present in [roots] and must not wedge the session with `MoveBackFailed`.
+     */
+    fun isTakeoverTaskGone(roots: List<TaskMove.RootTask>, rootTaskId: Int): Boolean =
+        roots.none { it.id == rootTaskId }
 }

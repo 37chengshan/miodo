@@ -5,8 +5,11 @@
 package dev.pocketagent.agent.mika
 
 import com.wangzan101.mika.core.model.Capabilities
+import dev.pocketagent.agent.NetworkStallState
+import dev.pocketagent.llm.ChatClient
 import dev.pocketagent.llm.ProviderClients
 import dev.pocketagent.model.ModelRunSnapshot
+import dev.pocketagent.model.ModelSettings
 import dev.pocketagent.model.RoleBinding
 import dev.pocketagent.secrets.PlannerCredential
 
@@ -33,6 +36,9 @@ internal object MikaModelChain {
         /** Called with each readable key so the trace can redact it if it ever appears in an error. */
         redact: (String) -> Unit = {},
         onVisibleText: ((String) -> Unit)? = null,
+        onReasoningPiece: ((String) -> Unit)? = null,
+        onStallStateChanged: ((NetworkStallState?) -> Unit)? = null,
+        clientFactory: ((ModelSettings, PlannerCredential) -> ChatClient)? = null,
         onEvent: (RoleBinding.Ready, MikaTraceEvent) -> Unit = { _, _ -> },
         onUsage: ((RoleBinding.Ready, MikaTraceEvent) -> Unit)? = null,
         context: () -> MikaRunContext = { MikaRunContext.NONE },
@@ -44,14 +50,18 @@ internal object MikaModelChain {
             clientFor = { member, depth ->
                 val key = credentialOf(member) ?: return@FailoverChatModel null
                 redact(key.value)
-                ProviderClients.create(member.asSettings(depth), key)
+                val settings = member.asSettings(depth)
+                clientFactory?.invoke(settings, key)
+                    ?: ProviderClients.create(settings, key, onStallStateChanged = onStallStateChanged)
             },
             caps = caps,
             onVisibleText = onVisibleText,
+            onReasoningPiece = onReasoningPiece,
             onEvent = onEvent,
             onUsage = onUsage,
             context = context,
             now = now,
+            onStallStateChanged = onStallStateChanged,
         )
     }
 

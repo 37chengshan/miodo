@@ -56,6 +56,7 @@ import dev.pocketagent.appui.glass.pressableScale
 import dev.pocketagent.appui.glass.rememberReducedMotion
 import dev.pocketagent.appui.mascot.Mascot
 import dev.pocketagent.appui.mascot.MascotState
+import dev.pocketagent.appui.voice.CallAudioRoute
 import kotlin.math.sin
 
 /** What the voice conversation is doing, as the panel shows it (VOICE-CHAT §2). The controller owns the real state machine. */
@@ -87,13 +88,23 @@ fun VoiceCallPanel(
     /** The agent's screen while a task runs (VD mode); the panel shows it small under the sentence. */
     frame: dev.pocketagent.agent.LiveFrame? = null,
     stream: dev.pocketagent.agent.LiveStream? = null,
+    onMinimize: (() -> Unit)? = null,
+    audioRoute: CallAudioRoute = CallAudioRoute.Speaker,
+    availableRoutes: Set<CallAudioRoute> = CallAudioRoute.entries.toSet(),
+    onSelectAudioRoute: ((CallAudioRoute) -> Unit)? = null,
 ) {
     // A real modal window, not a full-size sibling: Android's dialog window keeps the chat behind it out of
-    // TalkBack, out of focus and out of the drawer's horizontal drag, and gives Back a home.
-    androidx.compose.ui.window.Dialog(onDismissRequest = onEnd, properties = androidx.compose.ui.window.DialogProperties(
-        usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnClickOutside = false,
-    )) {
-        VoiceCallContent(state, level, muted, onMute, onEnd, onAllow, onDeny, onRetry, modifier, frame, stream)
+    // TalkBack, out of focus and out of the drawer's horizontal drag, and gives Back a home (minimizing when available).
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = { onMinimize?.invoke() ?: onEnd() },
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnClickOutside = false,
+        ),
+    ) {
+        VoiceCallContent(
+            state, level, muted, onMute, onEnd, onAllow, onDeny, onRetry, modifier,
+            frame, stream, onMinimize, audioRoute, availableRoutes, onSelectAudioRoute,
+        )
     }
 }
 
@@ -104,6 +115,10 @@ internal fun VoiceCallContent(
     modifier: Modifier = Modifier,
     frame: dev.pocketagent.agent.LiveFrame? = null,
     stream: dev.pocketagent.agent.LiveStream? = null,
+    onMinimize: (() -> Unit)? = null,
+    audioRoute: CallAudioRoute = CallAudioRoute.Speaker,
+    availableRoutes: Set<CallAudioRoute> = CallAudioRoute.entries.toSet(),
+    onSelectAudioRoute: ((CallAudioRoute) -> Unit)? = null,
 ) {
     val t = tint
     val reduce = rememberReducedMotion()
@@ -114,6 +129,31 @@ internal fun VoiceCallContent(
     Box(modifier.fillMaxSize().background(t.page)) {
         Box(Modifier.fillMaxSize().layerBackdrop(ground)) { HomeBackdrop(home = false, working = state is CallUi.Thinking, dark = t.dark) }
         Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = Space.xxl), horizontalAlignment = Alignment.CenterHorizontally) {
+          if (onMinimize != null || onSelectAudioRoute != null) {
+              Row(
+                  Modifier.fillMaxWidth().padding(top = Space.s),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                  if (onMinimize != null) {
+                      val minLabel = stringResource(R.string.call_minimize)
+                      Box(
+                          Modifier
+                              .size(44.dp)
+                              .clip(CircleShape)
+                              .background(t.tertiaryFill)
+                              .clickable(role = Role.Button, onClickLabel = minLabel, onClick = onMinimize)
+                              .semantics { contentDescription = minLabel },
+                          contentAlignment = Alignment.Center,
+                      ) {
+                          GlyphIcon(Glyph.ArrowDown, t.label, size = IconSize.medium, weight = IconStroke.bold)
+                      }
+                  } else Spacer(Modifier.size(44.dp))
+                  if (onSelectAudioRoute != null) {
+                      CallAudioRouteChip(route = audioRoute, availableRoutes = availableRoutes, onSelect = onSelectAudioRoute)
+                  }
+              }
+          }
           // Everything above the controls scrolls when it does not fit (large text, a long approval), so the
           // mute and end buttons always keep their place and size.
           BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -195,7 +235,7 @@ internal fun VoiceCallContent(
           }
             Bars(active = (listening || speaking) && !reduce, color = if (speaking) t.blue else t.label.copy(alpha = 0.55f), level = level)
             Spacer(Modifier.height(Space.xl))
-            val hasRetry = state is CallUi.Problem && state.retry
+            val hasRetry = (state is CallUi.Problem && state.retry) || state is CallUi.Finished
             Row(
                 Modifier.fillMaxWidth().padding(bottom = Space.xl),
                 horizontalArrangement = Arrangement.spacedBy(if (hasRetry) Space.xxl else Space.x3, Alignment.CenterHorizontally),
@@ -205,9 +245,116 @@ internal fun VoiceCallContent(
                 RoundAction(if (muted) Glyph.MicOff else Glyph.Mic, muteLabel, if (muted) t.solid else t.tertiaryFill, if (muted) t.onSolid else t.label, 60.dp,
                     Modifier.semantics { stateDescription = if (muted) "on" else "off" }, onMute)
                 RoundAction(Glyph.Cross, stringResource(R.string.call_end), t.red, Color.White, 72.dp, Modifier, onEnd)
-                if (hasRetry) RoundAction(Glyph.Retry, stringResource(R.string.call_retry), t.tertiaryFill, t.label, 60.dp, Modifier, onRetry)
+                if (hasRetry) {
+                    val actionLabel = stringResource(if (state is CallUi.Finished) R.string.call_resume else R.string.call_retry)
+                    RoundAction(Glyph.Retry, actionLabel, t.tertiaryFill, t.label, 60.dp, Modifier, onRetry)
+                }
             }
         }
+    }
+}
+
+/** Compact top dynamic pill shown when the active voice call is minimized. */
+@Composable
+fun VoiceCallMinimizedBar(
+    state: CallUi,
+    startedAtMs: Long,
+    muted: Boolean,
+    onRestore: () -> Unit,
+    onToggleMute: () -> Unit,
+    onEnd: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val t = tint
+    Row(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = Space.m, vertical = Space.xs)
+            .clip(CircleShape)
+            .background(t.card)
+            .clickable(role = Role.Button, onClick = onRestore)
+            .padding(horizontal = Space.m, vertical = Space.xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.s),
+    ) {
+        Box(
+            Modifier
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(if (muted) t.amber else t.green),
+        )
+        BasicText(
+            stringResource(statusOf(state, muted)),
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = TextStyle(color = t.label, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold),
+        )
+        ElapsedClock(
+            sinceMs = startedAtMs,
+            style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption, fontFeatureSettings = "tnum"),
+        ) { sec ->
+            "${sec / 60}:${(sec % 60).toString().padStart(2, '0')}"
+        }
+        val muteLabel = stringResource(R.string.call_mute)
+        Box(
+            Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(if (muted) t.solid else t.tertiaryFill)
+                .clickable(role = Role.Button, onClickLabel = muteLabel, onClick = onToggleMute),
+            contentAlignment = Alignment.Center,
+        ) {
+            GlyphIcon(if (muted) Glyph.MicOff else Glyph.Mic, if (muted) t.onSolid else t.label, size = IconSize.small, weight = IconStroke.bold)
+        }
+        val endLabel = stringResource(R.string.call_end)
+        Box(
+            Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(t.red)
+                .clickable(role = Role.Button, onClickLabel = endLabel, onClick = onEnd),
+            contentAlignment = Alignment.Center,
+        ) {
+            GlyphIcon(Glyph.Cross, Color.White, size = IconSize.small, weight = IconStroke.bold)
+        }
+    }
+}
+
+/** Cycles or picks earpiece / speaker / Bluetooth SCO audio routing during a call. */
+@Composable
+fun CallAudioRouteChip(
+    route: CallAudioRoute,
+    onSelect: (CallAudioRoute) -> Unit,
+    modifier: Modifier = Modifier,
+    availableRoutes: Set<CallAudioRoute> = CallAudioRoute.entries.toSet(),
+) {
+    val t = tint
+    val label = stringResource(
+        when (route) {
+            CallAudioRoute.Earpiece -> R.string.call_route_earpiece
+            CallAudioRoute.Speaker -> R.string.call_route_speaker
+            CallAudioRoute.BluetoothSco -> R.string.call_route_bluetooth
+        },
+    )
+    val cycleOrder = remember(availableRoutes) {
+        CallAudioRoute.entries.filter { it in availableRoutes }.ifEmpty { CallAudioRoute.entries }
+    }
+    Row(
+        modifier
+            .heightIn(min = 38.dp)
+            .clip(CircleShape)
+            .background(t.tertiaryFill)
+            .clickable(role = Role.Button) {
+                val idx = cycleOrder.indexOf(route).takeIf { it >= 0 } ?: 0
+                onSelect(cycleOrder[(idx + 1) % cycleOrder.size])
+            }
+            .padding(horizontal = Space.m, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        GlyphIcon(Glyph.Speaker, t.label, size = IconSize.small, weight = IconStroke.bold)
+        BasicText(label, style = TextStyle(color = t.label, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
     }
 }
 

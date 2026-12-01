@@ -73,6 +73,8 @@ class MikaChatModel(
      * that replaces the row's text per snapshot cannot show the two mixed.
      */
     private val onVisibleText: ((String) -> Unit)? = null,
+    /** F13: optional live reasoning snapshot/piece callback for streaming Thought rows. */
+    private val onReasoningPiece: ((String) -> Unit)? = null,
     /** One row per logical call; [MikaEvidenceBridge] writes it into the model trace. */
     private val onEvent: (MikaTraceEvent) -> Unit = {},
     /**
@@ -266,6 +268,7 @@ class MikaChatModel(
                 if (piece.isEmpty()) return
                 mark()
                 reasoning.append(piece)
+                onReasoningPiece?.invoke(piece)
             }
 
             override fun onText(piece: String) {

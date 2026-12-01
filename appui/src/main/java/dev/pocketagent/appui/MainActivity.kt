@@ -142,8 +142,25 @@ class MainActivity : ComponentActivity() {
     // changed without an event we can hear. One source reads it; nothing polls.
     override fun onResume() { super.onResume(); dev.pocketagent.appui.ui.Readiness.refresh() }
 
+    private var pendingDeepLinkPage by mutableStateOf<String?>(null)
+
     // singleTask: a share while Miodo is open arrives here, not in onCreate.
-    override fun onNewIntent(intent: android.content.Intent) { super.onNewIntent(intent); SharedIn.offer(intent) }
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        SharedIn.offer(intent)
+        intent.getStringExtra("page")?.trim()?.takeIf { it.isNotEmpty() }?.let { page ->
+            pendingDeepLinkPage = page
+        }
+    }
+
+    companion object {
+        fun allowShortcutExecution(context: android.content.Context, intent: android.content.Intent): Boolean {
+            if (!intent.getBooleanExtra("requires_unlock", false)) return true
+            val km = context.getSystemService(android.app.KeyguardManager::class.java)
+            return km == null || !km.isKeyguardLocked
+        }
+    }
 
     /**
      * tt 11-21: a test build carries its model (BuildConfig, from the git-ignored appui/seed-model.properties) and fills
@@ -199,7 +216,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         if (savedInstanceState == null) SharedIn.offer(intent)
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+        }
         seedModel()
         dev.pocketagent.appui.ui.Readiness.start(applicationContext)
         // VD-PROD-B: one link for the whole process, created here rather than per page — two instances would
@@ -321,7 +341,7 @@ class MainActivity : ComponentActivity() {
                 while (dev.pocketagent.m0c.M0cService.instance == null &&
                     System.currentTimeMillis() < serviceDeadline
                 ) {
-                    kotlinx.coroutines.delay(100)
+                    kotlinx.coroutines.delay(100) // clock: bounded wait for accessibility service bind
                 }
                 android.util.Log.i(
                     "M0C",
@@ -416,22 +436,70 @@ class MainActivity : ComponentActivity() {
                 // Nothing is recreated on a theme change any more, so the bar icons follow it here.
                 val bars = androidx.activity.SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark }
                 enableEdgeToEdge(bars, bars)
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    window.isNavigationBarContrastEnforced = false
+                    window.isStatusBarContrastEnforced = false
+                }
             }
             val names = rememberNames()
             MiodoTheme(dark = dark, tintOverride = t) {
             CompositionLocalProvider(LocalNames provides names) {
                 val prefs = remember { getSharedPreferences("app", MODE_PRIVATE) }
                 var welcomed by remember { mutableStateOf(prefs.getBoolean("welcomed", false) || intent.getBooleanExtra("skipWelcome", false)) }
+                val initialPage = remember { intent.getStringExtra("page")?.trim()?.lowercase() }
+                val mappedInitialPage = remember(initialPage) {
+                    when (initialPage) {
+                        "vd", "vdpages" -> "pairing"
+                        "liveview" -> "live"
+                        else -> initialPage
+                    }
+                }
                 // F8-FILE: "folders" opens the granted-folder page directly (a notification or a debug deep link).
-                var settings by remember { mutableStateOf(intent.getStringExtra("page") in setOf("settings", "model", "pairing", "folders")) }
+                var settings by remember { mutableStateOf(mappedInitialPage in setOf("settings", "model", "pairing", "folders", "memory", "routines", "backup", "appearance", "shortcuts", "approval", "live", "care", "runmode", "setup", "voice")) }
                 // Settings opened to fix the model (or by the debug deep link) starts on the model page.
-                var settingsAtModel by remember { mutableStateOf(intent.getStringExtra("page") == "model") }
-                var drawer by remember { mutableStateOf(intent.getStringExtra("page") == "drawer") }
+                var settingsAtModel by remember { mutableStateOf(mappedInitialPage == "model") }
+                var settingsAtPairing by remember { mutableStateOf(mappedInitialPage == "pairing") }
+                var drawer by remember { mutableStateOf(mappedInitialPage == "drawer") }
                 // M04: "打开模型设置" from a sentence lands on that page; back from it closes settings again.
-                var settingsStart by remember { mutableStateOf<String?>(null) }
-                // A page asked for by the intent lands where it asked, the same way a sentence's deep link does.
-                LaunchedEffect(Unit) {
-                    intent.getStringExtra("page")?.takeIf { it == "folders" }?.let { settingsStart = it }
+                var settingsStart by remember { mutableStateOf<String?>(mappedInitialPage?.takeIf { it != "settings" && it != "drawer" && it != "model" && it != "pairing" && it != "schedules" && it != "voicecall" }) }
+                var schedules by remember { mutableStateOf(mappedInitialPage == "schedules") }
+                LaunchedEffect(initialPage) {
+                    if (initialPage == "voicecall") {
+                        if (dev.pocketagent.appui.voice.CallSession.hasPermission(this@MainActivity)) {
+                            dev.pocketagent.appui.voice.CallHolder.get(applicationContext, session).start()
+                        } else {
+                            settingsStart = "voice"
+                            settings = true
+                        }
+                    }
+                }
+                LaunchedEffect(pendingDeepLinkPage) {
+                    val askedRaw = pendingDeepLinkPage?.trim()?.lowercase() ?: return@LaunchedEffect
+                    pendingDeepLinkPage = null
+                    val asked = when (askedRaw) {
+                        "vd", "vdpages" -> "pairing"
+                        "liveview" -> "live"
+                        else -> askedRaw
+                    }
+                    when (asked) {
+                        "drawer" -> { settings = false; schedules = false; drawer = true }
+                        "schedules" -> { drawer = false; settings = false; schedules = true }
+                        "voicecall" -> {
+                            drawer = false; schedules = false; settings = false
+                            if (dev.pocketagent.appui.voice.CallSession.hasPermission(this@MainActivity)) {
+                                dev.pocketagent.appui.voice.CallHolder.get(applicationContext, session).start()
+                            } else {
+                                settingsAtModel = false; settingsAtPairing = false; settingsStart = "voice"; settings = true
+                            }
+                        }
+                        "settings" -> { drawer = false; schedules = false; settingsAtModel = false; settingsAtPairing = false; settingsStart = null; settings = true }
+                        "model" -> { drawer = false; schedules = false; settingsAtModel = true; settingsAtPairing = false; settingsStart = null; settings = true }
+                        "pairing" -> { drawer = false; schedules = false; settingsAtModel = false; settingsAtPairing = true; settingsStart = null; settings = true }
+                        "folders", "memory", "routines", "backup",
+                        "appearance", "shortcuts", "approval", "live", "care", "runmode", "setup", "voice" -> {
+                            drawer = false; schedules = false; settingsAtModel = false; settingsAtPairing = false; settingsStart = asked; settings = true
+                        }
+                    }
                 }
                 DisposableEffect(Unit) {
                     val port = dev.pocketagent.appui.settings.AppSettings.port
@@ -469,11 +537,9 @@ class MainActivity : ComponentActivity() {
                 }
                 LaunchedEffect(hint) { if (hint != null) { kotlinx.coroutines.delay(2200); hint = null } } // clock: how long the hint is said
                 val missing = rememberMissing()
-                var settingsAtPairing by remember { mutableStateOf(intent.getStringExtra("page") == "pairing") }
                 val fix = rememberFixer(openModel = { settingsAtModel = true; settingsAtPairing = false; settings = true }, openPairing = { settingsAtPairing = true; settingsAtModel = false; settings = true })
                 // The chat stays composed under settings / welcome; once they have fully slid in, its motion stops.
                 var settingsCover by remember { mutableStateOf(false) }
-                var schedules by remember { mutableStateOf(false) }
                 // Covered once the welcome has fully arrived (its own transition settled), not after a guessed 400 ms.
                 val welcomeCover = !welcomed && welcomeShown.isIdle && welcomeShown.currentState
                 val covered = settingsCover || welcomeCover

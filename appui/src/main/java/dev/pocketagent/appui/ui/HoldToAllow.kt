@@ -86,7 +86,7 @@ private fun HoldBody(
     val allow by rememberUpdatedState(onAllow)
     val fill = remember { Animatable(0f) }
     var pressing by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (pressing && !reduce) .97f else 1f, tween(200), label = "hold-scale")
+    val scale by animateFloatAsState(if (pressing && !reduce) .97f else 1f, Physics.press(), label = "hold-scale")
     val shape = RoundedCornerShape(Radius.card)
     val wash = ink.copy(alpha = .32f)
     Box(
@@ -107,7 +107,7 @@ private fun HoldBody(
                     val down = awaitFirstDown()
                     pressing = true
                     haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
-                    val filling = scope.launch { fill.animateTo(1f, tween(HOLD_TO_ALLOW_MS, easing = LinearEasing)) }
+                    val filling = scope.launch { fill.animateTo(1f, tween(HOLD_TO_ALLOW_MS, easing = LinearEasing)) } // clock: hold-to-allow fill progress
                     // null: the hold lasted. false: the finger left first (lifted, slid away, or a scroll took it).
                     val leftEarly = withTimeoutOrNull(HOLD_TO_ALLOW_MS.toLong()) {
                         while (true) {
@@ -119,11 +119,13 @@ private fun HoldBody(
                     filling.cancel()
                     pressing = false
                     if (leftEarly == null) {
+                        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { fill.snapTo(0f) }
                         haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                         allow()
                         waitForUpOrCancellation()
+                    } else {
+                        scope.launch { fill.snapTo(0f) }
                     }
-                    scope.launch { fill.animateTo(0f, tween(200)) }
                 }
             }
             .padding(horizontal = 12.dp, vertical = 8.dp),

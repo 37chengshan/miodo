@@ -92,6 +92,8 @@ object Physics {
     fun <T> drawer(threshold: T? = null) = spring(0.86f, 380f, threshold)
     /** floating sheets, approval cards, and modal popovers. */
     fun <T> sheet(threshold: T? = null) = spring(0.86f, 380f, threshold)
+    /** edge-snapping spring for floating capsule/ball dock transitions. */
+    fun <T> snapSpring(threshold: T? = null) = spring(0.85f, 420f, threshold)
 
     /**
      * Where a thrown thing would come to rest if nothing but its own drag stopped it: x + v·m/c with m = 1 and the

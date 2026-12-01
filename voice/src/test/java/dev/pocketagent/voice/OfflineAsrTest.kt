@@ -1,5 +1,7 @@
 package dev.pocketagent.voice
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,6 +10,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * [OfflineAsr] without the native library: the recognizer is a fake, so loading policy, sample
@@ -130,5 +136,64 @@ class OfflineAsrTest {
         assertTrue(a === b)
         OfflineAsr.clearSingletons()
         assertFalse(a === OfflineAsr.singleton(dir, File(dir, "m"), File(dir, "t")))
+    }
+
+    @Test
+    fun closeWhileRecognizeIsRunningWaitsForCallsMutexAndPreventsUseAfterFree() = runBlocking {
+        val entered = CountDownLatch(1)
+        val releaseRecognize = CountDownLatch(1)
+        val inRecognize = AtomicBoolean(false)
+        val closed = AtomicBoolean(false)
+        val concurrentCloseDetected = AtomicBoolean(false)
+        val uafDetected = AtomicBoolean(false)
+        val closes = AtomicInteger(0)
+
+        val lockingRecognizer = object : OnDeviceRecognizer {
+            override fun recognize(samples: FloatArray): String {
+                if (closed.get()) uafDetected.set(true)
+                inRecognize.set(true)
+                entered.countDown()
+                releaseRecognize.await(5, TimeUnit.SECONDS)
+                if (closed.get()) uafDetected.set(true)
+                inRecognize.set(false)
+                return "第一句"
+            }
+
+            override fun close() {
+                if (inRecognize.get()) concurrentCloseDetected.set(true)
+                closed.set(true)
+                closes.incrementAndGet()
+            }
+        }
+        val reopenRecognizer = FakeRecognizer("第二句")
+        var callIndex = 0
+        val asr = OfflineAsr(model(), tokens()) { _, _ ->
+            if (callIndex++ == 0) lockingRecognizer else reopenRecognizer
+        }
+
+        val job = async(Dispatchers.Default) { asr.transcribe(ShortArray(16)) }
+        assertTrue("recognize entered", entered.await(5, TimeUnit.SECONDS))
+
+        val closeReturned = CountDownLatch(1)
+        val closer = Thread({
+            asr.close()
+            closeReturned.countDown()
+        }, "closer").apply {
+            isDaemon = true
+            start()
+        }
+
+        // close() must wait for recognize() holding the `calls` Mutex rather than releasing mid-decode.
+        assertFalse("close must not overtake active recognize", closeReturned.await(100, TimeUnit.MILLISECONDS))
+        releaseRecognize.countDown()
+
+        assertEquals("第一句", job.await().text)
+        assertTrue("close finishes once recognize releases calls Mutex", closeReturned.await(5, TimeUnit.SECONDS))
+        closer.join(2_000)
+
+        assertFalse("close must never run concurrently with recognize", concurrentCloseDetected.get())
+        assertFalse("recognize must never observe closed recognizer (UAF)", uafDetected.get())
+        assertEquals(1, closes.get())
+        assertEquals("第二句", asr.transcribe(ShortArray(16)).text)
     }
 }

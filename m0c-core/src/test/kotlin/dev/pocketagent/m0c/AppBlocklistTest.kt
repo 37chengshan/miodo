@@ -70,6 +70,40 @@ class AppBlocklistTest {
         assertNull(AppBlocklist.categoryOf("com.tencent.mm"))
     }
 
+    @Test
+    fun domesticInternetBanksCityBanksBrokeragesAndOemWalletsAreBlocked() {
+        val requiredBlocked = listOf(
+            "com.webank.wemoney" to BlockedCategory.Bank,
+            "com.mybank.android.phone" to BlockedCategory.Bank,
+            "com.bankofbeijing.mobilebanking" to BlockedCategory.Bank,
+            "cn.com.shbank.mper" to BlockedCategory.Bank,
+            "cn.jsb.china" to BlockedCategory.Bank,
+            "com.nbbank" to BlockedCategory.Bank,
+            "cn.com.njcb.android.mobilebank" to BlockedCategory.Bank,
+            "com.hexin.plat.android" to BlockedCategory.Brokerage,
+            "com.eastmoney.android.berlin" to BlockedCategory.Brokerage,
+            "com.lphtsccft" to BlockedCategory.Brokerage,
+            "com.zxscnew" to BlockedCategory.Brokerage,
+            "com.guotai.dazhihui" to BlockedCategory.Brokerage,
+            "com.vivo.wallet" to BlockedCategory.Payment,
+            "com.mipay.wallet" to BlockedCategory.Payment,
+            "com.huawei.wallet" to BlockedCategory.Payment,
+            "com.finshell.wallet" to BlockedCategory.Payment,
+            "com.hihonor.wallet" to BlockedCategory.Payment,
+            "com.heytap.wallet" to BlockedCategory.Payment,
+            "com.coloros.wallet" to BlockedCategory.Payment,
+        )
+        requiredBlocked.forEach { (pkg, expectedCategory) ->
+            assertTrue(AppBlocklist.blocked(pkg), "expected $pkg to be blocked")
+            assertEquals(expectedCategory, AppBlocklist.categoryOf(pkg), "category mismatch for $pkg")
+        }
+        // Shopping & messaging apps remain unblocked.
+        listOf("com.tencent.mm", "com.xunmeng.pinduoduo", "com.jingdong.app.mall").forEach { pkg ->
+            assertFalse(AppBlocklist.blocked(pkg), "expected $pkg not to be blocked")
+            assertNull(AppBlocklist.categoryOf(pkg))
+        }
+    }
+
     // ---- the action layer refuses ---------------------------------------------
 
     @Test

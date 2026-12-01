@@ -1,0 +1,442 @@
+/*
+ * DEPENDS_ON_MILESTONE: M1
+ * INTERFACE_CONTRACT_REF:
+ *   - PROJECT.md § Interface Contracts #1 (WeChatIdentityProof & WeChatIdentityFrame, SendLedger)
+ *   - PROJECT.md F01, F02
+ *   - specs_matrix.md: F1 (T1-F01-01..05, T2-F01-01..05), F2 SendLedger (T1-F02-03, T2-F02-01, T2-F02-02, T2-F02-04)
+ *
+ * 离线 E2E 测试模板（阶段 B 由 activate-stage-b.sh 释放至 agent/src/test/java/dev/pocketagent/agent/e2e/M1SendLedgerAndIdentityE2eTest.kt）。
+ * 测试框架：JUnit 4 (org.junit.Test, org.junit.Assert.*)，纯 JVM 执行（无需 Robolectric），复用 MemoryKeyValueStore。
+ */
+package dev.pocketagent.agent.e2e
+
+import dev.pocketagent.agent.crossapp.ApprovalOrigin
+import dev.pocketagent.agent.crossapp.ApprovedSend
+import dev.pocketagent.agent.crossapp.ConversationRead
+import dev.pocketagent.agent.crossapp.DeliveryResult
+import dev.pocketagent.agent.crossapp.DraftSendGuard
+import dev.pocketagent.agent.crossapp.OwnerAuth
+import dev.pocketagent.agent.crossapp.PendingSendRecovery
+import dev.pocketagent.agent.crossapp.SendLedger
+import dev.pocketagent.agent.crossapp.WeChatAccountScope
+import dev.pocketagent.agent.crossapp.WeChatConversation
+import dev.pocketagent.agent.crossapp.WeChatConversationKey
+import dev.pocketagent.agent.crossapp.WeChatConversationKind
+import dev.pocketagent.agent.crossapp.WeChatIdentityFrame
+import dev.pocketagent.agent.crossapp.WeChatIdentityProof
+import dev.pocketagent.agent.crossapp.WeChatIdentitySource
+import dev.pocketagent.agent.crossapp.WeChatIdentityStrength
+import dev.pocketagent.contracts.ActionParams
+import dev.pocketagent.contracts.ActionRequest
+import dev.pocketagent.contracts.ActionTarget
+import dev.pocketagent.contracts.Approval
+import dev.pocketagent.contracts.AuthResult
+import dev.pocketagent.contracts.Bounds
+import dev.pocketagent.contracts.EffectDigests
+import dev.pocketagent.contracts.Element
+import dev.pocketagent.contracts.ElementRole
+import dev.pocketagent.contracts.Observation
+import dev.pocketagent.contracts.TargetDigest
+import dev.pocketagent.contracts.Window
+import dev.pocketagent.contracts.WindowType
+import dev.pocketagent.engine.SendProblem
+import dev.pocketagent.secrets.MemoryKeyValueStore
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class M1SendLedgerAndIdentityE2eTest {
+
+    // =========================================================================
+    // F1: 合入 .wt/wechat-id (4b581b10) W1 WeChatIdentityProof (10 Cases)
+    // =========================================================================
+
+    // Case: T1-F01-01
+    @Test
+    fun t1_f01_01_hostNavigationProofWithMatchingFrameYieldsStrongAndVersionedRoute() {
+        val frame = WeChatIdentityFrame(
+            displayId = 2,
+            leaseId = "lease-201",
+            windowId = 41,
+            pkg = WeChatIdentityFrame.PACKAGE,
+            frameId = "frame-nav-1",
+            navigationId = "nav-contact-99",
+        )
+        val proof = WeChatIdentityProof(
+            account = WeChatAccountScope("acct-wx-01", WeChatIdentitySource.HOST_NAVIGATION),
+            conversation = WeChatConversationKey(WeChatConversationKind.CONTACT, "wxid_contact_abc"),
+            source = WeChatIdentitySource.HOST_NAVIGATION,
+            binding = frame,
+        )
+
+        assertEquals(WeChatIdentityStrength.STRONG, proof.assess(titlePresent = true, currentFrame = frame))
+        val route = proof.strongRoute(titlePresent = true, currentFrame = frame)
+        assertNotNull(route)
+        val routeRegex = Regex("""^wechat-id:v1:[0-9a-f]{12}:contact:[0-9a-f]{12}$""")
+        assertTrue("unexpected route format: $route", routeRegex.matches(route!!))
+    }
+
+    // Case: T1-F01-02
+    @Test
+    fun t1_f01_02_sameTitleWithDistinctKeyRefsProducesDistinctStrongRoutes() {
+        val frame = WeChatIdentityFrame(0, null, 12, WeChatIdentityFrame.PACKAGE, "f1", "n1")
+        val proofA = WeChatIdentityProof(
+            account = WeChatAccountScope("acct-main", WeChatIdentitySource.HOST_TREE),
+            conversation = WeChatConversationKey(WeChatConversationKind.CONTACT, "key-zhangsan-home"),
+            source = WeChatIdentitySource.HOST_TREE,
+            binding = frame,
+        )
+        val proofB = proofA.copy(
+            conversation = WeChatConversationKey(WeChatConversationKind.CONTACT, "key-zhangsan-work"),
+        )
+
+        val routeA = proofA.strongRoute(titlePresent = true, currentFrame = frame)
+        val routeB = proofB.strongRoute(titlePresent = true, currentFrame = frame)
+        assertNotNull(routeA)
+        assertNotNull(routeB)
+        assertNotEquals(routeA, routeB)
+    }
+
+    // Case: T1-F01-03
+    @Test
+    fun t1_f01_03_sameKeyRefSeparatesContactAndGroupKindsInStrongRoute() {
+        val frame = WeChatIdentityFrame(0, null, 15, WeChatIdentityFrame.PACKAGE, "f2", "n2")
+        val contactProof = WeChatIdentityProof(
+            account = WeChatAccountScope("acct-main", WeChatIdentitySource.HOST_NAVIGATION),
+            conversation = WeChatConversationKey(WeChatConversationKind.CONTACT, "shared-key-007"),
+            source = WeChatIdentitySource.HOST_NAVIGATION,
+            binding = frame,
+        )
+        val groupProof = contactProof.copy(
+            conversation = WeChatConversationKey(WeChatConversationKind.GROUP, "shared-key-007"),
+        )
+
+        val contactRoute = contactProof.strongRoute(titlePresent = true, currentFrame = frame)!!
+        val groupRoute = groupProof.strongRoute(titlePresent = true, currentFrame = frame)!!
+        assertTrue(contactRoute.contains(":contact:"))
+        assertTrue(groupRoute.contains(":group:"))
+        assertNotEquals(contactRoute, groupRoute)
+    }
+
+    // Case: T1-F01-04
+    @Test
+    fun t1_f01_04_weakTitleReaderPreservesLegacyWechatTitlePrefixOnly() {
+        val obs = wechatObservation(title = "张三")
+        val read = WeChatConversation.readWeakTitle(obs)
+
+        assertTrue(read is ConversationRead.Found)
+        val found = read as ConversationRead.Found
+        assertEquals("wechat-title:张三", found.ref.route)
+        assertFalse(found.ref.route.startsWith(WeChatIdentityProof.ROUTE_PREFIX))
+    }
+
+    // Case: T1-F01-05
+    @Test
+    fun t1_f01_05_redactedLogContainsStructuredMetadataWithoutRawSecrets() {
+        val rawAccount = "acct-raw-13800138000"
+        val rawKey = "key-raw-wxid_secret999"
+        val frame = WeChatIdentityFrame(0, null, 18, WeChatIdentityFrame.PACKAGE, "f3", "n3")
+        val proof = WeChatIdentityProof(
+            account = WeChatAccountScope(rawAccount, WeChatIdentitySource.HOST_NAVIGATION),
+            conversation = WeChatConversationKey(WeChatConversationKind.GROUP, rawKey),
+            source = WeChatIdentitySource.HOST_NAVIGATION,
+            binding = frame,
+        )
+
+        val logLine = proof.redactedLog(titlePresent = true, currentFrame = frame)
+        assertTrue(logLine.contains("source=host_navigation"))
+        assertTrue(logLine.contains("kind=group"))
+        assertTrue(logLine.contains("strength=strong"))
+        assertFalse(logLine.contains(rawAccount))
+        assertFalse(logLine.contains(rawKey))
+        assertFalse(logLine.contains("13800138000"))
+        assertFalse(logLine.contains("wxid_secret999"))
+    }
+
+    // Case: T2-F01-01
+    @Test
+    fun t2_f01_01_missingTitleRefusesEvenWithValidHostNavigationProofAndFrame() {
+        val frame = WeChatIdentityFrame(2, "lease-a", 30, WeChatIdentityFrame.PACKAGE, "f-empty", "n-empty")
+        val proof = WeChatIdentityProof(
+            account = WeChatAccountScope("acct-1", WeChatIdentitySource.HOST_NAVIGATION),
+            conversation = WeChatConversationKey(WeChatConversationKind.CONTACT, "key-1"),
+            source = WeChatIdentitySource.HOST_NAVIGATION,
+            binding = frame,
+        )
+
+        assertEquals(WeChatIdentityStrength.REFUSE, proof.assess(titlePresent = false, currentFrame = frame))
+        assertNull(proof.strongRoute(titlePresent = false, currentFrame = frame))
+    }
+
+    // Case: T2-F01-02
+    @Test
+    fun t2_f01_02_twoUnknownFramesDoNotMatchAsStrongIdentity() {
+        val unknownObs = Observation(
+            taskId = "t-f01-02",
+            epoch = 1L,
+            capturedAt = 1_000L,
+            generation = 1L,
+            windows = emptyList(),
+            elements = emptyList(),
+        )
+        val unknownFrame = WeChatIdentityFrame.of(unknownObs, leaseId = "l1", frameId = "f1", navigationId = "n1")
+        assertEquals(-1, unknownFrame.windowId)
+        assertEquals("", unknownFrame.pkg)
+
+        val proof = WeChatIdentityProof(
+            account = WeChatAccountScope("acct-1", WeChatIdentitySource.HOST_NAVIGATION),
+            conversation = WeChatConversationKey(WeChatConversationKind.CONTACT, "key-1"),
+            source = WeChatIdentitySource.HOST_NAVIGATION,
+            binding = unknownFrame.copy(),
+        )
+
+        assertEquals(WeChatIdentityStrength.REFUSE, proof.assess(titlePresent = true, currentFrame = unknownFrame))
+        assertNull(proof.strongRoute(titlePresent = true, currentFrame = unknownFrame))
+    }
+
+    // Case: T2-F01-03
+    @Test
+    fun t2_f01_03_untrustedSourcesStayWeakAndNeverProduceStrongRoute() {
+        val frame = WeChatIdentityFrame(0, null, 20, WeChatIdentityFrame.PACKAGE, "f", "n")
+        for (untrusted in listOf(WeChatIdentitySource.OCR, WeChatIdentitySource.MODEL_TEXT, WeChatIdentitySource.TITLE_ONLY)) {
+            val proof = WeChatIdentityProof(
+                account = WeChatAccountScope("acct-1", untrusted),
+                conversation = WeChatConversationKey(WeChatConversationKind.CONTACT, "key-1"),
+                source = untrusted,
+                binding = frame,
+            )
+            assertEquals(
+                "untrusted source $untrusted must not upgrade to STRONG",
+                WeChatIdentityStrength.WEAK,
+                proof.assess(titlePresent = true, currentFrame = frame),
+            )
+            assertNull(proof.strongRoute(titlePresent = true, currentFrame = frame))
+        }
+    }
+
+    // Case: T2-F01-04
+    @Test
+    fun t2_f01_04_multipleCandidatesYieldAmbiguousAndBlockStrongRoute() {
+        val frame = WeChatIdentityFrame(0, null, 21, WeChatIdentityFrame.PACKAGE, "f", "n")
+        val proof = WeChatIdentityProof(
+            account = WeChatAccountScope("acct-1", WeChatIdentitySource.HOST_NAVIGATION),
+            conversation = WeChatConversationKey(WeChatConversationKind.GROUP, "k1"),
+            source = WeChatIdentitySource.HOST_NAVIGATION,
+            binding = frame,
+            candidates = setOf("k1", "k2"),
+        )
+
+        assertEquals(WeChatIdentityStrength.AMBIGUOUS, proof.assess(titlePresent = true, currentFrame = frame))
+        assertNull(proof.strongRoute(titlePresent = true, currentFrame = frame))
+    }
+
+    // Case: T2-F01-05
+    @Test
+    fun t2_f01_05_crossDisplayLeaseOrPackageReuseRefusesProof() {
+        val original = WeChatIdentityFrame(0, "lease-1", 25, WeChatIdentityFrame.PACKAGE, "f1", "n1")
+        val proof = WeChatIdentityProof(
+            account = WeChatAccountScope("acct-1", WeChatIdentitySource.HOST_NAVIGATION),
+            conversation = WeChatConversationKey(WeChatConversationKind.CONTACT, "k1"),
+            source = WeChatIdentitySource.HOST_NAVIGATION,
+            binding = original,
+        )
+
+        val otherDisplay = original.copy(displayId = 3)
+        val otherLease = original.copy(leaseId = "lease-2")
+        val otherPkg = original.copy(pkg = "com.example.other")
+
+        assertEquals(WeChatIdentityStrength.REFUSE, proof.assess(titlePresent = true, currentFrame = otherDisplay))
+        assertEquals(WeChatIdentityStrength.REFUSE, proof.assess(titlePresent = true, currentFrame = otherLease))
+        assertEquals(WeChatIdentityStrength.REFUSE, proof.assess(titlePresent = true, currentFrame = otherPkg))
+        assertNull(proof.strongRoute(titlePresent = true, currentFrame = otherDisplay))
+    }
+
+    // =========================================================================
+    // F2 SendLedger: 写前账本阻断、损坏记录防死锁、Keystore 失效解锁与 30 天清理 (4 Cases)
+    // =========================================================================
+
+    // Case: T1-F02-03
+    @Test
+    fun t1_f02_03_sendLedgerSettleSentBlocksDuplicateAndAllowsDifferentBody() {
+        val store = MemoryKeyValueStore()
+        val ledger = SendLedger(store, clock = { 1_700_000_000_000L })
+        val draftA = ApprovedSend(
+            runId = "run-1",
+            approvalId = "ap-1",
+            epoch = 1L,
+            pkg = "com.tencent.mm",
+            recipientRef = "title",
+            recipient = "测试群",
+            body = "明早九点同步进度",
+        )
+        assertTrue(ledger.beginDispatch(draftA, ApprovalOrigin.Owner) is SendLedger.DispatchBegin.Recorded)
+
+        // 1) 在途/未确认状态下，跨 runId 的同内容重发必须被 AlreadyPending 阻断
+        val duplicateFromNewRun = draftA.copy(runId = "run-2", approvalId = "ap-2")
+        val dupResult = ledger.beginDispatch(duplicateFromNewRun, ApprovalOrigin.Owner)
+        assertTrue(dupResult is SendLedger.DispatchBegin.Refused)
+        assertEquals(SendProblem.AlreadyPending, (dupResult as SendLedger.DispatchBegin.Refused).problem)
+
+        // 2) 不同正文的全新发送正常放行
+        val distinctDraft = draftA.copy(runId = "run-2", approvalId = "ap-3", body = "后天再约")
+        assertTrue(ledger.beginDispatch(distinctDraft, ApprovalOrigin.Owner) is SendLedger.DispatchBegin.Recorded)
+
+        // 3) 同 ledgerKey 落盘 Delivered 后，该旧 ticket 不可再次重放
+        assertTrue(ledger.record(draftA.ledgerKey, DeliveryResult.Delivered, draftA))
+        assertEquals(DeliveryResult.Delivered, ledger.outcome(draftA.ledgerKey))
+        val replaySameTicket = ledger.beginDispatch(draftA, ApprovalOrigin.Owner)
+        assertTrue(replaySameTicket is SendLedger.DispatchBegin.Refused)
+    }
+
+    // Case: T2-F02-01
+    @Test
+    fun t2_f02_01_corruptedEmptyBodyKeyInSendLedgerDoesNotDeadlockValidSend() {
+        val store = MemoryKeyValueStore()
+        // 模拟历史版本遗留的损坏账本记录（bodyKey 为空且处于 dispatching 阻塞态）
+        store.put("send.legacy-bad-1", "dispatching@@run-0@Owner@1700000000000")
+        store.put("send.index", "legacy-bad-1")
+
+        val ledger = SendLedger(store, clock = { 1_700_000_000_000L })
+        val freshDraft = ApprovedSend(
+            runId = "run-99",
+            approvalId = "ap-99",
+            epoch = 1L,
+            pkg = "com.android.mms",
+            recipientRef = "sms:recipient",
+            recipient = "13800138000",
+            body = "你好",
+        )
+
+        assertFalse(
+            "corrupted empty bodyKey must not globally deadlock",
+            ledger.conflicts(freshDraft, freshDraft.ledgerKey),
+        )
+        val begin = ledger.beginDispatch(freshDraft, ApprovalOrigin.Owner)
+        assertTrue("expected Recorded but got $begin", begin is SendLedger.DispatchBegin.Recorded)
+    }
+
+    // Case: T2-F02-02
+    @Test
+    fun t2_f02_02_keystoreInvalidationRequiresOwnerBiometricForceArchiveToUnlock() {
+        val store = MemoryKeyValueStore()
+        val ledger = SendLedger(store, clock = { 1_700_000_000_000L })
+        val recovery = PendingSendRecovery(ledger)
+        val lockedDraft = ApprovedSend(
+            runId = "run-old",
+            approvalId = "ap-old",
+            epoch = 1L,
+            pkg = "com.tencent.mm",
+            recipientRef = "title",
+            recipient = "王五",
+            body = "确认收款",
+        )
+        assertTrue(ledger.beginDispatch(lockedDraft, ApprovalOrigin.Owner) is SendLedger.DispatchBegin.Recorded)
+        // 模拟 Keystore 密钥随锁屏变更失效，recoverySnapshot 返回 null
+        assertNull(ledger.recoverySnapshot(lockedDraft.ledgerKey))
+        assertNull(recovery.snapshot(lockedDraft.ledgerKey))
+
+        val retryDraft = lockedDraft.copy(runId = "run-new", approvalId = "ap-new")
+
+        // 1) 未确定终态（Unknown）不得解锁旧阻塞记录
+        assertFalse(ledger.resolveUnrecoverableFromOwner(lockedDraft.ledgerKey, DeliveryResult.Unknown))
+        assertTrue(ledger.conflicts(retryDraft))
+
+        // 2) 对照：生物认证被取消（AuthResult.CANCEL）时，DraftSendGuard 拒止放行且旧锁保持有效
+        val obs = chatObservation(taskId = "run-new", pkg = "com.tencent.mm", recipient = "王五", body = "确认收款")
+        val tapReq = tapRequest(actionId = "act-retry", pkg = "com.tencent.mm", ref = "send_btn", label = "发送")
+        val cancelledApproval = Approval(
+            approvalId = "ap-new",
+            taskId = "run-new",
+            epoch = 1L,
+            ttl = 2_000_000L,
+            action = tapReq,
+            targetDigest = TargetDigest("com.tencent.mm", 10, "send_btn", ElementRole.BUTTON, "发送", "d"),
+            effectDigest = EffectDigests.compute("王五", "确认收款"),
+            authResult = AuthResult.CANCEL,
+            requiresHumanConfirmation = true,
+        )
+        val guard = DraftSendGuard(
+            approved = { retryDraft },
+            ledger = ledger,
+            ownerAuth = OwnerAuth { ApprovalOrigin.Owner },
+            requireProvenConversation = false,
+        )
+        assertEquals(SendProblem.NotApproved, guard.check(tapReq, obs, cancelledApproval))
+        assertTrue(ledger.conflicts(retryDraft))
+
+        // 3) 机主复核确认未发送后，通过 PendingSendRecovery / SendLedger.resolveUnrecoverableFromOwner 解除旧锁并记录 OwnerReview
+        assertTrue(recovery.resolveUnrecoverableFromOwner(lockedDraft.ledgerKey, DeliveryResult.NotSent))
+        assertFalse(recovery.blocks(retryDraft))
+        assertFalse(ledger.conflicts(retryDraft))
+        assertEquals(SendLedger.ResolutionSource.OwnerReview, ledger.resolutionSourceOf(lockedDraft.ledgerKey))
+    }
+
+    // Case: T2-F02-04
+    @Test
+    fun t2_f02_04_sendLedgerRollsOffSettledRecordsOlderThan30DaysWhileKeepingRecent() {
+        var nowMs = 1_700_000_000_000L
+        val store = MemoryKeyValueStore()
+        val ledger = SendLedger(store, clock = { nowMs })
+        val oldDraft = ApprovedSend("run-old", "ap-old", 1L, "com.tencent.mm", "title", "A", "31天前的消息")
+        assertTrue(ledger.beginDispatch(oldDraft, ApprovalOrigin.Owner) is SendLedger.DispatchBegin.Recorded)
+        assertTrue(ledger.record(oldDraft.ledgerKey, DeliveryResult.Delivered, oldDraft))
+
+        // 推进 31 天并写入近期一条未确认发送
+        nowMs += 31L * 24L * 3600L * 1000L
+        val recentUnconfirmed = ApprovedSend("run-now", "ap-now", 1L, "com.tencent.mm", "title", "B", "刚刚发出未确认")
+        assertTrue(ledger.beginDispatch(recentUnconfirmed, ApprovalOrigin.Owner) is SendLedger.DispatchBegin.Recorded)
+
+        val prunedCount = ledger.pruneExpiredSettled(maxAgeMillis = 30L * 24L * 3600L * 1000L)
+        assertEquals(1, prunedCount)
+        assertNull("records older than 30 days should be rolled off", ledger.state(oldDraft.ledgerKey))
+        assertNotNull("recent unconfirmed dispatch must be kept", ledger.state(recentUnconfirmed.ledgerKey))
+        assertTrue(ledger.conflicts(recentUnconfirmed.copy(runId = "run-next", approvalId = "ap-next")))
+    }
+
+    // =========================================================================
+    // Test Fixtures (Self-Contained)
+    // =========================================================================
+
+    private fun wechatObservation(title: String): Observation = Observation(
+        taskId = "t-wechat",
+        epoch = 1L,
+        capturedAt = 1_000L,
+        generation = 1L,
+        windows = listOf(Window(WeChatConversation.PACKAGE, WindowType.APPLICATION, windowId = 10)),
+        elements = listOf(
+            Element("wx_title", ElementRole.TEXT, title, null, false, WeChatConversation.PACKAGE, 10, Bounds(300, 40, 760, 120)),
+            Element("wx_input", ElementRole.EDIT_TEXT, null, "在吗", false, WeChatConversation.PACKAGE, 10, Bounds(80, 2100, 860, 2220)),
+        ),
+    )
+
+    private fun chatObservation(
+        taskId: String,
+        pkg: String,
+        recipient: String,
+        body: String,
+    ): Observation = Observation(
+        taskId = taskId,
+        epoch = 1L,
+        capturedAt = 1_000_000L,
+        generation = 1L,
+        windows = listOf(Window(pkg, WindowType.APPLICATION, windowId = 10)),
+        elements = listOf(
+            Element("title", ElementRole.TEXT, recipient, null, false, pkg, 10, Bounds(100, 60, 700, 140)),
+            Element("input", ElementRole.EDIT_TEXT, null, body, false, pkg, 10, Bounds(40, 1600, 820, 1720)),
+            Element("send_btn", ElementRole.BUTTON, "发送", null, false, pkg, 10, Bounds(840, 1600, 1020, 1720)),
+        ),
+    )
+
+    private fun tapRequest(actionId: String, pkg: String, ref: String, label: String?): ActionRequest = ActionRequest(
+        actionId = actionId,
+        toolCallId = "call-$actionId",
+        observationGeneration = 1L,
+        target = ActionTarget(ref, pkg, 10, WindowType.APPLICATION, ElementRole.BUTTON, label),
+        params = ActionParams.Tap,
+        deadline = 2_000_000L,
+    )
+}

@@ -69,8 +69,22 @@ import java.time.ZoneId
  * A plan by hand: which app, one sentence, when. After Mika's PlanEditorDialog (Apache-2.0, 6408516c): one draft,
  * previewed and saved by the same check. Ours differs in asking for no typed times (wheels) and in the app picker.
  */
+object PlanEditorPage {
+    /** Resolves an epoch timestamp into the schedule's own [draftZone] instead of the device default timezone. */
+    fun resolveTriggerDate(epochMs: Long, draftZone: ZoneId): java.time.ZonedDateTime =
+        java.time.Instant.ofEpochMilli(epochMs).atZone(draftZone)
+
+    @Composable
+    internal operator fun invoke(
+        draft: PlanDraft, editing: Boolean, check: ScheduleEditor.Check, problem: String?, apps: List<PlanApps.App>?, saving: Boolean,
+        onDraft: (PlanDraft) -> Unit, onPickApp: () -> Unit, onSave: () -> Unit, onBack: () -> Unit,
+    ) {
+        PlanEditorScreen(draft, editing, check, problem, apps, saving, onDraft, onPickApp, onSave, onBack)
+    }
+}
+
 @Composable
-internal fun PlanEditorPage(
+private fun PlanEditorScreen(
     draft: PlanDraft, editing: Boolean, check: ScheduleEditor.Check, problem: String?, apps: List<PlanApps.App>?, saving: Boolean,
     onDraft: (PlanDraft) -> Unit, onPickApp: () -> Unit, onSave: () -> Unit, onBack: () -> Unit,
 ) {
@@ -181,11 +195,13 @@ private fun OnceWheels(draft: PlanDraft, onDraft: (PlanDraft) -> Unit) {
     val today = remember(draft.zone) { LocalDate.now(zone) }
     // Two months of days; a plan further out (made in the chat) keeps its own day as the last row.
     val days = remember(today, at.toLocalDate()) { (0L..60L).map { today.plusDays(it) }.let { if (at.toLocalDate() in it) it else it + at.toLocalDate() } }
-    val names = remember(days) { days.map { d -> when (d.toEpochDay() - today.toEpochDay()) {
+    val names = remember(days, zone) { days.map { d -> when (d.toEpochDay() - today.toEpochDay()) {
         0L -> ctx.getString(R.string.plan_today)
         1L -> ctx.getString(R.string.plan_tomorrow)
-        else -> android.text.format.DateUtils.formatDateTime(ctx, d.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli(),
-            android.text.format.DateUtils.FORMAT_SHOW_DATE or android.text.format.DateUtils.FORMAT_ABBREV_ALL or android.text.format.DateUtils.FORMAT_SHOW_WEEKDAY or android.text.format.DateUtils.FORMAT_NO_YEAR)
+        else -> {
+            val fmt = android.text.format.DateFormat.getBestDateTimePattern(java.util.Locale.getDefault(), "MMMdEEE")
+            java.time.format.DateTimeFormatter.ofPattern(fmt, java.util.Locale.getDefault()).format(d.atStartOfDay(zone))
+        }
     } } }
     // Wheels outlive a recomposition: each turn edits the latest draft, not the one the wheel started with.
     val now by androidx.compose.runtime.rememberUpdatedState(at)

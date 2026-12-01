@@ -10,6 +10,8 @@ import dev.pocketagent.engine.RiskCategory
 import dev.pocketagent.engine.RiskLabels
 import dev.pocketagent.engine.SendGuard
 import dev.pocketagent.engine.SendProblem
+import dev.pocketagent.engine.SensitivityRules
+import dev.pocketagent.engine.SmsObservationEvidence
 import dev.pocketagent.secrets.KeyValueStore
 
 /**
@@ -200,6 +202,41 @@ object SendEvidence {
         approved: ApprovedSend,
         fresh: Observation,
         conversations: ConversationReader = ConversationReader.ByRef,
+    ): SendCheck = verifyDraftInternal(
+        approved = approved,
+        fresh = fresh,
+        conversations = conversations,
+        identity = null,
+        requireStrongWeChat = false,
+    )
+
+    /**
+     * W3 strong-identity draft verification.
+     *
+     * Never silently downgrades a strong `wechat-id:v1:` route to `wechat-title:`, never upgrades a weak ticket
+     * to a strong route, and when [requireStrongWeChat] is true refuses any WeChat send without a matching
+     * [WeChatBoundIdentity].
+     */
+    fun verifyDraft(
+        approved: ApprovedSend,
+        fresh: Observation,
+        conversations: ConversationReader,
+        identity: WeChatBoundIdentity?,
+        requireStrongWeChat: Boolean = false,
+    ): SendCheck = verifyDraftInternal(
+        approved = approved,
+        fresh = fresh,
+        conversations = conversations,
+        identity = identity,
+        requireStrongWeChat = requireStrongWeChat,
+    )
+
+    private fun verifyDraftInternal(
+        approved: ApprovedSend,
+        fresh: Observation,
+        conversations: ConversationReader,
+        identity: WeChatBoundIdentity?,
+        requireStrongWeChat: Boolean,
     ): SendCheck {
         // The run and epoch are the ticket's own binding: a draft from another task is not this draft.
         if (fresh.taskId != approved.runId || fresh.epoch != approved.epoch) {
@@ -208,17 +245,52 @@ object SendEvidence {
         val pkg = ObservationFacts.foregroundPackage(fresh) ?: return SendCheck.Refused(SendProblem.Unreadable)
         if (pkg != approved.pkg) return SendCheck.Refused(SendProblem.WrongApp)
 
+        val effectiveReader = if (approved.pkg == WeChatConversation.PACKAGE &&
+            (identity != null || requireStrongWeChat) &&
+            conversations === ConversationReader.ByRef
+        ) {
+            WeChatConversation.conversationReader(
+                identityProvider = { identity },
+                requireStrongProof = requireStrongWeChat,
+            )
+        } else {
+            conversations
+        }
+
         // M08c: the conversation is identified by the app's own route, not by its title. Two same-named chats are
         // exactly the case a title cannot answer, so the screen's ambiguity is a handback rather than a guess.
-        when (val read = conversations.of(fresh)) {
+        when (val read = effectiveReader.of(fresh)) {
             ConversationRead.Ambiguous -> return SendCheck.Refused(SendProblem.AmbiguousConversation)
             ConversationRead.Unreadable -> {
                 // A route is required when the ticket holds one: an unreadable screen cannot confirm it.
                 if (approved.conversation != null) return SendCheck.Refused(SendProblem.Unreadable)
+                if (approved.pkg == WeChatConversation.PACKAGE && requireStrongWeChat) {
+                    return SendCheck.Refused(SendProblem.Unreadable)
+                }
             }
             is ConversationRead.Found -> {
                 val want = approved.conversation
-                if (want != null) {
+                if (approved.pkg == WeChatConversation.PACKAGE) {
+                    if (requireStrongWeChat && (want == null || !WeChatConversation.isStrongRoute(want) || !WeChatConversation.isStrongRoute(read.ref))) {
+                        return SendCheck.Refused(SendProblem.Unreadable)
+                    }
+                    if (want != null) {
+                        if (WeChatConversation.isStrongRoute(want) && !WeChatConversation.isStrongRoute(read.ref)) {
+                            return SendCheck.Refused(SendProblem.Unreadable)
+                        }
+                        if (!WeChatConversation.sameIdentity(want, read.ref)) {
+                            return SendCheck.Refused(SendProblem.WrongConversation)
+                        }
+                    }
+                    if (identity != null && effectiveReader === conversations) {
+                        val titlePresent = WeChatConversation.titleElement(fresh) != null
+                        val strongRoute = identity.proof.strongRoute(titlePresent = titlePresent, currentFrame = identity.frame)
+                            ?: return SendCheck.Refused(SendProblem.Unreadable)
+                        if (WeChatConversation.isStrongRoute(read.ref) && read.ref.route != strongRoute) {
+                            return SendCheck.Refused(SendProblem.WrongConversation)
+                        }
+                    }
+                } else if (want != null) {
                     if (want.pkg != read.ref.pkg || want.route != read.ref.route) {
                         return SendCheck.Refused(SendProblem.WrongConversation)
                     }
@@ -324,7 +396,7 @@ object SendEvidence {
             val field = dev.pocketagent.engine.SensitivityRules.targetElement(request, observation) ?: return false
             // Enter in the recipient/search field commits navigation; Enter in a message composer may send.
             return (SmsEvidence.isSms(observation) &&
-                (field.ref.contains("compose_message_text") || field.ref.contains("message_input"))) ||
+                dev.pocketagent.engine.SmsObservationEvidence.isComposerElement(field)) ||
                 (field.pkg == WeChatConversation.PACKAGE &&
                     WeChatConversation.inputElement(observation)?.ref == field.ref)
         }
@@ -332,11 +404,32 @@ object SendEvidence {
         // about which element the press hits.
         val target = ObservationFacts.observedTarget(request, observation) ?: return false
         if (target.role == dev.pocketagent.contracts.ElementRole.EDIT_TEXT) return false
-        val label = target.label ?: return false
-        // "Send to 555-1234" is Messages' recipient-suggestion row, not the send control. RiskLabels sees the
-        // verb "Send" and would otherwise put an owner card on merely choosing who the conversation is with.
-        if (RECIPIENT_SUGGESTION.containsMatchIn(label)) return false
-        return RiskLabels.find(label)?.category == RiskCategory.SEND
+        if (SmsObservationEvidence.isRecipientChoice(target, observation)) return false
+        val label = target.label
+        if (!label.isNullOrBlank()) {
+            // "Send to 555-1234" is Messages' recipient-suggestion row, not the send control. RiskLabels sees the
+            // verb "Send" and would otherwise put an owner card on merely choosing who the conversation is with.
+            return isSendText(label)
+        }
+        val clueTexts = listOfNotNull(
+            target.hint?.takeIf { it.isNotBlank() },
+            target.stateDescription?.takeIf { it.isNotBlank() },
+        )
+        if (clueTexts.any { isSendText(it) }) {
+            return true
+        }
+        val idPart = target.ref.substringAfter(":id/", missingDelimiterValue = "").lowercase()
+        if (idPart.isEmpty() || NON_SEND_RESOURCE_ID_TOKENS.any { idPart.contains(it) }) return false
+        return idPart == "send" || SEND_RESOURCE_ID_TOKENS.any { token -> idPart.contains(token) }
+    }
+
+    private fun isSendText(text: String): Boolean {
+        if (RECIPIENT_SUGGESTION.containsMatchIn(text)) return false
+        if (SensitivityRules.matchesSendRoot(text)) return true
+        val riskHit = RiskLabels.find(text)
+        if (riskHit?.category == RiskCategory.SEND) return true
+        if (riskHit != null && riskHit.category != RiskCategory.OTHER) return false
+        return false
     }
 
     /**
@@ -399,10 +492,78 @@ object SendEvidence {
     /** `send` and the IME's own submit actions. A `search` action commits a query, not a message. */
     val SEND_ACTIONS = setOf("send", "send_message", "ime_action_send", "submit")
 
+    private val NON_SEND_RESOURCE_ID_TOKENS = listOf(
+        "send_to",
+        "recipient",
+        "sender",
+        "send_code",
+    )
+
+    private val SEND_RESOURCE_ID_TOKENS = listOf(
+        "send_btn",
+        "btn_send",
+        "send_message",
+        "button_send",
+        "tv_send",
+        "send_button",
+        "iv_send",
+        "img_send",
+        "ib_send",
+        "fab_send",
+        "action_send",
+        "send_icon",
+        "send_msg",
+        "msg_send",
+    )
+
     /** Messages labels the recipient result "Send to 555-1234"; that row only chooses the conversation. */
     private val RECIPIENT_SUGGESTION = Regex("^send\\s+to\\b", RegexOption.IGNORE_CASE)
 
-    private fun fold(text: String): String = text.trim().replace(Regex("\\s+"), " ")
+    private fun isCjkChar(ch: Char): Boolean {
+        val code = ch.code
+        return (code in 0x4E00..0x9FFF) ||
+            (code in 0x3400..0x4DBF) ||
+            (code in 0x3000..0x303F) ||
+            (code in 0xFF00..0xFFEF) ||
+            (code in 0x2010..0x2015) ||
+            (code in 0x2018..0x201F) ||
+            code == 0x2022 ||
+            code == 0x2026 ||
+            code == 0x00B7 ||
+            (code in 0xFE30..0xFE4F)
+    }
+
+    private fun isAsciiWordChar(ch: Char): Boolean =
+        (ch in 'a'..'z') || (ch in 'A'..'Z') || (ch in '0'..'9')
+
+    private fun isCollapsibleAsciiPunct(ch: Char): Boolean =
+        ch == '(' || ch == ')' || ch == '[' || ch == ']' || ch == ':' || ch == '-' || ch == '/' || ch == '%'
+
+    private fun isGeneralAsciiPunct(ch: Char): Boolean =
+        ch.code in 0x21..0x7E && !isAsciiWordChar(ch)
+
+    internal fun fold(text: String): String {
+        val collapsed = text.trim().replace(Regex("\\s+"), " ")
+        if (collapsed.isEmpty()) return collapsed
+        val sb = StringBuilder(collapsed.length)
+        for (i in collapsed.indices) {
+            val ch = collapsed[i]
+            if (ch == ' ' && i > 0 && i + 1 < collapsed.length) {
+                val prev = collapsed[i - 1]
+                val next = collapsed[i + 1]
+                val dropSpace = (isCjkChar(prev) && isCjkChar(next)) ||
+                    (isCjkChar(prev) && isAsciiWordChar(next)) ||
+                    (isAsciiWordChar(prev) && isCjkChar(next)) ||
+                    (isCjkChar(prev) && isGeneralAsciiPunct(next)) ||
+                    (isGeneralAsciiPunct(prev) && isCjkChar(next)) ||
+                    (isCollapsibleAsciiPunct(prev) && (isAsciiWordChar(next) || isCollapsibleAsciiPunct(next))) ||
+                    ((isAsciiWordChar(prev) || isCollapsibleAsciiPunct(prev)) && isCollapsibleAsciiPunct(next))
+                if (dropSpace) continue
+            }
+            sb.append(ch)
+        }
+        return sb.toString()
+    }
 }
 
 /**
@@ -440,6 +601,8 @@ class DraftSendGuard(
      * conversation between the check and the card is refused rather than rebound.
      */
     private val conversationMatches: ((ConversationRef?) -> Boolean)? = null,
+    private val weChatIdentity: ((Observation) -> WeChatBoundIdentity?)? = null,
+    private val requireStrongWeChatIdentity: Boolean = false,
 ) : SendGuard {
 
     override fun isSend(request: ActionRequest, observation: Observation): Boolean =
@@ -466,7 +629,8 @@ class DraftSendGuard(
         } else if (!handsOff() && approval?.authResult != dev.pocketagent.contracts.AuthResult.SUCCESS) {
             return SendProblem.NotApproved
         }
-        val verdict = when (val check = SendEvidence.verifyDraft(draft, fresh, conversations)) {
+        val identity = if (draft.pkg == WeChatConversation.PACKAGE) weChatIdentity?.invoke(fresh) else null
+        val verdict = when (val check = SendEvidence.verifyDraft(draft, fresh, conversations, identity, requireStrongWeChatIdentity)) {
             SendCheck.Passed -> null
             is SendCheck.Refused -> check.problem
         }
@@ -631,8 +795,8 @@ class SendLedger(
     fun approvalSnapshot(draft: ApprovedSend, origin: ApprovalOrigin = ApprovalOrigin.Unknown): Boolean =
         synchronized(lock) {
             val key = draft.ledgerKey
-            if (read(key) != null) return synchronized(lock) { true }
-            put(key, encode("approving", bodyKeyOf(draft), draft.runId, origin.name))
+            if (read(key) != null) return true
+            put(key, encode("approving", bodyKeyOf(draft), draft.runId, origin.name, clock()))
         }
 
     /**
@@ -652,9 +816,13 @@ class SendLedger(
         bubbles: BubbleReader = BubbleReader.ByRef,
     ): DispatchBegin =
         synchronized(lock) {
+            pruneExpiredSettledLocked()
             val key = draft.ledgerKey
             val existing = read(key)
-            val conflicting = records().any { it.key != key && it.blocks && (it.bodyKey.isEmpty() || it.bodyKey == bodyKeyOf(draft)) }
+            val draftBodyKey = bodyKeyOf(draft)
+            val conflicting = records().any {
+                it.key != key && it.blocks && it.bodyKey.isNotEmpty() && it.bodyKey == draftBodyKey
+            }
             if (conflicting || existing?.state?.isBlocking == true || existing?.state is State.Settled) {
                 return DispatchBegin.Refused(SendProblem.AlreadyPending)
             }
@@ -666,7 +834,7 @@ class SendLedger(
                     ?: return DispatchBegin.Refused(SendProblem.LedgerUnavailable)
             } else null
             when {
-                put(key, encode("dispatching", bodyKeyOf(draft), draft.runId, origin.name), proof) -> DispatchBegin.Recorded(key)
+                put(key, encode("dispatching", draftBodyKey, draft.runId, origin.name, clock()), proof) -> DispatchBegin.Recorded(key)
                 else -> DispatchBegin.Refused(SendProblem.LedgerUnavailable)
             }
         }
@@ -681,6 +849,7 @@ class SendLedger(
      * check it.
      */
     fun record(key: String, result: DeliveryResult, draft: ApprovedSend? = null): Boolean = synchronized(lock) {
+        pruneExpiredSettledLocked()
         val existing = read(key)
         val settled = existing?.state as? State.Settled
         if (settled != null && settled.result != DeliveryResult.Unknown && settled.result != result) return false
@@ -688,7 +857,7 @@ class SendLedger(
         val run = existing?.runId?.takeIf { it.isNotEmpty() } ?: draft?.runId.orEmpty()
         val origin = existing?.extra.orEmpty().substringBefore('|')
         val source = if (result == DeliveryResult.Unknown) "" else ResolutionSource.ObservedScreen.name
-        val saved = put(key, encode(stateWire(result), body, run, "$origin|$source"))
+        val saved = put(key, encode(stateWire(result), body, run, "$origin|$source", clock()))
         if (saved && result != DeliveryResult.Unknown) store.remove("send.recovery.$key")
         saved
     }
@@ -727,7 +896,10 @@ class SendLedger(
      */
     fun conflicts(draft: ApprovedSend, exceptKey: String? = null): Boolean =
         synchronized(lock) {
-            records().any { it.key != exceptKey && it.blocks && (it.bodyKey.isEmpty() || it.bodyKey == bodyKeyOf(draft)) }
+            val draftBodyKey = bodyKeyOf(draft)
+            records().any {
+                it.key != exceptKey && it.blocks && it.bodyKey.isNotEmpty() && it.bodyKey == draftBodyKey
+            }
         }
 
     /** Which way the card was answered, when a record kept that fact. */
@@ -743,6 +915,20 @@ class SendLedger(
     fun unconfirmed(): List<String> = synchronized(lock) {
         records().filter { it.state == State.Dispatching || it.state == State.Settled(DeliveryResult.Unknown) }
             .map { it.key }
+    }
+
+    data class UnrecoverablePending(
+        val key: String,
+        val state: State,
+        val runId: String,
+        val recordedAtMs: Long,
+    )
+
+    /** Blocking records whose recovery snapshot is missing or undecryptable and thus require owner review. */
+    fun unrecoverablePending(): List<UnrecoverablePending> = synchronized(lock) {
+        records()
+            .filter { it.blocks && recoverySnapshot(it.key) == null }
+            .map { UnrecoverablePending(it.key, it.state, it.runId, it.timestampMillis) }
     }
 
     /** Missing, legacy or undecryptable evidence never removes an unresolved reservation. */
@@ -770,9 +956,57 @@ class SendLedger(
         val current = read(draft.ledgerKey) ?: return false
         if (!current.blocks || current.bodyKey != bodyKeyOf(draft) || recoverySnapshot(draft.ledgerKey)?.draft != draft) return false
         val extra = current.extra.substringBefore('|') + "|" + ResolutionSource.OwnerReview.name
-        val saved = put(draft.ledgerKey, encode(stateWire(result), current.bodyKey, current.runId, extra))
+        val saved = put(draft.ledgerKey, encode(stateWire(result), current.bodyKey, current.runId, extra, clock()))
         if (saved) store.remove("send.recovery.${draft.ledgerKey}")
         saved
+    }
+
+    /**
+     * Explicit owner-authenticated resolution for a blocking record whose recovery snapshot is missing or
+     * undecryptable (e.g., Android Keystore invalidated after lock-screen reset).
+     */
+    fun resolveUnrecoverableFromOwner(key: String, result: DeliveryResult): Boolean =
+        resolveUnrecoverableFromOwner(key, result, ownerConfirmed = true)
+
+    fun resolveUnrecoverableFromOwner(key: String, result: DeliveryResult, ownerConfirmed: Boolean): Boolean = synchronized(lock) {
+        if (!ownerConfirmed) return@synchronized false
+        if (result == DeliveryResult.Unknown) return@synchronized false
+        val current = read(key) ?: return@synchronized false
+        if (!current.blocks) return@synchronized false
+        if (recoverySnapshot(key) != null) return@synchronized false
+        val extra = current.extra.substringBefore('|') + "|" + ResolutionSource.OwnerReview.name
+        val saved = put(key, encode(stateWire(result), current.bodyKey, current.runId, extra, clock()))
+        if (saved) store.remove("send.recovery.$key")
+        saved
+    }
+
+    /** Removes settled (`Delivered` / `NotSent`) or orphaned `Approving` records older than [maxAgeMillis]; never drops unresolved blocks. */
+    fun pruneExpiredSettled(maxAgeMillis: Long = DEFAULT_SETTLED_RETENTION_MS): Int = synchronized(lock) {
+        pruneExpiredSettledLocked(maxAgeMillis)
+    }
+
+    private fun pruneExpiredSettledLocked(maxAgeMillis: Long = DEFAULT_SETTLED_RETENTION_MS): Int {
+        val rawIndex = store.get(KEY_INDEX) ?: return 0
+        val index = rawIndex.split('\n').filter { it.isNotBlank() }.toMutableSet()
+        if (index.isEmpty()) return 0
+        val nowMs = clock()
+        val expiredKeys = index.filter { key ->
+            val rec = read(key) ?: return@filter false
+            val isSettledTerminal = rec.state == State.Settled(DeliveryResult.Delivered) ||
+                rec.state == State.Settled(DeliveryResult.NotSent)
+            val isOrphanedApproving = rec.state == State.Approving
+            (isSettledTerminal || isOrphanedApproving) &&
+                rec.timestampMillis > 0L &&
+                (nowMs - rec.timestampMillis) > maxAgeMillis
+        }
+        if (expiredKeys.isEmpty()) return 0
+        index.removeAll(expiredKeys.toSet())
+        if (!store.putAll(mapOf(KEY_INDEX to index.joinToString("\n")))) return 0
+        expiredKeys.forEach { k ->
+            store.remove(prefix + k)
+            store.remove("send.recovery.$k")
+        }
+        return expiredKeys.size
     }
 
     /**
@@ -803,6 +1037,7 @@ class SendLedger(
         val bodyKey: String,
         val runId: String,
         val extra: String,
+        val timestampMillis: Long = 0L,
     ) {
         /** A record that says "may have gone, unproven" — the only kind that blocks an identical new send. */
         val blocks: Boolean
@@ -851,6 +1086,7 @@ class SendLedger(
             },
             runId = parts.getOrNull(2).orEmpty(),
             extra = if (parts.size >= 5) parts.getOrNull(3).orEmpty() else "",
+            timestampMillis = parts.getOrNull(4)?.toLongOrNull() ?: 0L,
         )
     }
 
@@ -862,6 +1098,7 @@ class SendLedger(
 
         /** [prefix] holds the other end of the key: an index, because the store cannot list its own keys. */
         const val KEY_INDEX = "send.index"
+        const val DEFAULT_SETTLED_RETENTION_MS = 30L * 24 * 60 * 60 * 1000
 
         fun stateWire(result: DeliveryResult): String = when (result) {
             DeliveryResult.Delivered -> "delivered"
@@ -870,11 +1107,17 @@ class SendLedger(
         }
 
         /** Keep ordinary records readable by an older APK; only ambiguous routes need new framing. */
-        fun encode(state: String, bodyKey: String, runId: String, extra: String): String {
+        fun encode(
+            state: String,
+            bodyKey: String,
+            runId: String,
+            extra: String,
+            timestampMillis: Long = System.currentTimeMillis(),
+        ): String {
             val framed = if ('@' in bodyKey) {
                 "b64:" + java.util.Base64.getEncoder().encodeToString(bodyKey.toByteArray(Charsets.UTF_8))
             } else bodyKey
-            return "$state@$framed@$runId@$extra@${System.currentTimeMillis()}"
+            return "$state@$framed@$runId@$extra@$timestampMillis"
         }
 
         /**

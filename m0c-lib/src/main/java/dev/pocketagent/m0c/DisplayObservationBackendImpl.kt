@@ -1,12 +1,72 @@
 package dev.pocketagent.m0c
 
+import dev.pocketagent.contracts.Bounds
+import dev.pocketagent.contracts.Capability
+import dev.pocketagent.contracts.CapabilityStatus
 import dev.pocketagent.contracts.DisplayObservationBackend
 import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.ObservationStamp
 import dev.pocketagent.contracts.Window
 import dev.pocketagent.contracts.displayProblem
+import dev.pocketagent.contracts.withoutBlockedApp
 import dev.pocketagent.contracts.WindowType
 import java.util.UUID
+
+/**
+ * Pure JVM builder for a rootless-window observation (F07): when Android withholds an accessibility node tree
+ * (`root == null`) for a protected/sensitive screen, a window whose package and pixel bounds are still known is
+ * returned with `treeProblem = null` and `elements = emptyList()` so the loop's OCR fallback can read the frame.
+ */
+internal object RootlessObservation {
+    fun build(
+        taskId: String,
+        epoch: Long,
+        capturedAt: Long,
+        generation: Long,
+        contentVersion: Long,
+        incarnation: String,
+        displayId: Int,
+        rootlessApps: List<CapturedWindow>,
+        imeWindows: List<Window> = emptyList(),
+        capabilities: List<Capability> = emptyList(),
+    ): Observation? {
+        if (rootlessApps.isEmpty()) return null
+        if (rootlessApps.any { it.displayId != displayId }) return null
+        val appWindows = rootlessApps.mapNotNull { w ->
+            val bounds = Bounds.orNull(w.rootLeft, w.rootTop, w.rootRight, w.rootBottom)
+                ?.takeIf { it.right > it.left && it.bottom > it.top }
+                ?: return@mapNotNull null
+            Window(
+                pkg = w.pkg,
+                type = WindowType.APPLICATION,
+                ownedByUs = false,
+                activity = w.activity,
+                windowId = w.windowId,
+                displayId = displayId,
+                bounds = bounds,
+            )
+        }
+        if (appWindows.isEmpty()) return null
+        val validIme = imeWindows.filter {
+            it.displayId == displayId && it.type == WindowType.INPUT_METHOD && it.bounds != null
+        }
+        val obs = Observation(
+            taskId = taskId,
+            epoch = epoch,
+            capturedAt = capturedAt,
+            generation = generation,
+            contentVersion = contentVersion,
+            incarnation = incarnation,
+            displayId = displayId,
+            windows = appWindows + validIme,
+            elements = emptyList(),
+            treeProblem = null,
+            capabilities = capabilities,
+        ).withoutBlockedApp()
+        if (obs.displayProblem(displayId) != null) return null
+        return obs
+    }
+}
 
 /**
  * VD-MB-S3 round 2: the observation backend a virtual display gets.
@@ -79,14 +139,40 @@ class DisplayObservationBackend(
         // backend already uses for its own waits.
         val deadline = System.currentTimeMillis() + timeoutMillis
         var captured = service.tryCaptureAppWindowsOn(displayId)
-        // A window whose `root` is null is not an empty display and waiting cannot hand it a tree. The platform
-        // withheld the window's content, which is the fact the loop needs; spending the eight-second cold-start
-        // ceiling on it made the vivo run look like a dead screen. This early answer carries the cause.
+        // A window whose `root` is null is not an empty display and waiting cannot hand it a tree. When the
+        // platform withholds the node tree on a protected/sensitive screen (F07), keep the window's package and
+        // bounds with `treeProblem = null` so the OCR fallback can read the screen; only when neither package nor
+        // bounds can be resolved does it fall back to `window_without_root`.
         if (captured.isEmpty() && service.lastCaptureRootless &&
             dev.pocketagent.m0c.display.DisplayReads.onEmptyCapture(
                 displayPresent, elapsedMs = 0, ceilingMs = timeoutMillis, rootMissing = true,
             ) == dev.pocketagent.m0c.display.DisplayReads.ReadAction.ReturnEmpty
         ) {
+            val rootless = service.captureRootlessAppWindowsOn(displayId, targetPkg)
+            if (rootless.isNotEmpty()) {
+                val imeWindows = service.captureInputMethodWindowsOn(displayId)
+                val nextGen = ++generation
+                contentVersion = service.currentContentVersion()
+                val built = RootlessObservation.build(
+                    taskId = taskId,
+                    epoch = epoch,
+                    capturedAt = System.currentTimeMillis(),
+                    generation = nextGen,
+                    contentVersion = contentVersion,
+                    incarnation = incarnation,
+                    displayId = displayId,
+                    rootlessApps = rootless,
+                    imeWindows = imeWindows,
+                )
+                if (built != null) {
+                    stamp = built.stamp()
+                    android.util.Log.i(
+                        "M0C",
+                        "vd-observe display=$displayId rootless_with_bounds windows=${built.windows.joinToString { it.pkg }}; allowing ocr",
+                    )
+                    return built
+                }
+            }
             stamp = null
             android.util.Log.i(
                 "M0C",
@@ -120,6 +206,33 @@ class DisplayObservationBackend(
         // while an empty inventory means nothing is on the display at all. Both end as "not observable" here —
         // there is genuinely nothing to read — but the reason travels in the log instead of being guessed.
         if (captured.isEmpty()) {
+            if (service.lastCaptureRootless) {
+                val rootless = service.captureRootlessAppWindowsOn(displayId, targetPkg)
+                if (rootless.isNotEmpty()) {
+                    val imeWindows = service.captureInputMethodWindowsOn(displayId)
+                    val nextGen = ++generation
+                    contentVersion = service.currentContentVersion()
+                    val built = RootlessObservation.build(
+                        taskId = taskId,
+                        epoch = epoch,
+                        capturedAt = System.currentTimeMillis(),
+                        generation = nextGen,
+                        contentVersion = contentVersion,
+                        incarnation = incarnation,
+                        displayId = displayId,
+                        rootlessApps = rootless,
+                        imeWindows = imeWindows,
+                    )
+                    if (built != null) {
+                        stamp = built.stamp()
+                        android.util.Log.i(
+                            "M0C",
+                            "vd-observe display=$displayId rootless_with_bounds_after_wait windows=${built.windows.joinToString { it.pkg }}; allowing ocr",
+                        )
+                        return built
+                    }
+                }
+            }
             stamp = null
             android.util.Log.i(
                 "M0C",
@@ -172,7 +285,7 @@ class DisplayObservationBackend(
         )
         // The chosen window goes last: the planning layer takes the last application window as the foreground
         // one and keeps only its elements, so any other order hands it a window whose elements were never read.
-        val windows = (captured.filter { it !== active } + active).map {
+        val appWindows = (captured.filter { it !== active } + active).map {
             Window(
                 pkg = it.pkg,
                 type = WindowType.APPLICATION,
@@ -180,8 +293,11 @@ class DisplayObservationBackend(
                 activity = it.activity,
                 windowId = it.windowId,
                 displayId = displayId,
+                bounds = Bounds.orNull(it.rootLeft, it.rootTop, it.rootRight, it.rootBottom),
             )
         }
+        val imeWindows = service.captureInputMethodWindowsOn(displayId)
+        val windows = appWindows + imeWindows
         val nextGeneration = ++generation
         contentVersion = service.currentContentVersion()
         val observation = Observation(
@@ -195,7 +311,7 @@ class DisplayObservationBackend(
             windows = windows,
             elements = elements,
             capabilities = emptyList(),
-        )
+        ).withoutBlockedApp()
         if (observation.displayProblem(displayId) != null) {
             stamp = null
             return empty(taskId, epoch)

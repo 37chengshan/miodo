@@ -173,7 +173,7 @@ class WeChatNoTreeMatrixTest {
     @Test
     fun aLongWrappedDraftIsOneBodyAndSurvivesAKeyboardMove() {
         val page = page(draft = listOf("这是很长的一段", "跨了两行的草稿"))
-        assertEquals("这是很长的一段 跨了两行的草稿", dev.pocketagent.engine.ObservationFacts.body(page, pkg))
+        assertEquals("这是很长的一段跨了两行的草稿", dev.pocketagent.engine.ObservationFacts.body(page, pkg))
         assertTrue(WeChatConversation.read(page) is ConversationRead.Found)
         assertTrue(WeChatConversation.sendable(page))
         val moved = page.copy(elements = page.elements.map { e ->
@@ -181,8 +181,67 @@ class WeChatNoTreeMatrixTest {
                 e.copy(bounds = Bounds(e.bounds.left, e.bounds.top - 200, e.bounds.right, e.bounds.bottom - 200))
             } else e
         })
-        assertEquals("这是很长的一段 跨了两行的草稿", dev.pocketagent.engine.ObservationFacts.body(moved, pkg))
+        assertEquals("这是很长的一段跨了两行的草稿", dev.pocketagent.engine.ObservationFacts.body(moved, pkg))
         assertTrue(WeChatConversation.read(moved) is ConversationRead.Found)
+    }
+
+    @Test
+    fun multilineChineseAndMixedCjkAsciiDraftsDeliverCleanlyWithoutUnknownLock() {
+        // C6a: 2-line Chinese draft vs 2-line outgoing bubble must match as Delivered.
+        val before2LineChinese = page(draft = listOf("请帮我把明天上午九点的", "会议改到十点半"))
+        val after2LineChinese = OcrObservation.from(
+            Observation(
+                taskId = "run-1", epoch = 1L, capturedAt = now, generation = 2, contentVersion = 2,
+                incarnation = "inc", displayId = 4,
+                windows = listOf(Window(pkg, WindowType.APPLICATION, windowId = 10, displayId = 4)),
+                elements = emptyList(),
+            ),
+            Window(pkg, WindowType.APPLICATION, windowId = 10, displayId = 4),
+            listOf(
+                OcrLine("妈妈", listOf(270, 80, 810, 160)),
+                OcrLine("请帮我把明天上午九点的", listOf(320, 600, 1040, 650)),
+                OcrLine("会议改到十点半", listOf(320, 665, 860, 715)),
+                OcrLine("发送", listOf(930, 2180, 1040, 2240)),
+            ),
+        )
+        assertEquals(
+            DeliveryResult.Delivered,
+            SendEvidence.classifyPostSend(
+                before2LineChinese,
+                after2LineChinese,
+                approved(body = "请帮我把明天上午九点的会议改到十点半"),
+                bubbles = BubbleReader.byEvidence { it.chatEvidence },
+                conversations = ConversationReader { WeChatConversation.read(it) },
+            ),
+        )
+
+        // C6b: CJK + ASCII mixed wrap with different line-break positions must match as Delivered.
+        val beforeMixed = page(draft = listOf("请帮我把明天上午九点的API", "评审改到3点"))
+        val afterMixed = OcrObservation.from(
+            Observation(
+                taskId = "run-1", epoch = 1L, capturedAt = now, generation = 2, contentVersion = 2,
+                incarnation = "inc", displayId = 4,
+                windows = listOf(Window(pkg, WindowType.APPLICATION, windowId = 10, displayId = 4)),
+                elements = emptyList(),
+            ),
+            Window(pkg, WindowType.APPLICATION, windowId = 10, displayId = 4),
+            listOf(
+                OcrLine("妈妈", listOf(270, 80, 810, 160)),
+                OcrLine("请帮我把明天上午九点的", listOf(320, 600, 1040, 650)),
+                OcrLine("API评审改到3点", listOf(320, 665, 920, 715)),
+                OcrLine("发送", listOf(930, 2180, 1040, 2240)),
+            ),
+        )
+        assertEquals(
+            DeliveryResult.Delivered,
+            SendEvidence.classifyPostSend(
+                beforeMixed,
+                afterMixed,
+                approved(body = "请帮我把明天上午九点的API评审改到3点"),
+                bubbles = BubbleReader.byEvidence { it.chatEvidence },
+                conversations = ConversationReader { WeChatConversation.read(it) },
+            ),
+        )
     }
 
     @Test
@@ -280,5 +339,102 @@ class WeChatNoTreeMatrixTest {
         val recovery = dev.pocketagent.agent.crossapp.PendingSendRecovery(dev.pocketagent.agent.crossapp.SendLedger(store, { now }))
         assertTrue(recovery.pending().contains(first.ledgerKey))
         assertTrue(recovery.blocks(approved().copy(runId = "run-9", approvalId = "ap-9")))
+    }
+
+    @Test
+    fun multilineChineseAndMixedEnglishOutgoingBubblesClusterToDelivered() {
+        val chineseMsg = "请帮我把明天上午九点半的季度评审会议改到下午两点半并同步给参会同事"
+        val beforeChinese = page(draft = listOf(chineseMsg))
+        val afterChineseLines = listOf(
+            OcrLine("妈妈", listOf(270, 80, 810, 160)),
+            OcrLine("请帮我把明天上午九点半的季度评审", listOf(320, 600, 1040, 650)),
+            OcrLine("会议改到下午两点半并同步给参会同事", listOf(320, 665, 1040, 715)),
+            OcrLine("发送", listOf(930, 2180, 1040, 2240)),
+        )
+        val afterChinese = OcrObservation.from(
+            Observation(
+                taskId = "run-1", epoch = 1L, capturedAt = now, generation = 2, contentVersion = 2,
+                incarnation = "inc", displayId = 4,
+                windows = listOf(Window(pkg, WindowType.APPLICATION, windowId = 10, displayId = 4)),
+                elements = emptyList(),
+            ),
+            Window(pkg, WindowType.APPLICATION, windowId = 10, displayId = 4),
+            afterChineseLines,
+        )
+        assertEquals(
+            DeliveryResult.Delivered,
+            SendEvidence.classifyPostSend(
+                beforeChinese, afterChinese, approved(body = chineseMsg),
+                bubbles = BubbleReader.byEvidence { it.chatEvidence },
+                conversations = ConversationReader { WeChatConversation.read(it) },
+            ),
+        )
+
+        val englishMsg = "Please move tomorrow's design review to 2pm"
+        val beforeEnglish = page(draft = listOf("Please move tomorrow's", "design review to 2pm"))
+        val afterEnglish = OcrObservation.from(
+            Observation(
+                taskId = "run-1", epoch = 1L, capturedAt = now, generation = 2, contentVersion = 2,
+                incarnation = "inc", displayId = 4,
+                windows = listOf(Window(pkg, WindowType.APPLICATION, windowId = 10, displayId = 4)),
+                elements = emptyList(),
+            ),
+            Window(pkg, WindowType.APPLICATION, windowId = 10, displayId = 4),
+            listOf(
+                OcrLine("妈妈", listOf(270, 80, 810, 160)),
+                OcrLine("Please move tomorrow's", listOf(340, 600, 1040, 650)),
+                OcrLine("design review to 2pm", listOf(340, 665, 960, 715)),
+                OcrLine("发送", listOf(930, 2180, 1040, 2240)),
+            ),
+        )
+        assertEquals(
+            DeliveryResult.Delivered,
+            SendEvidence.classifyPostSend(
+                beforeEnglish, afterEnglish, approved(body = englishMsg),
+                bubbles = BubbleReader.byEvidence { it.chatEvidence },
+                conversations = ConversationReader { WeChatConversation.read(it) },
+            ),
+        )
+    }
+
+    @Test
+    fun chineseGeneralAndAsciiPunctuationWrapsDeliverCleanlyWithoutUnknownLock() {
+        val cases = listOf(
+            listOf("请确认“", "明天见”") to "请确认“明天见”",
+            listOf("项目——", "评审开始") to "项目——评审开始",
+            listOf("请准时…", "不要迟到") to "请准时…不要迟到",
+            listOf("张三·", "李四通知") to "张三·李四通知",
+            listOf("请看(", "附件)") to "请看(附件)",
+            listOf("ID:", "12345") to "ID:12345",
+            listOf("11-", "30号开会") to "11-30号开会",
+        )
+        for ((draftLines, singleLineBubble) in cases) {
+            val before = page(draft = draftLines)
+            val after = OcrObservation.from(
+                Observation(
+                    taskId = "run-1", epoch = 1L, capturedAt = now, generation = 2, contentVersion = 2,
+                    incarnation = "inc", displayId = 4,
+                    windows = listOf(Window(pkg, WindowType.APPLICATION, windowId = 10, displayId = 4)),
+                    elements = emptyList(),
+                ),
+                Window(pkg, WindowType.APPLICATION, windowId = 10, displayId = 4),
+                listOf(
+                    OcrLine("妈妈", listOf(270, 80, 810, 160)),
+                    OcrLine(singleLineBubble, listOf(320, 600, 1040, 650)),
+                    OcrLine("发送", listOf(930, 2180, 1040, 2240)),
+                ),
+            )
+            assertEquals(
+                "wrapped draft $draftLines must match single-line bubble '$singleLineBubble' as Delivered",
+                DeliveryResult.Delivered,
+                SendEvidence.classifyPostSend(
+                    before,
+                    after,
+                    approved(body = singleLineBubble),
+                    bubbles = BubbleReader.byEvidence { it.chatEvidence },
+                    conversations = ConversationReader { WeChatConversation.read(it) },
+                ),
+            )
+        }
     }
 }

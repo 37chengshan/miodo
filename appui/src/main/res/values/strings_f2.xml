@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- F20 VoiceHold & Call minimize / audio routes & Capsule -->
+    <string name="voice_hold_cancel">取消</string>
+    <string name="voice_hold_send">发送</string>
+    <string name="voice_hold_hint_draft">松手转文字 · 左滑取消 · 上滑或右滑发送</string>
+    <string name="voice_hold_hint_send">松手直接发送</string>
+    <string name="voice_hold_hint_cancel">松手取消录音</string>
+    <string name="voice_hold_sending">正在识别并发送…</string>
+    <string name="voice_bar_transcribing">正在识别语音…</string>
+    <string name="voice_hold_mic_busy">通话正在占用麦克风，无法启动语音输入</string>
+    <string name="voice_hold_rec_failed">麦克风启动失败，请重试</string>
+    <string name="voice_hold_asr_failed">语音识别失败</string>
+    <string name="voice_hold_tap_close">点击空白处关闭</string>
+
+    <string name="call_minimize">收起为悬浮通话条</string>
+    <string name="call_resume">继续对话</string>
+    <string name="call_route_earpiece">听筒</string>
+    <string name="call_route_speaker">免提</string>
+    <string name="call_route_bluetooth">蓝牙</string>
+
+    <string name="capsule_overlay_sub">在无障碍服务中以悬浮胶囊展示后台运行进度，无需额外悬浮窗权限</string>
+    <string name="capsule_a11y_hint">请先在系统设置中开启无障碍服务，悬浮胶囊将在切换应用时自动出现</string>
+    <string name="live_holding_app">后台保持中：%1$s</string>
+
+    <!-- F21 Settings navigation entries -->
+    <string name="settings_memory">记忆</string>
+    <string name="settings_routines">常用路线</string>
+    <string name="settings_backup">备份与恢复</string>
+    <string name="delete">删除</string>
+    <string name="care_wireless_adb">Wi-Fi 变化时自动重连无线调试</string>
+    <string name="care_auto_read_pairing">允许无障碍自动读取无线调试配对码</string>
+    <string name="folders_revoke_title">确认取消文件夹授权？</string>
+
+    <!-- F21 Appearance: Reasoning Display Mode -->
+    <string name="look_reasoning_mode">思考展示方式</string>
+    <string name="look_reasoning_mode_footer">控制任务执行过程中思考气泡的默认展开形态</string>
+    <string name="look_reasoning_stream">单行流</string>
+    <string name="look_reasoning_expanded">展开</string>
+    <string name="look_reasoning_compact">精简</string>
+
+    <!-- F21 MemoryPage -->
+    <string name="memory_footer">仅记录你明确交代记住的偏好与事实，不会包含密码或密钥</string>
+    <string name="memory_search_hint">搜索记忆或应用…</string>
+    <string name="memory_add_hint">添加一条长期记忆…</string>
+    <string name="memory_add_action">记住</string>
+    <string name="memory_about_you">关于你</string>
+    <string name="memory_empty">还没有保存任何记忆</string>
+    <string name="memory_search_empty">没有匹配的记忆</string>
+    <string name="memory_clear_all">清空</string>
+    <string name="memory_clear_title">清空全部记忆？</string>
+    <string name="memory_clear_body">将永久清除所有已记住的偏好与事实，此操作不可撤销。</string>
+    <string name="memory_clear_confirm">清空全部</string>
+    <string name="memory_edit_title">编辑记忆</string>
+    <string name="memory_pin">锁定置顶</string>
+    <string name="memory_unpin">取消锁定</string>
+    <string name="memory_pinned_badge">已锁定</string>
+    <string name="memory_deleted_banner">已删除「%1$s」</string>
+    <string name="memory_undo">撤销</string>
+    <string name="memory_sensitive_refused">包含敏感凭据信息，已拒绝写入记忆</string>
+    <string name="memory_full_refused">记忆条目数量已达上限</string>
+
+    <!-- F21 RoutinesPage -->
+    <string name="routines_switch_footer">开启回放后，相似任务会优先沿用已学路线以减少模型步骤；连续失败 2 次将自动标为已失效。</string>
+    <string name="routines_replay_toggle">优先回放已学路线</string>
+    <string name="routines_replay_sub">命中历史成功路径时自动复用操作步骤</string>
+    <string name="routines_record_toggle">记录新任务路线</string>
+    <string name="routines_record_sub">任务成功完成后提炼可复用的操作路径</string>
+    <string name="routines_list_header">已记录路线</string>
+    <string name="routines_stale_hint">当应用改版导致连续 2 次回放失配时，路线会自动停机保护，可重新启用或删除。</string>
+    <string name="routines_empty">暂无已记录的常用路线</string>
+    <string name="routines_any_app">通用</string>
+    <string name="routines_stale">已失效</string>
+    <string name="routines_meta">%1$s · %2$d 步 · 成功 %3$d 次</string>
+    <string name="routines_run">运行</string>
+    <string name="routines_delete_title">删除该常用路线？</string>
+
+    <!-- F21 BackupPage -->
+    <string name="backup_export_section">导出备份</string>
+    <string name="backup_export_action">导出全量备份压缩包</string>
+    <string name="backup_export_sub">包含模型配置、记忆、路线与偏好（已自动排除无线调试私钥）</string>
+    <string name="backup_export_footer">备份文件中可能包含用于恢复账号的 API Key 明文，请妥善保管并勿随意分享。</string>
+    <string name="backup_export_ok">已导出 %1$d 项数据（含 %2$d 条凭据）</string>
+    <string name="backup_export_fail">导出失败，请检查存储空间或文件权限</string>
+    <string name="backup_import_section">导入恢复</string>
+    <string name="backup_import_action">从备份文件恢复…</string>
+    <string name="backup_import_sub">导入后将使用本机 KeyStore 重新加密密钥</string>
+    <string name="backup_import_footer">无线调试配对密钥与设备唯一凭据不会覆盖导入，保障设备连接安全。</string>
+    <string name="backup_import_confirm_title">确认恢复备份？</string>
+    <string name="backup_import_confirm_with_keys">检测到备份包内含 API Key，继续导入将覆盖本地模型配置与对应记忆，并使用本机 KeyStore 重新加密保存。</string>
+    <string name="backup_import_confirm_no_keys">将从备份包恢复本地设置、记忆与常用路线，确认继续？</string>
+    <string name="backup_import_confirm_btn">确认恢复</string>
+    <string name="backup_import_ok">恢复完成：写入 %1$d 个文件，重加密 %2$d 条密钥</string>
+    <string name="backup_import_fail">备份文件无效或导入失败</string>
+
+    <!-- F21 RunTimelineSheet -->
+    <string name="timeline_title">执行时间线</string>
+    <string name="timeline_export">导出</string>
+    <string name="timeline_summary">执行概览</string>
+    <string name="timeline_steps_count">步骤数</string>
+    <string name="timeline_latency">模型耗时</string>
+    <string name="timeline_tokens">Token 消耗（入 / 出）</string>
+    <string name="timeline_tokens_unknown">未上报</string>
+    <string name="timeline_steps_header">步骤明细与关键帧</string>
+    <string name="timeline_empty">暂无记录步骤</string>
+    <string name="timeline_frame_preview">步骤截图预览</string>
+
+    <!-- F21 Quick Settings Tile & App Shortcuts -->
+    <string name="tile_capsule_label">喵办</string>
+    <string name="tile_capsule_on">悬浮胶囊就绪</string>
+    <string name="tile_capsule_off">胶囊已暂停</string>
+    <string name="tile_capsule_need_a11y">需开启无障碍</string>
+    <string name="shortcut_new_task_short">新建任务</string>
+    <string name="shortcut_new_task_long">打开喵办下达新任务</string>
+    <string name="shortcut_settings_short">设置</string>
+    <string name="shortcut_settings_long">打开喵办设置与模型配置</string>
+    <string name="shortcut_routines_short">定时与路线</string>
+    <string name="shortcut_routines_long">查看定时计划与常用路线</string>
+</resources>

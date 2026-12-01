@@ -1,256 +1,275 @@
 package dev.pocketagent.appui
 
-import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
-import android.graphics.PixelFormat
-import android.provider.Settings
-import android.view.Gravity
-import android.view.WindowManager
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
-import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.LifecycleRegistry
-import androidx.lifecycle.setViewTreeLifecycleOwner
-import androidx.savedstate.SavedStateRegistryController
-import androidx.savedstate.SavedStateRegistryOwner
-import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import android.view.MotionEvent
+import android.view.VelocityTracker
+import android.view.ViewConfiguration
+import android.widget.FrameLayout
 import dev.pocketagent.agent.AgentSession
 import dev.pocketagent.agent.LiveFrame
 import dev.pocketagent.agent.Row
+import dev.pocketagent.agent.ScreenActual
 import dev.pocketagent.agent.StepState
 import dev.pocketagent.agent.TaskState
-import dev.pocketagent.appui.glass.rememberReducedMotion
-import androidx.compose.ui.graphics.Color
-import dev.pocketagent.appui.ui.AppearancePrefs
-import dev.pocketagent.appui.ui.MiodoTheme
-import dev.pocketagent.appui.ui.ThemeMode
-import dev.pocketagent.appui.ui.liveFormMotion
-import dev.pocketagent.appui.ui.LiveCapsule
-import dev.pocketagent.appui.ui.LiveMiniWindow
-import dev.pocketagent.appui.ui.LiveStatus
-import dev.pocketagent.appui.ui.Tint
-import dev.pocketagent.appui.ui.withAccent
+import dev.pocketagent.m0c.AppLocale
+import dev.pocketagent.m0c.M0cService
+import dev.pocketagent.m0c.ui.CapsuleCallbacks
+import dev.pocketagent.m0c.ui.CapsuleFollowUpMode
+import dev.pocketagent.m0c.ui.CapsuleHostState
+import dev.pocketagent.m0c.ui.CapsulePhase
+import dev.pocketagent.m0c.ui.CapsuleStep
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /** Asks the chat page to open the full-screen live viewer (the overlay was tapped from another app). */
 object LiveRequests { val open = MutableStateFlow(false) }
 
 /**
- * The live window when the owner leaves the app (VD-UI-ALIGN v1 C): the same mini window / capsule, drawn over other
- * apps, draggable, snapping to the nearer side. Shown only while a task runs on the agent's own screen (there is a
- * live picture), our screen is not showing, Android allows drawing over apps, and the owner has not turned it off.
- * Otherwise the task notification is the fallback. It sits on the owner's screen, never on the agent's display.
+ * Coordinates M2's unified accessibility capsule host ([M0cService.capsuleHost]) between virtual-display
+ * ([LiveOverlay]) and main-screen ([MainScreenBall]) observers so state transitions never overwrite each other.
+ */
+internal object CapsuleHostCoordinator {
+    enum class Source { None, Virtual, Main }
+
+    @Volatile
+    private var owner: Source = Source.None
+
+    fun bind(session: AgentSession, openApp: () -> Unit) {
+        val host = M0cService.instance?.capsuleHost ?: return
+        host.bindCallbacks(
+            object : CapsuleCallbacks {
+                override fun onTogglePause() = session.stop()
+                override fun onStop() = session.stop()
+                override fun onHandBack() {
+                    if (session.waitingForOwner.value != null) {
+                        session.ownerHandled()
+                    } else {
+                        session.closeScreen()
+                    }
+                }
+                override fun onSelectOption(optionId: String) {
+                    when (optionId) {
+                        "done" -> session.ownerHandled()
+                        "finish" -> session.ownerFinished()
+                        "skip" -> session.ownerSkipped()
+                        "takeover" -> session.takeOver()
+                        "stop" -> session.stop()
+                    }
+                }
+                override fun onOpenApp() = openApp()
+                override fun onCaptureScreenshot() {
+                    val bmp = session.liveFrame.value?.image
+                    val bytes = if (bmp != null && !bmp.isRecycled) {
+                        java.io.ByteArrayOutputStream().use { out ->
+                            bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                            out.toByteArray()
+                        }
+                    } else {
+                        null
+                    }
+                    host.updateScreenshot(bytes)
+                }
+                override fun onSendFollowUp(text: String, mode: CapsuleFollowUpMode) {
+                    val trimmed = text.trim()
+                    if (trimmed.isEmpty()) return
+                    if (mode == CapsuleFollowUpMode.STEER && session.steer(trimmed)) return
+                    session.send(trimmed)
+                }
+            },
+        )
+    }
+
+    fun publishRunning(
+        source: Source,
+        task: Row.Task,
+        stepText: String,
+        needsYou: Boolean,
+    ) {
+        owner = source
+        val host = M0cService.instance?.capsuleHost ?: return
+        val phase = if (needsYou) CapsulePhase.WAITING_OWNER else CapsulePhase.RUNNING
+        val mappedSteps = task.steps.mapIndexed { idx, step ->
+            CapsuleStep(
+                title = step.text,
+                done = step.state == StepState.Done,
+                current = idx == task.steps.lastIndex && step.state != StepState.Done,
+            )
+        }
+        host.publish(
+            CapsuleHostState(
+                phase = phase,
+                taskTitle = task.title,
+                currentAction = stepText,
+                steps = mappedSteps,
+                canHandBack = needsYou,
+            ),
+        )
+    }
+
+    fun publishFinish(source: Source, ok: Boolean, text: String) {
+        if (owner != source && owner != Source.None) return
+        owner = Source.None
+        val host = M0cService.instance?.capsuleHost ?: return
+        host.publish(
+            CapsuleHostState(
+                phase = if (ok) CapsulePhase.COMPLETED else CapsulePhase.FAILED,
+                statusMessage = text,
+            ),
+        )
+    }
+
+    fun hide(source: Source) {
+        if (owner != source && owner != Source.None) return
+        owner = Source.None
+        M0cService.instance?.capsuleHost?.hide()
+    }
+}
+
+/**
+ * Unified accessibility-overlay capsule binding for tasks running on a virtual display while the user leaves Miodo.
+ *
+ * Replaces the legacy `TYPE_APPLICATION_OVERLAY` WindowManager path (`SYSTEM_ALERT_WINDOW`) with M2's unified
+ * `TYPE_ACCESSIBILITY_OVERLAY` host (`M0cService.instance?.capsuleHost` / `capsuleUi`), eliminating overlay permission friction.
  */
 class LiveOverlay(context: Context) {
     private val ctx = context.applicationContext
-    private val wm = ctx.getSystemService(WindowManager::class.java)
-    private var view: DragFrame? = null
-    private var owner: Owner? = null
-    private var edgeAnimator: EdgeSpring? = null
-    private var placed = false
-    private val placement = ctx.getSharedPreferences("live_placement", Context.MODE_PRIVATE)
-    /** Which side the owner last left it on; a resize (collapse/expand) keeps it against that side. */
-    private var rightSide by mutableStateOf(placement.getBoolean("overlay_right", true))
-    private val params = WindowManager.LayoutParams(
-        WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-        PixelFormat.TRANSLUCENT,
-    ).apply { gravity = Gravity.TOP or Gravity.START; title = "Miodo live" }
-    private val frame = MutableStateFlow<LiveFrame?>(null)
-    private val stream = MutableStateFlow<dev.pocketagent.agent.LiveStream?>(null)
-    private val status = MutableStateFlow(LiveStatus(null, false))
-
-    private data class Overlaid(val ui: dev.pocketagent.agent.AgentUiState, val f: LiveFrame?, val inApp: Boolean, val held: dev.pocketagent.agent.AgentScreen?)
-    private var closeScreen: () -> Unit = {}
+    private var showingOnCapsule = false
 
     fun bind(session: AgentSession, shown: StateFlow<Boolean>) {
-        closeScreen = { session.closeScreen() }
         MainScope().launch {
-            // One combine carries the live pictures already sorted out, so a change of screen alone also closes the window.
-            val pictures = combine(session.liveFrame, session.liveStream, session.screenStatus) { f, s, screen -> livePictures(f, s, screen.actual) }
-            combine(session.state, pictures, shown, session.agentScreen) { ui, (f, s), inApp, held ->
-                stream.value = s; Overlaid(ui, f, inApp, held)
-            }.collect { (ui, f, inApp, held) ->
+            val pictures = combine(session.liveFrame, session.liveStream, session.screenStatus) { f, s, screen ->
+                livePictures(f, s, screen.actual)
+            }
+            combine(session.state, pictures, shown, session.agentScreen, session.screenStatus) { ui, (f, s), inApp, held, screen ->
+                Triple(ui, (f != null || s != null), Triple(inApp, held, screen.actual))
+            }.collect { (ui, hasPicture, meta) ->
+                val (inApp, held, actual) = meta
+                if (actual == ScreenActual.Main) {
+                    // Main-screen tasks are bound via MainScreenBall to the same accessibility capsule host.
+                    if (showingOnCapsule) {
+                        showingOnCapsule = false
+                        CapsuleHostCoordinator.hide(CapsuleHostCoordinator.Source.Virtual)
+                        M0cService.instance?.capsuleUi?.hideStep()
+                    }
+                    return@collect
+                }
+                val service = M0cService.instance ?: return@collect
+                val capsule = service.capsuleUi
+                CapsuleHostCoordinator.bind(session, ::openApp)
+                val localized = AppLocale.context(ctx)
                 val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task
-                val live = (f != null || stream.value != null) && task != null && (task.state == TaskState.Running || task.state == TaskState.NeedsYou)
-                // G6: a finished task that left its app open keeps a capsule up ("Notion 还开着"), closable from there.
-                if (!live && held != null && !inApp && allowed()) {
-                    frame.value = null
-                    status.value = LiveStatus(null, needsYou = false, holding = held.label)
-                    show(); return@collect
-                }
-                if (!live || inApp || !allowed()) { hide(); return@collect }
-                frame.value = f
-                status.value = LiveStatus(
-                    step = (task!!.steps.lastOrNull { it.state != StepState.Done } ?: task.steps.lastOrNull())?.text,
-                    needsYou = task.state == TaskState.NeedsYou || ui.waiting != null)
-                show()
-            }
-        }
-    }
+                val active = task != null && (task.state == TaskState.Running || task.state == TaskState.NeedsYou || task.state == TaskState.YourTurn)
+                val allowed = enabled(ctx) && !inApp
 
-    private fun allowed() = Settings.canDrawOverlays(ctx) && enabled(ctx)
-
-    private fun show() {
-        if (view != null) return
-        val dm = ctx.resources.displayMetrics
-        val edge = (12 * dm.density).roundToInt()
-        // First time on the right, a little below the top; after that wherever the owner left it.
-        if (!placed) { params.x = dm.widthPixels - ((112 + 20) * dm.density).roundToInt() - edge + (10 * dm.density).roundToInt(); params.y = (dm.heightPixels * placement.getFloat("overlay_y", .18f).coerceIn(0f, 1f)).roundToInt(); placed = true }
-        val o = Owner().also { owner = it }
-        val v = DragFrame(ctx)
-        v.onDragStart = { edgeAnimator?.cancel(); edgeAnimator = null }
-        v.onMove = { dx, dy ->
-            params.x += dx; params.y = (params.y + dy).coerceIn(0, (dm.heightPixels - v.height).coerceAtLeast(0))
-            runCatching { wm.updateViewLayout(v, params) }
-        }
-        v.onRelease = { vx ->
-            // feel: the side is where the window would coast to (x + v·0.5 s), so a flick toward the far side crosses.
-            rightSide = dev.pocketagent.appui.ui.Physics.project((params.x + v.width / 2).toFloat(), vx) > dm.widthPixels / 2
-            placement.edit().putBoolean("overlay_right", rightSide)
-                .putFloat("overlay_y", params.y.toFloat() / dm.heightPixels.coerceAtLeast(1)).apply()
-            snapTo(v, if (rightSide) dm.widthPixels - v.width - edge else edge, vx)
-        }
-        v.onResize = { w, h ->
-            if (!v.isDragging) {
-                edgeAnimator?.cancel()
-                edgeAnimator = null
-                params.x = if (rightSide) dm.widthPixels - w - edge else edge
-                params.y = params.y.coerceIn(0, (dm.heightPixels - h).coerceAtLeast(0))
-                if (v.isAttachedToWindow) runCatching { wm.updateViewLayout(v, params) }
-            }
-        }
-        v.setViewTreeLifecycleOwner(o); v.setViewTreeSavedStateRegistryOwner(o)
-        v.addView(ComposeView(ctx).apply {
-            setContent {
-                val look = remember { AppearancePrefs(ctx) }
-                val systemDark = isSystemInDarkTheme()
-                val dark = when (look.mode) {
-                    ThemeMode.System -> systemDark
-                    ThemeMode.Light -> false
-                    ThemeMode.Dark -> true
-                }
-                val t = Tint(dark).withAccent(look.accent)
-                MiodoTheme(dark = dark, tintOverride = t) {
-                    val f by frame.collectAsState()
-                    val s by status.collectAsState()
-                    val st by stream.collectAsState()
-                    OverlayBody(f, s, st, rightSide = rightSide, onOpen = ::openApp, onClose = { closeScreen() })
+                when {
+                    active && (hasPicture || actual == ScreenActual.Virtual) && allowed -> {
+                        val needsYou = task.state == TaskState.NeedsYou || task.state == TaskState.YourTurn || ui.waiting != null
+                        val stepText = if (needsYou) {
+                            localized.getString(R.string.ball_needs_you)
+                        } else {
+                            (task.steps.lastOrNull { it.state != StepState.Done } ?: task.steps.lastOrNull())?.text
+                                ?: task.title
+                        }
+                        showingOnCapsule = true
+                        CapsuleHostCoordinator.publishRunning(CapsuleHostCoordinator.Source.Virtual, task, stepText, needsYou)
+                        capsule.showStep(stepText, needsYou) { session.stop() }
+                    }
+                    !active && held != null && allowed -> {
+                        showingOnCapsule = true
+                        val holdingMsg = localized.getString(R.string.live_holding_app, held.label)
+                        service.capsuleHost.publish(
+                            CapsuleHostState(
+                                phase = CapsulePhase.RUNNING,
+                                taskTitle = held.label,
+                                currentAction = holdingMsg,
+                            ),
+                        )
+                        capsule.showStep(holdingMsg, needsYou = false) {
+                            session.closeScreen()
+                        }
+                    }
+                    showingOnCapsule && !inApp && task != null && !active -> {
+                        showingOnCapsule = false
+                        val ok = task.state == TaskState.Done
+                        val msg = when (task.state) {
+                            TaskState.Done -> localized.getString(R.string.ball_done)
+                            TaskState.Stopped -> localized.getString(R.string.ball_stopped)
+                            else -> localized.getString(R.string.ball_failed)
+                        }
+                        CapsuleHostCoordinator.publishFinish(CapsuleHostCoordinator.Source.Virtual, ok, msg)
+                        capsule.finishStep(ok, msg)
+                    }
+                    showingOnCapsule -> {
+                        showingOnCapsule = false
+                        CapsuleHostCoordinator.hide(CapsuleHostCoordinator.Source.Virtual)
+                        capsule.hideStep()
+                    }
                 }
             }
-        })
-        o.start()
-        runCatching { wm.addView(v, params) }.onSuccess { view = v }.onFailure { o.stop(); owner = null }
-    }
-
-    private fun snapTo(v: android.view.View, x: Int, velocity: Float = 0f) {
-        edgeAnimator?.cancel()
-        edgeAnimator = null
-        if (params.x == x) return
-        if (!ValueAnimator.areAnimatorsEnabled()) {
-            params.x = x
-            if (v.isAttachedToWindow) runCatching { wm.updateViewLayout(v, params) }
-            return
         }
-        edgeAnimator = EdgeSpring(params.x.toFloat(), velocity, x.toFloat()) { now ->
-            if (v.isAttachedToWindow) {
-                params.x = now.roundToInt()
-                runCatching { wm.updateViewLayout(v, params) }
-            }
-        }.also { it.start() }
-    }
-
-    private fun hide() {
-        edgeAnimator?.cancel()
-        edgeAnimator = null
-        view?.let { runCatching { wm.removeView(it) } }
-        view = null
-        owner?.stop(); owner = null
     }
 
     private fun openApp() {
         LiveRequests.open.value = true
-        // FIX2: our own window belongs on the owner's display, never on a lease the loop is reading.
         val intent = Intent(ctx, MainActivity::class.java).addFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP,
         )
-        val options = android.app.ActivityOptions.makeBasic().apply {
-            setLaunchDisplayId(dev.pocketagent.agent.TargetLaunch.OWN_UI_DISPLAY)
-        }
-        runCatching { ctx.startActivity(intent, options.toBundle()) }
-    }
-
-    /** A window outside any activity still needs a lifecycle and saved state for Compose. */
-    private class Owner : LifecycleOwner, SavedStateRegistryOwner {
-        private val registry = LifecycleRegistry(this)
-        private val saved = SavedStateRegistryController.create(this)
-        override val lifecycle: Lifecycle get() = registry
-        override val savedStateRegistry get() = saved.savedStateRegistry
-        fun start() { saved.performRestore(null); registry.currentState = Lifecycle.State.RESUMED }
-        fun stop() { registry.currentState = Lifecycle.State.DESTROYED }
+        runCatching { ctx.startActivity(intent) }
     }
 
     companion object {
         private const val PREFS = "app"
         private const val KEY = "live_overlay"
-        /** The owner's switch in Settings (on by default; Android's own "display over other apps" still applies). */
+        /** Owner preference in Settings; unified accessibility overlay requires no SYSTEM_ALERT_WINDOW grant. */
         fun enabled(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, true)
         fun setEnabled(ctx: Context, on: Boolean) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY, on).apply()
     }
 }
 
 /**
- * Drags the whole overlay window by the finger's screen position. Compose's own drag reports positions relative to
- * the window, which moves under the finger, so the move is taken here, above Compose: past the touch slop the frame
- * takes the gesture, short touches still reach the buttons inside.
+ * Touch-intercepting container retained for floating overlay/capsule host drag gestures (tested by `LiveOverlayDragTest`).
  */
-internal class DragFrame(ctx: Context) : android.widget.FrameLayout(ctx) {
+internal class DragFrame(ctx: Context) : FrameLayout(ctx) {
     var onMove: (Int, Int) -> Unit = { _, _ -> }
     /** Called with the release's horizontal speed, px/s. */
     var onRelease: (Float) -> Unit = {}
-    private var tracker: android.view.VelocityTracker? = null
+    private var tracker: VelocityTracker? = null
     var onDragStart: () -> Unit = {}
     var onResize: (Int, Int) -> Unit = { _, _ -> }
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (oldw != 0 && (w != oldw || h != oldh)) post { onResize(width, height) }
     }
-    private val slop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop
-    private var downX = 0f; private var downY = 0f; private var lastX = 0f; private var lastY = 0f
+    private val slop = ViewConfiguration.get(ctx).scaledTouchSlop
+    private var downX = 0f
+    private var downY = 0f
+    private var lastX = 0f
+    private var lastY = 0f
     var isDragging = false
         private set
 
     @android.annotation.SuppressLint("ClickableViewAccessibility")
-    override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean {
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
         val action = e.actionMasked
         when (action) {
-            android.view.MotionEvent.ACTION_DOWN -> {
-                downX = e.rawX; downY = e.rawY; lastX = downX; lastY = downY
+            MotionEvent.ACTION_DOWN -> {
+                downX = e.rawX
+                downY = e.rawY
+                lastX = downX
+                lastY = downY
                 isDragging = false
                 tracker?.recycle()
-                tracker = android.view.VelocityTracker.obtain()
+                tracker = VelocityTracker.obtain()
             }
-            android.view.MotionEvent.ACTION_MOVE -> if (!isDragging && kotlin.math.hypot(e.rawX - downX, e.rawY - downY) > slop) {
-                // Compose and the video view may disallow interception. Dispatch still sees the pointer
-                // stream, so explicitly cancel the original child's tap once the gesture is a drag.
-                android.view.MotionEvent.obtain(e).also { cancel ->
-                    cancel.action = android.view.MotionEvent.ACTION_CANCEL
+            MotionEvent.ACTION_MOVE -> if (!isDragging && hypot(e.rawX - downX, e.rawY - downY) > slop) {
+                MotionEvent.obtain(e).also { cancel ->
+                    cancel.action = MotionEvent.ACTION_CANCEL
                     super.dispatchTouchEvent(cancel)
                     cancel.recycle()
                 }
@@ -258,87 +277,41 @@ internal class DragFrame(ctx: Context) : android.widget.FrameLayout(ctx) {
                 isDragging = true
             }
         }
-        if (action != android.view.MotionEvent.ACTION_CANCEL) {
-            android.view.MotionEvent.obtain(e).also { raw ->
+        if (action != MotionEvent.ACTION_CANCEL) {
+            MotionEvent.obtain(e).also { raw ->
                 raw.setLocation(e.rawX, e.rawY)
                 tracker?.addMovement(raw)
                 raw.recycle()
             }
         }
-        if (isDragging && action == android.view.MotionEvent.ACTION_MOVE) {
+        if (isDragging && action == MotionEvent.ACTION_MOVE) {
             onMove((e.rawX - lastX).roundToInt(), (e.rawY - lastY).roundToInt())
-            lastX = e.rawX; lastY = e.rawY
+            lastX = e.rawX
+            lastY = e.rawY
             return true
         }
-        if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             val dragging = isDragging
             val velocity = tracker?.let { it.computeCurrentVelocity(1000); it.xVelocity } ?: 0f
-            tracker?.recycle(); tracker = null
+            tracker?.recycle()
+            tracker = null
             isDragging = false
             if (dragging) {
-                onRelease(if (action == android.view.MotionEvent.ACTION_UP) velocity else 0f)
+                onRelease(if (action == MotionEvent.ACTION_UP) velocity else 0f)
                 return true
             }
         }
-        return super.dispatchTouchEvent(e) || action == android.view.MotionEvent.ACTION_DOWN
-    }
-}
-
-@Composable
-private fun OverlayBody(frame: LiveFrame?, status: LiveStatus, stream: dev.pocketagent.agent.LiveStream?, rightSide: Boolean, onOpen: () -> Unit, onClose: () -> Unit) {
-    val haptics = LocalHapticFeedback.current
-    val reduce = rememberReducedMotion()
-    var collapsed by remember { mutableStateOf(false) }
-    LaunchedEffect(status.needsYou) { if (status.needsYou) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
-    // Room for the shadow inside the window, which clips to its own bounds.
-    // G6: nothing is running, the screen just holds an app: no picture to show, only the capsule that says so.
-    if (status.holding != null) { Box(Modifier.padding(10.dp)) { LiveCapsule(status, onExpand = onOpen, onClose = onClose) }; return }
-    Box(Modifier.padding(10.dp)) {
-        val anchor = if (rightSide) androidx.compose.ui.Alignment.CenterEnd else androidx.compose.ui.Alignment.CenterStart
-        AnimatedContent(collapsed, contentAlignment = anchor,
-            transitionSpec = { liveFormMotion(reduce, rightSide) }, label = "overlayForm") { small ->
-            val active = small == collapsed
-            if (small) LiveCapsule(status, onExpand = { collapsed = false }, enabled = active)
-            else LiveMiniWindow(frame, status, onOpen = onOpen, onCollapse = { collapsed = true },
-                stream = if (active) stream else null, enabled = active)
-        }
+        return super.dispatchTouchEvent(e) || action == MotionEvent.ACTION_DOWN
     }
 }
 
 /**
- * The overlay window's snap to its side, stepped on the display's frames: the same body as the in-app live window
- * (feel: m 1 · 3.6 Hz · ζ 0.9, stiffness 500), starting with the speed the finger let go at. A window outside any
- * activity has no Compose frame clock, so the spring is integrated here (semi-implicit Euler in 2 ms steps).
- */
-private class EdgeSpring(private var x: Float, private var v: Float, private val target: Float, private val onFrame: (Float) -> Unit) :
-    android.view.Choreographer.FrameCallback {
-    private val k = 500f
-    private val c = 2f * .9f * kotlin.math.sqrt(k)
-    private var last = 0L
-    private var running = false
-    fun start() { running = true; android.view.Choreographer.getInstance().postFrameCallback(this) }
-    fun cancel() { running = false; android.view.Choreographer.getInstance().removeFrameCallback(this) }
-    override fun doFrame(now: Long) {
-        if (!running) return
-        var dt = if (last == 0L) 1f / 120f else ((now - last) / 1e9f).coerceIn(0f, 0.05f)
-        last = now
-        while (dt > 0f) {
-            val h = minOf(dt, 0.002f)
-            v += (-k * (x - target) - c * v) * h
-            x += v * h
-            dt -= h
-        }
-        if (kotlin.math.abs(x - target) < 0.5f && kotlin.math.abs(v) < 5f) { onFrame(target); running = false; return }
-        onFrame(x)
-        android.view.Choreographer.getInstance().postFrameCallback(this)
-    }
-}
-/**
- * What the live window may show. A picture of the owner's own screen is never shown in a window on that same screen:
- * it would hold the window, which holds the picture, and so on without end (tt, vivo 11-23).
+ * What the live window may show. A picture of the owner's own screen is never shown in a window on that same screen.
  */
 internal fun livePictures(
-    frame: LiveFrame?, stream: dev.pocketagent.agent.LiveStream?, actual: dev.pocketagent.agent.ScreenActual,
+    frame: LiveFrame?,
+    stream: dev.pocketagent.agent.LiveStream?,
+    actual: ScreenActual,
 ): Pair<LiveFrame?, dev.pocketagent.agent.LiveStream?> =
-    if (actual == dev.pocketagent.agent.ScreenActual.Main) null to null else frame?.takeIf { it.displayId != android.view.Display.DEFAULT_DISPLAY } to stream
-
+    if (actual == ScreenActual.Main) null to null
+    else frame?.takeIf { it.displayId != android.view.Display.DEFAULT_DISPLAY } to stream

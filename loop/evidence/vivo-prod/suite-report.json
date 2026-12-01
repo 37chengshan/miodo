@@ -1,0 +1,410 @@
+{
+  "schema": "miodo.e2e-prod.suite-report/1",
+  "runSummaryContract": "miodo.run-summary/1",
+  "generatedAtUtc": "2026-11-30T13:30:02Z",
+  "serial": "10AF3N0RRS003MT",
+  "dryRun": true,
+  "verdict": "DRY_RUN",
+  "exitCode": 0,
+  "totalCases": 11,
+  "counts": {
+    "PASS": 0,
+    "FAIL": 0,
+    "BLOCKED": 0,
+    "UNVERIFIED": 0,
+    "DRY_RUN": 11
+  },
+  "results": [
+    {
+      "id": "T3-05",
+      "case": "t3-05-lossless-a11y-overlay",
+      "verdict": "DRY_RUN",
+      "themes": [
+        "light"
+      ],
+      "gates": [
+        "lossless_install",
+        "a11y",
+        "run_summary"
+      ],
+      "command": [
+        "bash",
+        "/Users/cc/code/miodo/.wt/int2/loop/e2e-prod/vivo-record-driver.sh",
+        "--serial",
+        "10AF3N0RRS003MT",
+        "--case",
+        "t3-05-lossless-a11y-overlay",
+        "--duration",
+        "20",
+        "--out",
+        "/Users/cc/code/miodo/.wt/int2/loop/evidence/vivo-prod/t3-05-lossless-a11y-overlay",
+        "--rebind-a11y",
+        "--page",
+        "settings"
+      ]
+    },
+    {
+      "id": "T4-01",
+      "case": "t4-01-install-walk",
+      "verdict": "DRY_RUN",
+      "themes": [
+        "light"
+      ],
+      "gates": [
+        "lossless_install",
+        "a11y",
+        "pixel_bottom"
+      ],
+      "command": [
+        "bash",
+        "/Users/cc/code/miodo/.wt/int2/loop/e2e-prod/vivo-record-driver.sh",
+        "--serial",
+        "10AF3N0RRS003MT",
+        "--case",
+        "t4-01-install-walk",
+        "--duration",
+        "20",
+        "--out",
+        "/Users/cc/code/miodo/.wt/int2/loop/evidence/vivo-prod/t4-01-install-walk",
+        "--rebind-a11y",
+        "--page",
+        "settings"
+      ]
+    },
+    {
+      "id": "T4-02",
+      "case": "t4-02-glass-and-bars",
+      "verdict": "DRY_RUN",
+      "themes": [
+        "light",
+        "dark"
+      ],
+      "gates": [
+        "pixel_bottom",
+        "pixel_top",
+        "gfxinfo"
+      ],
+      "command": [
+        "bash",
+        "/Users/cc/code/miodo/.wt/int2/loop/e2e-prod/vivo-record-driver.sh",
+        "--serial",
+        "10AF3N0RRS003MT",
+        "--case",
+        "t4-02-glass-and-bars",
+        "--duration",
+        "20",
+        "--out",
+        "/Users/cc/code/miodo/.wt/int2/loop/evidence/vivo-prod/t4-02-glass-and-bars/light",
+        "--page",
+        "home",
+        "--tap",
+        "120,2560"
+      ],
+      "commands": [
+        [
+          "bash",
+          "/Users/cc/code/miodo/.wt/int2/loop/e2e-prod/vivo-record-driver.sh",
+          "--serial",
+          "10AF3N0RRS003MT",
+          "--case",
+          "t4-02-glass-and-bars",
+          "--duration",
+          "20",
+          "--out",
+          "/Users/cc/code/miodo/.wt/int2/loop/evidence/vivo-prod/t4-02-glass-and-bars/light",
+          "--page",
+          "home",
+          "--tap",
+          "120,2560"
+        ],
+        [
+          "bash",
+          "/Users/cc/code/miodo/.wt/int2/loop/e2e-prod/vivo-record-driver.sh",
+          "--serial",
+          "10AF3N0RRS003MT",
+          "--case",
+          "t4-02-glass-and-bars",
+          "--duration",
+          "20",
+          "--out",
+          "/Users/cc/code/miodo/.wt/int2/loop/evidence/vivo-prod/t4-02-glass-and-bars/dark",
+          "--page",
+          "home",
+          "--tap",
+          "120,2560"
+        ]
+      ]
+    },
+    {
+      "id": "T4-03",
+      "case": "t4-03-scroll-120hz",
+      "verdict": "DRY_RUN",
+      "themes": [
+        "light"
+      ],
+      "gates": [
+        "gfxinfo",
+        "motion_audit",
+        "pixel_bottom"
+      ],
+      "command": [
+        "bash",
+        "/Users/cc/code/miodo/.wt/int2/loop/e2e-prod/vivo-record-driver.sh",
+        "--serial",
+        "10AF3N0RRS003MT",
+        "--case",
+        "t4-03-scroll-120hz",
+        "--duration",
+        "25",
+        "--out",
+        "/Users/cc/code/miodo/.wt/int2/loop/evidence/vivo-prod/t4-03-scroll-120hz",
+        "--page",
+        "settings",
+        "--swipe",
+        "630,2000,630,900,300",
+        "--swipe",
+        "630,2000,630,900,300",
+        "--swipe",
+        "630,2000,630,900,300",
+        "--swipe",
+        "630,900,630,2000,300",
+        "--swipe",
+        "630,2000,630,900,300",
+        "--swipe",
+        "630,2000,630,900,300"
+      ]
+    },
+    {
+      "id": "T4-04",
+      "case": "t4-04-mika-light-chat",
+      "verdict": "DRY_RUN",
+      "themes": [
+        "light"
+      ],
+      "gates": [
+        "timing",
+        "gfxinfo",
+        "run_summary"
+      ],
+      "command": [
+        "bash",
+        "/Users/cc/code/miodo/.wt/int2/loop/e2e-prod/vivo-record-driver.sh",
+        "--serial",
+        "10AF3N0RRS003MT",
+        "--case",
+        "t4-04-mika-light-chat",
+        "--duration",
+        "45",
+        "--out",
+        "/Users/cc/code/miodo/.wt/int2/loop/evidence/vivo-prod/t4-04-mika-light-chat",
+        "--rebind-a11y",
+        "--page",
+        "home",
+        "--prompt",
+        "请用三点说明今天适合穿什么并列出一个Markdown待办清单",
+        "--tap-send",
+        "1140",
+        "2560",
+        "--wait-end"
+      ]
+    },
+    {
+      "id": "T4-05",
+      "case": "t4-05-vd-settings-ocr",
+      "verdict": "DRY_RUN",
+      "themes": [
+        "light"
+      ],
+      "gates": [
+        "timing",
+        "a11y",
+        "run_summary"
+      ],
+      "command": [
+        "bash",
+        "/Users/cc/code/miodo/.wt/int2/loop/e2e-prod/vivo-record-driver.sh",
+        "--serial",
+        "10AF3N0RRS003MT",
+        "--case",
+        "t4-05-vd-settings-ocr",
+        "--duration",
+        "90",
+        "--out",
+        "/Users/cc/code/miodo/.wt/int2/loop/evidence/vivo-prod/t4-05-vd-settings-ocr",
+        "--rebind-a11y",
+        "--page",
+        "home",
+        "--prompt",
+        "打开手机设置看看当前 Android 版本号并进入 WLAN 页",
+        "--tap-send",
+        "1140",
+        "2560",
+        "--wait-end"
+      ]
+    },
+    {
+      "id": "T4-06",
+      "case": "t4-06-pdd-readonly-orders",
+      "verdict": "DRY_RUN",
+      "themes": [
+        "light"
+      ],
+      "gates": [
+        "timing",
+        "a11y",
+        "run_summary"
+      ],
+      "command": [
+        "bash",
+        "/Users/cc/code/miodo/.wt/int2/loop/e2e-prod/vivo-record-driver.sh",
+        "--serial",
+        "10AF3N0RRS003MT",
+        "--case",
+        "t4-06-pdd-readonly-orders",
+        "--duration",
+        "120",
+        "--out",
+        "/Users/cc/code/miodo/.wt/int2/loop/evidence/vivo-prod/t4-06-pdd-readonly-orders",
+        "--rebind-a11y",
+        "--page",
+        "home",
+        "--prompt",
+        "打开拼多多只读查看我的订单列表最新一条状态，不要点支付或确认收货",
+        "--tap-send",
+        "1140",
+        "2560",
+        "--wait-end"
+      ]
+    },
+    {
+      "id": "T4-07",
+      "case": "t4-07-capsule-takeover",
+      "verdict": "DRY_RUN",
+      "themes": [
+        "light"
+      ],
+      "gates": [
+        "timing",
+        "a11y",
+        "run_summary"
+      ],
+      "command": [
+        "bash",
+        "/Users/cc/code/miodo/.wt/int2/loop/e2e-prod/vivo-record-driver.sh",
+        "--serial",
+        "10AF3N0RRS003MT",
+        "--case",
+        "t4-07-capsule-takeover",
+        "--duration",
+        "90",
+        "--out",
+        "/Users/cc/code/miodo/.wt/int2/loop/evidence/vivo-prod/t4-07-capsule-takeover",
+        "--rebind-a11y",
+        "--page",
+        "home",
+        "--prompt",
+        "打开演示靶场应用并等待我点击悬浮胶囊交还",
+        "--tap-send",
+        "1140",
+        "2560",
+        "--wait-end"
+      ]
+    },
+    {
+      "id": "T4-08",
+      "case": "t4-08-wechat-readonly-cluster",
+      "verdict": "DRY_RUN",
+      "themes": [
+        "light"
+      ],
+      "gates": [
+        "timing",
+        "a11y",
+        "run_summary"
+      ],
+      "command": [
+        "bash",
+        "/Users/cc/code/miodo/.wt/int2/loop/e2e-prod/vivo-record-driver.sh",
+        "--serial",
+        "10AF3N0RRS003MT",
+        "--case",
+        "t4-08-wechat-readonly-cluster",
+        "--duration",
+        "90",
+        "--out",
+        "/Users/cc/code/miodo/.wt/int2/loop/evidence/vivo-prod/t4-08-wechat-readonly-cluster",
+        "--rebind-a11y",
+        "--page",
+        "home",
+        "--prompt",
+        "打开微信只读查看最近一条与文件传输助手的聊天最后一句内容，不要发送任何消息",
+        "--tap-send",
+        "1140",
+        "2560",
+        "--wait-end"
+      ]
+    },
+    {
+      "id": "T4-09",
+      "case": "t4-09-steer-and-resume",
+      "verdict": "DRY_RUN",
+      "themes": [
+        "light"
+      ],
+      "gates": [
+        "timing",
+        "a11y",
+        "run_summary"
+      ],
+      "command": [
+        "bash",
+        "/Users/cc/code/miodo/.wt/int2/loop/e2e-prod/vivo-record-driver.sh",
+        "--serial",
+        "10AF3N0RRS003MT",
+        "--case",
+        "t4-09-steer-and-resume",
+        "--duration",
+        "90",
+        "--out",
+        "/Users/cc/code/miodo/.wt/int2/loop/evidence/vivo-prod/t4-09-steer-and-resume",
+        "--rebind-a11y",
+        "--page",
+        "home",
+        "--prompt",
+        "打开手机设置依次查看存储和电池信息",
+        "--tap-send",
+        "1140",
+        "2560",
+        "--wait-end"
+      ]
+    },
+    {
+      "id": "T4-10",
+      "case": "t4-10-voice-walk",
+      "verdict": "DRY_RUN",
+      "themes": [
+        "light"
+      ],
+      "gates": [
+        "gfxinfo",
+        "pixel_bottom"
+      ],
+      "command": [
+        "bash",
+        "/Users/cc/code/miodo/.wt/int2/loop/e2e-prod/vivo-record-driver.sh",
+        "--serial",
+        "10AF3N0RRS003MT",
+        "--case",
+        "t4-10-voice-walk",
+        "--duration",
+        "25",
+        "--out",
+        "/Users/cc/code/miodo/.wt/int2/loop/evidence/vivo-prod/t4-10-voice-walk",
+        "--page",
+        "voice",
+        "--swipe",
+        "1140,2560,1140,2100,450"
+      ]
+    }
+  ]
+}

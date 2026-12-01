@@ -2,9 +2,11 @@ package dev.pocketagent.appui.mascot
 
 import kotlinx.coroutines.launch
 import android.content.Context
+import androidx.compose.foundation.AndroidEmbeddedExternalSurface
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -18,6 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -73,7 +76,12 @@ object MascotLook {
     fun load(ctx: Context) {
         if (loaded) return
         loaded = true
-        character = MascotCharacter.of(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("character", null))
+        val picked = MascotCharacter.of(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("character", null))
+        val hasAssets = runCatching {
+            val list = ctx.assets.list(picked.root)
+            list != null && ("idle.mp4" in list || "still.png" in list)
+        }.getOrDefault(false)
+        character = if (hasAssets) picked else MascotCharacter.Momo
     }
 
     fun set(ctx: Context, c: MascotCharacter) {
@@ -179,89 +187,140 @@ internal object MascotClips {
 fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: String, still: Boolean = false, character: MascotCharacter? = null, onFinished: () -> Unit = {}) {
     val ctx = LocalContext.current
     MascotLook.load(ctx)
-    val character = character ?: MascotLook.character
-    // Preload the real frame-0 PNG synchronously so cold starts, reduced motion, and JVM tests always show the real character.
-    var frame by remember(character) { mutableStateOf(MascotClips.stillAsset(ctx, character.root)) }
+    val resolvedChar = character ?: MascotLook.character
+    // Preload the real frame-0 PNG synchronously (falling back to Momo/miodo if slimmed character has no assets).
+    var frame by remember(resolvedChar) {
+        mutableStateOf(
+            MascotClips.stillAsset(ctx, resolvedChar.root)
+                ?: MascotClips.stillAsset(ctx, MascotCharacter.Momo.root),
+        )
+    }
+    var activeClip by remember(state, resolvedChar) { mutableStateOf<Clip?>(null) }
+    var surfaceReady by remember(state, resolvedChar) { mutableStateOf(false) }
+    var surfaceFailed by remember(state, resolvedChar) { mutableStateOf(false) }
+
     val reduceMotion = dev.pocketagent.appui.glass.rememberReducedMotion()
     val finished by rememberUpdatedState(onFinished)
     val covered = dev.pocketagent.appui.glass.LocalCovered.current
-    // Whether any of this picture is on the screen at all. Bounds are read after each placement (a page that
-    // slides the chat off screen moves this node's root bounds with it), and the flag only changes at a crossing.
     val window = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
     var onScreen by remember { mutableStateOf(true) }
     val minPx = with(androidx.compose.ui.platform.LocalDensity.current) { ANIMATE_MIN.roundToPx() }
     var big by remember { mutableStateOf(false) }
-    LaunchedEffect(state, character, reduceMotion, covered, still, onScreen, big) {
-        val c = MascotClips.get(ctx, character, state) ?: return@LaunchedEffect
+
+    LaunchedEffect(state, resolvedChar, reduceMotion, covered, still, onScreen, big) {
+        surfaceReady = false
+        surfaceFailed = false
+        val c = MascotClips.get(ctx, resolvedChar, state) ?: return@LaunchedEffect
         withContext(Dispatchers.Default) { MascotClips.still(ctx, c.path) }?.let { frame = it }
         if (reduceMotion || covered || still || !onScreen || !big) {
             if (reduceMotion && !covered) android.util.Log.i("MascotClip", "held still: animator_duration_scale is 0")
+            activeClip = null
             return@LaunchedEffect
         }
-        // The vendor's decoder first; a phone can refuse it or take it back at any time (the live window's stream wants
-        // one too), and then the platform's software decoder carries on rather than the mascot standing still for good.
-        for (software in booleanArrayOf(false, true)) {
-            // The permit and the decoder are released in finally whatever happens. The open itself is not cancellable: a
-            // cancelled withContext throws on return and drops its result, which leaked a decoder and a permit every time
-            // the effect restarted mid-open (the drawer opening, the size settling).
-            var acquired = false
-            var clip: MascotClip? = null
-            try {
-                // Out of decoders: hold the first frame and take the next one that frees up, rather than stay still for good.
-                while (!MascotClips.slots.tryAcquire()) kotlinx.coroutines.delay(500) // clock: waiting for a decoder
-                acquired = true
-                clip = ioToTheEnd { runCatching { MascotClip.open(ctx.assets, c.path, software) }
-                    .onFailure { android.util.Log.w("MascotClip", "no decoder for ${c.path} (software=$software)", it) }.getOrNull() }
-                    ?: continue
-                if (!isActive) return@LaunchedEffect
-                val playing = clip
-                // Three bitmaps in turn: the one on screen, the one the render thread may still be uploading, the one written.
-                val bitmaps = Array(3) { MascotClip.bitmap() }
-                val pixels = IntArray(StackedAlpha.SIDE * StackedAlpha.SIDE)
-                val frameNanos = 1_000_000_000L / c.fps
-                var decoded = 0 // the first frame is the still already on screen; the clip is positioned after it
-                withContext(Dispatchers.Default) { playing.next(null) }
-                var start = -1L
-                var ended = false
-                while (isActive && !ended) {
-                    val now = withFrameNanos { it } // ambient: clip playback clock
-                    if (start < 0) start = now
-                    val due = ((now - start) / frameNanos).toInt()
-                    if (due <= decoded) continue
-                    val drawn = withContext(Dispatchers.Default) {
-                        var got = false
-                        var rewound = false
-                        while (decoded < due) {
-                            val last = decoded + 1 == due
-                            if (playing.next(if (last) pixels else null)) { decoded++; got = last; rewound = false; continue }
-                            // The end of a one-shot, or a loop whose decoder gives nothing even from the start.
-                            if (!c.loop || rewound) { ended = true; break }
-                            playing.rewind(); rewound = true
-                        }
-                        if (got) bitmaps[decoded % 3].also { it.copyPixelsFromBuffer(java.nio.IntBuffer.wrap(pixels)) } else null
-                    }
-                    drawn?.let { frame = it.asImageBitmap() }
-                }
-                if (ended && !c.loop && !playing.broken) { finished(); return@LaunchedEffect }
-            } finally {
-                clip?.let { ioToTheEnd { it.close() } }
-                if (acquired) MascotClips.slots.release()
-            }
-        }
-        android.util.Log.w("MascotClip", "neither decoder plays ${c.path}; the mascot stays still")
-        if (!c.loop) finished()
+        activeClip = c
     }
+
+    val animateSurface = activeClip != null && !reduceMotion && !covered && !still && onScreen && big && !surfaceFailed
+
     Box(modifier
-        .onGloballyPositioned { c ->
-            val b = c.boundsInRoot()
+        .onGloballyPositioned { coords ->
+            val b = coords.boundsInRoot()
             val visible = b.right > 0f && b.left < window.width && b.bottom > 0f && b.top < window.height
             if (visible != onScreen) onScreen = visible
-            val wanted = maxOf(c.size.width, c.size.height) >= minPx
+            val wanted = maxOf(coords.size.width, coords.size.height) >= minPx
             if (wanted != big) big = wanted
         }
         .semantics { contentDescription = description }) {
-        frame?.let { current ->
-            Image(current, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        if (animateSurface) {
+            val c = activeClip!!
+            key(c.path, state, resolvedChar) {
+                AndroidEmbeddedExternalSurface(
+                    modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (surfaceReady) 1f else 0f },
+                    isOpaque = false,
+                ) {
+                    onSurface { surface, initW, initH ->
+                        // Dedicated single-thread dispatcher keeps EGLContext bound cleanly to one thread.
+                        val glDispatcher = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+                            Thread(r, "MascotGL").apply { isDaemon = true }
+                        }.asCoroutineDispatcher()
+                        try {
+                            for (software in booleanArrayOf(false, true)) {
+                                var acquired = false
+                                var player: MascotSurfaceClip? = null
+                                var surfaceChanged = false
+                                surface.onChanged { w, h ->
+                                    surfaceChanged = true
+                                    player?.resize(w, h)
+                                }
+                                try {
+                                    while (!MascotClips.slots.tryAcquire()) kotlinx.coroutines.delay(500) // clock: waiting for a decoder
+                                    acquired = true
+                                    player = withContext(kotlinx.coroutines.NonCancellable + glDispatcher) {
+                                        runCatching {
+                                            MascotSurfaceClip.open(ctx.assets, c.path, surface, initW, initH, software)
+                                        }.onFailure {
+                                            android.util.Log.w("MascotClip", "no surface decoder for ${c.path} (software=$software)", it)
+                                        }.getOrNull()
+                                    } ?: continue
+                                    if (surfaceChanged) player.resize(initW, initH)
+                                    if (!isActive) return@onSurface
+
+                                    val frameNanos = 1_000_000_000L / c.fps
+                                    var decoded = 0
+                                    val firstOk = withContext(glDispatcher) { player.step(render = true) }
+                                    if (firstOk) {
+                                        decoded = 1
+                                        surfaceReady = true
+                                    }
+                                    var start = -1L
+                                    var ended = !firstOk
+                                    while (isActive && !ended) {
+                                        val now = withFrameNanos { it } // ambient: clip playback clock
+                                        if (start < 0) start = now
+                                        val due = ((now - start) / frameNanos).toInt() + 1
+                                        if (due <= decoded) continue
+                                        withContext(glDispatcher) {
+                                            var rewound = false
+                                            while (decoded < due) {
+                                                val last = decoded + 1 == due
+                                                if (player.step(render = last)) {
+                                                    decoded++
+                                                    rewound = false
+                                                    if (last) surfaceReady = true
+                                                    continue
+                                                }
+                                                if (!c.loop || rewound) {
+                                                    ended = true
+                                                    break
+                                                }
+                                                player.rewind()
+                                                rewound = true
+                                            }
+                                        }
+                                    }
+                                    if (ended && !c.loop && !player.broken) {
+                                        finished()
+                                        kotlinx.coroutines.awaitCancellation()
+                                    }
+                                    if (!player.broken) return@onSurface
+                                } finally {
+                                    player?.let { withContext(kotlinx.coroutines.NonCancellable + glDispatcher) { it.close() } }
+                                    if (acquired) MascotClips.slots.release()
+                                }
+                            }
+                            surfaceFailed = true
+                            if (!c.loop) finished()
+                        } finally {
+                            runCatching { glDispatcher.close() }
+                        }
+                    }
+                }
+            }
+        }
+        if (!animateSurface || !surfaceReady) {
+            frame?.let { current ->
+                Image(current, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            }
         }
     }
 }

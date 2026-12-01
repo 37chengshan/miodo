@@ -710,3 +710,40 @@ Kubai Icons — line icons (MIT)
   Source:   icons-line/*.json (the static outline layers only)
   Licence:  MIT (third_party/kubai-icons/LICENSE; the icons are MIT per the project's LICENSING.md)
   Result:   appui/src/main/java/dev/pocketagent/appui/ui/KubaiIcons.kt, drawn by GlyphIcon
+
+F20-F22 UI, VoiceHold, Backup, Timeline, Memory & Routines Attributions (AGPL-3.0)
+-----------------------------------------------------------------------------------
+
+Additional feature ports and adaptations in `:appui` (F20-F22):
+
+1. VoiceHold gesture overlay, RunTimeline & TaskPlayback sheets, BackupEngine, and CapsuleTileService (Apache-2.0):
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Files:    app/src/main/java/com/wangzan101/mika/ui/VoiceHold.kt
+            app/src/main/java/com/wangzan101/mika/ui/RunTimelineScreen.kt
+            app/src/main/java/com/wangzan101/mika/ui/TaskPlaybackScreen.kt
+            app/src/main/java/com/wangzan101/mika/backup/BackupEngine.kt
+            app/src/main/java/com/wangzan101/mika/capsule/CapsuleTileService.kt
+  Licence:  Apache License 2.0 (third_party/mika/LICENSE)
+  Result:   appui/src/main/java/dev/pocketagent/appui/ui/VoiceHold.kt
+            appui/src/main/java/dev/pocketagent/appui/ui/RunTimelineSheet.kt
+            appui/src/main/java/dev/pocketagent/appui/ui/BackupPage.kt
+            appui/src/main/java/dev/pocketagent/appui/CapsuleTileService.kt
+
+Adapted for Miodo's `MicOwner` mutual exclusion, `VoiceHoldRecorder`, Android KeyStore re-encryption (strictly
+excluding wireless ADB pairing keys under `noBackupFilesDir/adb/`), and `RunRecordStore` diagnostic timelines.
+
+2. Memory grouping page, learned routine toggles, and system shortcut / share dispatch patterns (MIT):
+
+  Project:  Poki — iOS reference implementation (MemoryView, MemoryParts, Routines, SendTaskIntent)
+  Licence:  MIT (see third_party/poki/LICENSE if present; no ThreadsDrawer or brand assets copied)
+  Result:   appui/src/main/java/dev/pocketagent/appui/ui/MemoryPage.kt
+            appui/src/main/java/dev/pocketagent/appui/ui/RoutinesPage.kt
+            appui/src/main/java/dev/pocketagent/appui/SharedIn.kt
+
+3. PhoneGo agent memory and routine replay safety architecture (MIT):
+
+  Project:  HKUDS/PhoneGo — https://github.com/HKUDS/PhoneGo (commit c46fc0b)
+  Licence:  MIT (third_party/phonego/LICENSE)
+  Result:   Memory safety filtering & routine stale circuit-breaker UI surfacing in MemoryPage / RoutinesPage.

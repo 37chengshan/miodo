@@ -64,8 +64,16 @@ object CrossAppSendStage {
         // WeChat's title is the route we have; the planned recipient must be that title. A general reader's
         // synthetic `conv:` route names a conversation but does not carry WeChat's title-only risk.
         if (conversation?.pkg == WeChatConversation.PACKAGE) {
-            val title = conversation.route.removePrefix(WeChatConversation.ROUTE_PREFIX)
-            if (WeChatConversation.fold(title) != WeChatConversation.fold(plan.to)) {
+            val matchesRecipient = when {
+                conversation.route.startsWith(WeChatIdentityProof.ROUTE_PREFIX) ->
+                    WeChatConversation.titleMatches(observed, plan.to)
+                conversation.route.startsWith(WeChatConversation.ROUTE_PREFIX) -> {
+                    val title = conversation.route.removePrefix(WeChatConversation.ROUTE_PREFIX)
+                    WeChatConversation.fold(title) == WeChatConversation.fold(plan.to)
+                }
+                else -> false
+            }
+            if (!matchesRecipient) {
                 return Decision.Refuse(CrossAppProblem.DraftChanged, "recipient_on_screen")
             }
         }

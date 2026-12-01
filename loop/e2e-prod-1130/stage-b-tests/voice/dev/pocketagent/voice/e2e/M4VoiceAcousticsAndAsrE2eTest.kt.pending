@@ -1,0 +1,448 @@
+// DEPENDS_ON_MILESTONE: M4
+// INTERFACE_CONTRACT_REF: PROJECT.md § Interface Contracts #4; specs_matrix.md F12
+//
+// 离线 E2E 测试模板（阶段 B 由 activate-stage-b.sh 释放至 voice/src/test/java/dev/pocketagent/voice/e2e/M4VoiceAcousticsAndAsrE2eTest.kt）。
+// 测试框架：JUnit 4 (org.junit.Test) + MockWebServer + TemporaryFolder + 标准 kotlinx.coroutines.runBlocking，零未缓存测试依赖，不依赖 Robolectric。
+
+package dev.pocketagent.voice.e2e
+
+import dev.pocketagent.voice.AsrEngineKind
+import dev.pocketagent.voice.AsrError
+import dev.pocketagent.voice.BargeInDetector
+import dev.pocketagent.voice.BargeInGate
+import dev.pocketagent.voice.CallAudioRoute
+import dev.pocketagent.voice.CallAudioRouter
+import dev.pocketagent.voice.DownloadPhase
+import dev.pocketagent.voice.DuplexConfig
+import dev.pocketagent.voice.FrameLevels
+import dev.pocketagent.voice.ModelDownloadException
+import dev.pocketagent.voice.ModelDownloader
+import dev.pocketagent.voice.ModelFiles
+import dev.pocketagent.voice.ModelSource
+import dev.pocketagent.voice.OfflineAsr
+import dev.pocketagent.voice.OnDeviceRecognizer
+import dev.pocketagent.voice.RemoteFile
+import dev.pocketagent.voice.SenseVoiceModel
+import dev.pocketagent.voice.SystemSignalsPolicy
+import dev.pocketagent.voice.TtsInput
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okio.Buffer
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorOutputStream
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.sin
+
+class M4VoiceAcousticsAndAsrE2eTest {
+
+    @get:Rule
+    val temp = TemporaryFolder()
+
+    private lateinit var server: MockWebServer
+
+    @Before
+    fun setUp() {
+        server = MockWebServer()
+        server.start()
+    }
+
+    @After
+    fun tearDown() {
+        runCatching { server.shutdown() }
+    }
+
+    // =========================================================================
+    // F12: 通话硬件 AEC、音频焦点、蓝牙 SCO 与离线 ASR 加固 (10 Cases)
+    // =========================================================================
+
+    @Test
+    fun t1_f12_01_ttsInputForCallUsesVoiceCommunicationAndInCommunicationLifecycle() {
+        assertEquals(USAGE_VOICE_COMMUNICATION, TtsInput.audioUsage(forCall = true))
+        assertEquals(USAGE_ASSISTANT, TtsInput.audioUsage(forCall = false))
+        assertEquals(CONTENT_TYPE_SPEECH, TtsInput.CONTENT_TYPE)
+
+        var currentAudioMode = MODE_NORMAL
+        val router = CallAudioRouter(
+            setAudioMode = { mode -> currentAudioMode = mode },
+            requestTransientFocus = { true },
+            abandonFocus = {},
+        )
+
+        router.beginCallSession()
+        assertEquals(MODE_IN_COMMUNICATION, currentAudioMode)
+
+        router.endCallSession()
+        assertEquals(MODE_NORMAL, currentAudioMode)
+    }
+
+    @Test
+    fun t1_f12_02_systemSignalsIgnoresOwnModeInCommunicationAndReactsToRealIncomingCall() {
+        var hangupTriggered = 0
+        var incomingCallTriggered = 0
+        val policy = SystemSignalsPolicy(
+            ownInCommunication = { true },
+            onExternalCall = { incomingCallTriggered++ },
+            onOwnCallDrop = { hangupTriggered++ },
+        )
+
+        // 本进程持有 MODE_IN_COMMUNICATION + AUDIOFOCUS_GAIN_TRANSIENT 时绝不误判自杀挂断
+        policy.onAudioModeChanged(MODE_IN_COMMUNICATION)
+        policy.onAudioFocusChanged(AUDIOFOCUS_GAIN_TRANSIENT)
+        assertEquals(0, hangupTriggered)
+        assertEquals(0, incomingCallTriggered)
+
+        // 真实外部来电抢占 AUDIOFOCUS_LOSS 时触发外部来电回调
+        policy.onAudioFocusChanged(AUDIOFOCUS_LOSS)
+        assertEquals(1, incomingCallTriggered)
+    }
+
+    @Test
+    fun t1_f12_03_callAudioRouteSwitchesBetweenBluetoothScoEarpieceAndSpeaker() {
+        val appliedDevices = mutableListOf<CallAudioRoute>()
+        val router = CallAudioRouter(
+            setAudioMode = {},
+            requestTransientFocus = { true },
+            abandonFocus = {},
+            applyRoute = { route -> appliedDevices += route },
+        )
+
+        router.beginCallSession()
+        // 蓝牙 SCO / BLE 耳机接入自动切换
+        router.onBluetoothConnected(CallAudioRoute.BLUETOOTH_SCO)
+        assertEquals(CallAudioRoute.BLUETOOTH_SCO, router.currentRoute)
+
+        // 显式切听筒与免提
+        router.selectRoute(CallAudioRoute.EARPIECE)
+        assertEquals(CallAudioRoute.EARPIECE, router.currentRoute)
+        router.selectRoute(CallAudioRoute.SPEAKER)
+        assertEquals(CallAudioRoute.SPEAKER, router.currentRoute)
+        assertEquals(
+            listOf(CallAudioRoute.BLUETOOTH_SCO, CallAudioRoute.EARPIECE, CallAudioRoute.SPEAKER),
+            appliedDevices.takeLast(3),
+        )
+    }
+
+    @Test
+    fun t1_f12_04_modelDownloaderVerifiesSizeAndAtomicallyInstallsArchive() = runBlocking {
+        val target = temp.newFolder("sensevoice-ok")
+        val modelBytes = ByteArray(4096) { (it * 7 % 251).toByte() }
+        val tokensBytes = "zh\nen\nja\nko\nyue\n".toByteArray(Charsets.UTF_8)
+        val archive = buildTarBz2(mapOf(ModelFiles.MODEL to modelBytes, ModelFiles.TOKENS to tokensBytes))
+
+        server.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(archive)))
+        val base = server.url("/").toString().trimEnd('/')
+        val downloader = ModelDownloader(
+            dir = target,
+            http = OkHttpClient.Builder().build(),
+            freeSpace = { 10_000_000_000L },
+            sources = listOf(
+                ModelSource.Archive(
+                    RemoteFile("sensevoice.tar.bz2", "$base/sensevoice.tar.bz2", sha256(archive), archive.size.toLong()),
+                ),
+            ),
+            expected = mapOf(ModelFiles.MODEL to sha256(modelBytes), ModelFiles.TOKENS to sha256(tokensBytes)),
+            expectedSizes = mapOf(
+                ModelFiles.MODEL to modelBytes.size.toLong(),
+                ModelFiles.TOKENS to tokensBytes.size.toLong(),
+            ),
+        )
+
+        downloader.download()
+
+        assertTrue(downloader.isInstalled())
+        assertEquals(DownloadPhase.Done, downloader.progress.value.phase)
+        assertArrayEquals(modelBytes, File(target, ModelFiles.MODEL).readBytes())
+        assertArrayEquals(tokensBytes, File(target, ModelFiles.TOKENS).readBytes())
+        assertFalse(".extracting temp dir must be cleaned after atomic rename", File(target, ".extracting").exists())
+        assertEquals(0, File(target, ".part").listFiles()?.size ?: 0)
+    }
+
+    @Test
+    fun t1_f12_05_offlineAsrTranscribesValid16kPcmAndReleasesOnClose() = runBlocking {
+        val model = temp.newFile("model.int8.onnx").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+        val tokens = temp.newFile("tokens.txt").apply { writeText("你 好\n") }
+        val closes = AtomicInteger(0)
+        val fake = object : OnDeviceRecognizer {
+            override fun recognize(samples: FloatArray): String {
+                assertTrue(samples.isNotEmpty())
+                return "  打开设置  "
+            }
+
+            override fun close() {
+                closes.incrementAndGet()
+            }
+        }
+
+        val asr = OfflineAsr(model, tokens) { _, _ -> fake }
+        val pcm = sineWavePcm(samples = 1600, amplitude = 0.35)
+        val result = asr.transcribe(pcm)
+
+        assertEquals("打开设置", result.text)
+        assertEquals(AsrEngineKind.Offline, result.engine)
+        assertTrue(result.ms >= 0L)
+
+        asr.close()
+        assertEquals(1, closes.get())
+    }
+
+    @Test
+    fun t2_f12_01_offlineAsrConcurrentTranscribeAndCloseSerializesViaCallsMutex() = runBlocking {
+        val model = temp.newFile("model-conc.int8.onnx").apply { writeBytes(byteArrayOf(7, 8, 9)) }
+        val tokens = temp.newFile("tokens-conc.txt").apply { writeText("a b\n") }
+
+        val inRecognize = CountDownLatch(1)
+        val allowFinishRecognize = CountDownLatch(1)
+        val recognizeFinished = AtomicBoolean(false)
+        val closedWhileRecognizing = AtomicBoolean(false)
+
+        val recognizer = object : OnDeviceRecognizer {
+            override fun recognize(samples: FloatArray): String {
+                inRecognize.countDown()
+                allowFinishRecognize.await(5, TimeUnit.SECONDS)
+                recognizeFinished.set(true)
+                return "并发识别成功"
+            }
+
+            override fun close() {
+                if (!recognizeFinished.get()) {
+                    closedWhileRecognizing.set(true)
+                }
+            }
+        }
+
+        val asr = OfflineAsr(model, tokens) { _, _ -> recognizer }
+        val transcribeJob = async(Dispatchers.IO) { asr.transcribe(sineWavePcm(samples = 320, amplitude = 0.2)) }
+        assertTrue(inRecognize.await(5, TimeUnit.SECONDS))
+
+        val closeJob = async(Dispatchers.IO) { asr.close() }
+        delay(60L)
+        assertFalse("close() must wait inside calls.withLock until recognize() finishes (zero UAF)", closedWhileRecognizing.get())
+
+        allowFinishRecognize.countDown()
+        val result = transcribeJob.await()
+        closeJob.await()
+
+        assertEquals("并发识别成功", result.text)
+        assertFalse("recognizer was closed prematurely during JNI recognize()", closedWhileRecognizing.get())
+
+        // 已关闭后再调用 transcribe 抛出 ModelMissing 或明确已关闭异常，绝不进已释放句柄
+        var rejectedAfterClose = false
+        try {
+            asr.transcribe(sineWavePcm(samples = 160, amplitude = 0.2))
+        } catch (_: AsrError) {
+            rejectedAfterClose = true
+        } catch (_: IllegalStateException) {
+            rejectedAfterClose = true
+        }
+        assertTrue("post-close transcribe must fail safely without JNI access", rejectedAfterClose)
+    }
+
+    @Test
+    fun t2_f12_02_modelDownloaderRejectsOffByOneSizeAndPathTraversalArchive() = runBlocking {
+        // Case A: 差 1 字节（如 MODEL_BYTES - 1）必须被校验拦截并绝不替换正式目录
+        val dirSize = temp.newFolder("sensevoice-bad-size")
+        val truncatedModel = ByteArray(1023) { 1 }
+        val tokensBytes = "tok\n".toByteArray()
+        val base = server.url("/").toString().trimEnd('/')
+        server.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(truncatedModel)))
+        server.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(tokensBytes)))
+
+        val badSizeDownloader = ModelDownloader(
+            dir = dirSize,
+            http = OkHttpClient.Builder().build(),
+            freeSpace = { 10_000_000_000L },
+            sources = listOf(
+                ModelSource.Direct(
+                    listOf(
+                        RemoteFile(ModelFiles.MODEL, "$base/model.int8.onnx", sha256(truncatedModel), truncatedModel.size.toLong()),
+                        RemoteFile(ModelFiles.TOKENS, "$base/tokens.txt", sha256(tokensBytes), tokensBytes.size.toLong()),
+                    ),
+                ),
+            ),
+            expected = mapOf(ModelFiles.MODEL to sha256(truncatedModel), ModelFiles.TOKENS to sha256(tokensBytes)),
+            // 预期比实际多 1 字节（等价 SenseVoiceModel.MODEL_BYTES = 239_233_841 vs 239_233_840）
+            expectedSizes = mapOf(
+                ModelFiles.MODEL to (truncatedModel.size + 1).toLong(),
+                ModelFiles.TOKENS to tokensBytes.size.toLong(),
+            ),
+        )
+        assertEquals(239_233_841L, SenseVoiceModel.MODEL_BYTES)
+        assertThrows(ModelDownloadException::class.java) { runBlocking { badSizeDownloader.download() } }
+        assertFalse(badSizeDownloader.isInstalled())
+        assertFalse(File(dirSize, ModelFiles.MODEL).exists())
+
+        // Case B: 含 ../evil 路径穿越的 tar.bz2 必须拒绝并清除 .extracting
+        val dirTraversal = temp.newFolder("sensevoice-traversal")
+        val evilArchive = buildTarBz2(mapOf("../evil.txt" to "pwn".toByteArray()), root = "pkg")
+        server.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(evilArchive)))
+        val traversalDownloader = ModelDownloader(
+            dir = dirTraversal,
+            http = OkHttpClient.Builder().build(),
+            freeSpace = { 10_000_000_000L },
+            sources = listOf(
+                ModelSource.Archive(
+                    RemoteFile("evil.tar.bz2", "$base/evil.tar.bz2", sha256(evilArchive), evilArchive.size.toLong()),
+                ),
+            ),
+            expected = mapOf(ModelFiles.MODEL to sha256(truncatedModel), ModelFiles.TOKENS to sha256(tokensBytes)),
+        )
+        assertThrows(ModelDownloadException::class.java) { runBlocking { traversalDownloader.download() } }
+        assertFalse(File(dirTraversal.parentFile, "evil.txt").exists())
+        assertFalse(File(dirTraversal, ".extracting").exists())
+    }
+
+    @Test
+    fun t2_f12_03_modelDownloaderMutexSerializesConcurrentDownloads() = runBlocking {
+        val target = temp.newFolder("sensevoice-concurrent")
+        val modelBytes = ByteArray(2048) { (it % 199).toByte() }
+        val tokensBytes = "x y z\n".toByteArray()
+
+        server.enqueue(MockResponse().setResponseCode(200).setBodyDelay(60, TimeUnit.MILLISECONDS).setBody(Buffer().write(modelBytes)))
+        server.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(tokensBytes)))
+
+        val base = server.url("/").toString().trimEnd('/')
+        val downloader = ModelDownloader(
+            dir = target,
+            http = OkHttpClient.Builder().build(),
+            freeSpace = { 10_000_000_000L },
+            sources = listOf(
+                ModelSource.Direct(
+                    listOf(
+                        RemoteFile(ModelFiles.MODEL, "$base/model.int8.onnx", sha256(modelBytes), modelBytes.size.toLong()),
+                        RemoteFile(ModelFiles.TOKENS, "$base/tokens.txt", sha256(tokensBytes), tokensBytes.size.toLong()),
+                    ),
+                ),
+            ),
+            expected = mapOf(ModelFiles.MODEL to sha256(modelBytes), ModelFiles.TOKENS to sha256(tokensBytes)),
+        )
+
+        val jobs = listOf(
+            async { downloader.download() },
+            async { downloader.download() },
+        )
+        jobs.awaitAll()
+
+        assertTrue(downloader.isInstalled())
+        assertEquals("mutex serialization must download files once, not twice", 2, server.requestCount)
+        assertArrayEquals(modelBytes, File(target, ModelFiles.MODEL).readBytes())
+    }
+
+    @Test
+    fun t2_f12_04_bargeInDisablesEnergyInterruptOnSystemTtsSpeakerFallbackAndKeepsHangover() {
+        val config = DuplexConfig.DEFAULT
+        val gate = BargeInGate(config)
+        val detector = BargeInDetector(config, gate)
+        val loudEcho = sineWavePcm(samples = config.frameSamples, amplitude = 0.25)
+
+        // 1) 降级至无电平输出 SystemTts + 免提外放时禁用能量打断，防止回声自我打断
+        repeat(config.bargeFrames + 5) {
+            val action = detector.observe(
+                pcm = loudEcho,
+                count = loudEcho.size,
+                playbackLevel = 0f,
+                preRoll = ShortArray(0),
+                tail = BargeInGate.TailState.None,
+                energyInterruptEnabled = false,
+            )
+            assertEquals(BargeInDetector.Action.Ignore, action)
+        }
+        assertFalse(detector.triggered)
+
+        // 2) 正常远端有电平且处于 200ms Hangover (TailState.Settling) 时，门限应严格高于正常态
+        val decayingLevel = FrameLevels.displayFromLinear(0.015f)
+        val normalDecision = gate.decide(loudEcho, loudEcho.size, decayingLevel, BargeInGate.TailState.None)
+        val settlingDecision = gate.decide(loudEcho, loudEcho.size, decayingLevel, BargeInGate.TailState.Settling)
+        assertTrue(settlingDecision.threshold > normalDecision.threshold)
+    }
+
+    @Test
+    fun t2_f12_05_offlineAsrEmptyPcmReturnsEmptyWithoutOpeningRecognizer() = runBlocking {
+        val model = temp.newFile("model-empty-pcm.int8.onnx").apply { writeBytes(byteArrayOf(1)) }
+        val tokens = temp.newFile("tokens-empty-pcm.txt").apply { writeText("a\n") }
+        val openCount = AtomicInteger(0)
+
+        val asr = OfflineAsr(model, tokens) { _, _ ->
+            openCount.incrementAndGet()
+            OnDeviceRecognizer { "should not open" }
+        }
+
+        val result = asr.transcribe(ShortArray(0))
+        assertEquals("", result.text)
+        assertEquals(AsrEngineKind.Offline, result.engine)
+        assertEquals(0L, result.ms)
+        assertEquals(0, openCount.get())
+    }
+
+    // =========================================================================
+    // Self-Contained Fixtures & Crypto/Archive Helpers
+    // =========================================================================
+
+    private fun sineWavePcm(samples: Int, amplitude: Double): ShortArray {
+        val out = ShortArray(samples)
+        for (i in 0 until samples) {
+            val angle = 2.0 * Math.PI * 440.0 * i / 16_000.0
+            out[i] = (sin(angle) * amplitude * 32767.0).toInt().coerceIn(-32768, 32767).toShort()
+        }
+        return out
+    }
+
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    private fun buildTarBz2(
+        entries: Map<String, ByteArray>,
+        root: String = "sherpa-onnx-sense-voice-fixture",
+        modifiedAt: Long = 1_700_000_000_000L,
+    ): ByteArray {
+        val out = ByteArrayOutputStream()
+        BZip2CompressorOutputStream(out).use { bz ->
+            TarArchiveOutputStream(bz).use { tar ->
+                tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
+                for ((name, data) in entries) {
+                    val entry = TarArchiveEntry("$root/$name")
+                    entry.size = data.size.toLong()
+                    entry.setModTime(modifiedAt)
+                    tar.putArchiveEntry(entry)
+                    tar.write(data)
+                    tar.closeArchiveEntry()
+                }
+                tar.finish()
+            }
+        }
+        return out.toByteArray()
+    }
+
+    private companion object {
+        // 标准 Android AudioAttributes / AudioManager 整型常量（防无 Robolectric 下触发 Method not mocked）
+        const val USAGE_VOICE_COMMUNICATION = 2
+        const val USAGE_ASSISTANT = 16
+        const val CONTENT_TYPE_SPEECH = 1
+        const val MODE_NORMAL = 0
+        const val MODE_IN_COMMUNICATION = 3
+        const val AUDIOFOCUS_GAIN_TRANSIENT = 2
+        const val AUDIOFOCUS_LOSS = -1
+    }
+}

@@ -41,6 +41,8 @@ class FailoverChatModel(
     private val timeoutMs: Long = 60_000,
     /** Every non-empty visible text piece, for the UI's live line. */
     private val onVisibleText: ((String) -> Unit)? = null,
+    /** F13: live reasoning piece callback forwarded to each chain member's [MikaChatModel]. */
+    private val onReasoningPiece: ((String) -> Unit)? = null,
     /**
      * One row per logical call, **with the chain member that produced it**.
      *
@@ -53,6 +55,7 @@ class FailoverChatModel(
     private val onUsage: ((RoleBinding.Ready, MikaTraceEvent) -> Unit)? = null,
     private val context: () -> MikaRunContext = { MikaRunContext.NONE },
     private val now: () -> Long = System::currentTimeMillis,
+    private val onStallStateChanged: ((dev.pocketagent.agent.NetworkStallState?) -> Unit)? = null,
 ) : StreamingChatModel {
 
     override val capabilities: Capabilities get() = caps
@@ -117,6 +120,7 @@ class FailoverChatModel(
                 timeoutMs = timeoutMs,
                 streams = ProviderClients.supportsStreaming(member.asSettings(depth)),
                 onVisibleText = onVisibleText,
+                onReasoningPiece = onReasoningPiece,
                 onEvent = { event -> onEvent(member, event) },
                 onUsage = onUsage?.let { sink -> { event -> sink(member, event) } },
                 context = context,
@@ -127,6 +131,7 @@ class FailoverChatModel(
                 val reply = if (onText != null) model.completeStreaming(system, messages, tools, onText)
                 else model.complete(system, messages, tools)
                 lastUsed = member
+                onStallStateChanged?.invoke(null)
                 return reply
             } catch (failure: Throwable) {
                 if (failure is CancellationException) throw failure
@@ -139,6 +144,14 @@ class FailoverChatModel(
                 MikaFailover.kind(failure)?.let { kind ->
                     lastSwitch = Failover.record(member.profile(), next.profile(), kind)
                 }
+                onStallStateChanged?.invoke(
+                    dev.pocketagent.agent.NetworkStallState(
+                        phase = dev.pocketagent.agent.NetworkStallPhase.Reconnecting,
+                        waitedSeconds = 0,
+                        retryCount = tried.size,
+                        detail = next.modelId,
+                    ),
+                )
             } finally {
                 delegate = null
             }

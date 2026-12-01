@@ -388,8 +388,14 @@ class LeaseVirtualDisplayDevice(
     ): ByteArray? {
         if (preferInlineCapture) {
             val inline = captureInlinePng(lease, timeoutMs = timeoutMs, minBytes = MIN_FRAME_BYTES)
-            if (inline != null || lastCaptureRefusal == "helper_noframe") return inline
-            return capturePreviewPng(lease, timeoutMs = timeoutMs)
+            if (inline != null) return inline
+            // Only fall back to `/data/local/tmp` file polling when an older helper dex rejected `frameb64` itself
+            // (`helper_error:...`). For `helper_noframe`, `below_floor`, or `inline_timeout`, stat polling wastes
+            // several seconds on the same empty/stale frame.
+            if (lastCaptureRefusal.startsWith("helper_error:")) {
+                return capturePreviewPng(lease, timeoutMs = timeoutMs)
+            }
+            return null
         }
         val viaFile = capturePreviewPng(lease, timeoutMs = timeoutMs)
         if (viaFile != null) return viaFile
@@ -494,7 +500,7 @@ class LeaseVirtualDisplayDevice(
                             log("frame-inline-refused why=below_floor size=${decoded.size} min=$minBytes")
                             return refuseCapture("below_floor size=${decoded.size} min=$minBytes", "inline")
                         }
-                        if (!isPng(decoded)) {
+                        if (!isPng(decoded) && !isJpeg(decoded)) {
                             log("frame-inline-refused why=not_a_whole_png size=${decoded.size}")
                             return refuseCapture("not_a_whole_png", "inline")
                         }
@@ -606,11 +612,23 @@ class LeaseVirtualDisplayDevice(
         // advances (a test double, a stalled monotonic source) would otherwise turn "no picture" into a loop
         // that never returns.
         var polls = 0
+        var statFailures = 0
         var helperConfirmedReady = false
         while (clock() < deadline && polls < MAX_FRAME_POLLS) {
             polls++
             framePollTotal.incrementAndGet()
             val statRun = runCatching { transport.exec("stat -c %s $path 2>/dev/null", 2_000) }
+            if (statRun.isFailure) {
+                statFailures++
+                if (statFailures >= 3) {
+                    lastFramePollCount = polls
+                    lastCaptureRefusal = "stat_unavailable"
+                    log("frame-refused why=stat_unavailable polls=$polls")
+                    return null
+                }
+            } else {
+                statFailures = 0
+            }
             val size = statRun.getOrNull()?.trim()?.toLongOrNull() ?: -1L
             // DIAG 11-23 (vivo): the file is on disk every time, yet this read never sees it. Say why, once per wait.
             if (size <= 0 && polls == 1) log("frame-stat-diag path=$path err=${statRun.exceptionOrNull()?.let { it.javaClass.simpleName + ":" + it.message?.take(160) }} raw=${statRun.getOrNull()?.take(160)?.replace("\n", "|")}")
@@ -785,6 +803,93 @@ class LeaseVirtualDisplayDevice(
         val hasEnd = bytes[tail + 4] == 'I'.code.toByte() && bytes[tail + 5] == 'E'.code.toByte() &&
             bytes[tail + 6] == 'N'.code.toByte() && bytes[tail + 7] == 'D'.code.toByte()
         return hasEnd
+    }
+
+    private fun isJpeg(bytes: ByteArray): Boolean {
+        if (bytes.size < 4) return false
+        return bytes[0] == 0xFF.toByte() &&
+            bytes[1] == 0xD8.toByte() &&
+            bytes[bytes.size - 2] == 0xFF.toByte() &&
+            bytes[bytes.size - 1] == 0xD9.toByte()
+    }
+
+    /** Moves [rootTaskId] to [toDisplayId] via the live helper Binder command (`movetask`), or null if unsupported. */
+    fun moveTaskViaBinder(lease: VirtualDisplayLease, rootTaskId: Int, toDisplayId: Int, timeoutMs: Long = 5_000L): TaskMove.MoveOutcome? {
+        val current = liveLease(lease) ?: return null
+        if (!current.usable) return null
+        return moveTaskBinder(rootTaskId, toDisplayId, timeoutMs)
+    }
+
+    /** Moves [rootTaskId] to [toDisplayId] via the live helper Binder command (`movetask`) on the current active lease. */
+    fun moveTaskBinder(rootTaskId: Int, toDisplayId: Int, timeoutMs: Long = 5_000L): TaskMove.MoveOutcome? {
+        val current = lease ?: return null
+        if (current.terminal || !current.usable) return null
+        val active = session ?: return null
+        replyLock.lock()
+        return try {
+            val sent = runCatching {
+                sessionLock.lock()
+                try { active.sendLine(HelperProtocol.moveTaskCommand(rootTaskId, toDisplayId)) } finally { sessionLock.unlock() }
+            }.isSuccess
+            if (!sent) return null
+            val deadline = clock() + timeoutMs
+            while (clock() < deadline) {
+                val line = runCatching { active.readLine(200) }.getOrNull() ?: continue
+                when (val reply = HelperProtocol.parse(line)) {
+                    is HelperProtocol.Reply.Heartbeat -> VdDiagnostics.beat(reply.displayId, clock())
+                    is HelperProtocol.Reply.Note -> Unit
+                    is HelperProtocol.Reply.MoveTaskOk ->
+                        return TaskMove.MoveOutcome(rootTaskId, toDisplayId, refused = false, verified = true, error = null)
+                    is HelperProtocol.Reply.MoveTaskErr ->
+                        return TaskMove.MoveOutcome(rootTaskId, toDisplayId, refused = true, verified = false, error = reply.detail)
+                    is HelperProtocol.Reply.Failed ->
+                        return null
+                    else -> Unit
+                }
+            }
+            null
+        } finally {
+            replyLock.unlock()
+        }
+    }
+
+    /** Lists root tasks directly through the live helper Binder command (`list-tasks`), or null if unsupported. */
+    fun listRootTasksViaBinder(lease: VirtualDisplayLease, timeoutMs: Long = 3_000L): List<TaskMove.RootTask>? {
+        val current = liveLease(lease) ?: return null
+        if (!current.usable) return null
+        return listRootTasksBinder(timeoutMs)
+    }
+
+    /** Lists root tasks directly through the live helper Binder command (`list-tasks`) on the current active lease. */
+    fun listRootTasksBinder(timeoutMs: Long = 3_000L): List<TaskMove.RootTask>? {
+        val current = lease ?: return null
+        if (current.terminal || !current.usable) return null
+        val active = session ?: return null
+        replyLock.lock()
+        return try {
+            val sent = runCatching {
+                sessionLock.lock()
+                try { active.sendLine(HelperProtocol.LIST_TASKS_COMMAND) } finally { sessionLock.unlock() }
+            }.isSuccess
+            if (!sent) return null
+            val tasks = mutableListOf<TaskMove.RootTask>()
+            val deadline = clock() + timeoutMs
+            while (clock() < deadline) {
+                val line = runCatching { active.readLine(200) }.getOrNull() ?: continue
+                when (val reply = HelperProtocol.parse(line)) {
+                    is HelperProtocol.Reply.Heartbeat -> VdDiagnostics.beat(reply.displayId, clock())
+                    is HelperProtocol.Reply.Note -> Unit
+                    is HelperProtocol.Reply.ListedTask ->
+                        tasks += TaskMove.RootTask(reply.id, reply.displayId, reply.pkg, reply.userId)
+                    HelperProtocol.Reply.ListTasksEnd -> return tasks
+                    is HelperProtocol.Reply.Failed -> return null
+                    else -> Unit
+                }
+            }
+            if (tasks.isEmpty()) null else tasks
+        } finally {
+            replyLock.unlock()
+        }
     }
 
     /** Starts the H.264 stream; the caller connects to the returned loopback port. */

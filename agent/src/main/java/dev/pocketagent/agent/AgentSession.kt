@@ -212,7 +212,40 @@ interface AgentSession {
 
     /** Opens a local review of an unconfirmed send, without asking a model or replaying an action. */
     fun reviewUnconfirmedSends() {}
+
+    /**
+     * F10: structured network stall / reconnect status for the active model call, or null when healthy/idle.
+     * Emitted once a request waits past the slow threshold or enters half-open recovery retries.
+     */
+    val stallState: StateFlow<NetworkStallState?> get() = NO_STALL_STATE
+
+    /**
+     * F13: injects a mid-run user steer message into the active Mika loop without interrupting committed
+     * DispatchGate actions. Returns true when accepted by the active run's inbox.
+     */
+    fun steer(text: String): Boolean = false
+
+    /**
+     * F13: resumes a recorded/interrupted run by [runId] from its saved checkpoint/RunRecordStore.
+     * Returns true when a resumable run was found and dispatched.
+     */
+    fun resumeRun(runId: String): Boolean = false
 }
+
+/** F10: phase of a slow/reconnecting LLM network stream. */
+enum class NetworkStallPhase {
+    WaitingFirstByte,
+    Stalled,
+    Reconnecting,
+}
+
+/** F10: UI-consumable network stall indicator for `ConversationList` / `TaskStatusLine`. */
+data class NetworkStallState(
+    val phase: NetworkStallPhase,
+    val waitedSeconds: Int,
+    val retryCount: Int = 0,
+    val detail: String? = null,
+)
 
 private val NO_QUEUE: StateFlow<List<QueuedFollowUp>> = MutableStateFlow(emptyList<QueuedFollowUp>()).asStateFlow()
 /** The pre-task status: the preference, whatever the device can do, and nothing drawing. */
@@ -221,6 +254,7 @@ private val UNKNOWN_SCREEN: StateFlow<ScreenStatus> =
 private val NO_DEGRADE: StateFlow<DegradeNotice?> = MutableStateFlow<DegradeNotice?>(null).asStateFlow()
 private val NO_NOTICES: StateFlow<List<SessionNotice>> = MutableStateFlow(emptyList<SessionNotice>()).asStateFlow()
 private val NO_AGENT_SCREEN: StateFlow<AgentScreen?> = MutableStateFlow<AgentScreen?>(null).asStateFlow()
+private val NO_STALL_STATE: StateFlow<NetworkStallState?> = MutableStateFlow<NetworkStallState?>(null).asStateFlow()
 
 /**
  * G6: the agent's own screen after the task that used it ended.

@@ -1,6 +1,7 @@
 package dev.pocketagent.agent.crossapp
 
 import dev.pocketagent.contracts.Observation
+import dev.pocketagent.engine.ObservationFacts
 import dev.pocketagent.engine.SmsObservationEvidence
 
 /**
@@ -29,16 +30,60 @@ object SmsEvidence {
     /** A route uses the existing `conv:` prefix so [ConversationReader] and the cross-app check read one language. */
     const val ROUTE_PREFIX = SmsObservationEvidence.ROUTE_PREFIX
 
+    fun isSmsPackage(pkg: String, defaultSmsPkg: String? = null): Boolean =
+        SmsObservationEvidence.isSmsPackage(pkg, defaultSmsPkg)
+
     fun isSms(observation: Observation): Boolean = SmsObservationEvidence.isSms(observation)
+
+    fun isSms(observation: Observation, defaultSmsPkg: String?): Boolean =
+        SmsObservationEvidence.isSms(observation, defaultSmsPkg)
 
     fun withEvidence(observation: Observation): Observation =
         SmsObservationEvidence.withEvidence(observation)
+
+    fun withEvidence(observation: Observation, defaultSmsPkg: String?): Observation =
+        SmsObservationEvidence.withEvidence(observation, defaultSmsPkg)
 
     /** The message composer field's text, or null when this page has no composer (for example after a send). */
     fun body(observation: Observation): String? = SmsObservationEvidence.body(observation)
 
     /** The recipient the page names, or null when it is only a title with no number/contact field. */
     fun recipient(observation: Observation): String? = SmsObservationEvidence.recipient(observation)
+
+    /** Reads the platform default SMS app package dynamically, falling back to [PACKAGE] if unavailable. */
+    fun defaultSmsPackage(context: android.content.Context): String =
+        runCatching { android.provider.Telephony.Sms.getDefaultSmsPackage(context) }
+            .getOrNull()
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: PACKAGE
+
+    /** Parameterized SMS evidence facade bound to a single [defaultSmsPkg] (pure JVM testable). */
+    fun forPackage(defaultSmsPkg: String?): SmsPackageEvidence =
+        SmsPackageEvidence(SmsObservationEvidence.forPackage(defaultSmsPkg))
+
+    /** Context-bound SMS evidence facade using [Telephony.Sms.getDefaultSmsPackage]. */
+    fun forContext(context: android.content.Context): SmsPackageEvidence =
+        forPackage(defaultSmsPackage(context))
+
+    class SmsPackageEvidence internal constructor(
+        private val core: SmsObservationEvidence.PackageEvidence,
+    ) {
+        val packageName: String get() = core.packageName
+        val defaultPackage: String? get() = core.defaultPackage
+
+        fun isSms(observation: Observation): Boolean = core.isSms(observation)
+
+        fun withEvidence(observation: Observation): Observation = core.withEvidence(observation)
+
+        fun body(observation: Observation): String? = core.body(observation)
+
+        fun recipient(observation: Observation): String? = core.recipient(observation)
+
+        fun conversations(): ConversationReader = SmsEvidence.conversations(core.defaultPackage)
+
+        fun bubbles(): BubbleReader = SmsEvidence.bubbles(core.defaultPackage)
+    }
 
     /**
      * The production conversation reader over the `chatEvidence` route.
@@ -50,6 +95,23 @@ object SmsEvidence {
     fun conversations(): ConversationReader =
         ConversationReader { observation -> ConversationReader.byEvidence { it.chatEvidence }.of(observation) }
 
+    fun conversations(defaultSmsPkg: String?): ConversationReader = ConversationReader { observation ->
+        val fgPkg = ObservationFacts.foregroundPackage(observation)
+        if (fgPkg == null || !isSmsPackage(fgPkg, defaultSmsPkg)) {
+            ConversationRead.Unreadable
+        } else {
+            ConversationReader.byEvidence { it.chatEvidence }.of(observation)
+        }
+    }
+
     /** The production bubble reader over the `out:`/`in:` markers [withEvidence] adds. */
     fun bubbles(): BubbleReader = BubbleReader.byEvidence { element -> element.chatEvidence }
+
+    fun bubbles(defaultSmsPkg: String?): BubbleReader = BubbleReader { element ->
+        if (!isSmsPackage(element.pkg, defaultSmsPkg)) {
+            BubbleDirection.Unknown
+        } else {
+            BubbleReader.byEvidence { it.chatEvidence }.of(element)
+        }
+    }
 }

@@ -73,9 +73,12 @@ sealed interface SwitchResult {
  * Reconnection itself is not attempted here: arming is `PairingWirelessDebugging.reconnect`'s job, and doing it from
  * this class would mean two state machines deciding when to connect.
  */
-class WirelessDebuggingRepair(private val runner: () -> ShellRunner?) {
+class WirelessDebuggingRepair(
+    private val runner: () -> ShellRunner?,
+    private val sleep: (Long) -> Unit = { Thread.sleep(it) },
+) {
 
-    fun turnOn(): SwitchResult {
+    fun turnOn(settleMs: Long = 0L): SwitchResult {
         val shell = runner() ?: return SwitchResult.NoChannel
         val before = runCatching { shell.exec(WirelessDebuggingSetting.READ) }.getOrElse {
             return SwitchResult.Failed("read: ${it.javaClass.simpleName}")
@@ -88,6 +91,7 @@ class WirelessDebuggingRepair(private val runner: () -> ShellRunner?) {
             if (status == null) return SwitchResult.Failed("$command: no status")
             if (status != 0) return SwitchResult.Failed("$command: ${result.text.trim().take(120)}")
         }
+        if (settleMs > 0L) sleep(settleMs)
         val after = runCatching { shell.exec(WirelessDebuggingSetting.READ) }.getOrNull()
         return if (WirelessDebuggingSetting.isOn(after)) SwitchResult.Done else SwitchResult.TurnedBack(after?.trim())
     }

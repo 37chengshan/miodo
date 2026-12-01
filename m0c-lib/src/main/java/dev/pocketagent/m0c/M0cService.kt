@@ -189,6 +189,11 @@ class M0cService : AccessibilityService() {
 
     lateinit var capsuleUi: BallApprovalUi
         private set
+    val capsuleHost: dev.pocketagent.m0c.ui.CapsuleHostBridge
+        get() = capsuleUi.bridge
+    private val lastAppPackageByDisplay = java.util.concurrent.ConcurrentHashMap<Int, String>()
+    private val escapedSingleTaskPackages = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val takeoverPackagesByTaskId = java.util.concurrent.ConcurrentHashMap<Int, Pair<String, Int>>()
     lateinit var authenticator: AndroidAuthenticator
         private set
 
@@ -319,6 +324,12 @@ class M0cService : AccessibilityService() {
                 noteOwnWindowActivity(event.windowId, event.className?.toString())
             }
             Log.i(TAG, "fg-event pkg=${event.packageName} cls=${event.className}")
+        }
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
+            event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+        ) {
+            runCatching { dev.pocketagent.m0c.display.PairingCodeReader.onAccessibilityEvent(this, event, eventDisplayId) }
         }
         if (eventHub.subscriberCount() > 0) {
             val kind = when (event.eventType) {
@@ -734,7 +745,7 @@ class M0cService : AccessibilityService() {
     fun observeLightOn(displayId: Int, taskId: String = "light"): dev.pocketagent.contracts.Observation {
         val captured = tryCaptureAppWindowsOn(displayId)
         val blocked = captured.any { dev.pocketagent.engine.AppBlocklist.blocked(it.pkg) }
-        val windows = captured.map {
+        val appWindows = captured.map {
             dev.pocketagent.contracts.Window(
                 pkg = it.pkg,
                 type = dev.pocketagent.contracts.WindowType.APPLICATION,
@@ -742,8 +753,10 @@ class M0cService : AccessibilityService() {
                 activity = it.activity,
                 windowId = it.windowId,
                 displayId = displayId,
+                bounds = Bounds.orNull(it.rootLeft, it.rootTop, it.rootRight, it.rootBottom),
             )
         }
+        val windows = appWindows + captureInputMethodWindowsOn(displayId)
         val elements = if (blocked) emptyList() else captured.flatMap { it.elements }
         return dev.pocketagent.contracts.Observation(
             taskId = taskId,
@@ -845,6 +858,9 @@ class M0cService : AccessibilityService() {
                 val isInbox = pkg == packageName && inboxAffinityOk() &&
                     activity != null && activity == inboxComponent()
                 if (pkg == packageName && !isInbox) continue
+                if (pkg != packageName) {
+                    lastAppPackageByDisplay[displayId] = pkg
+                }
                 val rootBounds = android.graphics.Rect()
                 root.getBoundsInScreen(rootBounds)
                 val collected = collectWindow(root, window.id, pkg, allowOwnPkg = isInbox, record = tracing)
@@ -891,6 +907,72 @@ class M0cService : AccessibilityService() {
                 )
             }
             result
+        }
+
+    /**
+     * F07: captures application windows whose node tree is withheld (`root == null`) when the platform still
+     * provides screen bounds and a resolvable package name, allowing OCR fallback to read protected pages.
+     */
+    fun captureRootlessAppWindowsOn(displayId: Int, fallbackPkg: String? = null): List<CapturedWindow> =
+        onMain {
+            val all = windowsForDisplay(displayId)
+            val fallback = fallbackPkg?.takeIf { it.isNotBlank() && it != packageName }
+            all.sortedBy { it.layer }.mapNotNull { window ->
+                if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) return@mapNotNull null
+                val rect = Rect()
+                val hasBounds = runCatching { window.getBoundsInScreen(rect) }.isSuccess &&
+                    rect.right > rect.left && rect.bottom > rect.top
+                if (!hasBounds) return@mapNotNull null
+                val pkg = runCatching { window.root?.packageName?.toString() }.getOrNull()
+                    ?.takeIf { it.isNotBlank() && it != packageName }
+                    ?: lastAppPackageByDisplay[displayId]
+                    ?: fallback
+                    ?: return@mapNotNull null
+                CapturedWindow(
+                    pkg = pkg,
+                    activity = null,
+                    windowId = window.id,
+                    layer = window.layer,
+                    active = window.isActive || window.isFocused,
+                    focused = window.isFocused,
+                    inboxWindow = false,
+                    rootLeft = rect.left,
+                    rootTop = rect.top,
+                    rootRight = rect.right,
+                    rootBottom = rect.bottom,
+                    elements = emptyList(),
+                    displayId = displayId,
+                    rootless = true,
+                )
+            }
+        }
+
+    /**
+     * M1 contract: captures active soft-keyboard windows with non-empty screen bounds so the engine can compute
+     * `resolveImeTop` and per-bounds target occlusion accurately.
+     */
+    fun captureInputMethodWindowsOn(displayId: Int): List<dev.pocketagent.contracts.Window> =
+        onMain {
+            val all = windowsForDisplay(displayId)
+            all.sortedBy { it.layer }.mapNotNull { window ->
+                if (window.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD) return@mapNotNull null
+                val rect = Rect()
+                val hasBounds = runCatching { window.getBoundsInScreen(rect) }.isSuccess &&
+                    rect.right > rect.left && rect.bottom > rect.top
+                if (!hasBounds) return@mapNotNull null
+                val pkg = runCatching { window.root?.packageName?.toString() }.getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "android.inputmethod"
+                dev.pocketagent.contracts.Window(
+                    pkg = pkg,
+                    type = WindowType.INPUT_METHOD,
+                    ownedByUs = false,
+                    activity = null,
+                    windowId = window.id,
+                    displayId = displayId,
+                    bounds = Bounds(rect.left, rect.top, rect.right, rect.bottom),
+                )
+            }
         }
 
     /**
@@ -2376,6 +2458,7 @@ class M0cService : AccessibilityService() {
         Thread({
             val pending = runCatching { care.recoverMutedApps() }.getOrDefault(emptyList())
             if (pending.isNotEmpty()) Log.w(TAG, "muted apps still to restore: ${pending.size}")
+            runCatching { care.grantRecoveryPermissionsIfAllowed() }
             runCatching { care.publishAccessibility(listed = accessibilityListed(), connected = instance != null) }
         }, "m0c-care-recover").start()
     }
@@ -2765,6 +2848,7 @@ class M0cService : AccessibilityService() {
             transport.exec("stat -c %s $path 2>/dev/null", 3_000).trim().toLongOrNull()
         }.getOrNull()
         if (present == bytes.size.toLong()) return path
+        runCatching { transport.exec("rm -f /data/local/tmp/pa-launch-*.jar 2>/dev/null", 3_000) }
         return runCatching {
             transport.pushFile(path, bytes, timeoutMs = 20_000)
             path
@@ -3019,28 +3103,41 @@ class M0cService : AccessibilityService() {
             recorder.record("launch-refused", mapOf("display" to display, "reason" to "in_use_on_main"))
             return false
         }
+        if (pkg in escapedSingleTaskPackages) {
+            val pulledExisting = runCatching {
+                val roots = listRootTasks() ?: return@runCatching false
+                val existing = dev.pocketagent.m0c.display.SingleTaskEscape.findTaskToPull(roots, pkg, display)
+                    ?: return@runCatching false
+                moveTask(existing.id, display).ok
+            }.getOrDefault(false)
+            if (pulledExisting) {
+                Log.i(TAG, "launch display=$display via=pull-existing pkg=$pkg")
+                recorder.record("launch", mapOf("display" to display, "via" to "pull-existing"))
+                return true
+            }
+        }
+        val resolvedUserId = resolvePackageUserId(pkg)
         // atms first: `am start --display` exits 0 on some builds while printing "Error:", and on vivo a cold
         // launch through it landed on the owner's screen. The helper prints exactly one LAUNCH line.
         if (viaAtms) {
             val helperPath = runCatching { ensureLaunchHelper(transport) }.getOrNull()
             val atmsOutput = if (helperPath == null) null else runCatching {
                 transport.exec(
-                    dev.pocketagent.m0c.display.LeaseLaunch.atmsCommand(display, pkg, activity, helperPath),
+                    dev.pocketagent.m0c.display.LeaseLaunch.atmsCommand(
+                        displayId = display,
+                        pkg = pkg,
+                        activity = activity,
+                        jarPath = helperPath,
+                        userId = resolvedUserId,
+                    ),
                     20_000,
                 )
             }.getOrNull()
             if (atmsOutput != null && atmsOutput.contains("LAUNCH result=")) {
                 val code = atmsOutput.substringAfter("LAUNCH result=").takeWhile { it.isDigit() || it == '-' }.toIntOrNull()
-                Log.i(TAG, "launch display=$display via=atms code=$code pkg=$pkg")
+                Log.i(TAG, "launch display=$display via=atms code=$code pkg=$pkg user=${resolvedUserId ?: 0}")
                 recorder.record("launch", mapOf("display" to display, "via" to "atms", "code" to code))
-                // §2 review: a non-negative atms code is the platform *accepting* the intent, not proof the task landed
-                // here. Only the screen's own front window is proof — the same check the launch verifier already makes
-                // for `am start`. A task that went to display 0 instead is the escape case (§3), not a success.
                 if (code != null && code >= 0) {
-                    // §3 review: one 600 ms sample is too short for a cold start (Taobao's welcome page), and the old
-                    // fall-through then ran `am start` again — a second launch of the same app. Poll to a deadline
-                    // instead. When the platform's own report says the task landed on display 0, that is the escape case
-                    // (§3), not a reason to launch again: report it and stop.
                     val landing = pollLanding(transport, display, pkg)
                     recorder.record(
                         "launch",
@@ -3049,12 +3146,16 @@ class M0cService : AccessibilityService() {
                     when (landing) {
                         Landing.Visible -> return true
                         Landing.OnMain -> {
-                            Log.w(TAG, "launch display=$display atms landed on the owner's screen; not relaunching")
+                            escapedSingleTaskPackages.add(pkg)
+                            if (pullBackEscapedTask(display, pkg)) {
+                                Log.i(TAG, "launch display=$display pulled back singleTask from main pkg=$pkg")
+                                recorder.record("launch", mapOf("display" to display, "via" to "atms", "landing" to "pulled_back"))
+                                return true
+                            }
+                            Log.w(TAG, "launch display=$display atms landed on the owner's screen and pull-back failed")
                             recorder.record("launch-refused", mapOf("display" to display, "reason" to "landed_on_main"))
                             return false
                         }
-                        // The deadline passed with nothing to read: never relaunch (the app is probably opening), and
-                        // let the caller's read decide — the escape watcher (§3) is what names a task that went away.
                         Landing.Unknown -> {
                             Log.w(TAG, "launch display=$display atms unconfirmed before deadline; not relaunching")
                             recorder.record("launch", mapOf("display" to display, "via" to "atms", "landing" to "unconfirmed"))
@@ -3068,8 +3169,11 @@ class M0cService : AccessibilityService() {
         } else {
             Log.i(TAG, "launch display=$display via=atms skipped (shell_only)")
         }
+        val userFlag = resolvedUserId?.let { " --user $it" }.orEmpty()
         val output = runCatching {
-            dev.pocketagent.m0c.display.ShellRetry.run({ displayExists(display) }) { transport.exec(command, timeoutMs = 20_000) }
+            dev.pocketagent.m0c.display.ShellRetry.run({ displayExists(display) }) {
+                transport.exec("$command$userFlag", timeoutMs = 20_000)
+            }
         }.getOrElse {
             Log.w(TAG, "launch-refused display=$display reason=shell_failed", it)
             recorder.record("launch-refused", mapOf("display" to display, "reason" to "shell_failed"))
@@ -3082,8 +3186,42 @@ class M0cService : AccessibilityService() {
             recorder.record("launch-refused", mapOf("display" to display, "reason" to "shell_refused"))
             return false
         }
+        if (pollLanding(transport, display, pkg) == Landing.OnMain) {
+            escapedSingleTaskPackages.add(pkg)
+            if (pullBackEscapedTask(display, pkg)) {
+                Log.i(TAG, "launch display=$display shell launch pulled back singleTask from main pkg=$pkg")
+                return true
+            }
+            recorder.record("launch-refused", mapOf("display" to display, "reason" to "landed_on_main"))
+            return false
+        }
         return true
     }
+
+    private fun pullBackEscapedTask(display: Int, pkg: String): Boolean {
+        val roots = listRootTasks() ?: return false
+        val escaped = dev.pocketagent.m0c.display.SingleTaskEscape.findEscapedOnMain(roots, pkg, MAIN_DISPLAY_ID)
+            ?: return false
+        return moveTask(escaped.id, display).ok
+    }
+
+    /** Resolves secondary/twin user profile id (e.g. vivo clone user 999) when [pkg] is installed there. */
+    private fun resolvePackageUserId(pkg: String): Int? = runCatching {
+        val launcherApps = getSystemService(android.content.pm.LauncherApps::class.java) ?: return@runCatching null
+        val profiles = launcherApps.profiles
+        if (profiles.size <= 1) return@runCatching null
+        val primary = android.os.Process.myUserHandle()
+        val hasPrimary = launcherApps.getActivityList(pkg, primary).isNotEmpty()
+        if (hasPrimary) return@runCatching null
+        for (profile in profiles) {
+            if (profile == primary) continue
+            if (launcherApps.getActivityList(pkg, profile).isNotEmpty()) {
+                val id = Regex("""UserHandle\{(\d+)\}""").find(profile.toString())?.groupValues?.get(1)?.toIntOrNull()
+                if (id != null && id > 0) return@runCatching id
+            }
+        }
+        null
+    }.getOrNull()
 
 
 
@@ -3111,19 +3249,70 @@ class M0cService : AccessibilityService() {
      * The command and its verification live in [dev.pocketagent.m0c.display.TaskMove] so they are testable without
      * a device; this method is only the wiring.
      */
+    private fun binderDeviceForDisplay(displayId: Int): dev.pocketagent.m0c.display.LeaseVirtualDisplayDevice? =
+        displayLeases[displayId]?.leaseId?.let { devicesByLease[it] }
+            ?: displayLeases[taskDisplayId()]?.leaseId?.let { devicesByLease[it] }
+            ?: taskDevice
+
     fun moveTask(rootTaskId: Int, toDisplayId: Int): dev.pocketagent.m0c.display.TaskMove.MoveOutcome {
-        // The lease of the display the task is arriving at, else the one it is leaving: both are leases we hold,
-        // and either shell may run the command. With neither, `TaskMove.move` reports the refusal.
-        val transport = displayLeases[toDisplayId]?.transport ?: displayLeases[taskDisplayId()]?.transport
-        val run: (String) -> String = { command ->
-            if (transport == null) throw IllegalStateException("no_lease_shell")
-            transport.exec(command, timeoutMs = 20_000)
+        val currentRoots = listRootTasks()
+        if (toDisplayId == MAIN_DISPLAY_ID) {
+            val targetTask = currentRoots?.firstOrNull { it.id == rootTaskId }
+            if (targetTask?.pkg != null) {
+                takeoverPackagesByTaskId[rootTaskId] = targetTask.pkg to targetTask.userId
+            }
+        } else if (currentRoots != null &&
+            dev.pocketagent.m0c.display.SingleTaskEscape.isTakeoverTaskGone(currentRoots, rootTaskId)
+        ) {
+            // Takeover sub-stack already closed itself while on main display: treat hand-back as complete and re-mute.
+            takeoverPackagesByTaskId.remove(rootTaskId)?.let { (pkg, userId) ->
+                runCatching { care?.remutePackageAfterTakeover(pkg, userId.takeIf { it > 0 }) }
+            }
+            return dev.pocketagent.m0c.display.TaskMove.MoveOutcome(
+                taskId = rootTaskId,
+                toDisplayId = toDisplayId,
+                refused = false,
+                verified = true,
+                error = "already_closed",
+            )
         }
-        return dev.pocketagent.m0c.display.TaskMove.move(rootTaskId, toDisplayId, run)
+
+        val binderOutcome = runCatching {
+            val devDisplay = if (toDisplayId > MAIN_DISPLAY_ID) toDisplayId else taskDisplayId()
+            binderDeviceForDisplay(devDisplay)?.moveTaskBinder(rootTaskId, toDisplayId)
+        }.getOrNull()
+
+        val outcome = if (binderOutcome != null) {
+            binderOutcome
+        } else {
+            val transport = displayLeases[toDisplayId]?.transport ?: displayLeases[taskDisplayId()]?.transport
+            val run: (String) -> String = { command ->
+                if (transport == null) throw IllegalStateException("no_lease_shell")
+                transport.exec(command, timeoutMs = 20_000)
+            }
+            dev.pocketagent.m0c.display.TaskMove.move(rootTaskId, toDisplayId, run)
+        }
+
+        if (outcome.ok) {
+            if (toDisplayId == MAIN_DISPLAY_ID) {
+                takeoverPackagesByTaskId[rootTaskId]?.let { (pkg, userId) ->
+                    runCatching { care?.unmutePackageForTakeover(pkg, userId.takeIf { it > 0 }) }
+                }
+            } else {
+                takeoverPackagesByTaskId.remove(rootTaskId)?.let { (pkg, userId) ->
+                    runCatching { care?.remutePackageAfterTakeover(pkg, userId.takeIf { it > 0 }) }
+                }
+            }
+        }
+        return outcome
     }
 
-    /** Every root task, from the lease shell's own listing; null when there is no lease to ask. */
+    /** Every root task, preferring the live helper's Binder query and falling back to shell listing. */
     fun listRootTasks(): List<dev.pocketagent.m0c.display.TaskMove.RootTask>? {
+        val display = taskDisplayId()
+        if (display != MAIN_DISPLAY_ID) {
+            binderDeviceForDisplay(display)?.listRootTasksBinder()?.let { return it }
+        }
         val listing = runOnTaskDisplay(dev.pocketagent.m0c.display.TaskMove.listCommand()) ?: return null
         return dev.pocketagent.m0c.display.TaskMove.rootTasks(listing)
     }
@@ -3152,16 +3341,20 @@ class M0cService : AccessibilityService() {
     }
 
     /** The backend for the display the task is bound to, or null for the hands-off path. */
+    private fun defaultSmsPackageOrNull(): String? = runCatching {
+        android.provider.Telephony.Sms.getDefaultSmsPackage(this)
+    }.getOrNull()
+
     private fun observationBackendFor(displayId: Int, pkg: String = targetPackage): ObservationBackend {
         val base = displayId.takeIf { it != dev.pocketagent.contracts.MAIN_DISPLAY_ID }
             ?.let { displayLeases[it]?.backend }
             ?: DeviceObservationBackend(this, pkg, waitForTarget = true)
-        // B6/B7: the gate's own backend is where `DraftSendGuard` reads the recipient and body. Android Messages'
-        // tree has no conversation route and puts the To field first, so without this the send card is built from
-        // the composer text (`recipient=周五见, body=""`). The model's copy is enriched in GateScreenPort already;
-        // this makes the gate and the model read the same evidence.
-        return if (pkg == dev.pocketagent.engine.SmsObservationEvidence.PACKAGE) {
-            SmsEvidenceObservationBackend(base)
+        val defaultSmsPkg = defaultSmsPackageOrNull()
+        val isSmsTarget = dev.pocketagent.engine.SmsObservationEvidence.isSmsPackage(pkg, defaultSmsPkg) ||
+            dev.pocketagent.engine.SmsObservationEvidence.isKnownSmsPackage(pkg)
+        return if (isSmsTarget) {
+            val adapterDefault = if (pkg == defaultSmsPkg) defaultSmsPkg else null
+            SmsEvidenceObservationBackend(base, adapterDefault)
         } else {
             base
         }
@@ -3170,9 +3363,10 @@ class M0cService : AccessibilityService() {
     /** Delegates every backend member, wrapping [observe] with the SMS recipient/body evidence. */
     private class SmsEvidenceObservationBackend(
         private val delegate: ObservationBackend,
+        private val defaultSmsPkg: String?,
     ) : ObservationBackend by delegate {
         override fun observe(taskId: String, epoch: Long): Observation =
-            dev.pocketagent.engine.SmsObservationEvidence.withEvidence(delegate.observe(taskId, epoch))
+            dev.pocketagent.engine.SmsObservationEvidence.withEvidence(delegate.observe(taskId, epoch), defaultSmsPkg)
     }
 
     /**
@@ -3218,10 +3412,11 @@ class M0cService : AccessibilityService() {
             targetPackage = stageTarget,
             epoch = 1L,
             approvalTtlMillis = 120_000L,
-            recipientRef = when (stageTarget) {
-                dev.pocketagent.engine.SmsObservationEvidence.PACKAGE ->
+            recipientRef = when {
+                dev.pocketagent.engine.SmsObservationEvidence.isSmsPackage(stageTarget, defaultSmsPackageOrNull()) ||
+                    dev.pocketagent.engine.SmsObservationEvidence.isKnownSmsPackage(stageTarget) ->
                     dev.pocketagent.engine.SmsObservationEvidence.RECIPIENT_REF
-                "com.tencent.mm" -> "ocr:title"
+                stageTarget == "com.tencent.mm" -> "ocr:title"
                 else -> "$stageTarget:id/title"
             },
             targetActivity = if (stageTarget == packageName) inboxComponent() else null,

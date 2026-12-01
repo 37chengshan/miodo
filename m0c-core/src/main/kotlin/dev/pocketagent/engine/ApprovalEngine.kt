@@ -5,6 +5,7 @@ import dev.pocketagent.contracts.ActionRequest
 import dev.pocketagent.contracts.ActionResult
 import dev.pocketagent.contracts.ActionStatus
 import dev.pocketagent.contracts.Approval
+import dev.pocketagent.contracts.ApprovalContract
 import dev.pocketagent.contracts.AuthResult
 import dev.pocketagent.contracts.Authenticator
 import dev.pocketagent.contracts.Clock
@@ -61,7 +62,7 @@ class ApprovalEngine(
     private val observationBackend = object : ObservationBackend by rawObservationBackend {
         override fun observe(taskId: String, epoch: Long): Observation {
             val raw = rawObservationBackend.observe(taskId, epoch)
-            if (raw.blockedApp || raw.elements.isNotEmpty()) return raw
+            if (!ObservationFacts.isWeakTreeForOcr(raw)) return raw
             val reader = pixelObservationEnricher ?: return raw
             val pixels = reader(raw)
             // An enricher supplies evidence, never a different display/lease/stamp or permission decision.
@@ -233,15 +234,56 @@ class ApprovalEngine(
 
         val observedTarget = candidateTarget
             ?: return handoff(request.actionId, "target_unobservable", approval = null)
-        // CAP-2: an IME submit on a recipient field has its own effect (the field's words, empty body);
-        // `effectFor` falls back to it only when the configured conversation title/body pair is absent.
-        val effectDigest = ObservationFacts.effectFor(request, observation, config.recipientRef)
-            ?: return handoff(request.actionId, "effect_unobservable", approval = null)
-        val boundRequest = bindToObserved(request, observedTarget)
+        val sendBoundRequest = bindToObserved(request, observedTarget)
+        val sendEffect = ObservationFacts.effectFor(sendBoundRequest, observation, config.recipientRef)
+        val guardSaysSend = config.sendGuard !== SendGuard.NONE && config.sendGuard.isSend(sendBoundRequest, observation)
+        if (sendEffect == null && guardSaysSend) {
+            return handoff(request.actionId, "effect_unobservable", approval = null)
+        }
+        val (effectDigest, contract, isSend, boundRequest) = if (sendEffect != null) {
+            Quad(
+                sendEffect,
+                ApprovalContract.Send,
+                config.sendGuard === SendGuard.NONE || guardSaysSend,
+                sendBoundRequest,
+            )
+        } else {
+            if (ObservationFacts.isTargetWindowOccluded(
+                    observation,
+                    observedTarget.pkg,
+                    observedTarget.windowId,
+                    observedTarget.bounds,
+                )
+            ) {
+                return handoff(request.actionId, "occluded_by_window", approval = null)
+            }
+            val targetDescription = genericTargetDescription(observedTarget)
+            val windowHash = ObservationFacts.windowIdentityHash(observation)
+            val beforeSignature = ObservationFacts.screenSignature(observation)
+            val genericContract = ApprovalContract.GenericSensitiveAction(
+                targetDescription = targetDescription,
+                targetBounds = observedTarget.bounds,
+                windowIdentityHash = windowHash,
+                beforeScreenSignature = beforeSignature,
+                targetHint = observedTarget.hint,
+                targetStateDescription = observedTarget.stateDescription,
+                targetEnabled = observedTarget.enabled,
+            )
+            val b = observedTarget.bounds
+            val genericDigest = EffectDigests.compute(
+                recipient = observedTarget.pkg,
+                body = "$targetDescription@[${b.left},${b.top},${b.right},${b.bottom}]#$windowHash",
+            )
+            Quad(
+                genericDigest,
+                genericContract,
+                false,
+                bindToObserved(request, observedTarget, preserveLabel = targetDescription),
+            )
+        }
         // M08c: every send is the owner's own confirmation, whatever the approval mode would otherwise do. The
         // guard identifies the send class from the pre-card screen; the field is what the authenticator consumes.
         val requiresHuman = config.sendGuard.requiresOwner(boundRequest, observation)
-        val isSend = config.sendGuard === SendGuard.NONE || config.sendGuard.isSend(boundRequest, observation)
         val approval = Approval(
             approvalId = approvalIdFor(request.actionId),
             taskId = taskId,
@@ -260,6 +302,7 @@ class ApprovalEngine(
             displayBinding = gate.bindingFor(boundRequest.target.displayId),
             requiresHumanConfirmation = requiresHuman,
             isSend = isSend,
+            contract = contract,
         )
         // M08c: the conversation is bound against this exact observation, before the card exists: an approval
         // process that lands on a same-named conversation afterwards cannot rebind what the owner saw.
@@ -285,6 +328,7 @@ class ApprovalEngine(
                 "windowId" to observedTarget.windowId.toString(),
                 "generation" to observation.generation.toString(),
                 "reason" to reason.name.lowercase(),
+                "contract" to contractTag(contract),
             ),
         )
         state = TaskState.AWAITING_APPROVAL
@@ -336,6 +380,7 @@ class ApprovalEngine(
             issuedElapsed = clock.elapsedRealtime(),
             ttlElapsed = clock.elapsedRealtime() + config.approvalTtlMillis,
             displayBinding = gate.bindingFor(request.target.displayId),
+            contract = ApprovalContract.SystemIntent,
         )
         journal.record(
             taskId = taskId,
@@ -358,7 +403,11 @@ class ApprovalEngine(
         return handleAuth(approval.copy(authResult = authResult), authResult, observation)
     }
 
-    private fun bindToObserved(request: ActionRequest, element: Element): ActionRequest =
+    private fun bindToObserved(
+        request: ActionRequest,
+        element: Element,
+        preserveLabel: String? = null,
+    ): ActionRequest =
         request.copy(
             target = request.target.copy(
                 ref = element.ref,
@@ -366,7 +415,7 @@ class ApprovalEngine(
                 windowId = element.windowId,
                 windowType = request.target.windowType,
                 role = element.role,
-                label = null,
+                label = preserveLabel,
             ),
         )
 
@@ -600,10 +649,28 @@ class ApprovalEngine(
                 if (TargetDigests.compute(observedTarget!!) != approval.targetDigest) {
                     return handoff(actionId, "target_identity_changed", approval)
                 }
-                val effect = ObservationFacts.effectFor(approval.action, observation, config.recipientRef)
-                    ?: return handoff(actionId, "effect_unobservable", approval)
-                if (effect != approval.effectDigest) {
-                    return handoff(actionId, "effect_digest_mismatch", approval)
+                when (val contract = approval.contract) {
+                    is ApprovalContract.GenericSensitiveAction -> {
+                        if (ObservationFacts.isTargetWindowOccluded(
+                                observation,
+                                approval.action.target.pkg,
+                                approval.action.target.windowId,
+                                contract.targetBounds,
+                            )
+                        ) {
+                            return handoff(actionId, "occluded_by_window", approval)
+                        }
+                        if (!matchesGenericContract(observedTarget, observation, contract)) {
+                            return handoff(actionId, "target_identity_changed", approval)
+                        }
+                    }
+                    ApprovalContract.Send, ApprovalContract.SystemIntent -> {
+                        val effect = ObservationFacts.effectFor(approval.action, observation, config.recipientRef)
+                            ?: return handoff(actionId, "effect_unobservable", approval)
+                        if (effect != approval.effectDigest) {
+                            return handoff(actionId, "effect_digest_mismatch", approval)
+                        }
+                    }
                 }
             }
             observedTarget
@@ -624,14 +691,15 @@ class ApprovalEngine(
         }
 
         val isIntentAction = approval.action.params is ActionParams.System
-        val observedEffect = if (!mutations.skipRecheck && !isIntentAction) {
+        val isGenericSensitive = approval.contract is ApprovalContract.GenericSensitiveAction
+        val observedEffect = if (!mutations.skipRecheck && !isIntentAction && !isGenericSensitive) {
             ObservationFacts.effectFor(approval.action, observation, config.recipientRef)!!
         } else {
-            // For an intent there is no on-screen effect to read; the ticket's own digest is what was approved, and
-            // the gate compares against it below like it does for any other action.
+            // For an intent or generic sensitive action there is no chat-bubble effect to read;
+            // the ticket's own digest is what was approved and bound.
             approval.effectDigest
         }
-        val baselineBubbles = if (!mutations.skipRecheck) {
+        val baselineBubbles = if (!mutations.skipRecheck && !isIntentAction && !isGenericSensitive) {
             ObservationFacts.bubbleCount(observation, approval.action.target.pkg, observedEffect.body)
         } else {
             0
@@ -665,11 +733,34 @@ class ApprovalEngine(
             // An intent has no element and no screen effect: the checks above (stop, observation problem, foreground)
             // are the whole set of things that can change under it.
             if (approval.action.params is ActionParams.System) return EnqueueRevalidation.Ok(fresh)
-            val freshTarget = ObservationFacts.observedTarget(approval.action, fresh)
-            val freshEffect = ObservationFacts.effectFor(approval.action, fresh, config.recipientRef)
-            if (freshTarget == null || TargetDigests.compute(freshTarget) != approval.targetDigest ||
-                freshEffect != approval.effectDigest
+            val genericContract = approval.contract as? ApprovalContract.GenericSensitiveAction
+            if (genericContract != null &&
+                ObservationFacts.isTargetWindowOccluded(
+                    fresh,
+                    approval.action.target.pkg,
+                    approval.action.target.windowId,
+                    genericContract.targetBounds,
+                )
             ) {
+                return EnqueueRevalidation.Cancel(
+                    ActionResult(ActionStatus.NOT_DISPATCHED, "occluded_by_window"),
+                    Stage.HANDOFF,
+                )
+            }
+            val freshTarget = ObservationFacts.observedTarget(approval.action, fresh)
+            val validAtCommit = when (val contract = approval.contract) {
+                is ApprovalContract.GenericSensitiveAction ->
+                    freshTarget != null &&
+                        TargetDigests.compute(freshTarget) == approval.targetDigest &&
+                        matchesGenericContract(freshTarget, fresh, contract)
+                ApprovalContract.Send, ApprovalContract.SystemIntent -> {
+                    val freshEffect = ObservationFacts.effectFor(approval.action, fresh, config.recipientRef)
+                    freshTarget != null &&
+                        TargetDigests.compute(freshTarget) == approval.targetDigest &&
+                        freshEffect == approval.effectDigest
+                }
+            }
+            if (!validAtCommit) {
                 return EnqueueRevalidation.Cancel(
                     ActionResult(ActionStatus.UNKNOWN, "effect_changed_at_commit"),
                     Stage.NEEDS_RECONCILE,
@@ -740,7 +831,7 @@ class ApprovalEngine(
         return when (outcome.result.status) {
             ActionStatus.COMPLETED, ActionStatus.DISPATCHED -> verifyAfterDispatch(
                 approval = approval,
-                before = observation,
+                before = outcome.validationObservation ?: observation,
                 baselineBubbles = baselineBubbles,
                 inputResult = outcome.result,
             )
@@ -776,10 +867,13 @@ class ApprovalEngine(
             return finishIntent(approval, sys.intent, inputResult)
         }
         val after = observationBackend.observe(taskId, epoch)
+        val genericContract = approval.contract as? ApprovalContract.GenericSensitiveAction
         // A non-send IME submit (empty body, editor action, not a send) is judged by [SubmitEffect], which needs
         // the field to be *gone* in one of its positive cases — so the generic "the target must still be there"
-        // check is switched off for exactly that class.
-        val nonSendSubmit = approval.effectDigest.body.isEmpty() &&
+        // check is switched off for exactly that class, as well as for GenericSensitiveAction whose click may
+        // navigate to a new page or dismiss the dialog.
+        val nonSendSubmit = genericContract == null &&
+            approval.effectDigest.body.isEmpty() &&
             approval.action.params is ActionParams.EditorAction &&
             !config.sendGuard.isSend(approval.action, after)
         val problem = observationProblem(
@@ -787,15 +881,21 @@ class ApprovalEngine(
             approval.observedGeneration,
             approval.action,
             observedIncarnation = approval.observedIncarnation,
-            requireTarget = !nonSendSubmit,
+            requireTarget = !nonSendSubmit && genericContract == null,
         )
         // CAP-2: a non-send IME submit (effect body empty) is proved by the screen it changed — a new chip, a
-        // consumed/cleared field, or focus moving to the body. A send-shaped effect keeps the bubble rule, so a
-        // recipient confirmation can never be mistaken for a delivered message.
-        val verified = problem == null && if (nonSendSubmit) {
-            SubmitEffect.proved(before, after, approval.action, approval.effectDigest)
-        } else {
-            EffectVerifier.hasAttributableEffect(
+        // consumed/cleared field, or focus moving to the body. GenericSensitiveAction is proved by foreground
+        // migration, screen signature change, or target state/presence change. A send-shaped effect keeps the
+        // bubble rule, so a recipient confirmation can never be mistaken for a delivered message.
+        val verified = problem == null && when {
+            genericContract != null -> GenericActionEffect.verified(
+                before = before,
+                after = after,
+                request = approval.action,
+                contract = genericContract,
+            )
+            nonSendSubmit -> SubmitEffect.proved(before, after, approval.action, approval.effectDigest)
+            else -> EffectVerifier.hasAttributableEffect(
                 observation = after,
                 pkg = approval.action.target.pkg,
                 recipientRef = config.recipientRef,
@@ -920,9 +1020,11 @@ class ApprovalEngine(
             val recipient = detail["recipient"]
             val pkg = detail["targetPkg"] ?: config.targetPackage
             val preBubbleCount = detail["preBubbleCount"]?.toIntOrNull() ?: 0
+            val isGenericSensitive = detail["contract"] == "generic_sensitive"
             val observation = runCatching { observationBackend.observe(taskId, epoch) }.getOrNull()
             val effect = if (body != null && recipient != null) EffectDigests.compute(recipient, body) else null
-            val verified = observation != null && effect != null && observationProblem(
+            // Generic sensitive actions lack a pre-crash baseline screen during recovery, so stay fail-closed.
+            val verified = !isGenericSensitive && observation != null && effect != null && observationProblem(
                 observation,
                 minGeneration = detail["observedGeneration"]?.toLongOrNull() ?: 0,
                 request = null,
@@ -1125,6 +1227,32 @@ class ApprovalEngine(
         return FlowResult(state, refusal.result, approval)
     }
 
+    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+    private fun contractTag(contract: ApprovalContract): String = when (contract) {
+        ApprovalContract.Send -> "send"
+        is ApprovalContract.GenericSensitiveAction -> "generic_sensitive"
+        ApprovalContract.SystemIntent -> "system_intent"
+    }
+
+    private fun genericTargetDescription(element: Element): String =
+        element.label?.takeIf { it.isNotBlank() }
+            ?: element.hint?.takeIf { it.isNotBlank() }
+            ?: element.stateDescription?.takeIf { it.isNotBlank() }
+            ?: element.ref
+
+    private fun matchesGenericContract(
+        element: Element,
+        observation: Observation,
+        contract: ApprovalContract.GenericSensitiveAction,
+    ): Boolean =
+        element.bounds == contract.targetBounds &&
+            ObservationFacts.windowIdentityHash(observation) == contract.windowIdentityHash &&
+            genericTargetDescription(element) == contract.targetDescription &&
+            element.hint == contract.targetHint &&
+            element.stateDescription == contract.targetStateDescription &&
+            element.enabled == contract.targetEnabled
+
     private fun stateForStage(stage: Stage): TaskState =
         when (stage) {
             Stage.INTENT -> TaskState.IDLE
@@ -1140,4 +1268,52 @@ class ApprovalEngine(
             Stage.REJECTED -> TaskState.REJECTED
             Stage.NEEDS_RECONCILE -> TaskState.NEEDS_OWNER
         }
+}
+
+/**
+ * Post-dispatch transition verifier for [ApprovalContract.GenericSensitiveAction].
+ *
+ * Fail-closed: an unchanged screen returns `false` (`effect_unverified`), preventing silent duplicate taps.
+ * Transition holds when any attributable change occurred: foreground window migrated (including to a blocked
+ * payment/bank app), screen signature changed, or the target control was consumed or changed state.
+ */
+object GenericActionEffect {
+    fun verified(
+        before: Observation,
+        after: Observation,
+        request: ActionRequest,
+        contract: ApprovalContract.GenericSensitiveAction,
+    ): Boolean {
+        if (after.blockedApp && !before.blockedApp) return true
+        val beforeWindow = ObservationFacts.foregroundWindow(before)
+        val afterWindow = ObservationFacts.foregroundWindow(after)
+        if (afterWindow != null && (
+                afterWindow.pkg != beforeWindow?.pkg ||
+                    afterWindow.windowId != beforeWindow.windowId ||
+                    afterWindow.activity != beforeWindow.activity
+                )
+        ) {
+            return true
+        }
+        val beforeSignature = ObservationFacts.screenSignature(before).ifBlank { contract.beforeScreenSignature }
+        if (ObservationFacts.screenSignature(after) != beforeSignature) {
+            return true
+        }
+        val beforeTarget = ObservationFacts.observedTarget(request, before)
+        val afterTarget = ObservationFacts.observedTarget(request, after)
+        if (beforeTarget != null && afterTarget == null) return true
+        if (beforeTarget != null && afterTarget != null && (
+                afterTarget.enabled != beforeTarget.enabled ||
+                    afterTarget.checked != beforeTarget.checked ||
+                    afterTarget.selected != beforeTarget.selected ||
+                    afterTarget.label != beforeTarget.label ||
+                    afterTarget.hint != beforeTarget.hint ||
+                    afterTarget.stateDescription != beforeTarget.stateDescription ||
+                    afterTarget.value != beforeTarget.value
+                )
+        ) {
+            return true
+        }
+        return false
+    }
 }

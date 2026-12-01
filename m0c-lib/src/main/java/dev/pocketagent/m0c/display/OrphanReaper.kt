@@ -32,7 +32,7 @@ object OrphanReaper {
      * display` is only read afterwards, for the report.
      */
     fun commands(): List<String> = listOf(
-        "pkill -f 'app_process / $HELPER_MATCH' || true",
+        "pkill -9 -f 'app_process / $HELPER_MATCH' || true",
         // `ps | grep -c` counts the grep itself (its own command line contains the pattern), which is
         // exactly how a clean slate reported "2 remaining" on a device that had none. The bracket in
         // the first character is what stops grep from matching its own argument.
@@ -45,9 +45,21 @@ object OrphanReaper {
      * [run] executes one command and returns its stdout; it is the shell's own `exec`, so the caller
      * keeps the one channel it already proved. Zero is the only good answer.
      */
-    fun reap(run: (String) -> String): Int {
-        for (command in commands()) runCatching { run(command) }
-        val left = commands().last().let { command ->
+    fun reap(run: (String) -> String): Int = reap(run, settleSleepMs = 100L)
+
+    fun reap(
+        run: (String) -> String,
+        settleSleepMs: Long = 100L,
+        sleep: (Long) -> Unit = { ms -> Thread.sleep(ms) },
+    ): Int {
+        val cmds = commands()
+        for (i in cmds.indices) {
+            runCatching { run(cmds[i]) }
+            if (i == 0 && settleSleepMs > 0L) {
+                runCatching { sleep(settleSleepMs) }
+            }
+        }
+        val left = cmds.last().let { command ->
             runCatching { run(command) }.getOrNull()?.trim()?.toIntOrNull()
         }
         return left ?: -1

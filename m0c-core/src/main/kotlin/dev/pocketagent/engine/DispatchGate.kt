@@ -30,6 +30,7 @@ internal data class GateOutcome(
     val dispatched: Boolean,
     val refusal: GateRefusal? = null,
     val physicalEventAttempted: Boolean = false,
+    val validationObservation: Observation? = null,
 )
 
 internal sealed interface EnqueueRevalidation {
@@ -60,12 +61,57 @@ internal class DispatchGate(
     private val latestContentVersion: () -> Long? = { null },
     private val serviceSession: () -> String = { "default" },
     private val serviceFlight: ServiceFlight = ServiceFlight(),
+    private val isPixelTargetUnoccluded: (ActionRequest, Observation) -> Boolean =
+        { req, obs -> hasClearForegroundWindow(req, obs) },
 ) {
     private val permitCounter = AtomicLong(0L)
 
-    private companion object {
+    internal companion object {
         /** The hands-off path is a real binding too, so one comparison covers both worlds. */
         val MAIN_BINDING = dev.pocketagent.contracts.DisplayBinding(MAIN_DISPLAY_ID, "main", "main")
+
+        /**
+         * Pure-JVM main-display occlusion gate for pixel-targeted WeChat sends.
+         *
+         * [Observation.windows] is ordered bottom-to-top; on the main display, the target's non-owned
+         * [WindowType.APPLICATION] window must match the request and sit above any blocking overlays
+         * (`SYSTEM`, `ACCESSIBILITY_OVERLAY`, other `APPLICATION`). A [WindowType.INPUT_METHOD] window
+         * above the app is allowed when it does not intersect the target pixel/element bounds (the
+         * platform `HitTest.test` in `DeviceBackends` also verifies real IME bounds at commit).
+         */
+        internal fun hasClearForegroundWindow(request: ActionRequest, observation: Observation): Boolean {
+            if (observation.displayId != request.target.displayId) return false
+            if (observation.windows.isEmpty()) return false
+            val fw = ObservationFacts.foregroundWindow(observation) ?: return false
+            if (fw.pkg != request.target.pkg || fw.displayId != request.target.displayId || fw.ownedByUs) {
+                return false
+            }
+            if (request.target.windowId > 0 && fw.windowId != request.target.windowId) return false
+            val fwIndex = observation.windows.lastIndexOf(fw)
+            if (fwIndex < 0) return false
+            if (request.target.displayId == MAIN_DISPLAY_ID) {
+                val pixel = request.params as? dev.pocketagent.contracts.ActionParams.TapAt
+                val targetBounds = SensitivityRules.targetElement(request, observation)?.bounds
+                for (i in (fwIndex + 1) until observation.windows.size) {
+                    val above = observation.windows[i]
+                    when (above.type) {
+                        WindowType.SYSTEM,
+                        WindowType.ACCESSIBILITY_OVERLAY,
+                        WindowType.APPLICATION,
+                        -> return false
+                        WindowType.INPUT_METHOD -> {
+                            val imeBounds = above.bounds ?: return false
+                            val hitPixel = pixel != null &&
+                                pixel.x >= imeBounds.left && pixel.x < imeBounds.right &&
+                                pixel.y >= imeBounds.top && pixel.y < imeBounds.bottom
+                            val hitElement = targetBounds != null && SensitivityRules.intersects(imeBounds, targetBounds)
+                            if (hitPixel || hitElement) return false
+                        }
+                    }
+                }
+            }
+            return true
+        }
     }
     fun isOwnUi(request: ActionRequest): Boolean {
         val target = request.target
@@ -206,15 +252,32 @@ internal class DispatchGate(
 
         val pixel = request.params as? dev.pocketagent.contracts.ActionParams.TapAt
         val pixelTarget = SensitivityRules.targetElement(request, fallbackObservation)
+        val isWeChatOcrPixel = sendIsAuthorised &&
+            approval?.authResult == AuthResult.SUCCESS &&
+            approval.isSend &&
+            request.target.pkg == "com.tencent.mm" &&
+            fallbackObservation.channel == "ocr" &&
+            pixelTarget != null &&
+            pixelTarget.ref.startsWith("ocr:") &&
+            pixelTarget.displayId == request.target.displayId &&
+            (request.target.windowId <= 0 || pixelTarget.windowId == request.target.windowId) &&
+            pixel != null &&
+            pixel.x >= pixelTarget.bounds.left &&
+            pixel.x < pixelTarget.bounds.right &&
+            pixel.y >= pixelTarget.bounds.top &&
+            pixel.y < pixelTarget.bounds.bottom
+        val mainDisplayAuthorized = request.target.displayId == MAIN_DISPLAY_ID &&
+            approval != null &&
+            approval.requiresHumanConfirmation &&
+            config.sendGuard.requiresOwner(request, fallbackObservation) &&
+            isPixelTargetUnoccluded(request, fallbackObservation)
+        val approvedPixelSend = isWeChatOcrPixel &&
+            (request.target.displayId > MAIN_DISPLAY_ID || mainDisplayAuthorized)
         val policy = InputPolicy(
             allowReinjectOnMissingAck = mutations.allowReinjectOnMissingAck,
-            // This exception is for a proven WeChat send on a virtual display, not arbitrary sensitive points.
-            // The ordinary send guard, owner approval, final identity/effect checks and ledger all still apply.
-            approvedPixelSend = sendIsAuthorised && approval?.authResult == AuthResult.SUCCESS &&
-                request.target.pkg == "com.tencent.mm" && request.target.displayId > 0 &&
-                fallbackObservation.channel == "ocr" && pixelTarget != null && pixelTarget.ref.startsWith("ocr:") &&
-                pixel != null && pixel.x >= pixelTarget.bounds.left && pixel.x < pixelTarget.bounds.right &&
-                pixel.y >= pixelTarget.bounds.top && pixel.y < pixelTarget.bounds.bottom,
+            // Proven WeChat OCR send: allowed on bound virtual display, or on main display only when
+            // strong owner confirmation and unoccluded foreground window both hold.
+            approvedPixelSend = approvedPixelSend,
         )
         try {
             journal.record(
@@ -233,6 +296,14 @@ internal class DispatchGate(
                         put("recipient", approval.effectDigest.recipient)
                         put("body", approval.effectDigest.body)
                         put("effectDigest", approval.effectDigest.sha256)
+                        put(
+                            "contract",
+                            when (approval.contract) {
+                                dev.pocketagent.contracts.ApprovalContract.Send -> "send"
+                                is dev.pocketagent.contracts.ApprovalContract.GenericSensitiveAction -> "generic_sensitive"
+                                dev.pocketagent.contracts.ApprovalContract.SystemIntent -> "system_intent"
+                            },
+                        )
                     }
                 },
             )
@@ -382,6 +453,34 @@ internal class DispatchGate(
                             is EnqueueRevalidation.Ok -> Unit
                         }
                     }
+                    if (approvedPixelSend && request.target.displayId == MAIN_DISPLAY_ID &&
+                        !isPixelTargetUnoccluded(request, validationObservation)
+                    ) {
+                        return@withCommitLock FinalOutcome.Refuse(
+                            GateOutcome(
+                                ActionResult(ActionStatus.NOT_DISPATCHED, "occluded_by_window"),
+                                false,
+                                GateRefusal(ActionResult(ActionStatus.NOT_DISPATCHED, "occluded_by_window"), Stage.HANDOFF),
+                            ),
+                        )
+                    }
+                    val genericContract = approval?.contract as? dev.pocketagent.contracts.ApprovalContract.GenericSensitiveAction
+                    if (genericContract != null &&
+                        ObservationFacts.isTargetWindowOccluded(
+                            validationObservation,
+                            request.target.pkg,
+                            request.target.windowId,
+                            genericContract.targetBounds,
+                        )
+                    ) {
+                        return@withCommitLock FinalOutcome.Refuse(
+                            GateOutcome(
+                                ActionResult(ActionStatus.NOT_DISPATCHED, "occluded_by_window"),
+                                false,
+                                GateRefusal(ActionResult(ActionStatus.NOT_DISPATCHED, "occluded_by_window"), Stage.HANDOFF),
+                            ),
+                        )
+                    }
                     if (!mutations.cachedPrepCoordinates) {
                         val rebound = inputBackend.rebind(preparation, validationObservation)
                         if (rebound is InputPreparationResult.Failed) {
@@ -471,6 +570,7 @@ internal class DispatchGate(
                     result = decided,
                     dispatched = decided.status != ActionStatus.NOT_DISPATCHED,
                     physicalEventAttempted = decided.status != ActionStatus.NOT_DISPATCHED,
+                    validationObservation = validationObservation,
                 )
             } finally {
                 // await completion is covered by the single outer permit cleanup.

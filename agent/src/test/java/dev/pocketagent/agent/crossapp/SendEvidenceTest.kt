@@ -242,4 +242,484 @@ class SendEvidenceTest {
         val ordinary = DraftSendGuard({ approved(screenSourced = false) }, handsOff = { true })
         assertEquals(null, ordinary.check(request, chat(), auto))
     }
+
+    @Test
+    fun unlabeledSendButtonWithHintOrSendResourceIdTriggersSendGuardAndNeverBypassesInHandsOff() {
+        val smsPkg = "com.android.mms"
+        val sendHints = listOf(
+            element("$smsPkg:id/send_btn", ElementRole.IMAGE, label = null, pkg = smsPkg).copy(hint = "发送"),
+            element("$smsPkg:id/send_btn", ElementRole.IMAGE, label = null, pkg = smsPkg),
+            element("$smsPkg:id/btn_send", ElementRole.IMAGE, label = null, pkg = smsPkg),
+            element("$smsPkg:id/send_message", ElementRole.IMAGE, label = null, pkg = smsPkg),
+            element("$smsPkg:id/button_send", ElementRole.IMAGE, label = null, pkg = smsPkg),
+            element("$smsPkg:id/tv_send", ElementRole.IMAGE, label = null, pkg = smsPkg),
+            element("$smsPkg:id/send_button", ElementRole.IMAGE, label = null, pkg = smsPkg),
+        )
+        for (btn in sendHints) {
+            val screen = Observation(
+                taskId = "run-1", epoch = 1L, capturedAt = now, generation = 1, contentVersion = 1,
+                incarnation = "inc", windows = listOf(Window(smsPkg, WindowType.APPLICATION, windowId = 10, displayId = 0)),
+                elements = listOf(btn),
+            )
+            val tapReq = dev.pocketagent.contracts.ActionRequest(
+                actionId = "a1", toolCallId = "c1", observationGeneration = 1,
+                target = dev.pocketagent.contracts.ActionTarget(
+                    ref = btn.ref, pkg = smsPkg, windowId = 10, windowType = WindowType.APPLICATION,
+                    role = btn.role, label = null,
+                ),
+                params = dev.pocketagent.contracts.ActionParams.Tap,
+                deadline = Long.MAX_VALUE,
+            )
+            assertTrue("unlabeled ${btn.ref} must be classified as send", SendEvidence.isSendClass(tapReq, screen))
+            assertTrue(
+                "TapAt on unlabeled ${btn.ref} must also be classified as send",
+                SendEvidence.isSendClass(
+                    tapReq.copy(params = dev.pocketagent.contracts.ActionParams.TapAt(100, 50)),
+                    screen,
+                ),
+            )
+        }
+
+        // End-to-end ApprovalEngine + DraftSendGuard(handsOff=true) + SendLedger: missing context MUST refuse
+        // `effect_unobservable` with 0 physical injections (never fall into GenericSensitiveAction).
+        val btn = sendHints.first()
+        val missingContextScreen = Observation(
+            taskId = "run-1", epoch = 1L, capturedAt = now, generation = 1, contentVersion = 1,
+            incarnation = "inc", windows = listOf(Window(smsPkg, WindowType.APPLICATION, windowId = 10, displayId = 0)),
+            elements = listOf(btn),
+        )
+        val store = MemoryKeyValueStore()
+        val ledger = SendLedger(store) { now }
+        var draft: ApprovedSend? = null
+        val guard = DraftSendGuard(
+            approved = { draft },
+            handsOff = { true },
+            ledger = ledger,
+            ownerAuth = OwnerAuth { ApprovalOrigin.Automatic },
+            record = { draft = it },
+        )
+        var injections = 0
+        val inputBackend = object : dev.pocketagent.contracts.InputBackend {
+            override fun prepare(
+                request: dev.pocketagent.contracts.ActionRequest,
+                sensitive: Boolean,
+                policy: dev.pocketagent.contracts.InputPolicy,
+                cancelled: () -> Boolean,
+            ): dev.pocketagent.contracts.InputPreparationResult =
+                dev.pocketagent.contracts.InputPreparationResult.Ready(
+                    object : dev.pocketagent.contracts.InputPreparation {
+                        override val description: String = "tap"
+                    },
+                )
+
+            override fun rebind(
+                preparation: dev.pocketagent.contracts.InputPreparation,
+                finalObservation: Observation,
+            ): dev.pocketagent.contracts.InputPreparationResult =
+                dev.pocketagent.contracts.InputPreparationResult.Ready(preparation)
+
+            override fun commit(
+                preparation: dev.pocketagent.contracts.InputPreparation,
+                policy: dev.pocketagent.contracts.InputPolicy,
+                guard: () -> Boolean,
+            ): dev.pocketagent.contracts.InputCommit {
+                injections++
+                return object : dev.pocketagent.contracts.InputCommit {
+                    override fun awaitResult(): dev.pocketagent.contracts.ActionResult =
+                        dev.pocketagent.contracts.ActionResult(dev.pocketagent.contracts.ActionStatus.COMPLETED, "ok")
+                }
+            }
+        }
+        val authStub = object : dev.pocketagent.contracts.Authenticator {
+            override fun requestAuth(approval: dev.pocketagent.contracts.Approval): dev.pocketagent.contracts.AuthResult =
+                dev.pocketagent.contracts.AuthResult.SUCCESS
+        }
+        val engine = dev.pocketagent.engine.ApprovalEngine(
+            dev.pocketagent.engine.EngineConfig(
+                taskId = "run-1", ownPackage = "dev.pocketagent.own", targetPackage = smsPkg,
+                recipientRef = SmsEvidence.RECIPIENT_REF, epoch = 1L, sendGuard = guard,
+            ),
+            object : dev.pocketagent.contracts.ObservationBackend {
+                override fun observe(taskId: String, epoch: Long): Observation = missingContextScreen
+            },
+            inputBackend,
+            authStub,
+            object : dev.pocketagent.contracts.Clock {
+                override fun now(): Long = now
+                override fun elapsedRealtime(): Long = now
+            },
+            dev.pocketagent.journal.InMemoryJournalStore(),
+        )
+        val tapBtn = dev.pocketagent.contracts.ActionRequest(
+            actionId = "a-send-unlabeled", toolCallId = "c-send-unlabeled", observationGeneration = 1,
+            target = dev.pocketagent.contracts.ActionTarget(
+                ref = btn.ref, pkg = smsPkg, windowId = 10, windowType = WindowType.APPLICATION,
+                role = btn.role, label = null,
+            ),
+            params = dev.pocketagent.contracts.ActionParams.Tap,
+            deadline = Long.MAX_VALUE,
+        )
+        val flow = engine.submit(tapBtn)
+        assertEquals(dev.pocketagent.engine.TaskState.HANDOFF, flow.state)
+        assertEquals("effect_unobservable", flow.action.reason)
+        assertEquals(0, injections)
+        assertTrue(ledger.unconfirmed().isEmpty())
+
+        // With conversation context, unlabeled send_btn must enter ApprovalContract.Send and write SendLedger.beginDispatch
+        // (and under handsOff + Automatic ownerAuth, DraftSendGuard must refuse it rather than auto-sending).
+        val vivo = SmsEvidence.forPackage(smsPkg)
+        val fullBefore = vivo.withEvidence(
+            Observation(
+                taskId = "run-2", epoch = 1L, capturedAt = now, generation = 1, contentVersion = 1,
+                incarnation = "inc", windows = listOf(Window(smsPkg, WindowType.APPLICATION, windowId = 10, displayId = 0)),
+                elements = listOf(
+                    element("$smsPkg:id/recipients_editor", ElementRole.EDIT_TEXT, value = "13800138000", pkg = smsPkg),
+                    element("$smsPkg:id/embedded_text_editor", ElementRole.EDIT_TEXT, value = "今晚见", pkg = smsPkg),
+                    btn,
+                ),
+            ),
+        )
+        val autoLedger = SendLedger(MemoryKeyValueStore()) { now }
+        var autoDraft: ApprovedSend? = null
+        val autoGuard = DraftSendGuard(
+            approved = { autoDraft },
+            handsOff = { true },
+            ledger = autoLedger,
+            conversations = vivo.conversations(),
+            ownerAuth = OwnerAuth { ApprovalOrigin.Automatic },
+            record = { autoDraft = it },
+        )
+        val autoEngine = dev.pocketagent.engine.ApprovalEngine(
+            dev.pocketagent.engine.EngineConfig(
+                taskId = "run-2", ownPackage = "dev.pocketagent.own", targetPackage = smsPkg,
+                recipientRef = SmsEvidence.RECIPIENT_REF, epoch = 1L, sendGuard = autoGuard,
+            ),
+            object : dev.pocketagent.contracts.ObservationBackend {
+                override fun observe(taskId: String, epoch: Long): Observation = fullBefore
+            },
+            inputBackend,
+            authStub,
+            object : dev.pocketagent.contracts.Clock {
+                override fun now(): Long = now
+                override fun elapsedRealtime(): Long = now
+            },
+            dev.pocketagent.journal.InMemoryJournalStore(),
+        )
+        val autoFlow = autoEngine.submit(tapBtn)
+        assertEquals(dev.pocketagent.engine.TaskState.REJECTED, autoFlow.state)
+        assertEquals(SendProblem.NotApproved.wire, autoFlow.action.reason)
+        assertEquals(0, injections)
+
+        // When owner confirms, SendLedger.beginDispatch records the write-ahead lock before dispatch.
+        val ownerLedger = SendLedger(MemoryKeyValueStore()) { now }
+        var ownerDraft: ApprovedSend? = null
+        val ownerGuard = DraftSendGuard(
+            approved = { ownerDraft },
+            handsOff = { true },
+            ledger = ownerLedger,
+            conversations = vivo.conversations(),
+            ownerAuth = OwnerAuth { ApprovalOrigin.Owner },
+            record = { ownerDraft = it },
+        )
+        val ownerEngine = dev.pocketagent.engine.ApprovalEngine(
+            dev.pocketagent.engine.EngineConfig(
+                taskId = "run-2", ownPackage = "dev.pocketagent.own", targetPackage = smsPkg,
+                recipientRef = SmsEvidence.RECIPIENT_REF, epoch = 1L, sendGuard = ownerGuard,
+            ),
+            object : dev.pocketagent.contracts.ObservationBackend {
+                override fun observe(taskId: String, epoch: Long): Observation = fullBefore
+            },
+            inputBackend,
+            authStub,
+            object : dev.pocketagent.contracts.Clock {
+                override fun now(): Long = now
+                override fun elapsedRealtime(): Long = now
+            },
+            dev.pocketagent.journal.InMemoryJournalStore(),
+        )
+        ownerEngine.submit(tapBtn)
+        assertEquals(1, injections)
+        assertEquals(1, ownerLedger.unconfirmed().size)
+    }
+
+    @Test
+    fun cjkAndMixedAsciiSpacingIsNormalizedWhilePureAsciiWordSpacesRemainSignificant() {
+        val draftMixed = approved(body = "请帮我把明天上午九点的API评审改到3点")
+        val spacedMixed = chat(body = "请帮我把明天上午九点的 API评审改到3点")
+        assertEquals(SendCheck.Passed, SendEvidence.verifyDraft(draftMixed, spacedMixed))
+
+        val draftAscii = approved(body = "hello world")
+        assertEquals(SendCheck.Passed, SendEvidence.verifyDraft(draftAscii, chat(body = "hello  world")))
+        val collapsedAscii = SendEvidence.verifyDraft(draftAscii, chat(body = "helloworld"))
+        assertTrue(collapsedAscii is SendCheck.Refused)
+        assertEquals(SendProblem.BodyChanged, (collapsedAscii as SendCheck.Refused).problem)
+    }
+
+    @Test
+    fun nonPrefixChineseSendPhrasesAndCommonSendIconIdsAreCaughtAndProtectedBySendLedger() {
+        val smsPkg = dev.pocketagent.engine.SmsObservationEvidence.VIVO_PACKAGE
+        val sendControls = listOf(
+            element("$smsPkg:id/custom_btn", ElementRole.BUTTON, label = "点击发送", pkg = smsPkg),
+            element("$smsPkg:id/custom_btn", ElementRole.BUTTON, label = "确认发送", pkg = smsPkg),
+            element("$smsPkg:id/custom_btn", ElementRole.BUTTON, label = "立即发送", pkg = smsPkg),
+            element("$smsPkg:id/custom_btn", ElementRole.BUTTON, label = "发送消息", pkg = smsPkg),
+            element("$smsPkg:id/custom_btn", ElementRole.BUTTON, label = "发送短信", pkg = smsPkg),
+            element("$smsPkg:id/custom_btn", ElementRole.BUTTON, label = "点击发表", pkg = smsPkg),
+            element("$smsPkg:id/custom_btn", ElementRole.BUTTON, label = "确认回复", pkg = smsPkg),
+            element("$smsPkg:id/custom_btn", ElementRole.BUTTON, label = "确认转发", pkg = smsPkg),
+            element("$smsPkg:id/custom_btn", ElementRole.IMAGE, label = null, pkg = smsPkg).copy(hint = "点击发送"),
+            element("$smsPkg:id/custom_btn", ElementRole.IMAGE, label = null, pkg = smsPkg).copy(stateDescription = "确认发送"),
+            element("$smsPkg:id/iv_send", ElementRole.IMAGE, label = null, pkg = smsPkg),
+            element("$smsPkg:id/img_send", ElementRole.IMAGE, label = null, pkg = smsPkg),
+            element("$smsPkg:id/ib_send", ElementRole.IMAGE, label = null, pkg = smsPkg),
+            element("$smsPkg:id/fab_send", ElementRole.IMAGE, label = null, pkg = smsPkg),
+            element("$smsPkg:id/action_send", ElementRole.IMAGE, label = null, pkg = smsPkg),
+            element("$smsPkg:id/send_icon", ElementRole.IMAGE, label = null, pkg = smsPkg),
+            element("$smsPkg:id/send_msg", ElementRole.IMAGE, label = null, pkg = smsPkg),
+            element("$smsPkg:id/msg_send", ElementRole.IMAGE, label = null, pkg = smsPkg),
+            element("com.whatsapp:id/send", ElementRole.IMAGE, label = null, pkg = "com.whatsapp"),
+        )
+        for (btn in sendControls) {
+            val screen = Observation(
+                taskId = "run-n1", epoch = 1L, capturedAt = now, generation = 1, contentVersion = 1,
+                incarnation = "inc", windows = listOf(Window(btn.pkg, WindowType.APPLICATION, windowId = 10, displayId = 0)),
+                elements = listOf(btn),
+            )
+            val tapReq = dev.pocketagent.contracts.ActionRequest(
+                actionId = "a-n1", toolCallId = "c-n1", observationGeneration = 1,
+                target = dev.pocketagent.contracts.ActionTarget(
+                    ref = btn.ref, pkg = btn.pkg, windowId = 10, windowType = WindowType.APPLICATION,
+                    role = btn.role, label = btn.label,
+                ),
+                params = dev.pocketagent.contracts.ActionParams.Tap,
+                deadline = Long.MAX_VALUE,
+            )
+            assertTrue("control ${btn.ref}/${btn.label}/${btn.hint}/${btn.stateDescription} must be isSendClass", SendEvidence.isSendClass(tapReq, screen))
+        }
+
+        // Non-send checkout/payment labels and non-send resource IDs must NOT be misclassified as send controls.
+        val nonSendControls = listOf(
+            element("com.shop.app:id/btn_order", ElementRole.BUTTON, label = "提交订单", pkg = "com.shop.app"),
+            element("com.shop.app:id/btn_pay", ElementRole.BUTTON, label = "确认支付", pkg = "com.shop.app"),
+            element("com.shop.app:id/btn_buy", ElementRole.BUTTON, label = "立即购买", pkg = "com.shop.app"),
+            element("$smsPkg:id/send_to_row", ElementRole.IMAGE, label = null, pkg = smsPkg),
+            element("$smsPkg:id/recipient_row", ElementRole.IMAGE, label = null, pkg = smsPkg),
+            element("$smsPkg:id/sender_avatar", ElementRole.IMAGE, label = null, pkg = smsPkg),
+            element("$smsPkg:id/btn_send_code", ElementRole.IMAGE, label = null, pkg = smsPkg),
+        )
+        for (nonSend in nonSendControls) {
+            val screen = Observation(
+                taskId = "run-n1-non", epoch = 1L, capturedAt = now, generation = 1, contentVersion = 1,
+                incarnation = "inc", windows = listOf(Window(nonSend.pkg, WindowType.APPLICATION, windowId = 10, displayId = 0)),
+                elements = listOf(nonSend),
+            )
+            val tapReq = dev.pocketagent.contracts.ActionRequest(
+                actionId = "a-n1-non", toolCallId = "c-n1-non", observationGeneration = 1,
+                target = dev.pocketagent.contracts.ActionTarget(
+                    ref = nonSend.ref, pkg = nonSend.pkg, windowId = 10, windowType = WindowType.APPLICATION,
+                    role = nonSend.role, label = nonSend.label,
+                ),
+                params = dev.pocketagent.contracts.ActionParams.Tap,
+                deadline = Long.MAX_VALUE,
+            )
+            assertFalse("non-send ${nonSend.ref}/${nonSend.label} must not be isSendClass", SendEvidence.isSendClass(tapReq, screen))
+        }
+
+        // End-to-end verification for key N1 bypass controls ("点击发送", hint="点击发送", stateDescription="确认发送",
+        // :id/iv_send, :id/send_icon, :id/send) under ApprovalEngine + DraftSendGuard(handsOff=true) + SendLedger.
+        val criticalTargets = listOf(
+            element("$smsPkg:id/custom_btn", ElementRole.BUTTON, label = "点击发送", pkg = smsPkg),
+            element("$smsPkg:id/custom_btn", ElementRole.IMAGE, label = null, pkg = smsPkg).copy(hint = "点击发送"),
+            element("$smsPkg:id/custom_btn", ElementRole.IMAGE, label = null, pkg = smsPkg).copy(stateDescription = "确认发送"),
+            element("$smsPkg:id/iv_send", ElementRole.IMAGE, label = null, pkg = smsPkg),
+            element("$smsPkg:id/send_icon", ElementRole.IMAGE, label = null, pkg = smsPkg),
+            element("$smsPkg:id/send", ElementRole.IMAGE, label = null, pkg = smsPkg),
+        )
+        val vivo = SmsEvidence.forPackage(smsPkg)
+        for (btn in criticalTargets) {
+            var injections = 0
+            val inputBackend = object : dev.pocketagent.contracts.InputBackend {
+                override fun prepare(
+                    request: dev.pocketagent.contracts.ActionRequest,
+                    sensitive: Boolean,
+                    policy: dev.pocketagent.contracts.InputPolicy,
+                    cancelled: () -> Boolean,
+                ): dev.pocketagent.contracts.InputPreparationResult =
+                    dev.pocketagent.contracts.InputPreparationResult.Ready(
+                        object : dev.pocketagent.contracts.InputPreparation {
+                            override val description: String = "tap"
+                        },
+                    )
+
+                override fun rebind(
+                    preparation: dev.pocketagent.contracts.InputPreparation,
+                    finalObservation: Observation,
+                ): dev.pocketagent.contracts.InputPreparationResult =
+                    dev.pocketagent.contracts.InputPreparationResult.Ready(preparation)
+
+                override fun commit(
+                    preparation: dev.pocketagent.contracts.InputPreparation,
+                    policy: dev.pocketagent.contracts.InputPolicy,
+                    guard: () -> Boolean,
+                ): dev.pocketagent.contracts.InputCommit {
+                    injections++
+                    return object : dev.pocketagent.contracts.InputCommit {
+                        override fun awaitResult(): dev.pocketagent.contracts.ActionResult =
+                            dev.pocketagent.contracts.ActionResult(dev.pocketagent.contracts.ActionStatus.COMPLETED, "ok")
+                    }
+                }
+            }
+            val authStub = object : dev.pocketagent.contracts.Authenticator {
+                override fun requestAuth(approval: dev.pocketagent.contracts.Approval): dev.pocketagent.contracts.AuthResult =
+                    dev.pocketagent.contracts.AuthResult.SUCCESS
+            }
+            val tapBtn = dev.pocketagent.contracts.ActionRequest(
+                actionId = "a-n1-e2e", toolCallId = "c-n1-e2e", observationGeneration = 1,
+                target = dev.pocketagent.contracts.ActionTarget(
+                    ref = btn.ref, pkg = smsPkg, windowId = 10, windowType = WindowType.APPLICATION,
+                    role = btn.role, label = btn.label,
+                ),
+                params = dev.pocketagent.contracts.ActionParams.Tap,
+                deadline = Long.MAX_VALUE,
+            )
+
+            // 1) No conversation context -> HANDOFF (effect_unobservable, inj=0)
+            val noCtxScreen = Observation(
+                taskId = "run-n1-noctx", epoch = 1L, capturedAt = now, generation = 1, contentVersion = 1,
+                incarnation = "inc", windows = listOf(Window(smsPkg, WindowType.APPLICATION, windowId = 10, displayId = 0)),
+                elements = listOf(btn),
+            )
+            val noCtxLedger = SendLedger(MemoryKeyValueStore()) { now }
+            var noCtxDraft: ApprovedSend? = null
+            val noCtxGuard = DraftSendGuard(
+                approved = { noCtxDraft },
+                handsOff = { true },
+                ledger = noCtxLedger,
+                conversations = vivo.conversations(),
+                ownerAuth = OwnerAuth { ApprovalOrigin.Automatic },
+                record = { noCtxDraft = it },
+            )
+            val noCtxEngine = dev.pocketagent.engine.ApprovalEngine(
+                dev.pocketagent.engine.EngineConfig(
+                    taskId = "run-n1-noctx", ownPackage = "dev.pocketagent.own", targetPackage = smsPkg,
+                    recipientRef = SmsEvidence.RECIPIENT_REF, epoch = 1L, sendGuard = noCtxGuard,
+                ),
+                object : dev.pocketagent.contracts.ObservationBackend {
+                    override fun observe(taskId: String, epoch: Long): Observation = noCtxScreen
+                },
+                inputBackend,
+                authStub,
+                object : dev.pocketagent.contracts.Clock {
+                    override fun now(): Long = now
+                    override fun elapsedRealtime(): Long = now
+                },
+                dev.pocketagent.journal.InMemoryJournalStore(),
+            )
+            val noCtxFlow = noCtxEngine.submit(tapBtn)
+            assertEquals(dev.pocketagent.engine.TaskState.HANDOFF, noCtxFlow.state)
+            assertEquals("effect_unobservable", noCtxFlow.action.reason)
+            assertEquals(0, injections)
+            assertTrue(noCtxLedger.unconfirmed().isEmpty())
+
+            // 2) Full context + handsOff=true + Automatic -> REJECTED (send_not_approved, inj=0)
+            val withCtxScreen = vivo.withEvidence(
+                Observation(
+                    taskId = "run-n1-ctx", epoch = 1L, capturedAt = now, generation = 1, contentVersion = 1,
+                    incarnation = "inc", windows = listOf(Window(smsPkg, WindowType.APPLICATION, windowId = 10, displayId = 0)),
+                    elements = listOf(
+                        element("$smsPkg:id/recipients_editor", ElementRole.EDIT_TEXT, value = "13800138000", pkg = smsPkg),
+                        element("$smsPkg:id/embedded_text_editor", ElementRole.EDIT_TEXT, value = "今晚见", pkg = smsPkg),
+                        btn,
+                    ),
+                ),
+            )
+            val autoLedger = SendLedger(MemoryKeyValueStore()) { now }
+            var autoDraft: ApprovedSend? = null
+            val autoGuard = DraftSendGuard(
+                approved = { autoDraft },
+                handsOff = { true },
+                ledger = autoLedger,
+                conversations = vivo.conversations(),
+                ownerAuth = OwnerAuth { ApprovalOrigin.Automatic },
+                record = { autoDraft = it },
+            )
+            val autoEngine = dev.pocketagent.engine.ApprovalEngine(
+                dev.pocketagent.engine.EngineConfig(
+                    taskId = "run-n1-ctx", ownPackage = "dev.pocketagent.own", targetPackage = smsPkg,
+                    recipientRef = SmsEvidence.RECIPIENT_REF, epoch = 1L, sendGuard = autoGuard,
+                ),
+                object : dev.pocketagent.contracts.ObservationBackend {
+                    override fun observe(taskId: String, epoch: Long): Observation = withCtxScreen
+                },
+                inputBackend,
+                authStub,
+                object : dev.pocketagent.contracts.Clock {
+                    override fun now(): Long = now
+                    override fun elapsedRealtime(): Long = now
+                },
+                dev.pocketagent.journal.InMemoryJournalStore(),
+            )
+            val autoFlow = autoEngine.submit(tapBtn)
+            assertEquals(dev.pocketagent.engine.TaskState.REJECTED, autoFlow.state)
+            assertEquals(SendProblem.NotApproved.wire, autoFlow.action.reason)
+            assertEquals(0, injections)
+            assertTrue(autoLedger.unconfirmed().isEmpty())
+
+            // 3) Full context + Owner -> writes SendLedger (ledgerKeys non-empty) and injects once
+            val ownerLedger = SendLedger(MemoryKeyValueStore()) { now }
+            var ownerDraft: ApprovedSend? = null
+            val ownerGuard = DraftSendGuard(
+                approved = { ownerDraft },
+                handsOff = { true },
+                ledger = ownerLedger,
+                conversations = vivo.conversations(),
+                ownerAuth = OwnerAuth { ApprovalOrigin.Owner },
+                record = { ownerDraft = it },
+            )
+            val ownerEngine = dev.pocketagent.engine.ApprovalEngine(
+                dev.pocketagent.engine.EngineConfig(
+                    taskId = "run-n1-ctx", ownPackage = "dev.pocketagent.own", targetPackage = smsPkg,
+                    recipientRef = SmsEvidence.RECIPIENT_REF, epoch = 1L, sendGuard = ownerGuard,
+                ),
+                object : dev.pocketagent.contracts.ObservationBackend {
+                    override fun observe(taskId: String, epoch: Long): Observation = withCtxScreen
+                },
+                inputBackend,
+                authStub,
+                object : dev.pocketagent.contracts.Clock {
+                    override fun now(): Long = now
+                    override fun elapsedRealtime(): Long = now
+                },
+                dev.pocketagent.journal.InMemoryJournalStore(),
+            )
+            ownerEngine.submit(tapBtn)
+            assertEquals(1, injections)
+            assertFalse(ownerLedger.unconfirmed().isEmpty())
+        }
+    }
+
+    @Test
+    fun cjkPunctuationAndAsciiWrapPunctuationFoldSymmetrically() {
+        val pairs = listOf(
+            "请确认“明天见”" to "请确认“ 明天见”",
+            "项目——评审开始" to "项目—— 评审开始",
+            "请准时…不要迟到" to "请准时… 不要迟到",
+            "张三·李四" to "张三· 李四",
+            "请看(附件)" to "请看( 附件)",
+            "ID:12345" to "ID: 12345",
+            "11-30号开会" to "11- 30号开会",
+            "占比50%" to "占比50 %",
+            "a/b测试" to "a/ b测试",
+        )
+        for ((expected, wrapped) in pairs) {
+            assertEquals(
+                "draft='$expected' vs screen='$wrapped' must match",
+                SendCheck.Passed,
+                SendEvidence.verifyDraft(approved(body = expected), chat(body = wrapped)),
+            )
+        }
+        val asciiSpace = SendEvidence.verifyDraft(approved(body = "hello world"), chat(body = "helloworld"))
+        assertTrue(asciiSpace is SendCheck.Refused)
+        assertEquals(SendProblem.BodyChanged, (asciiSpace as SendCheck.Refused).problem)
+    }
 }

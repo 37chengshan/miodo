@@ -114,13 +114,30 @@ object MarkdownModel {
             is HtmlBlock -> MdBlock.Para(listOf(MdSpan(n.literal.orEmpty().trimEnd('\n'))))
                 .takeIf { n.literal.orEmpty().isNotBlank() }
             is BlockQuote -> MdBlock.Quote(blocks(n, depth + 1))
-            is ListBlock -> MdBlock.ListBlock(
-                // A bullet list has no number: only an ordered one carries a start, and `?: 1` would silently number
-                // every bullet list as "1." (the first version did exactly that, and the snapshot caught it).
-                start = (n as? OrderedList)?.markerStartNumber,
-                tight = n.isTight,
-                items = children(n).filterIsInstance<ListItem>().map { blocks(it, depth + 1) }.toList(),
-            )
+            is ListBlock -> {
+                val ordered = n as? OrderedList
+                val rawItems = children(n).filterIsInstance<ListItem>().map { blocks(it, depth + 1) }.toList()
+                if (ordered != null) {
+                    MdBlock.ListBlock(
+                        start = ordered.markerStartNumber,
+                        tight = n.isTight,
+                        items = rawItems,
+                    )
+                } else {
+                    val checked = ArrayList<Boolean?>(rawItems.size)
+                    val items = rawItems.map { itemBlocks ->
+                        val extracted = extractTaskMarker(itemBlocks)
+                        checked += extracted.first
+                        extracted.second
+                    }
+                    MdBlock.ListBlock(
+                        start = null,
+                        tight = n.isTight,
+                        items = items,
+                        checked = if (checked.any { it != null }) checked else emptyList(),
+                    )
+                }
+            }
             is TableBlock -> table(n)
             is ThematicBreak -> MdBlock.Rule
             // A definition is not content: the link that uses it already carries its target.
@@ -292,6 +309,30 @@ object MarkdownModel {
         walk(n)
     }.trim()
 
+    private fun extractTaskMarker(itemBlocks: List<MdBlock>): Pair<Boolean?, List<MdBlock>> {
+        val firstPara = itemBlocks.firstOrNull() as? MdBlock.Para ?: return null to itemBlocks
+        val firstSpan = firstPara.spans.firstOrNull() ?: return null to itemBlocks
+        if (firstSpan.code || firstSpan.bold || firstSpan.italic || firstSpan.link != null) return null to itemBlocks
+        val text = firstSpan.text
+        val (done, prefixLen) = when {
+            text.startsWith("[ ] ") -> false to 4
+            text == "[ ]" -> false to 3
+            text.startsWith("[x] ", ignoreCase = true) -> true to 4
+            text.equals("[x]", ignoreCase = true) -> true to 3
+            else -> return null to itemBlocks
+        }
+        val remainder = text.substring(prefixLen)
+        val updatedSpans = buildList {
+            if (remainder.isNotEmpty()) add(firstSpan.copy(text = remainder))
+            addAll(firstPara.spans.drop(1))
+        }
+        val updatedBlocks = buildList {
+            if (updatedSpans.isNotEmpty() || itemBlocks.size == 1) add(firstPara.copy(spans = updatedSpans))
+            addAll(itemBlocks.drop(1))
+        }
+        return done to updatedBlocks
+    }
+
     // ---- plain text ----------------------------------------------------------------------------------------
 
     private fun blocksText(blocks: List<MdBlock>, sep: String = "\n\n"): String = blocks.mapNotNull { b ->
@@ -301,7 +342,13 @@ object MarkdownModel {
             is MdBlock.Code -> b.code
             is MdBlock.Quote -> blocksText(b.blocks).lines().joinToString("\n") { "> $it".trimEnd() }
             is MdBlock.ListBlock -> b.items.mapIndexed { i, item ->
-                val mark = if (b.start == null) "• " else "${b.start + i}. "
+                val baseMark = if (b.start == null) "• " else "${b.start + i}. "
+                val taskMark = when (b.checked.getOrNull(i)) {
+                    true -> "[x] "
+                    false -> "[ ] "
+                    null -> ""
+                }
+                val mark = baseMark + taskMark
                 mark + blocksText(item, "\n").lines().joinToString("\n" + " ".repeat(mark.length))
             }.joinToString("\n")
             is MdBlock.Table -> (listOf(b.header) + b.rows)

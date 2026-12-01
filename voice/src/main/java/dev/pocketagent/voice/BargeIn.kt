@@ -76,8 +76,56 @@ class BargeInGate(
 }
 
 /**
+ * Holds the peak far-end playback level across a short reverberation hangover window ([hangoverFrames],
+ * default 200 ms) so brief pauses between TTS words or the room reverberation tail after a sentence ends
+ * do not immediately drop the far-end reference to 0 and trigger self-barge-in.
+ */
+internal class EchoHangover(private val hangoverFrames: Int) {
+
+    private var heldLevel: Float = 0f
+    private var framesLeft: Int = 0
+
+    val activeFrames: Int get() = framesLeft
+    val currentHeldLevel: Float get() = heldLevel
+
+    fun update(playbackLevel: Float): Float {
+        if (hangoverFrames <= 0) {
+            heldLevel = playbackLevel.coerceAtLeast(0f)
+            framesLeft = 0
+            return heldLevel
+        }
+        val level = playbackLevel.coerceAtLeast(0f)
+        if (level > 0f) {
+            if (level >= heldLevel || framesLeft == 0) {
+                heldLevel = level
+                framesLeft = hangoverFrames
+                return level
+            }
+            framesLeft--
+            return maxOf(level, heldLevel)
+        }
+        if (framesLeft > 0) {
+            framesLeft--
+            val kept = heldLevel
+            if (framesLeft == 0) heldLevel = 0f
+            return kept
+        }
+        heldLevel = 0f
+        return 0f
+    }
+
+    fun reset() {
+        heldLevel = 0f
+        framesLeft = 0
+    }
+}
+
+/**
  * The barge-in state machine: counts consecutive gated speech frames and fires once when they reach
  * `bargeMs`, then stays quiet until [reset] — a barge-in is one event, not a stream of them.
+ *
+ * Includes a 200 ms far-end reverberation hangover window ([hangoverMs]) to prevent TTS tail echo
+ * from self-triggering a barge-in during brief syllable pauses or right as playback drops.
  *
  * The detector owns no playback and no microphone: [observe] in, [Action.StopPlayback] out, so the
  * caller decides what stopping means and the pre-roll handoff stays in one place.
@@ -85,6 +133,7 @@ class BargeInGate(
 class BargeInDetector(
     private val config: DuplexConfig = DuplexConfig.DEFAULT,
     private val gate: BargeInGate = BargeInGate(config),
+    private val hangoverMs: Int = DEFAULT_HANGOVER_MS,
 ) {
 
     /** What the caller must do after a frame. */
@@ -100,6 +149,7 @@ class BargeInDetector(
         data class StopPlayback(val preRoll: ShortArray, val triggerLevel: Float) : Action
     }
 
+    private val echoHangover = EchoHangover(config.frames(hangoverMs))
     private var speakingFrames = 0
     private var fired = false
 
@@ -119,7 +169,13 @@ class BargeInDetector(
         tail: BargeInGate.TailState = BargeInGate.TailState.None,
     ): Action {
         if (fired) return Action.Ignore
-        val decision = gate.decide(pcm, count, playbackLevel, tail)
+        val effectivePlayback = echoHangover.update(playbackLevel)
+        val effectiveTail = if (playbackLevel <= 0f && effectivePlayback > 0f) {
+            BargeInGate.TailState.Settling
+        } else {
+            tail
+        }
+        val decision = gate.decide(pcm, count, effectivePlayback, effectiveTail)
         speakingFrames = if (decision.isSpeech) speakingFrames + 1 else 0
         if (speakingFrames < config.bargeFrames) return Action.Ignore
         fired = true
@@ -130,8 +186,14 @@ class BargeInDetector(
     fun reset() {
         speakingFrames = 0
         fired = false
+        echoHangover.reset()
     }
 
     /** Speech frames seen since the last reset, for the UI's "is the user talking" hint. */
     val progress: Int get() = speakingFrames
+
+    companion object {
+        /** 200 ms room reverberation hangover window to prevent TTS tail echo from triggering barge-in. */
+        const val DEFAULT_HANGOVER_MS = 200
+    }
 }

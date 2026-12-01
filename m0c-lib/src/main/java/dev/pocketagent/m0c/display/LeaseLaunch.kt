@@ -96,10 +96,17 @@ object LeaseLaunch {
      * already shape-checked by [command] above. The helper answers `LAUNCH result=<n>`; anything else is a refusal
      * the caller falls back from.
      */
-    fun atmsCommand(displayId: Int, pkg: String, activity: String, jarPath: String = probeJarPathFor("")): String {
+    fun atmsCommand(
+        displayId: Int,
+        pkg: String,
+        activity: String,
+        jarPath: String = probeJarPathFor(""),
+        userId: Int? = null,
+    ): String {
         require(displayId > 0 && isSafePart(pkg) && isSafePart(activity)) { "unsafe launch component" }
-        require(isSafePart(jarPath.substringAfterLast('/'))) { "unsafe helper path" }
-        return "CLASSPATH=$jarPath app_process / com.pocketagent.helper.Launch $displayId $pkg/$activity"
+        require(isSafeHelperFile(jarPath.substringAfterLast('/'))) { "unsafe helper path" }
+        val userSuffix = userId?.let { " $it" }.orEmpty()
+        return "CLASSPATH=$jarPath app_process / com.pocketagent.helper.Launch $displayId $pkg/$activity$userSuffix"
     }
 
     /**
@@ -120,4 +127,8 @@ object LeaseLaunch {
     /** A package or class name, restricted to what may travel through a shell unquoted. */
     fun isSafePart(value: String): Boolean =
         value.isNotEmpty() && value.all { it.isLetterOrDigit() || it == '.' || it == '_' || it == '$' }
+
+    /** Helper jar filename (e.g. `pa-launch-<hash>.jar`), permitting `-` in addition to [isSafePart]. */
+    private fun isSafeHelperFile(value: String): Boolean =
+        value.isNotEmpty() && value.all { it.isLetterOrDigit() || it == '.' || it == '_' || it == '$' || it == '-' }
 }

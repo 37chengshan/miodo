@@ -62,7 +62,9 @@ object ModelFiles {
     fun dir(context: Context): File = File(context.filesDir, DIR)
     fun model(context: Context): File = File(dir(context), MODEL)
     fun tokens(context: Context): File = File(dir(context), TOKENS)
-    fun isInstalled(context: Context): Boolean = model(context).length() > 0 && tokens(context).length() > 0
+    fun isInstalled(context: Context): Boolean =
+        model(context).let { it.isFile && it.length() == SenseVoiceModel.MODEL_BYTES } &&
+            tokens(context).let { it.isFile && it.length() == SenseVoiceModel.TOKENS_BYTES }
 }
 
 /**

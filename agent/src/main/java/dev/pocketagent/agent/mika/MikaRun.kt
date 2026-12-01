@@ -269,6 +269,33 @@ internal class MikaRun(
          * the owner's main display on purpose. Share stays null until the approved task-display share path exists.
          */
         val browserOpen: (suspend (String, String) -> com.wangzan101.mika.core.uistate.ActionResult)? = null,
+        /** F12: optional VisionService wired from `snapshot.vision` (never receives blocked/secure screens). */
+        val vision: com.wangzan101.mika.core.vision.VisionService? = null,
+        val visionEnabled: Boolean = false,
+        /** F12: bundled + learned App/site knowledge store. */
+        val knowledge: com.wangzan101.mika.core.knowledge.KnowledgeStore? = null,
+        /** F12: GuideCatalog combining bundled guides and personal skills. */
+        val skills: com.wangzan101.mika.core.knowledge.GuideCatalog? = null,
+        /** F12: writable/readable PersonalSkills backing `skill_save` & `SkillDrafter`. */
+        val personalSkills: com.wangzan101.mika.core.skills.PersonalSkills? = null,
+        /** F12: live Mika MemoryStore adapter backing memory_* tools and loop context. */
+        val memoryStore: com.wangzan101.mika.core.memory.MemoryStore? = null,
+        /** F12: read-only RunRecords backing `history_read`. */
+        val runRecords: com.wangzan101.mika.core.record.RunRecords? = null,
+        /** F12: grounded Verifier for outward/unverified final answers. */
+        val verifier: com.wangzan101.mika.core.verify.Verifier? = null,
+        /** F13: runtime resolver for device default SMS package (e.g. `com.android.mms`). */
+        val defaultSmsPackage: () -> String? = { null },
+        /** F13: Android Context forwarded to [SmsDraftCompletion] when available. */
+        val androidContext: android.content.Context? = null,
+        /** F12: optional task-display share handler wired into [MikaBrowserActions]. */
+        val shareText: (suspend (String, String) -> com.wangzan101.mika.core.uistate.ActionResult)? = null,
+        /** F11/E2E: optional structured stage-timing log listener (`mika-start`/`mika-step`/`mika-end`). */
+        val onStageTimingLog: ((String) -> Unit)? = null,
+        /** F12: callback with captured [dev.pocketagent.engine.RunRecord], grounding verdict, and safe frame count. */
+        val onRunRecordCaptured: ((dev.pocketagent.engine.RunRecord, dev.pocketagent.engine.Grounding.Record?, Int) -> Unit)? = null,
+        /** F11: optional IntentGate judge model for single-entry discussion vs action routing. */
+        val intentJudge: com.wangzan101.mika.core.model.ChatModel? = null,
     )
 
     /** What a finished run tells the session. [status] is the loop's own ending, not a sentence. */
@@ -370,6 +397,51 @@ internal class MikaRun(
 
     /** F3: "handled it" on an unchanged screen is the old loop's mechanical bound, not a new counter. */
     private val handledUnchanged = MechanicalBudget()
+
+    @Volatile
+    private var activeInbox: RunInbox? = null
+
+    private val thoughtBuffer = StringBuilder()
+    private val runRecord = dev.pocketagent.engine.RunRecord(clock = options.clock)
+    private var safeFrameCount = 0
+    private var totalLlmMs = 0L
+    private var totalActionWaitMs = 0L
+
+    /**
+     * F13: Delivers mid-run owner guidance into Mika's [RunInbox] without cancelling or interrupting
+     * an active `DispatchGate` physical submission.
+     */
+    fun steer(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || stopping.get()) return false
+        val inbox = activeInbox ?: return false
+        inbox.steer(options.runId, trimmed)
+        return true
+    }
+
+    /**
+     * F13: Publishes incremental reasoning deltas onto the task card's live [RunUiEvent.Thought] stream.
+     */
+    fun publishReasoningPiece(piece: String) {
+        if (piece.isEmpty() || stopping.get()) return
+        val snapshot = synchronized(thoughtBuffer) {
+            thoughtBuffer.append(piece)
+            thoughtBuffer.toString()
+        }
+        publish(
+            RunUiEvent.Thought(
+                runId = options.runId,
+                seq = nextSeq(),
+                atMs = options.clock(),
+                text = snapshot,
+            ),
+        )
+    }
+
+    private fun logTiming(line: String) {
+        DisplayPlanningView.logger(line)
+        options.onStageTimingLog?.let { cb -> runCatching { cb(line) } }
+    }
 
     /** Starts the run on [scope]; the returned handle is what the session keeps for stop and for its timeline. */
     fun start(scope: CoroutineScope): Handle {
@@ -481,6 +553,9 @@ internal class MikaRun(
                     )
                 }
             },
+            defaultSmsPackage = options.defaultSmsPackage,
+            dismissPopups = true,
+            onSafeFrame = { safeFrameCount++ },
         )
         holder[0] = port
         return port
@@ -511,6 +586,7 @@ internal class MikaRun(
     // ---- the loop ----------------------------------------------------------------------------
 
     private suspend fun runLoop(port: GateScreenPort, startedAt: Long) {
+        logTiming("mika-start run=${options.runId} pkg=${options.pkg} display=${options.displayId} mode=${options.mode}")
         publish(
             RunUiEvent.Started(
                 runId = options.runId, seq = nextSeq(), atMs = startedAt,
@@ -549,6 +625,7 @@ internal class MikaRun(
                         result
                     }
                 },
+                share = options.shareText ?: { pkg, text -> toolScreen.shareText(pkg, text) },
                 clock = options.clock,
             )
         }
@@ -558,12 +635,27 @@ internal class MikaRun(
                     .also { browserPort = it }
             }
             ?: toolScreen
+        val resolvedSkills = options.skills
+            ?: dev.pocketagent.agent.mika.capabilities.defaultBundledCatalog(options.personalSkills)
+        val resolvedKnowledge = options.knowledge
+            ?: com.wangzan101.mika.core.knowledge.KnowledgeStore(
+                com.wangzan101.mika.core.knowledge.KnowledgeStore.loadBundled(),
+            )
+        val effectiveDisabledTools = options.disabledTools + "spawn_agent"
+        val resolvedVisionService = options.vision
+        val resolvedVisionEnabled = options.visionEnabled && resolvedVisionService != null
         val tools = toolDispatcher(
             dispatchScreen,
+            visionEnabled = resolvedVisionEnabled,
+            skills = resolvedSkills,
+            vision = resolvedVisionService,
             inlineScreen = options.flags.inlineScreen,
-            disabledTools = options.disabledTools,
+            disabledTools = effectiveDisabledTools,
             sandbox = options.sandbox,
             deepLinks = options.flags.deepLinks,
+            memory = options.memoryStore,
+            personalSkills = options.personalSkills,
+            runRecords = options.runRecords,
         )
         // C5: one learning sink per run over the session's route store, composed with the card/evidence bridge so
         // both see the same events. The matcher is only built for a replay-enabled run; record-only runs do not
@@ -601,12 +693,29 @@ internal class MikaRun(
         // knows it as it starts each call; the port reads it when it builds the request, which is inside that call.
         tools.onCallId = { id -> port.currentCallId = id }
         val smsDraft = if (options.persistSmsDraft) {
-            SmsDraftCompletion(options.goal, options.pkg, options.observe) { port.back() }
+            SmsDraftCompletion(
+                goal = options.goal,
+                packageName = options.pkg,
+                observe = options.observe,
+                defaultSmsPkg = options.defaultSmsPackage(),
+                context = options.androidContext,
+            ) { port.back() }
         } else null
+        val resolvedVerifier = options.verifier ?: com.wangzan101.mika.core.verify.Verifier(
+            textModel = options.model,
+            visionModel = null,
+            ops = dev.pocketagent.agent.mika.capabilities.AndroidImageOps,
+        )
         val loop = AgentLoop(
             model = options.model,
             tools = tools,
             basePrompt = basePromptWithApps(),
+            knowledge = resolvedKnowledge,
+            skills = resolvedSkills,
+            memory = options.memoryStore,
+            verifier = resolvedVerifier,
+            streamReplies = true,
+            intentJudge = options.intentJudge,
             beforeAccept = { smsDraft?.check() ?: com.wangzan101.mika.core.agent.BeforeAccept.Accept },
             // A step budget is the host's, not the loop's default: a screen loop that never ends is a run the owner
             // has to kill, and Mika's own default is meant for a supervised agent.
@@ -644,13 +753,15 @@ internal class MikaRun(
         // F2/F3: `hand_to_user` waits inside the loop; the session's own wait port is how the card learns the concrete
         // reason and how "handled it" comes back. Without it the loop would wait for an answer nobody can send.
         val inbox = RunInbox()
-        coroutineScope {
-            val ownerWatcher = if (options.waitForOwner != null) {
-                launch { watchOwner(loop, inbox) }
-            } else {
-                null
-            }
-            val ending: MikaTaskState = try {
+        activeInbox = inbox
+        try {
+            coroutineScope {
+                val ownerWatcher = if (options.waitForOwner != null) {
+                    launch { watchOwner(loop, inbox) }
+                } else {
+                    null
+                }
+                val ending: MikaTaskState = try {
                 // RunSpec carries the conversation's earlier turns into Mika's own pinned context block (G3a), so
                 // "现在再试一下" resolves against what this conversation already said; the goal itself is the task
                 // message and is never compressed away.
@@ -709,6 +820,9 @@ internal class MikaRun(
                 )
                 finish(ending, answerOf(ending), reasonOf(ending), startedAt, port)
             }
+        }
+        } finally {
+            activeInbox = null
         }
     }
 
@@ -917,57 +1031,81 @@ internal class MikaRun(
         override fun event(e: RunEvent) {
             evidence.event(e)
             when (e) {
-                is RunEvent.ModelReply -> {
-                    if (e.step != chargedStep) {
-                        chargedStep = e.step
-                        options.budgetMeter?.spendTurns()
+                    is RunEvent.ModelReply -> {
+                        if (e.step != chargedStep) {
+                            chargedStep = e.step
+                            options.budgetMeter?.spendTurns()
+                        }
+                        val stepLlmMs = e.latencyMs + e.retryWaitMs
+                        totalLlmMs += stepLlmMs
+                        runRecord.step(
+                            index = e.step,
+                            action = e.tool ?: "answer",
+                            target = e.model,
+                            durationMs = stepLlmMs,
+                            modelCall = dev.pocketagent.engine.RunRecord.ModelCall(
+                                model = e.model ?: "",
+                                tokensIn = e.inputTokens ?: 0,
+                                tokensOut = e.outputTokens ?: 0,
+                                latencyMs = e.latencyMs,
+                                usageKnown = e.inputTokens != null || e.outputTokens != null,
+                                cachedInputTokens = e.cachedTokens ?: 0,
+                            ),
+                        )
+                        e.tool?.let { name ->
+                            lastTool = "${e.toolCallId ?: name}/$name"
+                            // F5C item 4: the card pairs a result with its call by the call's id, so the running entry
+                            // is keyed by the model's own call id (`toolCallId`). Keying it by the tool *name* was the
+                            // defect: two `phone_tap` calls in a row are two calls, and the second overwrote the first's
+                            // entry instead of opening its own. The name is still the entry's label; only the key is the id.
+                            // A reply with no id (an old producer, or a turn the provider did not number) falls back to
+                            // the name, where one entry per name is the old behaviour and still the only key available.
+                            publish(
+                                RunUiEvent.ToolCall(
+                                    runId = options.runId, seq = nextSeq(), atMs = e.atMs,
+                                    callId = e.toolCallId ?: name, name = name,
+                                    summary = e.argsJson.orEmpty(), outcome = ToolOutcome.Running,
+                                ),
+                            )
+                            // A step advanced: the plan index the loop is on is this reply's step. Published so the card
+                            // can show progress instead of a plan that never moves (a card with no current step reads as
+                            // a stuck run).
+                            publish(RunUiEvent.Step(options.runId, nextSeq(), e.atMs, e.step, StepUiState.Current))
+                            if (e.step > 0) {
+                                for (i in 0 until e.step) {
+                                    publish(RunUiEvent.Step(options.runId, nextSeq(), e.atMs, i, StepUiState.Done))
+                                }
+                            }
+                        }
+                        if (e.step > 0) publishThought(e.step)
                     }
-                    e.tool?.let { name ->
-                        lastTool = "${e.toolCallId ?: name}/$name"
-                        // F5C item 4: the card pairs a result with its call by the call's id, so the running entry
-                        // is keyed by the model's own call id (`toolCallId`). Keying it by the tool *name* was the
-                        // defect: two `phone_tap` calls in a row are two calls, and the second overwrote the first's
-                        // entry instead of opening its own. The name is still the entry's label; only the key is the id.
-                        // A reply with no id (an old producer, or a turn the provider did not number) falls back to
-                        // the name, where one entry per name is the old behaviour and still the only key available.
+                    is RunEvent.ToolResult -> {
+                        // F5C item 6: one row per observation, at the moment the read's result reaches the model's
+                        // history. The observation is the one the port handed the loop and the JSON is what the model
+                        // got, so the three stages belong to one read and share its stamp.
+                        // The trace takes the clipped JSON on purpose: a second clip here would make the file's prompt
+                        // stage differ from what was sent.
+                        observeTrace.result(tool = e.tool, resultJson = e.resultJson)
+                        totalActionWaitMs += e.durationMs
+                        runRecord.step(
+                            index = e.step,
+                            action = e.tool,
+                            effect = outcomeOf(e).name.lowercase(),
+                            durationMs = e.durationMs,
+                        )
+                        logTiming("mika-step run=${options.runId} step=${e.step} tool=${e.tool} llmMs=$totalLlmMs actionWaitMs=${e.durationMs} waitMs=${e.waitMs}")
+                        // The result's own callId is the model's id (Mika's ToolResult carries it). A result without one
+                        // — a batch child, an old record — cannot be paired by id; the tool name is then the only key
+                        // there is, and using it keeps such a result on the card instead of dropping it.
                         publish(
                             RunUiEvent.ToolCall(
                                 runId = options.runId, seq = nextSeq(), atMs = e.atMs,
-                                callId = e.toolCallId ?: name, name = name,
-                                summary = e.argsJson.orEmpty(), outcome = ToolOutcome.Running,
+                                callId = e.callId ?: e.tool, name = e.tool,
+                                summary = summarise(e.resultJson),
+                                outcome = outcomeOf(e),
                             ),
                         )
-                        // A step advanced: the plan index the loop is on is this reply's step. Published so the card
-                        // can show progress instead of a plan that never moves (a card with no current step reads as
-                        // a stuck run).
-                        publish(RunUiEvent.Step(options.runId, nextSeq(), e.atMs, e.step, StepUiState.Current))
-                        if (e.step > 0) {
-                            for (i in 0 until e.step) {
-                                publish(RunUiEvent.Step(options.runId, nextSeq(), e.atMs, i, StepUiState.Done))
-                            }
-                        }
                     }
-                    if (e.step > 0) publishThought(e.step)
-                }
-                is RunEvent.ToolResult -> {
-                    // F5C item 6: one row per observation, at the moment the read's result reaches the model's
-                    // history. The observation is the one the port handed the loop and the JSON is what the model
-                    // got, so the three stages belong to one read and share its stamp.
-                    // The trace takes the clipped JSON on purpose: a second clip here would make the file's prompt
-                    // stage differ from what was sent.
-                    observeTrace.result(tool = e.tool, resultJson = e.resultJson)
-                    // The result's own callId is the model's id (Mika's ToolResult carries it). A result without one
-                    // — a batch child, an old record — cannot be paired by id; the tool name is then the only key
-                    // there is, and using it keeps such a result on the card instead of dropping it.
-                    publish(
-                        RunUiEvent.ToolCall(
-                            runId = options.runId, seq = nextSeq(), atMs = e.atMs,
-                            callId = e.callId ?: e.tool, name = e.tool,
-                            summary = summarise(e.resultJson),
-                            outcome = outcomeOf(e),
-                        ),
-                    )
-                }
                 is RunEvent.TaskEnded -> Unit // finish() publishes the one Ended, with the reason
                 else -> Unit
             }
@@ -1015,7 +1153,12 @@ internal class MikaRun(
         // F12: one line per ending, with the identity of the last action and the loop's own reason. A release build
         // has no run record to read, so logcat is the only evidence of why a task stopped; screen text and typed
         // input never appear here.
-        logEnding(ending, reason, hostEnding, hostDetail, port)
+        val totalMs = (options.clock() - startedAt).coerceAtLeast(0L)
+        logEnding(ending, reason, hostEnding, hostDetail, port, totalMs)
+        options.onRunRecordCaptured?.let { capture ->
+            val verdict = evidence.state().verdict
+            runCatching { capture(runRecord, verdict, safeFrameCount) }
+        }
         publish(
             RunUiEvent.Ended(
                 runId = options.runId, seq = nextSeq(), atMs = options.clock(),
@@ -1054,6 +1197,7 @@ internal class MikaRun(
         hostEnding: MikaHostEnding?,
         hostDetail: String?,
         port: ScreenPort,
+        totalMs: Long = 0L,
     ) {
         val last = (port as? GateScreenPort)?.actions?.lastOrNull()
         val kind = when (ending) {
@@ -1067,11 +1211,12 @@ internal class MikaRun(
         val rule = hostDetail ?: hostEnding?.name?.lowercase()
             ?: (ending as? MikaTaskState.Failed)?.kind?.name?.lowercase()
             ?: "none"
-        DisplayPlanningView.logger(
+        logTiming(
             "mika-end run=${options.runId} ending=$kind engineReason=$engineReason rule=$rule " +
                 "lastTool=${lastTool ?: "none"} " +
                 "lastAction=${last?.let { "${it.toolCallId}/${it.kind}" } ?: "none"} " +
-                "lastStatus=${last?.status ?: "none"} display=${options.displayId}",
+                "lastStatus=${last?.status ?: "none"} display=${options.displayId} " +
+                "totalMs=$totalMs llmTotalMs=$totalLlmMs actionWaitTotalMs=$totalActionWaitMs safeFrames=$safeFrameCount",
         )
     }
 
@@ -1179,12 +1324,8 @@ internal class MikaRun(
         val UNBACKED_PHONE_TOOLS: Set<String> = setOf(
             "phone_set_wheel",
             "phone_system_command",
-            "phone_share_text",
-            "phone_set_alarm",
-            "phone_set_timer",
-            "phone_show_alarms",
-            "phone_add_calendar_event",
             "phone_calendar_bulk_insert",
+            "spawn_agent",
         )
         /** F3: what the model is told when "handled it" left the screen exactly where the refused step found it. */
         const val OWNER_HANDLED_UNCHANGED =

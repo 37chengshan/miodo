@@ -27,9 +27,17 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class AudioTrackSink(
     override val sampleRate: Int,
-    private val usage: Int = AudioAttributes.USAGE_ASSISTANT,
-    private val bufferMultiplier: Int = 4,
+    usage: Int = AudioAttributes.USAGE_ASSISTANT,
+    bufferMultiplier: Int = DEFAULT_BUFFER_MULTIPLIER,
+    val forCall: Boolean = false,
 ) : AudioSink {
+
+    /** Effective [AudioAttributes] usage: voice-call mode forces `USAGE_VOICE_COMMUNICATION` for hardware AEC. */
+    internal val effectiveUsage: Int =
+        if (forCall && usage == AudioAttributes.USAGE_ASSISTANT) AudioAttributes.USAGE_VOICE_COMMUNICATION else usage
+
+    internal val effectiveBufferMultiplier: Int =
+        if (forCall && bufferMultiplier == DEFAULT_BUFFER_MULTIPLIER) CALL_BUFFER_MULTIPLIER else bufferMultiplier
 
     /**
      * True once silence was requested or the track was released: from then on [write] returns 0 and
@@ -73,7 +81,7 @@ class AudioTrackSink(
             AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(usage)
+                        .setUsage(effectiveUsage)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build(),
                 )
@@ -84,7 +92,7 @@ class AudioTrackSink(
                         .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                         .build(),
                 )
-                .setBufferSizeInBytes(minBytes * bufferMultiplier)
+                .setBufferSizeInBytes(minBytes * effectiveBufferMultiplier)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
         } catch (e: Exception) {
@@ -158,14 +166,26 @@ class AudioTrackSink(
     }
 
     companion object {
+        const val DEFAULT_BUFFER_MULTIPLIER = 4
+        const val CALL_BUFFER_MULTIPLIER = 2
+
+        /** Resolves the [AudioAttributes] usage for call vs plain read-aloud playback. */
+        fun usageFor(forCall: Boolean): Int =
+            if (forCall) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_ASSISTANT
+
+        /** Resolves the buffer multiplier (tighter in call mode for faster barge-in silence). */
+        fun bufferMultiplierFor(forCall: Boolean): Int =
+            if (forCall) CALL_BUFFER_MULTIPLIER else DEFAULT_BUFFER_MULTIPLIER
+
         /**
          * The one entry point the engines use. [usage] is the configurable part: `USAGE_ASSISTANT` for
-         * plain read-aloud, `USAGE_VOICE_COMMUNICATION` with a smaller multiplier for the voice-chat
-         * route, where a stop must be heard inside one small buffer.
+         * plain read-aloud, `USAGE_VOICE_COMMUNICATION` with a smaller multiplier when [forCall] is true
+         * so hardware AEC receives the far-end reference and stops are heard inside one small buffer.
          */
         fun factory(
             usage: Int = AudioAttributes.USAGE_ASSISTANT,
-            bufferMultiplier: Int = 4,
-        ): AudioSinkFactory = AudioSinkFactory { rate -> AudioTrackSink(rate, usage, bufferMultiplier) }
+            bufferMultiplier: Int = DEFAULT_BUFFER_MULTIPLIER,
+            forCall: Boolean = false,
+        ): AudioSinkFactory = AudioSinkFactory { rate -> AudioTrackSink(rate, usage, bufferMultiplier, forCall) }
     }
 }

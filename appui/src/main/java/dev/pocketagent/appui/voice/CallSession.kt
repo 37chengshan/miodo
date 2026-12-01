@@ -92,6 +92,26 @@ class CallSession(
     private val _state = MutableStateFlow<CallUi?>(null)
     val state: StateFlow<CallUi?> = _state.asStateFlow()
 
+    /** Active call audio route (Earpiece / Speaker / BluetoothSco) for M6 UI controls. */
+    private val _audioRoute = MutableStateFlow(CallAudioRoute.Speaker)
+    val audioRoute: StateFlow<CallAudioRoute> = _audioRoute.asStateFlow()
+
+    /** Currently available call audio routes (BluetoothSco appears when SCO/BLE headset is connected). */
+    private val _availableAudioRoutes = MutableStateFlow(setOf(CallAudioRoute.Earpiece, CallAudioRoute.Speaker))
+    val availableAudioRoutes: StateFlow<Set<CallAudioRoute>> = _availableAudioRoutes.asStateFlow()
+
+    /** Switches the live call's audio output route (听筒 / 免提 / 蓝牙 SCO). */
+    fun setAudioRoute(route: CallAudioRoute): Boolean {
+        checkMainThread()
+        val service = liveService ?: return false
+        val switched = service.setAudioRoute(route)
+        if (switched) {
+            _audioRoute.value = service.audioRoute.value
+            _availableAudioRoutes.value = service.availableAudioRoutes.value
+        }
+        return switched
+    }
+
     // The lease this call holds. Cleared by end() and by nothing else.
     @Volatile private var lease: MicOwner.Lease? = null
     @Volatile private var started = false
@@ -219,6 +239,9 @@ class CallSession(
         runCatching { VoiceCallService.end(context) }
         lease?.let { runCatching { MicOwner.shared.release(it) } }
         lease = null
+        liveService = null
+        _audioRoute.value = CallAudioRoute.Speaker
+        _availableAudioRoutes.value = setOf(CallAudioRoute.Earpiece, CallAudioRoute.Speaker)
         _paused.value = null
         mirror?.cancel()
         mirror = null
@@ -269,8 +292,14 @@ class CallSession(
         }
         override fun onBlocked(feature: MicOwner.Feature?) = onBlockedByService()
         override fun onStateChanged(phase: VoiceCallService.Phase, reason: String?) = Unit
+        override fun onAudioRouteChanged(route: CallAudioRoute, available: Set<CallAudioRoute>) {
+            _audioRoute.value = route
+            _availableAudioRoutes.value = available
+        }
         override fun onServiceCreated(service: VoiceCallService) {
             this@CallSession.liveService = service
+            _audioRoute.value = service.audioRoute.value
+            _availableAudioRoutes.value = service.availableAudioRoutes.value
         }
     }
 

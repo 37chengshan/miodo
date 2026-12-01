@@ -66,12 +66,17 @@ internal class AndroidSystemSignals(
     /** The mode the audio system reports; a parameter so the adapter itself stays dumb. */
     private val audioManager: AudioManager? = context.getSystemService(AudioManager::class.java),
     private val handler: Handler = Handler(Looper.getMainLooper()),
+    /** True while *this* process owns `MODE_IN_COMMUNICATION` for hardware AEC. */
+    private val ownsCommunication: () -> Boolean = { false },
+    /** True while *this* process holds the active call [android.media.AudioFocusRequest]. */
+    private val hasAudioFocus: () -> Boolean = { true },
 ) : SystemSignals {
 
     private val lock = Any()
     private var listener: ((MicEvent) -> Unit)? = null
     private var receiver: BroadcastReceiver? = null
     private var devices: AudioDeviceCallback? = null
+    private var lastRoute: Route? = null
 
     override val registered: Boolean get() = synchronized(lock) { listener != null }
 
@@ -107,13 +112,22 @@ internal class AndroidSystemSignals(
         receiver = screen
 
         audioManager?.let { manager ->
+            lastRoute = routeOf(runCatching { manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) }.getOrNull())
             val callback = object : AudioDeviceCallback() {
                 override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-                    routeOf(addedDevices)?.let { emit(MicEvent.RouteChanged(it)) }
+                    val next = routeOf(addedDevices) ?: return
+                    lastRoute = next
+                    emit(MicEvent.RouteChanged(next))
                 }
 
                 override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
-                    routeOf(removedDevices)?.let { emit(MicEvent.RouteChanged(it)) }
+                    if (removedDevices.isNullOrEmpty()) return
+                    val activeOutputs = runCatching { manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) }.getOrNull()
+                    val remaining = routeOf(activeOutputs) ?: Route.Speaker
+                    if (remaining != lastRoute || routeOf(removedDevices) == Route.Headset) {
+                        lastRoute = remaining
+                        emit(MicEvent.RouteChanged(remaining))
+                    }
                 }
             }
             manager.registerAudioDeviceCallback(callback, handler)
@@ -135,13 +149,12 @@ internal class AndroidSystemSignals(
                 if (mode != lastMode) {
                     val previous = lastMode
                     lastMode = mode
-                    // A call route, whether it is a real call or a VoIP app: either owns the mic.
-                    if (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION) {
-                        emit(MicEvent.PhoneCall)
-                    } else if (previous == AudioManager.MODE_IN_CALL || previous == AudioManager.MODE_IN_COMMUNICATION) {
-                        // The call ended. The policy resumes capture when the pause it caused lifts.
-                        emit(MicEvent.ScreenUnlocked)
-                    }
+                    evaluateModeChange(
+                        previousMode = previous,
+                        newMode = mode,
+                        ownsCommunication = ownsCommunication(),
+                        hasAudioFocus = hasAudioFocus(),
+                    )?.let(::emit)
                 }
                 handler.postDelayed(this, MODE_POLL_MS)
             }
@@ -162,8 +175,10 @@ internal class AndroidSystemSignals(
         receiver = null
         devices?.let { callback -> runCatching { audioManager?.unregisterAudioDeviceCallback(callback) } }
         devices = null
+        modeWatch?.let { handler.removeCallbacks(it) }
         modeWatch = null
         lastMode = -1
+        lastRoute = null
     }
 
     private fun emit(event: MicEvent) {
@@ -180,18 +195,10 @@ internal class AndroidSystemSignals(
     /** The route a set of devices implies, or null when the change is not a route change to us. */
     private fun routeOf(devices: Array<out AudioDeviceInfo>?): Route? {
         if (devices.isNullOrEmpty()) return null
-        val wired = devices.any {
-            it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
-                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
-        }
-        // A headset is the route the demo wants (least echo); anything else is the speaker path.
-        return if (wired) Route.Headset else Route.Speaker
+        return routeOfDeviceTypes(devices.map { it.type })
     }
 
-    private companion object {
+    internal companion object {
         const val TAG = "SystemSignals"
 
         /**
@@ -199,5 +206,44 @@ internal class AndroidSystemSignals(
          * notice a paused microphone, and the check is one integer read.
          */
         const val MODE_POLL_MS = 500L
+
+        /**
+         * Distinguishes our own `MODE_IN_COMMUNICATION` (hardware AEC) from a real external carrier
+         * call (`MODE_IN_CALL`) or an external VoIP app preempting communication mode / audio focus.
+         */
+        fun evaluateModeChange(
+            previousMode: Int,
+            newMode: Int,
+            ownsCommunication: Boolean,
+            hasAudioFocus: Boolean,
+        ): MicEvent? = when {
+            newMode == AudioManager.MODE_IN_CALL -> MicEvent.PhoneCall
+            newMode == AudioManager.MODE_IN_COMMUNICATION -> {
+                if (ownsCommunication && hasAudioFocus) null else MicEvent.PhoneCall
+            }
+            previousMode == AudioManager.MODE_IN_CALL -> MicEvent.ScreenUnlocked
+            previousMode == AudioManager.MODE_IN_COMMUNICATION && !ownsCommunication -> MicEvent.ScreenUnlocked
+            else -> null
+        }
+
+        /** Maps an `AudioFocusRequest` focus change to [MicEvent.PhoneCall] when preempted externally. */
+        fun evaluateFocusChange(focusChange: Int, abandoningFocus: Boolean): MicEvent? {
+            if (abandoningFocus) return null
+            return if (CallAudioRouter.isFocusLoss(focusChange)) MicEvent.PhoneCall else null
+        }
+
+        /** True for wired, USB, BLE, A2DP, or Bluetooth SCO headsets. */
+        fun isHeadsetDeviceType(type: Int): Boolean =
+            type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                type == AudioDeviceInfo.TYPE_BLE_HEADSET
+
+        fun routeOfDeviceTypes(types: Collection<Int>): Route? {
+            if (types.isEmpty()) return null
+            return if (types.any(::isHeadsetDeviceType)) Route.Headset else Route.Speaker
+        }
     }
 }

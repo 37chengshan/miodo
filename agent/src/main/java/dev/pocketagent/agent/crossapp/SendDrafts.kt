@@ -48,6 +48,7 @@ class SendDraftBook {
      * confirmation would be for words they never saw in that chat.
      */
     private var checkedConversation: ConversationRef? = null
+    private var checkedWeChatProof: WeChatIdentityProof? = null
 
     /** The run this book belongs to; a composition from any other run (or after a stop) is dropped. */
     private var run: String? = null
@@ -59,6 +60,7 @@ class SendDraftBook {
         approved = null
         pendingConversation = null
         checkedConversation = null
+        checkedWeChatProof = null
     }
 
     /**
@@ -66,13 +68,23 @@ class SendDraftBook {
      *
      * Returns nothing: whether the card may then be built is [conversationMatches]'s answer, asked at card time.
      */
-    fun confirmConversation(conversation: ConversationRef, runId: String? = null) = synchronized(lock) {
-        if (runId == null || runId == run) checkedConversation = conversation
+    fun confirmConversation(
+        conversation: ConversationRef,
+        runId: String? = null,
+        weChatProof: WeChatIdentityProof? = null,
+    ) = synchronized(lock) {
+        if (runId == null || runId == run) {
+            checkedConversation = conversation
+            checkedWeChatProof = weChatProof
+        }
         Unit
     }
 
     /** The identity the pre-check confirmed, or null when a stage that had one did not bind it. */
     fun confirmedConversation(): ConversationRef? = synchronized(lock) { checkedConversation }
+
+    /** The strong W1/W2 WeChat proof confirmed at pre-check, or null when absent. */
+    fun confirmedWeChatProof(): WeChatIdentityProof? = synchronized(lock) { checkedWeChatProof }
 
     /**
      * Whether the card's own read agrees with the pre-checked identity.
@@ -83,7 +95,11 @@ class SendDraftBook {
      */
     fun conversationMatches(cardRead: ConversationRef?): Boolean = synchronized(lock) {
         val want = checkedConversation ?: return true   // a run with no pre-check keeps its old card behaviour
-        want == cardRead
+        if (want.pkg == WeChatConversation.PACKAGE) {
+            WeChatConversation.sameIdentity(want, cardRead)
+        } else {
+            want == cardRead
+        }
     }
 
     /**
@@ -170,6 +186,7 @@ class SendDraftBook {
         approved = null
         pendingConversation = null
         checkedConversation = null
+        checkedWeChatProof = null
     }
 }
 
@@ -202,20 +219,40 @@ object SendWiring {
          * Null for a single-app run: there is no pre-check, and the card binds what its own screen says.
          */
         val conversationMatches: ((ConversationRef?) -> Boolean)? = null,
+        val weChatIdentity: ((Observation) -> WeChatBoundIdentity?)? = null,
+        val requireStrongWeChatIdentity: Boolean = false,
     )
 
-    fun guard(drafts: SendDraftBook, options: SendGuardOptions): SendGuard =
-        DraftSendGuard(
+    fun guard(drafts: SendDraftBook, options: SendGuardOptions): SendGuard {
+        val effectiveConversations = if (options.weChatIdentity != null || options.requireStrongWeChatIdentity) {
+            val weChatReader = WeChatConversation.conversationReader(
+                identityProvider = options.weChatIdentity ?: { null },
+                requireStrongProof = options.requireStrongWeChatIdentity,
+            )
+            ConversationReader { observation ->
+                if (dev.pocketagent.engine.ObservationFacts.foregroundPackage(observation) == WeChatConversation.PACKAGE) {
+                    weChatReader.of(observation)
+                } else {
+                    options.conversations.of(observation)
+                }
+            }
+        } else {
+            options.conversations
+        }
+        return DraftSendGuard(
             approved = { drafts.current() },
             handsOff = options.handsOff,
             ledger = options.ledger,
-            conversations = options.conversations,
+            conversations = effectiveConversations,
             bubbles = options.bubbles,
             ownerAuth = options.ownerAuth,
             requireProvenConversation = options.requireProvenConversation,
             record = drafts::recordTicket,
             conversationMatches = options.conversationMatches,
+            weChatIdentity = options.weChatIdentity,
+            requireStrongWeChatIdentity = options.requireStrongWeChatIdentity,
         )
+    }
 
     fun guard(drafts: SendDraftBook, ledger: SendLedger? = null, handsOff: () -> Boolean): SendGuard =
         guard(drafts, SendGuardOptions(handsOff = handsOff, ledger = ledger))

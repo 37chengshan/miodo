@@ -205,7 +205,36 @@ public final class DisplayAwake {
         if (powerManagerClass == null) {
             return null;
         }
-        for (Method method : powerManagerClass.getMethods()) {
+        Method found = scanUserActivityMethods(powerManagerClass.getMethods());
+        if (found != null) {
+            return found;
+        }
+        Class<?> current = powerManagerClass;
+        while (current != null) {
+            found = scanUserActivityMethods(current.getDeclaredMethods());
+            if (found != null) {
+                found.setAccessible(true);
+                return found;
+            }
+            for (Class<?> iface : current.getInterfaces()) {
+                found = scanUserActivityMethods(iface.getMethods());
+                if (found != null) {
+                    found.setAccessible(true);
+                    return found;
+                }
+                found = scanUserActivityMethods(iface.getDeclaredMethods());
+                if (found != null) {
+                    found.setAccessible(true);
+                    return found;
+                }
+            }
+            current = current.getSuperclass();
+        }
+        return null;
+    }
+
+    private static Method scanUserActivityMethods(Method[] methods) {
+        for (Method method : methods) {
             if (!"userActivity".equals(method.getName())) {
                 continue;
             }

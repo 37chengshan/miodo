@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- F20 VoiceHold & Call minimize / audio routes & Capsule -->
+    <string name="voice_hold_cancel">Cancel</string>
+    <string name="voice_hold_send">Send</string>
+    <string name="voice_hold_hint_draft">Release to insert · Swipe left to cancel · Up or right to send</string>
+    <string name="voice_hold_hint_send">Release to send now</string>
+    <string name="voice_hold_hint_cancel">Release to discard recording</string>
+    <string name="voice_hold_sending">Transcribing and sending…</string>
+    <string name="voice_bar_transcribing">Transcribing audio…</string>
+    <string name="voice_hold_mic_busy">Microphone is in use by an active voice call</string>
+    <string name="voice_hold_rec_failed">Unable to start microphone recording</string>
+    <string name="voice_hold_asr_failed">Speech recognition failed</string>
+    <string name="voice_hold_tap_close">Tap outside to dismiss</string>
+
+    <string name="call_minimize">Minimize call</string>
+    <string name="call_resume">Speak again</string>
+    <string name="call_route_earpiece">Earpiece</string>
+    <string name="call_route_speaker">Speaker</string>
+    <string name="call_route_bluetooth">Bluetooth</string>
+
+    <string name="capsule_overlay_sub">Show background progress inside the unified accessibility capsule without overlay permission</string>
+    <string name="capsule_a11y_hint">Enable Accessibility Service in system settings to show the capsule over other apps</string>
+    <string name="live_holding_app">Keeping open: %1$s</string>
+
+    <!-- F21 Settings navigation entries -->
+    <string name="settings_memory">Memory</string>
+    <string name="settings_routines">Routines</string>
+    <string name="settings_backup">Backup &amp; Restore</string>
+    <string name="delete">Delete</string>
+    <string name="care_wireless_adb">Auto-reconnect wireless debugging on Wi-Fi switch</string>
+    <string name="care_auto_read_pairing">Allow Accessibility to auto-read wireless pairing code</string>
+    <string name="folders_revoke_title">Revoke folder access?</string>
+
+    <!-- F21 Appearance: Reasoning Display Mode -->
+    <string name="look_reasoning_mode">Reasoning Display</string>
+    <string name="look_reasoning_mode_footer">Controls how reasoning traces appear in chat bubbles by default</string>
+    <string name="look_reasoning_stream">Stream</string>
+    <string name="look_reasoning_expanded">Expanded</string>
+    <string name="look_reasoning_compact">Compact</string>
+
+    <!-- F21 MemoryPage -->
+    <string name="memory_footer">Only stores facts and preferences you explicitly asked to remember; credentials are rejected.</string>
+    <string name="memory_search_hint">Search memories or apps…</string>
+    <string name="memory_add_hint">Add a fact or preference…</string>
+    <string name="memory_add_action">Save</string>
+    <string name="memory_about_you">About You</string>
+    <string name="memory_empty">No memories saved yet</string>
+    <string name="memory_search_empty">No matching memories</string>
+    <string name="memory_clear_all">Clear</string>
+    <string name="memory_clear_title">Clear all memories?</string>
+    <string name="memory_clear_body">This permanently removes every stored fact and preference.</string>
+    <string name="memory_clear_confirm">Clear All</string>
+    <string name="memory_edit_title">Edit Memory</string>
+    <string name="memory_pin">Pin</string>
+    <string name="memory_unpin">Unpin</string>
+    <string name="memory_pinned_badge">Pinned</string>
+    <string name="memory_deleted_banner">Removed “%1$s”</string>
+    <string name="memory_undo">Undo</string>
+    <string name="memory_sensitive_refused">Contains sensitive credentials and was refused</string>
+    <string name="memory_full_refused">Memory capacity limit reached</string>
+
+    <!-- F21 RoutinesPage -->
+    <string name="routines_switch_footer">When replay is enabled, matching tasks reuse learned routes; 2 consecutive misses mark a route stale.</string>
+    <string name="routines_replay_toggle">Replay learned routes</string>
+    <string name="routines_replay_sub">Reuse verified steps on matching recurring tasks</string>
+    <string name="routines_record_toggle">Record new task routes</string>
+    <string name="routines_record_sub">Extract reusable UI paths after successful runs</string>
+    <string name="routines_list_header">Saved Routes</string>
+    <string name="routines_stale_hint">Routes pause automatically after 2 consecutive mismatches due to app updates; re-enable or delete anytime.</string>
+    <string name="routines_empty">No learned routes recorded yet</string>
+    <string name="routines_any_app">General</string>
+    <string name="routines_stale">Stale</string>
+    <string name="routines_meta">%1$s · %2$d steps · %3$d runs</string>
+    <string name="routines_run">Run</string>
+    <string name="routines_delete_title">Delete this route?</string>
+
+    <!-- F21 BackupPage -->
+    <string name="backup_export_section">Export Backup</string>
+    <string name="backup_export_action">Export Backup Archive (ZIP)</string>
+    <string name="backup_export_sub">Includes models, memory, routines, and preferences (wireless ADB keys excluded)</string>
+    <string name="backup_export_footer">Exported archives may contain API keys in readable form for migration; store safely.</string>
+    <string name="backup_export_ok">Exported %1$d items (%2$d credentials)</string>
+    <string name="backup_export_fail">Backup export failed</string>
+    <string name="backup_import_section">Restore Backup</string>
+    <string name="backup_import_action">Restore from Archive…</string>
+    <string name="backup_import_sub">Secrets will be re-encrypted with this device KeyStore</string>
+    <string name="backup_import_footer">Wireless ADB pairing keys and device identity material are never imported.</string>
+    <string name="backup_import_confirm_title">Restore Backup?</string>
+    <string name="backup_import_confirm_with_keys">This archive contains API keys. Restoring overwrites local model accounts and re-encrypts keys with this device KeyStore.</string>
+    <string name="backup_import_confirm_no_keys">Restore preferences, memory, and learned routes from this archive?</string>
+    <string name="backup_import_confirm_btn">Confirm Restore</string>
+    <string name="backup_import_ok">Restored %1$d files and re-encrypted %2$d secrets</string>
+    <string name="backup_import_fail">Invalid backup archive or restore failed</string>
+
+    <!-- F21 RunTimelineSheet -->
+    <string name="timeline_title">Run Timeline</string>
+    <string name="timeline_export">Export</string>
+    <string name="timeline_summary">Summary</string>
+    <string name="timeline_steps_count">Steps</string>
+    <string name="timeline_latency">Model Latency</string>
+    <string name="timeline_tokens">Tokens (In / Out)</string>
+    <string name="timeline_tokens_unknown">Unknown</string>
+    <string name="timeline_steps_header">Steps &amp; Keyframes</string>
+    <string name="timeline_empty">No recorded steps</string>
+    <string name="timeline_frame_preview">Step frame preview</string>
+
+    <!-- F21 Quick Settings Tile & App Shortcuts -->
+    <string name="tile_capsule_label">Miodo</string>
+    <string name="tile_capsule_on">Capsule ready</string>
+    <string name="tile_capsule_off">Capsule paused</string>
+    <string name="tile_capsule_need_a11y">Needs accessibility</string>
+    <string name="shortcut_new_task_short">New Task</string>
+    <string name="shortcut_new_task_long">Send a new task to Miodo</string>
+    <string name="shortcut_settings_short">Settings</string>
+    <string name="shortcut_settings_long">Open Miodo settings and models</string>
+    <string name="shortcut_routines_short">Plans</string>
+    <string name="shortcut_routines_long">Open schedules and learned routes</string>
+</resources>

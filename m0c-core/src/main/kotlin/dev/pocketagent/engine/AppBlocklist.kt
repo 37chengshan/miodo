@@ -20,6 +20,8 @@ package dev.pocketagent.engine
 enum class BlockedCategory {
     /** Retail banks: a transfer is the whole point of the app. */
     Bank,
+    /** Securities brokerages: trading and asset transfer operations live in the app. */
+    Brokerage,
     /** Payment services and wallets: same, plus stored balances. */
     Payment,
     /** Password managers and authenticators: the contents are credentials by definition. */
@@ -48,6 +50,14 @@ object AppBlocklist {
         BlockedApp("com.cebbank.mobile.cemb", BlockedCategory.Bank, "光大银行"),
         BlockedApp("com.hxb.mobile.client", BlockedCategory.Bank, "华夏银行"),
         BlockedApp("com.cgbchina.xpt", BlockedCategory.Bank, "广发银行"),
+        // Internet banks & regional city commercial banks
+        BlockedApp("com.webank.wemoney", BlockedCategory.Bank, "微众银行"),
+        BlockedApp("com.mybank.android.phone", BlockedCategory.Bank, "网商银行"),
+        BlockedApp("com.bankofbeijing.mobilebanking", BlockedCategory.Bank, "北京银行"),
+        BlockedApp("cn.com.shbank.mper", BlockedCategory.Bank, "上海银行"),
+        BlockedApp("cn.jsb.china", BlockedCategory.Bank, "江苏银行"),
+        BlockedApp("com.nbbank", BlockedCategory.Bank, "宁波银行"),
+        BlockedApp("cn.com.njcb.android.mobilebank", BlockedCategory.Bank, "南京银行"),
 
         // ---- Banks: abroad ----
         // Chase's Android id is the `.sig.android` variant (checked on Google Play and NowSecure's package index);
@@ -59,7 +69,7 @@ object AppBlocklist {
         BlockedApp("com.hsbc.*", BlockedCategory.Bank, "HSBC (regional apps)"),
         BlockedApp("com.citi.citimobile", BlockedCategory.Bank, "Citi"),
 
-        // ---- Payments and wallets ----
+        // ---- Payments, brokerages and wallets ----
         BlockedApp("com.eg.android.AlipayGphone", BlockedCategory.Payment, "支付宝"),
         BlockedApp("com.unionpay", BlockedCategory.Payment, "云闪付"),
         BlockedApp("com.paypal.android.p2pmobile", BlockedCategory.Payment, "PayPal"),
@@ -67,6 +77,20 @@ object AppBlocklist {
         BlockedApp("com.squareup.cash", BlockedCategory.Payment, "Cash App"),
         BlockedApp("com.google.android.apps.walletnfcrel", BlockedCategory.Payment, "Google Wallet"),
         BlockedApp("com.samsung.android.spay", BlockedCategory.Payment, "Samsung Wallet"),
+        // OEM wallets
+        BlockedApp("com.vivo.wallet", BlockedCategory.Payment, "vivo钱包"),
+        BlockedApp("com.mipay.wallet", BlockedCategory.Payment, "小米钱包"),
+        BlockedApp("com.huawei.wallet", BlockedCategory.Payment, "华为钱包"),
+        BlockedApp("com.finshell.wallet", BlockedCategory.Payment, "OPPO钱包"),
+        BlockedApp("com.heytap.wallet", BlockedCategory.Payment, "欢太钱包"),
+        BlockedApp("com.coloros.wallet", BlockedCategory.Payment, "ColorOS钱包"),
+        BlockedApp("com.hihonor.wallet", BlockedCategory.Payment, "荣耀钱包"),
+        // Securities / brokerages
+        BlockedApp("com.hexin.plat.android", BlockedCategory.Brokerage, "同花顺"),
+        BlockedApp("com.eastmoney.android.berlin", BlockedCategory.Brokerage, "东方财富"),
+        BlockedApp("com.lphtsccft", BlockedCategory.Brokerage, "涨乐财富通"),
+        BlockedApp("com.zxscnew", BlockedCategory.Brokerage, "中信证券信e投"),
+        BlockedApp("com.guotai.dazhihui", BlockedCategory.Brokerage, "国泰君安君弘"),
         // 数字人民币 is deliberately absent: we could not find one package id we could verify (its distribution is
         // regional and store listings disagree), and a guessed id would never match the real app anyway.
 

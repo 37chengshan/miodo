@@ -18,7 +18,7 @@ import kotlinx.coroutines.launch
 internal sealed interface BallMove {
     /** [step] null: the task waits for the owner and has no step worth naming. */
     data class Show(val step: String?, val needsYou: Boolean) : BallMove
-    data class Finish(val ok: Boolean, @StringRes val text: Int) : BallMove
+    data class Finish(val ok: Boolean, @param:StringRes val text: Int) : BallMove
     data object Hide : BallMove
     data object Keep : BallMove
 }
@@ -28,8 +28,8 @@ internal fun ballMove(task: Row.Task?, actual: ScreenActual, inApp: Boolean, up:
     val active = task != null && (task.state == TaskState.Running || task.state == TaskState.NeedsYou || task.state == TaskState.YourTurn)
     return when {
         active && actual == ScreenActual.Main && !inApp -> {
-            val needsYou = waiting || task!!.state != TaskState.Running
-            val now = task!!.steps.lastOrNull { it.state != StepState.Done } ?: task.steps.lastOrNull()
+            val needsYou = waiting || task.state != TaskState.Running
+            val now = task.steps.lastOrNull { it.state != StepState.Done } ?: task.steps.lastOrNull()
             BallMove.Show(if (needsYou) null else now?.text ?: task.title, needsYou)
         }
         !up -> BallMove.Keep
@@ -55,14 +55,31 @@ class MainScreenBall(private val app: Context) {
         MainScope().launch {
             combine(session.state, session.screenStatus, shown, session.waitingForOwner) { ui, screen, inApp, owner ->
                 val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task
-                ballMove(task, screen.actual, inApp, up, waiting = owner != null)
-            }.collect { move ->
-                val ball = M0cService.instance?.capsuleUi ?: return@collect
+                Triple(task, screen.actual, ballMove(task, screen.actual, inApp, up, waiting = owner != null))
+            }.collect { (task, _, move) ->
+                val service = M0cService.instance ?: return@collect
+                val ball = service.capsuleUi
                 val ctx = AppLocale.context(app)
                 when (move) {
-                    is BallMove.Show -> { up = true; ball.showStep(move.step ?: ctx.getString(R.string.ball_needs_you), move.needsYou) { session.stop() } }
-                    is BallMove.Finish -> { up = false; ball.finishStep(move.ok, ctx.getString(move.text)) }
-                    BallMove.Hide -> { up = false; ball.hideStep() }
+                    is BallMove.Show -> {
+                        up = true
+                        val stepText = move.step ?: ctx.getString(R.string.ball_needs_you)
+                        if (task != null) {
+                            CapsuleHostCoordinator.publishRunning(CapsuleHostCoordinator.Source.Main, task, stepText, move.needsYou)
+                        }
+                        ball.showStep(stepText, move.needsYou) { session.stop() }
+                    }
+                    is BallMove.Finish -> {
+                        up = false
+                        val msg = ctx.getString(move.text)
+                        CapsuleHostCoordinator.publishFinish(CapsuleHostCoordinator.Source.Main, move.ok, msg)
+                        ball.finishStep(move.ok, msg)
+                    }
+                    BallMove.Hide -> {
+                        up = false
+                        CapsuleHostCoordinator.hide(CapsuleHostCoordinator.Source.Main)
+                        ball.hideStep()
+                    }
                     BallMove.Keep -> Unit
                 }
             }

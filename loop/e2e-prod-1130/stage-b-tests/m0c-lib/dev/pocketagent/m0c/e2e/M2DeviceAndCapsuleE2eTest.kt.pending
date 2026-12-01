@@ -1,0 +1,881 @@
+// DEPENDS_ON_MILESTONE: M2
+// INTERFACE_CONTRACT_REF: PROJECT.md § Interface Contracts #2; specs_matrix.md F5, F6, F7, F8
+//
+// 离线 E2E 测试模板（阶段 B 由 activate-stage-b.sh 释放至 m0c-lib/src/test/java/dev/pocketagent/m0c/e2e/M2DeviceAndCapsuleE2eTest.kt）。
+// 测试框架：JUnit 4 (org.junit.Test) + 标准 kotlinx.coroutines.runBlocking，零未缓存测试依赖，不依赖 Robolectric。
+
+package dev.pocketagent.m0c.e2e
+
+import dev.pocketagent.contracts.Bounds
+import dev.pocketagent.contracts.Element
+import dev.pocketagent.contracts.ElementRole
+import dev.pocketagent.contracts.Observation
+import dev.pocketagent.contracts.Window
+import dev.pocketagent.contracts.WindowType
+import dev.pocketagent.engine.AppBlocklist
+import dev.pocketagent.m0c.care.AccessibilityCommands
+import dev.pocketagent.m0c.care.AccessibilityList
+import dev.pocketagent.m0c.care.AccessibilityLoss
+import dev.pocketagent.m0c.care.AccessibilityObservation
+import dev.pocketagent.m0c.care.AccessibilityRepair
+import dev.pocketagent.m0c.care.AccessibilityRepairPolicy
+import dev.pocketagent.m0c.care.AppAudioKey
+import dev.pocketagent.m0c.care.AppMuter
+import dev.pocketagent.m0c.care.AudioModeRead
+import dev.pocketagent.m0c.care.AudioMuteLedger
+import dev.pocketagent.m0c.care.MuteOutcome
+import dev.pocketagent.m0c.care.RecoveryPermissions
+import dev.pocketagent.m0c.care.RepairConsent
+import dev.pocketagent.m0c.care.RepairResult
+import dev.pocketagent.m0c.care.ShellAudio
+import dev.pocketagent.m0c.care.ShellOutput
+import dev.pocketagent.m0c.care.ShellRunner
+import dev.pocketagent.m0c.care.WirelessDebuggingAutoOn
+import dev.pocketagent.m0c.display.AdbPortScanner
+import dev.pocketagent.m0c.display.DisplayReads
+import dev.pocketagent.m0c.display.ObservedWindowPolicy
+import dev.pocketagent.m0c.display.OrphanReaper
+import dev.pocketagent.m0c.display.PairingCodeReader
+import dev.pocketagent.m0c.display.TaskMove
+import dev.pocketagent.m0c.display.WifiLossPolicy
+import dev.pocketagent.m0c.ui.CapsuleCallbacks
+import dev.pocketagent.m0c.ui.CapsuleState
+import dev.pocketagent.m0c.ui.Fact
+import dev.pocketagent.m0c.ui.GesturePassThroughGate
+import dev.pocketagent.m0c.ui.OverlayHost
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+
+class M2DeviceAndCapsuleE2eTest {
+
+    @get:Rule
+    val temp = TemporaryFolder()
+
+    // =========================================================================
+    // F5: WRITE_SECURE_SETTINGS 声明与无障碍自动读码自愈 (10 Cases)
+    // =========================================================================
+
+    @Test
+    fun t1_f05_01_manifestDeclaresWriteSecureSettingsPermission() {
+        val manifest = resolveProjectFile("m0c-lib/src/main/AndroidManifest.xml")
+        assertTrue("missing m0c-lib AndroidManifest.xml at ${manifest.absolutePath}", manifest.isFile)
+        val xml = manifest.readText(Charsets.UTF_8)
+        assertTrue(
+            "AndroidManifest.xml must declare WRITE_SECURE_SETTINGS",
+            xml.contains("android.permission.WRITE_SECURE_SETTINGS"),
+        )
+    }
+
+    @Test
+    fun t1_f05_02_pairingCodeReaderExtractsIpPortAndCodeWithinWindow() = runBlocking {
+        val submitted = mutableListOf<Triple<String, Int, String>>()
+        val reader = PairingCodeReader(
+            windowValidityMs = 5 * 60_000L,
+            settleDelayMs = 10L, // 测试注入短防抖，等价生产 300ms
+            submitCode = { host, port, code -> submitted += Triple(host, port, code) },
+        )
+        reader.openPairingWindow(nowMs = 1_000L)
+        reader.onSettingsWindowTexts(
+            accessibilityEnabled = true,
+            nowMs = 1_500L,
+            texts = listOf("使用配对码配对设备", "WLAN 配对码", "482910", "IP 地址和端口", "192.168.1.42:37891"),
+        )
+
+        assertEquals(1, submitted.size)
+        assertEquals(Triple("192.168.1.42", 37891, "482910"), submitted.single())
+    }
+
+    @Test
+    fun t1_f05_03_recoveryPermissionsGrantsSecureSettingsAndBatteryWhitelistOnceOnConsent() = runBlocking {
+        val executed = mutableListOf<String>()
+        val perms = RecoveryPermissions(
+            pkg = "dev.pocketagent.appui.proto",
+            consent = { true },
+            shellExec = { cmd ->
+                executed += cmd
+                ShellOutput("__pa_exit=0", 0)
+            },
+        )
+
+        val granted = perms.grantInitialPermissionsIfConsented()
+        assertTrue(granted)
+        assertTrue(executed.any { it.contains("pm grant dev.pocketagent.appui.proto android.permission.WRITE_SECURE_SETTINGS") })
+        assertTrue(executed.any { it.contains("cmd deviceidle whitelist +dev.pocketagent.appui.proto") })
+    }
+
+    @Test
+    fun t1_f05_04_builtinShellRecoveryRestoresRemovedAndUnboundAccessibilityService() {
+        val component = AccessibilityCommands.component("dev.pocketagent.appui.proto", "dev.pocketagent.m0c.M0cService")
+        var storedList = "com.other.pkg/.OtherService"
+        var enabledMaster = 0
+        val writes = mutableListOf<String>()
+
+        val repair = AccessibilityRepair(
+            runner = {
+                ShellRunner { cmd ->
+                    writes += cmd
+                    when {
+                        cmd == AccessibilityCommands.READ -> storedList
+                        cmd.startsWith("settings put secure enabled_accessibility_services") -> {
+                            storedList = cmd.substringAfter("'").substringBeforeLast("'")
+                            "__pa_exit=0"
+                        }
+                        cmd.startsWith("settings put secure accessibility_enabled 1") -> {
+                            enabledMaster = 1
+                            "__pa_exit=0"
+                        }
+                        else -> "__pa_exit=0"
+                    }
+                }
+            },
+            component = component,
+            sleep = {},
+        )
+
+        // 1) 被系统清理移除
+        val resRemoved = repair.run(100L, AccessibilityObservation(listed = false, connected = false))
+        assertEquals(RepairResult.Repaired, resRemoved)
+        assertTrue(AccessibilityList.contains(storedList, component))
+        assertTrue(AccessibilityList.contains(storedList, "com.other.pkg/.OtherService"))
+        assertEquals(1, enabledMaster)
+
+        // 2) 在列表但未绑定（OriginOS 假死），先删后加触发系统重绑
+        writes.clear()
+        val resUnbound = repair.run(100L, AccessibilityObservation(listed = true, connected = false))
+        assertEquals(RepairResult.Repaired, resUnbound)
+        assertTrue(writes.count { it.startsWith("settings put secure enabled_accessibility_services") } >= 2)
+    }
+
+    @Test
+    fun t1_f05_05_wirelessDebuggingAutoOnWritesAndVerifiesSettledState() = runBlocking {
+        var adbWifi = false
+        val autoOn = WirelessDebuggingAutoOn(
+            wants = { true },
+            canWrite = { true },
+            read = { adbWifi },
+            write = {
+                adbWifi = true
+                true
+            },
+            settleMs = 30L,
+            pollMs = 10L,
+        )
+
+        val ok = autoOn.turnOn()
+        assertTrue(ok)
+        assertTrue(adbWifi)
+        assertNull(autoOn.blocked.value)
+    }
+
+    @Test
+    fun t2_f05_01_pairingCodeReaderDisablesWhenAccessibilityOffAndFallsBackToNotification() = runBlocking {
+        val submitted = mutableListOf<String>()
+        var notificationFallbackTriggered = false
+        val reader = PairingCodeReader(
+            windowValidityMs = 5 * 60_000L,
+            settleDelayMs = 10L,
+            submitCode = { _, _, code -> submitted += code },
+            onNotificationFallback = { notificationFallbackTriggered = true },
+        )
+        reader.openPairingWindow(nowMs = 1_000L)
+        reader.onSettingsWindowTexts(
+            accessibilityEnabled = false,
+            nowMs = 1_500L,
+            texts = listOf("482910", "192.168.1.42:37891"),
+        )
+
+        assertTrue("accessibility off must not read pairing code", submitted.isEmpty())
+        assertTrue("must fall back to notification RemoteInput flow", notificationFallbackTriggered)
+    }
+
+    @Test
+    fun t2_f05_02_expiredPairingWindowIgnoresUnrelatedSixDigitCode() = runBlocking {
+        val submitted = mutableListOf<String>()
+        val reader = PairingCodeReader(
+            windowValidityMs = 5 * 60_000L,
+            settleDelayMs = 10L,
+            submitCode = { _, _, code -> submitted += code },
+        )
+        reader.openPairingWindow(nowMs = 1_000L)
+        // 超过 5 分钟有效期（300_001ms）
+        reader.onSettingsWindowTexts(
+            accessibilityEnabled = true,
+            nowMs = 1_000L + 5 * 60_000L + 1L,
+            texts = listOf("验证码", "654321", "192.168.1.42:37891"),
+        )
+
+        assertTrue("expired window must ignore 6-digit codes", submitted.isEmpty())
+    }
+
+    @Test
+    fun t2_f05_03_deniedConsentRefusesPmGrantAndWirelessAutoOn() = runBlocking {
+        val executed = mutableListOf<String>()
+        val perms = RecoveryPermissions(
+            pkg = "dev.pocketagent.appui.proto",
+            consent = { false },
+            shellExec = { cmd ->
+                executed += cmd
+                ShellOutput("__pa_exit=0", 0)
+            },
+        )
+        assertFalse(perms.grantInitialPermissionsIfConsented())
+        assertTrue("denied consent must never execute pm grant", executed.isEmpty())
+
+        assertFalse(
+            AccessibilityRepairPolicy.mayRepair(
+                consent = RepairConsent.AskFirst,
+                loss = AccessibilityLoss.Removed,
+                shellAvailable = true,
+                userUnlocked = true,
+                attemptsSoFar = 0,
+            ),
+        )
+
+        var wroteAdbWifi = false
+        val autoOn = WirelessDebuggingAutoOn(
+            wants = { false },
+            canWrite = { true },
+            read = { false },
+            write = {
+                wroteAdbWifi = true
+                true
+            },
+        )
+        val gate = autoOn.gate(wifi = true)
+        assertFalse(gate is WirelessDebuggingAutoOn.Gate.Act)
+        assertFalse(wroteAdbWifi)
+    }
+
+    @Test
+    fun t2_f05_04_untrustedWifiTurningBackToZeroHaltsAutoOnRetryStorm() = runBlocking {
+        var writes = 0
+        val autoOn = WirelessDebuggingAutoOn(
+            wants = { true },
+            canWrite = { true },
+            // 模拟系统在未信任 Wi-Fi 上立即把 adb_wifi_enabled 拨回 0
+            read = { false },
+            write = {
+                writes++
+                true
+            },
+            settleMs = 30L,
+            pollMs = 10L,
+        )
+
+        val result = autoOn.turnOn()
+        assertFalse(result)
+        assertEquals(1, writes)
+        assertNotNull("must record block reason to avoid popup storm", autoOn.blocked.value)
+        assertFalse(autoOn.gate(wifi = true) is WirelessDebuggingAutoOn.Gate.Act)
+    }
+
+    @Test
+    fun t2_f05_05_pairingCodeNeverLeaksIntoLogsOrDiagnostics() = runBlocking {
+        val secretCode = "482910"
+        val logs = CopyOnWriteArrayList<String>()
+        val reader = PairingCodeReader(
+            windowValidityMs = 5 * 60_000L,
+            settleDelayMs = 10L,
+            log = { logs += it },
+            submitCode = { _, _, _ -> },
+        )
+        reader.openPairingWindow(nowMs = 1_000L)
+        reader.onSettingsWindowTexts(
+            accessibilityEnabled = true,
+            nowMs = 1_200L,
+            texts = listOf(secretCode, "192.168.1.42:37891"),
+        )
+
+        assertTrue("expected diagnostic logs to be emitted without code", logs.isNotEmpty())
+        assertEquals(0, logs.count { it.contains(secretCode) })
+    }
+
+    // =========================================================================
+    // F6: 敏感页无树 OCR 放行 & AdbPortScanner & Wi-Fi 复核 (8 Cases; NIO 端口扫描 2 Cases 见 :agent M2PortScannerE2eTest)
+    // =========================================================================
+
+    @Test
+    fun t1_f06_01_rootlessWindowWithBoundsPreservesObservedWindowForOcr() {
+        // 纯 JVM 策略接缝：不构造绑定 M0cService 与 android.util.Log 的 DisplayObservationBackend，防 Method not mocked
+        val raw = listOf(
+            ObservedWindowPolicy.RawWindowSnapshot(
+                pkg = "com.android.settings",
+                windowId = 77,
+                bounds = Bounds(0, 0, 1260, 2800),
+                rootPresent = false,
+                elements = emptyList(),
+            ),
+        )
+
+        val obs = ObservedWindowPolicy.buildObservation(
+            taskId = "t-f06-01",
+            epoch = 1L,
+            displayId = 2,
+            rawWindows = raw,
+        )
+        assertEquals(1, obs.windows.size)
+        assertEquals("com.android.settings", obs.windows.single().pkg)
+        assertEquals(77, obs.windows.single().windowId)
+        assertTrue(ObservedWindowPolicy.shouldTriggerOcr(obs))
+    }
+
+    @Test
+    fun t1_f06_02_partialSensitivePageWithOnlyBackIconTriggersOcrEnrichment() {
+        val obs = Observation(
+            taskId = "t-f06-02",
+            epoch = 1L,
+            capturedAt = 1_000L,
+            generation = 1L,
+            windows = listOf(Window("com.android.settings", WindowType.APPLICATION, windowId = 50)),
+            elements = listOf(
+                Element("back_btn", ElementRole.IMAGE, null, null, false, "com.android.settings", 50, Bounds(20, 80, 120, 180)),
+            ),
+        )
+
+        // elements.size <= 2 && textElements == 0 必须放行 OCR
+        assertTrue(ObservedWindowPolicy.shouldTriggerOcr(obs))
+    }
+
+    @Test
+    fun t1_f06_03_adbPortScannerPrefersServiceAdbTlsPortPropertyAndFallsBackOnBlank() {
+        var scanInvoked = false
+        val discovered = AdbPortScanner.discoverPort(
+            tlsPortProperty = { "37123" },
+            nioScan = {
+                scanInvoked = true
+                null
+            },
+        )
+
+        assertEquals(37123, discovered)
+        assertFalse("must not run port scan when service.adb.tls.port is valid", scanInvoked)
+
+        var fallbackInvoked = false
+        val fallbackDiscovered = AdbPortScanner.discoverPort(
+            tlsPortProperty = { "" },
+            nioScan = {
+                fallbackInvoked = true
+                41235
+            },
+        )
+        assertEquals(41235, fallbackDiscovered)
+        assertTrue("must fall back to nioScan when service.adb.tls.port is blank", fallbackInvoked)
+    }
+
+    @Test
+    fun t1_f06_05_wifiOnLostPreservesShellTransportWhenAnotherWifiIsActiveWithoutInternet() {
+        var cleared = false
+        val checker = WifiLossPolicy(
+            activeWifiNetworks = { listOf("wlan-5g-roam") },
+            requiresInternetCapability = false,
+            onTransportLost = { cleared = true },
+        )
+
+        checker.onNetworkLost(lostNetworkId = "wlan-2.4g-old")
+        assertFalse("must keep shellTransport during dual-band Wi-Fi roaming", cleared)
+    }
+
+    @Test
+    fun t2_f06_01_rootlessAndBoundlessDisplayReturnsEmptyUnobservable() {
+        val obs = ObservedWindowPolicy.buildObservation(
+            taskId = "t-empty-display",
+            epoch = 1L,
+            displayId = 3,
+            rawWindows = emptyList(),
+        )
+
+        assertTrue(obs.windows.isEmpty())
+        assertTrue(obs.elements.isEmpty())
+        assertFalse(ObservedWindowPolicy.shouldTriggerOcr(obs))
+        assertEquals(
+            DisplayReads.ReadAction.ReturnEmpty,
+            DisplayReads.onEmptyCapture(displayExists = false, elapsedMs = 0L, ceilingMs = 8_000L),
+        )
+    }
+
+    @Test
+    fun t2_f06_02_blocklistedNullRootWindowNeverPermitsScreenshotOrOcr() {
+        val raw = listOf(
+            ObservedWindowPolicy.RawWindowSnapshot(
+                pkg = "com.eg.android.AlipayGphone",
+                windowId = 88,
+                bounds = Bounds(0, 0, 1260, 2800),
+                rootPresent = false,
+                elements = emptyList(),
+            ),
+        )
+
+        val obs = ObservedWindowPolicy.buildObservation(
+            taskId = "t-blocked-null-root",
+            epoch = 1L,
+            displayId = 2,
+            rawWindows = raw,
+        )
+        assertTrue(obs.blockedApp || AppBlocklist.blocked("com.eg.android.AlipayGphone"))
+        assertFalse("blocklisted app must NEVER trigger OCR or screenshot", ObservedWindowPolicy.shouldTriggerOcr(obs))
+    }
+
+    @Test
+    fun t2_f06_04_wifiOnLostWithZeroRemainingWifiCleansUpShellTransport() {
+        var cleared = false
+        val checker = WifiLossPolicy(
+            activeWifiNetworks = { emptyList() },
+            requiresInternetCapability = false,
+            onTransportLost = { cleared = true },
+        )
+
+        checker.onNetworkLost(lostNetworkId = "wlan-only")
+        assertTrue("must clean up shellTransport when zero active Wi-Fi remains", cleared)
+    }
+
+    @Test
+    fun t2_f06_05_orphanReaperKillsHelpersWaits100msAndCleansStaleHelperJars() {
+        val ran = mutableListOf<String>()
+        var sleeps = 0L
+        val left = OrphanReaper.reap(
+            sleepMs = { ms -> sleeps += ms },
+            currentJarHash = "newhash123",
+            run = { cmd ->
+                ran += cmd
+                when {
+                    cmd.contains("grep -c") -> "0"
+                    else -> ""
+                }
+            },
+        )
+
+        assertEquals(0, left)
+        assertTrue("must wait >= 100ms after pkill -9 before recounting", sleeps >= 100L)
+        assertTrue(ran.any { it.contains("pkill -9") && it.contains(OrphanReaper.HELPER_MATCH) })
+        assertTrue(ran.any { it.contains("pa-launch-") && it.contains("newhash123") })
+    }
+
+    // =========================================================================
+    // F7: 虚拟屏 ILauncherApps + 分身 + 防逃逸/接管闭环 (10 Cases)
+    // =========================================================================
+
+    @Test
+    fun t1_f07_01_launcherAppsLaunchSupportsDualSpaceUserId999OnVirtualDisplay() {
+        val cmd = TaskMove.buildLauncherCommand(
+            pkg = "com.tencent.mm",
+            activity = ".ui.LauncherUI",
+            userId = 999,
+            displayId = 3,
+        )
+        assertTrue(cmd.contains("com.tencent.mm"))
+        assertTrue(cmd.contains("--user 999") || cmd.contains("userId=999"))
+        assertTrue(cmd.contains("--display 3") || cmd.contains("displayId=3"))
+    }
+
+    @Test
+    fun t1_f07_02_singleTaskEscapeToMainPullsBackViaMoveTaskWhenOwnerNotViewing() {
+        val initialListing = """
+            RootTask id=88 bounds=[0,0][1260,2800] displayId=0 userId=0
+              taskId=88: com.eg.shop/com.eg.shop.Main bounds=[0,0][1260,2800] userId=0 visible=true
+        """.trimIndent()
+        val movedListing = initialListing.replace("displayId=0", "displayId=4")
+
+        val commands = mutableListOf<String>()
+        val outcome = TaskMove.pullBackEscapedSingleTask(
+            taskId = 88,
+            targetDisplayId = 4,
+            ownerViewingOnMain = false,
+            run = { cmd ->
+                commands += cmd
+                when {
+                    cmd.startsWith("movetask") || cmd.startsWith("am display move-stack") -> "OK"
+                    cmd == TaskMove.listCommand() -> movedListing
+                    else -> ""
+                }
+            },
+        )
+
+        assertTrue(outcome.ok)
+        assertTrue(commands.any { it.contains("88") && it.contains("4") })
+    }
+
+    @Test
+    fun t1_f07_03_inlineFrameUnder3MbPreservesPngWithoutStatPolling() {
+        val rawPng = ByteArray(2 * 1024 * 1024) { 0x41 }
+        val encoded = TaskMove.encodeInlineFrame(
+            pngBytes = rawPng,
+            maxInlineBytes = 3 * 1024 * 1024,
+            jpegFallback = { _ -> error("must not transcode <3MB PNG to JPEG") },
+        )
+
+        assertEquals("png", encoded.format)
+        assertEquals(rawPng.size, encoded.bytes.size)
+        assertEquals(0, encoded.statPollCount)
+    }
+
+    @Test
+    fun t1_f07_04_takeOverUnmutesAndHandBackReMutesForDualUser() {
+        val dir = temp.newFolder()
+        val ledger = AudioMuteLedger(File(dir, "mute.txt"))
+        var currentMode = "allow"
+        val audio = ShellAudio(
+            runner = {
+                ShellRunner { cmd ->
+                    when {
+                        cmd.startsWith("appops get") -> "PLAY_AUDIO: $currentMode"
+                        cmd.startsWith("appops set") && cmd.contains("deny") -> {
+                            currentMode = "deny"; "__pa_exit=0"
+                        }
+                        cmd.startsWith("appops set") && cmd.contains("allow") -> {
+                            currentMode = "allow"; "__pa_exit=0"
+                        }
+                        else -> "__pa_exit=0"
+                    }
+                }
+            },
+            currentUser = { 0 },
+        )
+        val outcomes = mutableListOf<MuteOutcome>()
+        val muter = AppMuter(
+            audio = audio,
+            ledger = ledger,
+            enabled = { true },
+            onOutcome = { o, _ -> outcomes += o },
+        )
+
+        muter.opened("com.example.video", user = 999)
+        assertEquals("deny", currentMode)
+        assertEquals(MuteOutcome.Muted, outcomes.last())
+        assertTrue("com.example.video@999" in muter.held())
+
+        // 人工接管恢复声音
+        assertTrue(muter.release("com.example.video", user = 999))
+        assertEquals("allow", currentMode)
+
+        // 交还后重新静音
+        muter.opened("com.example.video", user = 999)
+        assertEquals("deny", currentMode)
+    }
+
+    @Test
+    fun t1_f07_05_audioReadModeFallsBackToOutputParsingWhenExitCodeIsNull() {
+        val audio = ShellAudio(
+            runner = {
+                ShellRunner {
+                    // 模拟 adbd CLSE 未携带 __pa_exit= 标记但正文完整
+                    ShellOutput(text = "No operations.\nDefault mode: allow", exitCode = null)
+                }
+            },
+            currentUser = { 0 },
+        )
+
+        assertEquals(AudioModeRead.Unset, audio.readMode("com.example.app", user = 999))
+        assertEquals("com.example.app@999", AppAudioKey.of("com.example.app", 999))
+    }
+
+    @Test
+    fun t2_f07_01_inlineFrameOver3MbTranscodesToJpegQuality85() {
+        val hugePng = ByteArray(3_200_000) { 0x5A }
+        var usedQuality = -1
+        val encoded = TaskMove.encodeInlineFrame(
+            pngBytes = hugePng,
+            maxInlineBytes = 3 * 1024 * 1024,
+            jpegFallback = { q ->
+                usedQuality = q
+                ByteArray(420_000) { 0x7F }
+            },
+        )
+
+        assertEquals("jpeg", encoded.format)
+        assertEquals(85, usedQuality)
+        assertTrue(encoded.bytes.size < 3 * 1024 * 1024)
+    }
+
+    @Test
+    fun t2_f07_02_escapedAppUsedByOwnerOnMainDisplayIsNotForcePulledBack() {
+        val issuedCommands = mutableListOf<String>()
+        val outcome = TaskMove.pullBackEscapedSingleTask(
+            taskId = 88,
+            targetDisplayId = 4,
+            ownerViewingOnMain = true,
+            run = { cmd ->
+                issuedCommands += cmd
+                ""
+            },
+        )
+
+        assertFalse(outcome.ok)
+        assertEquals("in_use_on_main", outcome.error)
+        assertTrue("must NOT execute movetask when owner is actively browsing on main display", issuedCommands.isEmpty())
+    }
+
+    @Test
+    fun t2_f07_03_subTaskSelfFinishingDuringTakeoverReturnsToMainHostTaskWithoutDeadlock() {
+        val listingAfterPayClosed = """
+            RootTask id=88 bounds=[0,0][1260,2800] displayId=0 userId=0
+              taskId=88: com.example.shop/com.example.shop.Main bounds=[0,0][1260,2800] userId=0 visible=true
+        """.trimIndent()
+        val listingMigrated = listingAfterPayClosed.replace("displayId=0", "displayId=4")
+
+        val outcome = TaskMove.handBackAfterTakeover(
+            subTaskId = 99, // 子栈已自动 finish() 不在列表中
+            fallbackHostTaskId = 88,
+            targetDisplayId = 4,
+            run = { cmd ->
+                when {
+                    cmd == TaskMove.listCommand() && !cmd.contains("after") -> listingMigrated
+                    cmd.startsWith("movetask 88 4") || cmd.startsWith("am display move-stack 88 4") -> "OK"
+                    else -> listingMigrated
+                }
+            },
+        )
+
+        assertTrue("must gracefully fall back to host task 88 instead of MoveBackFailed", outcome.ok)
+        assertNotNull(outcome.taskId)
+        assertEquals(88, outcome.taskId)
+    }
+
+    @Test
+    fun t2_f07_04_displayAwakeReflectionFailureEmitsNoteWithoutCrashing() {
+        val notes = mutableListOf<String>()
+        val awakeOk = TaskMove.invokeDisplayAwakeSafely(
+            resolveDisplayGroupId = { throw NoSuchFieldException("displayGroupId") },
+            emitNote = { notes += it },
+        )
+
+        assertFalse(awakeOk)
+        assertTrue(notes.any { it.startsWith("NOTE awake_failed") })
+    }
+
+    @Test
+    fun t2_f07_05_audioNullExitCodeAndEmptyStderrUsesReadModeInsteadOfFailingMute() {
+        val dir = temp.newFolder()
+        val ledger = AudioMuteLedger(File(dir, "mute-null-exit.txt"))
+        var readCount = 0
+        val audio = ShellAudio(
+            runner = {
+                object : ShellRunner {
+                    override fun exec(command: String): String = "No operations."
+                    override fun run(command: String): ShellOutput =
+                        if (command.startsWith("appops set")) {
+                            // 模拟 adbd CLSE 未附带退出码且输出空
+                            ShellOutput(text = "", exitCode = null)
+                        } else {
+                            readCount++
+                            if (readCount == 1) ShellOutput("No operations.", null)
+                            else ShellOutput("PLAY_AUDIO: deny", null)
+                        }
+                }
+            },
+            currentUser = { 0 },
+        )
+        val outcomes = mutableListOf<MuteOutcome>()
+        val muter = AppMuter(audio, ledger, enabled = { true }, onOutcome = { o, _ -> outcomes += o })
+
+        muter.opened("com.example.noisy")
+        assertTrue("must verify via readMode rather than immediately refusing", readCount >= 2)
+        assertEquals(MuteOutcome.Muted, outcomes.single())
+    }
+
+    // =========================================================================
+    // F8: 统一免权限无障碍悬浮胶囊宿主 OverlayHost (10 Cases)
+    // =========================================================================
+
+    @Test
+    fun t1_f08_01_overlayHostUsesAccessibilityOverlayTypeAndNoSystemAlertWindowPermission() {
+        // 标准 TYPE_ACCESSIBILITY_OVERLAY 整型常量 == 2032，避免在无 Robolectric 的纯 JVM 单测中触发 Framework stub 异常
+        assertEquals(
+            TYPE_ACCESSIBILITY_OVERLAY,
+            OverlayHost.OVERLAY_WINDOW_TYPE,
+        )
+        val manifest = resolveProjectFile("m0c-lib/src/main/AndroidManifest.xml").readText(Charsets.UTF_8)
+        assertFalse(
+            "m0c-lib must NOT require SYSTEM_ALERT_WINDOW",
+            manifest.contains("android.permission.SYSTEM_ALERT_WINDOW"),
+        )
+    }
+
+    @Test
+    fun t1_f08_02_capsuleExpandedCardModelCarriesFactsAndAttentionState() {
+        val reviewAllVerified = CapsuleState.Review(
+            facts = listOf(Fact("收件人", "张三"), Fact("正文", "确认明早会议")),
+            send = true,
+        )
+        assertTrue(reviewAllVerified.allVerified)
+
+        val reviewMissing = CapsuleState.Review(
+            facts = listOf(Fact("收件人", "张三"), Fact("正文", null)),
+            send = true,
+        )
+        assertFalse(reviewMissing.allVerified)
+
+        val working = CapsuleState.Working(step = "正在打开设置 2/4", needsYou = false)
+        assertFalse(working.needsYou)
+    }
+
+    @Test
+    fun t1_f08_03_capsuleCallbacksRouteTakeoverOptionSteerAndStopToHost() {
+        var takeoverCount = 0
+        val selectedOptions = mutableListOf<Int>()
+        val steeredTexts = mutableListOf<String>()
+        var stopCount = 0
+
+        val callbacks = CapsuleCallbacks(
+            onTakeoverDone = { takeoverCount++ },
+            onSelectOption = { idx -> selectedOptions += idx },
+            onSteer = { text -> steeredTexts += text },
+            onStop = { stopCount++ },
+            onScreenshot = {},
+        )
+
+        callbacks.dispatchTakeoverDone()
+        callbacks.dispatchSelectOption(0)
+        callbacks.dispatchSteer("别点付款，只看详情")
+        callbacks.dispatchStop()
+
+        assertEquals(1, takeoverCount)
+        assertEquals(listOf(0), selectedOptions)
+        assertEquals(listOf("别点付款，只看详情"), steeredTexts)
+        assertEquals(1, stopCount)
+    }
+
+    @Test
+    fun t1_f08_04_m0cLibStrictlyHasNoAgentOrAppuiDependencyOrImports() {
+        val gradle = resolveProjectFile("m0c-lib/build.gradle.kts").readText(Charsets.UTF_8)
+        assertFalse(gradle.contains("project(\":agent\")"))
+        assertFalse(gradle.contains("project(\":appui\")"))
+
+        val srcMain = resolveProjectFile("m0c-lib/src/main")
+        val offending = srcMain.walkTopDown()
+            .filter { it.isFile && (it.extension == "kt" || it.extension == "java") }
+            .filter { file ->
+                val txt = file.readText(Charsets.UTF_8)
+                txt.contains("import dev.pocketagent.agent.") || txt.contains("import dev.pocketagent.appui.")
+            }
+            .map { it.name }
+            .toList()
+        assertTrue("m0c-lib must not import :agent or :appui, found: $offending", offending.isEmpty())
+    }
+
+    @Test
+    fun t1_f08_05_doubleTapOnSafeAppTriggersScreenshotCallback() {
+        var screenshotCount = 0
+        val callbacks = CapsuleCallbacks(
+            onTakeoverDone = {},
+            onSelectOption = {},
+            onSteer = {},
+            onStop = {},
+            onScreenshot = { screenshotCount++ },
+        )
+
+        val allowed = callbacks.requestScreenshot(pkg = "com.android.settings", isSecureWindow = false)
+        assertTrue(allowed)
+        assertEquals(1, screenshotCount)
+    }
+
+    @Test
+    fun t2_f08_01_gesturePassThroughGateAndOwnUiBoundsRejectSelfClick() {
+        val flagCalls = mutableListOf<Boolean>()
+        val gate = GesturePassThroughGate(setFlag = { on ->
+            flagCalls += on
+            true
+        })
+
+        // Review 卡片期间不得放行穿透，防止自点/误触下层
+        val reviewGate = GesturePassThroughGate(setFlag = { false })
+        assertEquals(GesturePassThroughGate.Opened.Refused, reviewGate.switchOn())
+
+        // 正常执行中先开穿透并持有 token，完成后才关闭
+        val opened = gate.switchOn() as GesturePassThroughGate.Opened.Held
+        assertTrue(gate.active)
+        assertEquals(listOf(true), flagCalls)
+        gate.close(opened.token)
+        assertFalse(gate.active)
+        assertEquals(listOf(true, false), flagCalls)
+    }
+
+    @Test
+    fun t2_f08_02_doubleTapScreenshotBlockedOnBlocklistOrSecureWindow() {
+        var screenshotCount = 0
+        val refusals = mutableListOf<String>()
+        val callbacks = CapsuleCallbacks(
+            onTakeoverDone = {},
+            onSelectOption = {},
+            onSteer = {},
+            onStop = {},
+            onScreenshot = { screenshotCount++ },
+            onScreenshotRefused = { refusals += it },
+        )
+
+        assertFalse(callbacks.requestScreenshot(pkg = "com.eg.android.AlipayGphone", isSecureWindow = false))
+        assertFalse(callbacks.requestScreenshot(pkg = "com.android.settings", isSecureWindow = true))
+        assertEquals(0, screenshotCount)
+        assertEquals(2, refusals.size)
+    }
+
+    @Test
+    fun t2_f08_03_fullscreenLandscapeAutoDocksCapsuleToEdgeAwayFromCenter() {
+        // 强制返回纯 Kotlin dev.pocketagent.contracts.Bounds（严禁返回 android.graphics.Rect 防 JVM Method not mocked）
+        val dock: Bounds = OverlayHost.computeFullscreenDockBounds(
+            screenWidth = 2800,
+            screenHeight = 1260,
+            capsuleWidth = 120,
+            capsuleHeight = 120,
+            fullscreen = true,
+        )
+        // 贴右边缘半隐或紧贴边缘，且不得覆盖屏幕中心 (1400, 630)
+        assertTrue("must dock near edge in fullscreen: $dock", dock.right >= 2740)
+        assertFalse(1400 in dock.left..dock.right && 630 in dock.top..dock.bottom)
+    }
+
+    @Test
+    fun t2_f08_04_needsYouStateKeepsCapsuleVisibleInAttentionMode() {
+        val state = CapsuleState.Working(step = "请确认登录验证码", needsYou = true)
+        assertTrue(state.needsYou)
+        assertFalse(state is CapsuleState.Hidden)
+        assertTrue(OverlayHost.shouldRemainExpanded(state))
+    }
+
+    @Test
+    fun t2_f08_05_rapidDoubleClickOnTakeoverDoneAndStopIsIdempotent() {
+        val takeoverCount = AtomicInteger(0)
+        val stopCount = AtomicInteger(0)
+        val callbacks = CapsuleCallbacks(
+            onTakeoverDone = { takeoverCount.incrementAndGet() },
+            onSelectOption = {},
+            onSteer = {},
+            onStop = { stopCount.incrementAndGet() },
+            onScreenshot = {},
+        )
+
+        callbacks.dispatchTakeoverDone()
+        callbacks.dispatchTakeoverDone()
+        callbacks.dispatchStop()
+        callbacks.dispatchStop()
+
+        assertEquals("rapid double-tap on takeoverDone must deduplicate", 1, takeoverCount.get())
+        assertEquals("rapid double-tap on stop must deduplicate", 1, stopCount.get())
+    }
+
+    // =========================================================================
+    // Helpers
+    // =========================================================================
+
+    private fun resolveProjectFile(relativePath: String): File {
+        val candidates = listOf(
+            File(relativePath),
+            File("..", relativePath),
+            File("../..", relativePath),
+        )
+        return candidates.firstOrNull { it.exists() } ?: File(relativePath)
+    }
+
+    private companion object {
+        const val TYPE_ACCESSIBILITY_OVERLAY = 2032
+    }
+}

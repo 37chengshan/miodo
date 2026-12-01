@@ -82,14 +82,14 @@ class RecoveryTest {
     @Test
     fun turningWirelessDebuggingBackOnWritesThenProvesItStayed() {
         val shell = FakeShell(wireless = "0")
-        assertEquals(SwitchResult.Done, WirelessDebuggingRepair { shell }.turnOn())
+        assertEquals(SwitchResult.Done, WirelessDebuggingRepair({ shell }).turnOn())
         assertEquals(listOf("settings put global adb_wifi_enabled 1"), shell.commands)
     }
 
     @Test
     fun anAlreadyOnSwitchIsNotWrittenAgain() {
         val shell = FakeShell(wireless = "1")
-        assertEquals(SwitchResult.AlreadyOn, WirelessDebuggingRepair { shell }.turnOn())
+        assertEquals(SwitchResult.AlreadyOn, WirelessDebuggingRepair({ shell }).turnOn())
         assertEquals(emptyList<String>(), shell.commands)
     }
 
@@ -97,7 +97,7 @@ class RecoveryTest {
     @Test
     fun aSwitchTheSystemPutsBackIsReportedAsSuchNotAsSuccess() {
         val shell = FakeShell(wireless = "0", flipsBack = true)
-        val result = WirelessDebuggingRepair { shell }.turnOn()
+        val result = WirelessDebuggingRepair({ shell }).turnOn()
         assertTrue("got $result", result is SwitchResult.TurnedBack)
         assertEquals("0", (result as SwitchResult.TurnedBack).readBack)
     }
@@ -105,7 +105,7 @@ class RecoveryTest {
     @Test
     fun aRefusedWriteIsAFailureNamingTheCommand() {
         val shell = FakeShell(wireless = "0", status = 1)
-        val result = WirelessDebuggingRepair { shell }.turnOn()
+        val result = WirelessDebuggingRepair({ shell }).turnOn()
         assertTrue("got $result", result is SwitchResult.Failed)
         assertTrue((result as SwitchResult.Failed).detail.contains("adb_wifi_enabled"))
     }
@@ -114,12 +114,12 @@ class RecoveryTest {
     @Test
     fun aWriteWithNoStatusIsNotASuccess() {
         val shell = FakeShell(wireless = "0", status = null)
-        assertTrue(WirelessDebuggingRepair { shell }.turnOn() is SwitchResult.Failed)
+        assertTrue(WirelessDebuggingRepair({ shell }).turnOn() is SwitchResult.Failed)
     }
 
     @Test
     fun noChannelIsNotAFailureOfThePhone() {
-        assertEquals(SwitchResult.NoChannel, WirelessDebuggingRepair { null }.turnOn())
+        assertEquals(SwitchResult.NoChannel, WirelessDebuggingRepair({ null }).turnOn())
     }
 
     // --- the consent switch ------------------------------------------------------------------------------------

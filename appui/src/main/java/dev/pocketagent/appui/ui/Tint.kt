@@ -24,6 +24,7 @@ data class Tint(
     val amberLine: Color = if (dark) Color(0xFF5C4410) else Color(0xFFF6DFAE),
     val green: Color = Color(0xFF1FB86A),
     val red: Color = if (dark) Color(0xFFF2555A) else Color(0xFFE5484D),
+    val redSoft: Color = if (dark) Color(0xFF3A1215) else Color(0xFFFFEBEB),
     /** Red as *text*: the fill red above is ~3.4:1 on the light page, below 4.5:1 for 14 sp. */
     val redInk: Color = if (dark) Color(0xFFFF8A8E) else Color(0xFFB3261E),
     /** iOS .label / .secondaryLabel / .tertiaryLabel */

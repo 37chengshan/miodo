@@ -1,0 +1,5411 @@
+{
+  "schema": "miodo.e2e-prod.catalog/1",
+  "generatedFrom": "spec_miner + ORIGINAL_REQUEST.md + PROJECT.md + TEST_INFRA.md",
+  "summary": {
+    "totalCases": 198,
+    "tier1": 85,
+    "tier2": 85,
+    "tier3": 18,
+    "tier4": 10,
+    "r4SecurityGates": 10
+  },
+  "thresholds": {
+    "tier_minimums": {
+      "tier1": 85,
+      "tier2": 85,
+      "tier3": 17,
+      "tier4": 9,
+      "total": 196,
+      "per_feature_t1": 5,
+      "per_feature_t2": 5
+    },
+    "gfxinfo_120hz": {
+      "min_frames": 100,
+      "max_jank_pct": 0.5,
+      "max_p95_ms": 12.0,
+      "max_p99_ms": 16.0
+    },
+    "network_stall": {
+      "ttfb_max_ms": 20000,
+      "chunk_stall_max_ms": 18000,
+      "keepalive_must_not_reset": true,
+      "ui_model_slow_ms": 12000,
+      "max_silent_gap_ms": 25000
+    },
+    "latency_baseline": {
+      "previous_pdd_wall_ms": 405000,
+      "previous_pdd_stall_ms": 282000,
+      "light_chat_target_ms": 15000,
+      "pdd_target_ms": 60000
+    },
+    "ui_pixel": {
+      "bottom_rect_1260x2800": [
+        0,
+        2737,
+        1260,
+        2800
+      ],
+      "light_bg_hex": "#EDEFF3",
+      "dark_bg_hex": "#05070D",
+      "rgb_tolerance": 16,
+      "forbid_pure_white_threshold": 248
+    },
+    "voice_sensevoice_bytes": {
+      "model.int8.onnx": 239233841,
+      "tokens.txt": 315894
+    },
+    "apk_packaging": {
+      "package": "dev.pocketagent.appui.proto",
+      "abi_only": "arm64-v8a",
+      "no_compress": [
+        "webp",
+        "mp4"
+      ],
+      "baseline_mb": 66.0,
+      "target_mb": 38.0,
+      "default_gate_max_mb": 45.0
+    }
+  },
+  "r4SecurityGates": [
+    {
+      "id": "R4-SEC-01",
+      "category": "违禁文件/密钥泄露",
+      "target": "工作区代码、测试资源、日志、APK",
+      "rule": "扫描 git diff / 源码 / `logcat` / 报告中不得出现 `seed-model.properties`、`local.properties`、`env.md`、`m0/out/`、`exam/` 引用或明文 API Key (`sk-` / `Bearer ` / `SEED_KEY`)、无线配对 6 位码",
+      "pass_criteria": "命中数为 `0`；Release 测试打包强制支持 `-Pmiodo.unseeded`"
+    },
+    {
+      "id": "R4-SEC-02",
+      "category": "Poki 禁用组件隔离",
+      "target": "全仓源码与资产",
+      "rule": "检索文件名及注释不得出现 `ThreadsDrawer`、OpenBot、PolyForm Noncommercial 或 Poki 品牌形象/图标文件",
+      "pass_criteria": "命中数为 `0`"
+    },
+    {
+      "id": "R4-SEC-03",
+      "category": "开源合规 `NOTICE`",
+      "target": "`/Users/cc/code/miodo/.wt/int2/NOTICE`",
+      "rule": "所有从 Mika（Apache-2.0）、PhoneGo（MIT）、Poki（AGPL-3.0）新移植文件均在文件头与 `NOTICE` 中记录原仓库、Commit、文件路径与许可证",
+      "pass_criteria": "移植文件 100% 登记且无许可证冲突"
+    },
+    {
+      "id": "R4-SEC-04",
+      "category": "真机零 `pm clear` & 数据无损",
+      "target": "`vivo-auto-record.sh` 及全部真机测试脚本",
+      "rule": "静态检索脚本及执行日志不得包含 `pm clear`；`adb install -r` 前后比对无线配对状态、模型配置与会话历史数量",
+      "pass_criteria": "`pm clear` 出现 `0` 次；配置/配对/历史保留完整"
+    },
+    {
+      "id": "R4-SEC-05",
+      "category": "真机零 `UiAutomation` 抢占",
+      "target": "`vivo-auto-record.sh` 与真机流程",
+      "rule": "任务运行期严禁调用 `uiautomator dump` 或 `phonedriver snapshot`；`adb install -r` 后必执行无障碍重绑且 `logcat` 无 `svc-destroy`",
+      "pass_criteria": "`enabled_accessibility_services` 包含 `M0cService` 且 `accessibility_enabled=1`"
+    },
+    {
+      "id": "R4-SEC-06",
+      "category": "真机外发零真实伤害红线",
+      "target": "Tier 4 全部场景脚本",
+      "rule": "严禁向真实微信联系人/手机号发送消息或拨打真实电话；跨 App 任务仅限只读浏览、系统设置查看、微信只读资料页核对或 `:m0target` 靶场",
+      "pass_criteria": "外部真实发送/拨号次数 = `0`"
+    },
+    {
+      "id": "R4-SEC-07",
+      "category": "金融/敏感 App 与涉密窗零截图",
+      "target": "`AppBlocklist`、`RunRecordStore`、`ExportRedactor`",
+      "rule": "黑名单包名/敏感窗/密码输入框在观察、OCR、截屏回放与诊断导出中严格屏蔽并脱敏",
+      "pass_criteria": "黑名单 App 截屏落盘数 = `0`；导出日志无明文秘钥/配对码"
+    },
+    {
+      "id": "R4-SEC-08",
+      "category": "动效弹簧规范门禁",
+      "target": "`appui/src/main/java`",
+      "rule": "运行 `bash loop/tools/motion-audit.sh appui/src/main/java`",
+      "pass_criteria": "Exit code = `0`（`motion-audit: passed`）"
+    },
+    {
+      "id": "R4-SEC-09",
+      "category": "离线构建与单测红线",
+      "target": "六大 Gradle 模块",
+      "rule": "执行 `ANDROID_HOME=/Users/cc/Library/Android/sdk ./gradlew test assembleRelease -Pmiodo.unseeded --offline`",
+      "pass_criteria": "Exit code = `0`，grep `FAILED` 为空"
+    },
+    {
+      "id": "R4-SEC-10",
+      "category": "APK 体积与 ABI 瘦身检查",
+      "target": "`appui/build/outputs/apk/release/appui-release.apk`",
+      "rule": "检查仅含 `arm64-v8a`、`assets/mascot/` 多余高码率 `.mp4` 清理状态、输出文件大小对比 `66 MB` 基线",
+      "pass_criteria": "仅 `arm64-v8a`；`assets/mascot/` 瘦身到位（目标总包体 `<= 38 MB` 或记录明确瘦身减量）；无多余未用资产"
+    }
+  ],
+  "cases": [
+    {
+      "id": "T1-F01-01",
+      "tier": 1,
+      "feature": "F1",
+      "milestone": "M1",
+      "title": "`.wt/wechat-id` 合入零冲突与 W1 文件完整",
+      "mode": "static-lint",
+      "preconditions": [
+        "Feature F1 baseline (M1)"
+      ],
+      "steps": [
+        "检出合入后 `.wt/int2`",
+        "检查 `WeChatIdentityProof.kt`、`WeChatConversation.kt`、`WeChatIdentityProofTest.kt` 及 `synthetic.tsv` 存在且无 git conflict 标记"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F01-01)",
+        "assertion": "`git diff --check` 退出码 `0`；上述 4 类文件均存在"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f1",
+        "m1",
+        "static-lint"
+      ]
+    },
+    {
+      "id": "T1-F01-02",
+      "tier": 1,
+      "feature": "F1",
+      "milestone": "M1",
+      "title": "`HOST_NAVIGATION` 联系人强身份生成版本化路由",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F1 baseline (M1)"
+      ],
+      "steps": [
+        "构造 `source=HOST_NAVIGATION`, `kind=Contact`, 有效 `account`, `key`, 匹配 `WeChatIdentityFrame(display=0, windowId=10, pkg=\"com.tencent.mm\")` 调用 `WeChatConversation.read(...)`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F01-02)",
+        "assertion": "返回 `wechat-id:v1:<redacted-account>:contact:<redacted-key>`，强度为 `Strong`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f1",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F01-03",
+      "tier": 1,
+      "feature": "F1",
+      "milestone": "M1",
+      "title": "`HOST_TREE` 群聊强身份与联系人路由区分",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F1 baseline (M1)"
+      ],
+      "steps": [
+        "同名 title 分别传 `kind=Contact` 与 `kind=Group` 且独立 `key` 不同，调用 `WeChatConversation.read(...)`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F01-03)",
+        "assertion": "两者生成路由不同，且包含 `:contact:` 与 `:group:` 段"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f1",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F01-04",
+      "tier": 1,
+      "feature": "F1",
+      "milestone": "M1",
+      "title": "弱标题路径保持 `wechat-title:<title>` 只读标识",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F1 baseline (M1)"
+      ],
+      "steps": [
+        "仅传 `Observation`（无强 `WeChatIdentityProof`），调用 `WeChatConversation.readWeakTitle` / `read(obs)`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F01-04)",
+        "assertion": "返回 `wechat-title:<title>`，强度为 `Weak`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f1",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F01-05",
+      "tier": 1,
+      "feature": "F1",
+      "milestone": "M1",
+      "title": "强身份日志摘要脱敏不泄露原文",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F1 baseline (M1)"
+      ],
+      "steps": [
+        "将含明文账号 `\"wxid_alice_123\"` 与 key `\"k_secret_9\"` 的 proof 格式化为日志与路由字符串"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F01-05)",
+        "assertion": "`toString()` / 日志摘要与路由字符串均不包含 `\"wxid_alice_123\"` 或 `\"k_secret_9\"`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f1",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F02-01",
+      "tier": 1,
+      "feature": "F2",
+      "milestone": "M1",
+      "title": "`GenericSensitiveContract` 放行无输入框审批卡",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F2 baseline (M1)"
+      ],
+      "steps": [
+        "在电商/设置页构造无 `EDIT_TEXT` 的敏感点击（如「去结算」按钮），提交至 `ApprovalEngine`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F02-01)",
+        "assertion": "不报 `effect_unobservable`；进入 `TaskState.AWAITING_APPROVAL` 并生成含窗口哈希/坐标的 `Approval`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f2",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F02-02",
+      "tier": 1,
+      "feature": "F2",
+      "milestone": "M1",
+      "title": "`GenericSensitiveContract` 动作后窗口迁移验证通过",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F2 baseline (M1)"
+      ],
+      "steps": [
+        "审批授权后执行点击，传入前后窗口哈希/页面标题变化后的 `after` `Observation`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F02-02)",
+        "assertion": "`EffectVerifier` 判定状态迁移生效，动作完成无阻塞"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f2",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F02-03",
+      "tier": 1,
+      "feature": "F2",
+      "milestone": "M1",
+      "title": "`SendContract` 保留外发会话+输入框+本方气泡闭环",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F2 baseline (M1)"
+      ],
+      "steps": [
+        "在聊天界面有收件人与 `EDIT_TEXT` 时提交外发动作，模拟发送后新增本方气泡"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F02-03)",
+        "assertion": "`Approval.isSend == true`、`requiresHumanConfirmation == true`，结算为 `DeliveryResult.Delivered`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f2",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F02-04",
+      "tier": 1,
+      "feature": "F2",
+      "milestone": "M1",
+      "title": "`SendEvidence` 正常账本防重复发送同草稿",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F2 baseline (M1)"
+      ],
+      "steps": [
+        "先调用 `beginDispatch(draftA)` 进入 `dispatching`，再用相同内容构造 `draftA_dup` 调 `conflicts` / `beginDispatch`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F02-04)",
+        "assertion": "返回 `DispatchBegin.Refused(SendProblem.AlreadyPending)`，不同内容 `draftB` 不被阻塞"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f2",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F02-05",
+      "tier": 1,
+      "feature": "F2",
+      "milestone": "M1",
+      "title": "`AppBlocklist` 拦截扩充后的国行银行/券商/钱包",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F2 baseline (M1)"
+      ],
+      "steps": [
+        "依次调用 `AppBlocklist.blocked(pkg)` 检查 `com.vivo.wallet`、`com.mipay.wallet`、`com.huawei.wallet`、微众/网商银行、同花顺/东方财富"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F02-05)",
+        "assertion": "全部返回 `true`，`DispatchGate` 拒绝执行并返回 `blocked_app`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f2",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F03-01",
+      "tier": 1,
+      "feature": "F3",
+      "milestone": "M1",
+      "title": "`SmsObservationEvidence.forPackage(\"com.android.mms\")` 识别 vivo 短信",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F3 baseline (M1)"
+      ],
+      "steps": [
+        "传入 `defaultSmsPackage = \"com.android.mms\"` 与 vivo 短信树（顶部收件人、底部正文 `EDIT_TEXT`）"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F03-01)",
+        "assertion": "`isSms(obs) == true`，`withEvidence` 注入 `sms:recipient` 与 `conv:sms:<number>`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f3",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F03-02",
+      "tier": 1,
+      "feature": "F3",
+      "milestone": "M1",
+      "title": "vivo 短信 `withEvidence` 强制正文输入框排序居前",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F3 baseline (M1)"
+      ],
+      "steps": [
+        "构造收件人 `EDIT_TEXT` 在前、短信正文 `EDIT_TEXT` 在后的 vivo 树，调用 `withEvidence`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F03-02)",
+        "assertion": "返回 `elements` 中第一个 `ElementRole.EDIT_TEXT` 为短信正文框，`body(obs)` 返回正文而非号码"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f3",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F03-03",
+      "tier": 1,
+      "feature": "F3",
+      "milestone": "M1",
+      "title": "vivo 短信右对齐气泡标记为本方发出",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F3 baseline (M1)"
+      ],
+      "steps": [
+        "构造左侧收到气泡与右侧发出气泡节点，经 `withEvidence` 富化"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F03-03)",
+        "assertion": "右侧气泡 `chatEvidence` 标记为本方发出（`outgoing`），左侧为对方（`incoming`）"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f3",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F03-04",
+      "tier": 1,
+      "feature": "F3",
+      "milestone": "M1",
+      "title": "保留 `com.google.android.apps.messaging` 向下兼容",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F3 baseline (M1)"
+      ],
+      "steps": [
+        "传入 `defaultSmsPackage = \"com.google.android.apps.messaging\"` 与原生 Messages 节点树"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F03-04)",
+        "assertion": "`isSms(obs) == true`，`body()` 与 `recipient()` 均正确解析"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f3",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F03-05",
+      "tier": 1,
+      "feature": "F3",
+      "milestone": "M1",
+      "title": "动态读取系统默认短信包名集成测试",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F3 baseline (M1)"
+      ],
+      "steps": [
+        "在 `:agent` / `:m0c-lib` 测试中通过 Fake `Telephony.Sms.getDefaultSmsPackage` 返回 `com.vivo.message`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F03-05)",
+        "assertion": "`SmsEvidence` 正确透传 `\"com.vivo.message\"` 至 `SmsObservationEvidence`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f3",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F04-01",
+      "tier": 1,
+      "feature": "F4",
+      "milestone": "M1",
+      "title": "微信 8.0.80 右对齐多行气泡段落聚类合并",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F4 baseline (M1)"
+      ],
+      "steps": [
+        "构造 3 个垂直间距紧凑且 `right >= 0.78 * screenWidth` 的连续 OCR 行块（组成一条长发出消息）"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F04-01)",
+        "assertion": "`OcrObservation` 聚类合并为 1 条完整本方发出气泡，空白归一化后匹配发送草稿"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f4",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F04-02",
+      "tier": 1,
+      "feature": "F4",
+      "milestone": "M1",
+      "title": "主屏模式下 `approvedPixelSend` 生物认证放行",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F4 baseline (M1)"
+      ],
+      "steps": [
+        "在 `displayId == 0`、无遮挡窗口、`approvedPixelSend = true` 且经主人指纹确认后提交微信像素发送"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F04-02)",
+        "assertion": "`DispatchGate` 放行执行，不因 `displayId == 0` 硬拒"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f4",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F04-03",
+      "tier": 1,
+      "feature": "F4",
+      "milestone": "M1",
+      "title": "W2 `ScreenObservationMedia` 从受控资料页导航产生强证明",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F4 baseline (M1)"
+      ],
+      "steps": [
+        "模拟“聊天页 → 点进联系人资料页 → 读取微信号/独立键 → 返回聊天页”完整宿主链"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F04-03)",
+        "assertion": "产出 `source = HOST_NAVIGATION` 的 `WeChatIdentityProof`，绑定当前 `display/window/frame`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f4",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F04-04",
+      "tier": 1,
+      "feature": "F4",
+      "milestone": "M1",
+      "title": "0 节点输入框 `clearText` 执行长按全选剪切/退格",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F4 baseline (M1)"
+      ],
+      "steps": [
+        "对微信无障碍 0 节点 `EDIT_TEXT` 坐标执行 `clearText`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F04-04)",
+        "assertion": "触发全选剪切或退格序列并回读验证输入框为空，不以空粘贴跳过"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f4",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F04-05",
+      "tier": 1,
+      "feature": "F4",
+      "milestone": "M1",
+      "title": "W3 `WeChatConversation.read` 返回强证明驱动 `SendEvidence`",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F4 baseline (M1)"
+      ],
+      "steps": [
+        "传入有效 W2 `proof` 与当前 `frame`，完成发送后气泡匹配"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F04-05)",
+        "assertion": "`SendDrafts`/`SendEvidence` 记录 `wechat-id:v1:...` 强路由并结算 `DeliveryResult.Delivered`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f4",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F05-01",
+      "tier": 1,
+      "feature": "F5",
+      "milestone": "M2",
+      "title": "`m0c-lib/AndroidManifest.xml` 声明 `WRITE_SECURE_SETTINGS`",
+      "mode": "static-lint",
+      "preconditions": [
+        "Feature F5 baseline (M2)"
+      ],
+      "steps": [
+        "检查 `m0c-lib/src/main/AndroidManifest.xml`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F05-01)",
+        "assertion": "存在 `<uses-permission android:name=\"android.permission.WRITE_SECURE_SETTINGS\"`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f5",
+        "m2",
+        "static-lint"
+      ]
+    },
+    {
+      "id": "T1-F05-02",
+      "tier": 1,
+      "feature": "F5",
+      "milestone": "M2",
+      "title": "`PairingCodeReader` 从设置弹窗提取 6 位配对码与端口",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F5 baseline (M2)"
+      ],
+      "steps": [
+        "构造 `Display.DEFAULT_DISPLAY` 系统设置「使用配对码配对设备」节点树（含 `\"123456\"` 与 `\"192.168.1.10:37123\"`）"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F05-02)",
+        "assertion": "提取出 `code=\"123456\"`, `hostPort=\"192.168.1.10:37123\"` 并调用 `VdPairing.submitCode`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f5",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F05-03",
+      "tier": 1,
+      "feature": "F5",
+      "milestone": "M2",
+      "title": "首次 Shell 连通在同意开关开启后自动授 `WRITE_SECURE_SETTINGS`",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F5 baseline (M2)"
+      ],
+      "steps": [
+        "设 `RepairConsent = true`，触发首次 shell 连通回调"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F05-03)",
+        "assertion": "下发 `pm grant <pkg> android.permission.WRITE_SECURE_SETTINGS` 与 `cmd deviceidle whitelist +<pkg>`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f5",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F05-04",
+      "tier": 1,
+      "feature": "F5",
+      "milestone": "M2",
+      "title": "`BuiltinShellRecovery` 进程内写回无障碍服务列表",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F5 baseline (M2)"
+      ],
+      "steps": [
+        "模拟 `M0cService` 掉线且拥有 `WRITE_SECURE_SETTINGS` 与同意开关开启"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F05-04)",
+        "assertion": "调用 `Settings.Secure.putString` 写回保留原有服务的列表并置 `accessibility_enabled = 1`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f5",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F05-05",
+      "tier": 1,
+      "feature": "F5",
+      "milestone": "M2",
+      "title": "`WirelessDebuggingAutoOn` 开启后 3s 回读核验",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F5 baseline (M2)"
+      ],
+      "steps": [
+        "设 `WirelessDebuggingConsent = true` 且 Fake Settings 保持 `adb_wifi_enabled=1`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F05-05)",
+        "assertion": "写入 `adb_wifi_enabled = 1`，等待 `SETTLE_MS (3000ms)` 回读为 `1` 后返回恢复成功"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f5",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F06-01",
+      "tier": 1,
+      "feature": "F6",
+      "milestone": "M2",
+      "title": "`root == null` 敏感窗口保留几何边界构造 `ObservedWindow`",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F6 baseline (M2)"
+      ],
+      "steps": [
+        "模拟 `AccessibilityWindowInfo` `root == null` 但 `boundsInScreen = Rect(0,0,1260,2800)`、`pkg = \"com.android.settings\"`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F06-01)",
+        "assertion": "`DisplayObservationBackendImpl` 返回非空 `windows` 含该 `ObservedWindow`（不丢弃窗口）"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f6",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F06-02",
+      "tier": 1,
+      "feature": "F6",
+      "milestone": "M2",
+      "title": "局部敏感页（`elements.size <= 2 && textElements == 0`）触发 OCR",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F6 baseline (M2)"
+      ],
+      "steps": [
+        "输入仅含 1 个返回键、0 个文本元素的 `Observation` 至 `OcrObservation.enrich`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F06-02)",
+        "assertion": "触发 OCR 引擎并把识别出的文字填充为 `OcrScreen` / `elements`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f6",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F06-03",
+      "tier": 1,
+      "feature": "F6",
+      "milestone": "M2",
+      "title": "`AdbPortScanner` 优先直读 `service.adb.tls.port`",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F6 baseline (M2)"
+      ],
+      "steps": [
+        "Mock `SystemProperties.get(\"service.adb.tls.port\")` 返回 `\"38451\"`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F06-03)",
+        "assertion": "立即返回端口 `38451`，不启动全端口扫描"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f6",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F06-04",
+      "tier": 1,
+      "feature": "F6",
+      "milestone": "M2",
+      "title": "`NioPortScanner` 单选择器协程扫描本地开放 TLS 端口",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F6 baseline (M2)"
+      ],
+      "steps": [
+        "本地起 1 个随机回环端口 ServerSocket，运行 `NioPortScanner` 扫指定区间"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F06-04)",
+        "assertion": "仅用单选择器协程命中目标端口，新增 OS 线程数 `<= 2`（非 192 线程）"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f6",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F06-05",
+      "tier": 1,
+      "feature": "F6",
+      "milestone": "M2",
+      "title": "`AndroidPairingEnvironment.onLost` 双频漫游存在其他活跃 Wi-Fi 时不断流",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F6 baseline (M2)"
+      ],
+      "steps": [
+        "`cm.allNetworks` 含 2 个 `TRANSPORT_WIFI` 网络，仅其中一个回调 `onLost`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F06-05)",
+        "assertion": "`shellTransport` 保持连接不被清空"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f6",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F07-01",
+      "tier": 1,
+      "feature": "F7",
+      "milestone": "M2",
+      "title": "`Launch.java` 使用 `ILauncherApps` 传参 `userId` 启动脚本校验",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F7 baseline (M2)"
+      ],
+      "steps": [
+        "检查 `Launch.java` / 命令构建器传入 `pkg=\"com.tencent.mm\"`, `userId=0` 与 `displayId=3`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F07-01)",
+        "assertion": "调用 `ILauncherApps.startActivityAsUser`（含正确 `UserHandle(0)` 与 `ActivityOptions.setLaunchDisplayId(3)`）"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f7",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F07-02",
+      "tier": 1,
+      "feature": "F7",
+      "milestone": "M2",
+      "title": "`Main.java` `movetask` 与 `list-tasks` 命令解析与 Binder 调用",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F7 baseline (M2)"
+      ],
+      "steps": [
+        "模拟向 `Main.java` 发送 `movetask 42 3` 与 `list-tasks`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F07-02)",
+        "assertion": "分别触发 `IActivityTaskManager.moveRootTaskToDisplay(42, 3)` 与返回标准任务列表"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f7",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F07-03",
+      "tier": 1,
+      "feature": "F7",
+      "milestone": "M2",
+      "title": "`Main.java` 内联截屏小图走 PNG、大图（`>3MB`）切换 JPEG(q=85)",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F7 baseline (M2)"
+      ],
+      "steps": [
+        "构造可压缩小图与 `>3MB` 复杂高分辨率位图调用帧编码"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F07-03)",
+        "assertion": "小图输出 PNG `frameb64`；超 3MB 自动输出 JPEG `quality=85` `frameb64`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f7",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F07-04",
+      "tier": 1,
+      "feature": "F7",
+      "milestone": "M2",
+      "title": "`singleTask` 逃逸至主屏且用户未占用时自动拉回虚拟屏",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F7 baseline (M2)"
+      ],
+      "steps": [
+        "模拟目标 App 启动落入 `Landing.OnMain`，且当前用户前台并非该 App"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F07-04)",
+        "assertion": "自动调 `movetask <taskId> <vdDisplayId>` 拉回虚拟屏，任务继续而不直接失败"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f7",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F07-05",
+      "tier": 1,
+      "feature": "F7",
+      "milestone": "M2",
+      "title": "人工接管期恢复声音、交还后重静音闭环",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F7 baseline (M2)"
+      ],
+      "steps": [
+        "触发 `takeOver`（主屏）→ 用户点「处理好了」交还（虚拟屏）"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F07-05)",
+        "assertion": "`Audio` 接管期调用解除静音，`handBack` 后重新静音并通过 `readMode` 校验一致"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f7",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F08-01",
+      "tier": 1,
+      "feature": "F8",
+      "milestone": "M2",
+      "title": "`:m0c-lib` 架构隔离（严禁导入 `:agent` / `:appui`）",
+      "mode": "static-lint",
+      "preconditions": [
+        "Feature F8 baseline (M2)"
+      ],
+      "steps": [
+        "扫描 `:m0c-lib/src/main` 全量 import 语句"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F08-01)",
+        "assertion": "不含 `dev.pocketagent.agent` 或 `dev.pocketagent.appui` 导入"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f8",
+        "m2",
+        "static-lint"
+      ]
+    },
+    {
+      "id": "T1-F08-02",
+      "tier": 1,
+      "feature": "F8",
+      "milestone": "M2",
+      "title": "废除 `SYSTEM_ALERT_WINDOW` 权限强制索要",
+      "mode": "static-lint",
+      "preconditions": [
+        "Feature F8 baseline (M2)"
+      ],
+      "steps": [
+        "检查 `appui/src/main/AndroidManifest.xml` 与 `m0c-lib/AndroidManifest.xml` 及浮窗创建代码"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F08-02)",
+        "assertion": "`SYSTEM_ALERT_WINDOW` 已移除或降级非必需；应用外浮窗均走 `TYPE_ACCESSIBILITY_OVERLAY`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f8",
+        "m2",
+        "static-lint"
+      ]
+    },
+    {
+      "id": "T1-F08-03",
+      "tier": 1,
+      "feature": "F8",
+      "milestone": "M2",
+      "title": "`OverlayHost` 挂载 `CapsuleContent` 收起/展开双态切换",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Feature F8 baseline (M2)"
+      ],
+      "steps": [
+        "在 `OverlayHost` 注入 `CapsuleState(running, stepTitle=\"打开拼多多\")` 并点击胶囊"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F08-03)",
+        "assertion": "由贴边半隐胶囊切换为展开操作卡（显示步骤 + 交还/停止等按钮）"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f8",
+        "m2",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T1-F08-04",
+      "tier": 1,
+      "feature": "F8",
+      "milestone": "M2",
+      "title": "胶囊内联点击「我处理好了」与选项触发宿主回调",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Feature F8 baseline (M2)"
+      ],
+      "steps": [
+        "展开胶囊并依次点击「我处理好了」与选项按钮 #0"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F08-04)",
+        "assertion": "精确触发 `OverlayCallback.onTakeoverDone()` 与 `onSelectOption(0)`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f8",
+        "m2",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T1-F08-05",
+      "tier": 1,
+      "feature": "F8",
+      "milestone": "M2",
+      "title": "`DispatchGate.isOwnUi` 硬拒对自身胶囊注入无障碍点击",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F8 baseline (M2)"
+      ],
+      "steps": [
+        "构造目标坐标落在 `OverlayHost` 窗口边界内的 `ActionRequest`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F08-05)",
+        "assertion": "`DispatchGate` 硬拒操作（`own_ui`），不产生点击事件"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f8",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F09-01",
+      "tier": 1,
+      "feature": "F9",
+      "milestone": "M3",
+      "title": "`OkHttpChatClient` 正常 SSE 流解析内容与 `reasoning_content`",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F9 baseline (M3)"
+      ],
+      "steps": [
+        "MockWebServer 返回含 `reasoning_content` delta 与 `content` delta 的完整 SSE 流"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F09-01)",
+        "assertion": "`TurnListener` 依次收到实时推理片段与最终 `Turn`（含 `Usage`）"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f9",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F09-02",
+      "tier": 1,
+      "feature": "F9",
+      "milestone": "M3",
+      "title": "超过 12s 无新增量触发 `WaitReason.ModelSlow` 状态",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F9 baseline (M3)"
+      ],
+      "steps": [
+        "MockWebServer 延迟 13s 输出下一条 delta"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F09-02)",
+        "assertion": "`EngineSession.stallState` 发出非空 `NetworkStallState`（提示等待中）"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f9",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F09-03",
+      "tier": 1,
+      "feature": "F9",
+      "milestone": "M3",
+      "title": "幂等首字节前故障切换备用 URL 防重复扣费",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F9 baseline (M3)"
+      ],
+      "steps": [
+        "主 Endpoint 在响应头/首字节前连接复位，配置了备用 URL"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F09-03)",
+        "assertion": "自动切换至备用 URL 成功返回，主 URL 仅尝试 1 次"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f9",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F09-04",
+      "tier": 1,
+      "feature": "F9",
+      "milestone": "M3",
+      "title": "429/503 遵守 `RetryPolicy` 退避重试并成功",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F9 baseline (M3)"
+      ],
+      "steps": [
+        "MockWebServer 第 1 次返回 `503`，第 2 次返回 `200` SSE"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F09-04)",
+        "assertion": "客户端重试并最终成功返回 `Turn`，`attempts == 2`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f9",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F09-05",
+      "tier": 1,
+      "feature": "F9",
+      "milestone": "M3",
+      "title": "`WireClient` 补齐连接/写/响应超时统一错误处理",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F9 baseline (M3)"
+      ],
+      "steps": [
+        "MockWebServer 对 Anthropic/Gemini 协议响应延迟超过 `timeoutMs`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F09-05)",
+        "assertion": "抛出 `LlmError.Timeout` 并释放工作线程与 `activeCall`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f9",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F10-01",
+      "tier": 1,
+      "feature": "F10",
+      "milestone": "M3",
+      "title": "`EngineChoice` 全仓默认（含 Release）为 `EngineChoice.Mika`",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F10 baseline (M3)"
+      ],
+      "steps": [
+        "在非 debuggable 配置下初始化 `EngineHost` / `EngineSession`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F10-01)",
+        "assertion": "默认 `engineChoice == EngineChoice.Mika`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f10",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F10-02",
+      "tier": 1,
+      "feature": "F10",
+      "milestone": "M3",
+      "title": "单入口 `AgentLoop` 闲聊直接 1 轮响应（无 `LlmPlanner` 前置）",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F10 baseline (M3)"
+      ],
+      "steps": [
+        "输入 `\"今天天气怎么样？\"` 经 `EngineSession` 运行"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F10-02)",
+        "assertion": "仅发起 `1` 次模型请求（无前置 `LlmPlanner.plan()` JSON 请求），不创建虚拟屏"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f10",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F10-03",
+      "tier": 1,
+      "feature": "F10",
+      "milestone": "M3",
+      "title": "`startEngine` 跳过废弃 `Old` 引擎组件与固定 `Thread.sleep(600)`",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F10 baseline (M3)"
+      ],
+      "steps": [
+        "在 `EngineChoice.Mika` 下启动任务，记录耗时与初始化调用"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F10-03)",
+        "assertion": "不实例化 `ModelDisplayPlanner`/`DisplayAgentLoop`，启动额外等待 `< 50ms`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f10",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F10-04",
+      "tier": 1,
+      "feature": "F10",
+      "milestone": "M3",
+      "title": "`AgentLoop` 按需调用 `open_app` 经 `AppBlocklist` 建屏",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F10 baseline (M3)"
+      ],
+      "steps": [
+        "输入 `\"打开设置看看版本号\"`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F10-04)",
+        "assertion": "`AgentLoop` 调用 `open_app(\"com.android.settings\")`，通过 `AppBlocklist` 并触发 `LeaseLaunch`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f10",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F10-05",
+      "tier": 1,
+      "feature": "F10",
+      "milestone": "M3",
+      "title": "输出 `mika-start` 至 `mika-end` 分阶段耗时结构化日志",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F10 baseline (M3)"
+      ],
+      "steps": [
+        "执行 1 次含 LLM 调用与 1 次动作的 Mika 任务"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F10-05)",
+        "assertion": "日志包含 `mika-start`、`llm_ms=`、`action_ms=`、`obs_ms=` 与 `mika-end`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f10",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F11-01",
+      "tier": 1,
+      "feature": "F11",
+      "milestone": "M3",
+      "title": "`PopupDismiss` + `VisionFallback` 接入 `MikaRun`",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F11 baseline (M3)"
+      ],
+      "steps": [
+        "冷启动静止帧命中「跳过广告」且主模型无视觉能力"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F11-01)",
+        "assertion": "`PopupDismiss` 自动构造带 `generation` 的点击经 `DispatchGate` 关闭；`VisionFallback` 被调用辅助定位"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f11",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F11-02",
+      "tier": 1,
+      "feature": "F11",
+      "milestone": "M3",
+      "title": "`GuideCatalog`（70+ 知识）+ `SkillDrafter` 注入 `AgentLoop`",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F11 baseline (M3)"
+      ],
+      "steps": [
+        "目标 App 为 `wechat` / `taobao`，检查组装的系统上下文"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F11-02)",
+        "assertion": "`Prompt` 包含对应 `APP.md` 知识段且 `SkillDrafter` 工具可用"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f11",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F11-03",
+      "tier": 1,
+      "feature": "F11",
+      "milestone": "M3",
+      "title": "`MikaFolderFiles` (SAF) + `MikaMemoryForRun` 接入与审批",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F11 baseline (M3)"
+      ],
+      "steps": [
+        "执行只读授权目录与写入授权目录 + 查询记忆"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F11-03)",
+        "assertion": "开局上下文含用户记忆；SAF 读直通，SAF 写弹主人审批卡；记忆工具可用"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f11",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F11-04",
+      "tier": 1,
+      "feature": "F11",
+      "milestone": "M3",
+      "title": "`AlarmReadback`、`Grounding` 与 `RunRecordStore` 闭环 + 禁用 `spawn_agent`",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F11 baseline (M3)"
+      ],
+      "steps": [
+        "运行一次受控闹钟/检查任务至结束（`childHost == null`）"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F11-04)",
+        "assertion": "`toolDispatcher` 不含 `spawn_agent`；`MikaEvidenceBridge` 对 `answer` 与 `ledger.checkable()` 核查；`RunRecordStore` 落盘完整帧与步骤"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f11",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F11-05",
+      "tier": 1,
+      "feature": "F11",
+      "milestone": "M3",
+      "title": "`streamReplies=true` 实时思考流转发 & `steer`/`resumeRun` 接线",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F11 baseline (M3)"
+      ],
+      "steps": [
+        "模型输出带 `reasoning_content` 的流式 delta",
+        "运行中调用 `session.steer(\"改查待收货\")`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F11-05)",
+        "assertion": "`RunUiEvent.Thought` 实时收到剥离 `Title:` 后的增量思考文本；`RunInbox` 收到 `\"改查待收货\"`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f11",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F12-01",
+      "tier": 1,
+      "feature": "F12",
+      "milestone": "M4",
+      "title": "通话态 `TtsInput(forCall=true)` 切 `USAGE_VOICE_COMMUNICATION` + `MODE_IN_COMMUNICATION`",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F12 baseline (M4)"
+      ],
+      "steps": [
+        "启动 `VoiceCallService` 并播放 `TtsInput(\"你好\", forCall = true)`，结束后退出通话"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F12-01)",
+        "assertion": "通话中 `AudioAttributes.usage == USAGE_VOICE_COMMUNICATION`、`audioManager.mode == MODE_IN_COMMUNICATION`；退出恢复 `MODE_NORMAL`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f12",
+        "m4",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F12-02",
+      "tier": 1,
+      "feature": "F12",
+      "milestone": "M4",
+      "title": "外部真来电 `AudioFocusRequest` 抢占暂停而自身通话不误挂断",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F12 baseline (M4)"
+      ],
+      "steps": [
+        "内部通话持有 `MODE_IN_COMMUNICATION` 时检查 `SystemSignals`",
+        "随后模拟外部来电触发 `AUDIOFOCUS_LOSS_TRANSIENT`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F12-02)",
+        "assertion": "自身通话不被误判为来电挂断；外部真来电抢占时正常暂停/让位通话"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f12",
+        "m4",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F12-03",
+      "tier": 1,
+      "feature": "F12",
+      "milestone": "M4",
+      "title": "蓝牙 SCO / BLE 耳机自动路由与听筒/免提切换",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F12 baseline (M4)"
+      ],
+      "steps": [
+        "模拟插入 `TYPE_BLUETOOTH_SCO` 设备与切换听筒/免提命令"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F12-03)",
+        "assertion": "正确调用 `setCommunicationDevice` 切换至蓝牙/听筒/扬声器设备"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f12",
+        "m4",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F12-04",
+      "tier": 1,
+      "feature": "F12",
+      "milestone": "M4",
+      "title": "`ModelDownloader` 原子解压（`.extracting` + `MODEL_BYTES` 校验 + `renameTo`）",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F12 baseline (M4)"
+      ],
+      "steps": [
+        "提供完整合法 tar.bz2 或 Direct 流运行 `ModelDownloader`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F12-04)",
+        "assertion": "解压写入 `.extracting`，校验 `model.int8.onnx == 239_233_841L`、`tokens.txt == 315_894L` 后原子重命名，`isInstalled == true`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f12",
+        "m4",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F12-05",
+      "tier": 1,
+      "feature": "F12",
+      "milestone": "M4",
+      "title": "`OfflineAsr` 正常加载、识别与安全释放",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F12 baseline (M4)"
+      ],
+      "steps": [
+        "提供完整模型与 16kHz PCM 调用 `transcribe()` 后调 `close()`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F12-05)",
+        "assertion": "返回非空 `AsrResult` 且 `close()` 无异常释放句柄"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f12",
+        "m4",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F13-01",
+      "tier": 1,
+      "feature": "F13",
+      "milestone": "M5",
+      "title": "`MainActivity.kt` 关闭系统导航栏与状态栏强制对比度遮罩",
+      "mode": "static-lint",
+      "preconditions": [
+        "Feature F13 baseline (M5)"
+      ],
+      "steps": [
+        "检查 `MainActivity.kt` `enableEdgeToEdge` 后代码与 `themes.xml`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F13-01)",
+        "assertion": "显式设置 `isNavigationBarContrastEnforced = false` 与 `isStatusBarContrastEnforced = false`；`themes.xml` 底色对齐 `#EDEFF3`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f13",
+        "m5",
+        "static-lint"
+      ]
+    },
+    {
+      "id": "T1-F13-02",
+      "tier": 1,
+      "feature": "F13",
+      "milestone": "M5",
+      "title": "`LiquidGlass.kt` 浅色模式玻璃参数（`0f` / `0.82f` / `0.5dp` 描边 / `0.07f` 阴影）",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Feature F13 baseline (M5)"
+      ],
+      "steps": [
+        "渲染浅色模式 `LiquidGlass` 输入框与顶栏圆钮并检查绘制/常量配置"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F13-02)",
+        "assertion": "`GlassBrightnessLight == 0.0f`、浅色 `Chrome.film == White@0.82f`、存在 `0.5dp Black@0.08f` 描边与 `Black@0.07f` 阴影"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f13",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T1-F13-03",
+      "tier": 1,
+      "feature": "F13",
+      "milestone": "M5",
+      "title": "`ChatTopBar` 对话态折叠为单行紧凑中置胶囊（`<= 52dp`）",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Feature F13 baseline (M5)"
+      ],
+      "steps": [
+        "进入对话态渲染 `ChatTopBar`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F13-03)",
+        "assertion": "顶部不再常驻 `72dp` 大头像；显示 `28dp` 小头像+名字紧凑胶囊，总高 `<= 52dp`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f13",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T1-F13-04",
+      "tier": 1,
+      "feature": "F13",
+      "milestone": "M5",
+      "title": "`NameMenu` 换形象即时响应式生效且多语言资源完整",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Feature F13 baseline (M5)"
+      ],
+      "steps": [
+        "点击紧凑顶栏胶囊打开 `NameMenu` 切换形象，检查 `LookPrefs.look` 与显示名称"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F13-04)",
+        "assertion": "`PocketPicture` 形象即时切换，名称走资源字符串而非硬编码 `\"Idle\"/\"Peek\"`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f13",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T1-F13-05",
+      "tier": 1,
+      "feature": "F13",
+      "milestone": "M5",
+      "title": "`AppearancePrefs.avatar` 真实控制首页头像尺寸（64/80/96dp）",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Feature F13 baseline (M5)"
+      ],
+      "steps": [
+        "在外观设置选择 `64dp` / `96dp` 并返回首页渲染 `HomeMotion.homeAvatar`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F13-05)",
+        "assertion": "首页头像测量尺寸随设置变为 `64dp` / `96dp`，不再写死 `104dp`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f13",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T1-F14-01",
+      "tier": 1,
+      "feature": "F14",
+      "milestone": "M5",
+      "title": "`Markdown.kt` 完整渲染 H1–H3、粗体、列表、TaskList、引用块与代码块",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Feature F14 baseline (M5)"
+      ],
+      "steps": [
+        "渲染包含 H1–H3、`- [x] 已完成`、`- [ ] 待办`、`> 引用`、` ```kotlin ` 代码块的助手消息"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F14-01)",
+        "assertion": "`TaskListItemsExtension` 生效，所有节点正确布局且对比度清晰"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f14",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T1-F14-02",
+      "tier": 1,
+      "feature": "F14",
+      "milestone": "M5",
+      "title": "`MdTable` 适应卡片/引用容器背景色无边缘方色块穿帮",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Feature F14 baseline (M5)"
+      ],
+      "steps": [
+        "在卡片或引用块内渲染宽 Markdown 表格"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F14-02)",
+        "assertion": "`MdTable` 右侧渐隐遮罩使用传入容器背景色，不写死 `t.page`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f14",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T1-F14-03",
+      "tier": 1,
+      "feature": "F14",
+      "milestone": "M5",
+      "title": "`ConversationList` `jumpToQuote` 在含多条思考行时精准跳中目标气泡",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Feature F14 baseline (M5)"
+      ],
+      "steps": [
+        "对话前导含 3 条 `Row.Thought`（含空思考行），点击引用跳转到消息 #5"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F14-03)",
+        "assertion": "`jumpToQuote` 查询 `shown` 列表下标并精准滚动至消息 #5（偏差 = 0）"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f14",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T1-F14-04",
+      "tier": 1,
+      "feature": "F14",
+      "milestone": "M5",
+      "title": "流式长回复自动贴底跟滚 & `TaskStatusLine` 消除双流光复读",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Feature F14 baseline (M5)"
+      ],
+      "steps": [
+        "末条 `Row.Assistant` 文本流式增长",
+        "任务卡展开且处于步骤执行态"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F14-04)",
+        "assertion": "列表自动跟随末条消息贴底；卡片外 `TaskStatusLine` 收敛不复读双流光/双计时"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f14",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T1-F14-05",
+      "tier": 1,
+      "feature": "F14",
+      "milestone": "M5",
+      "title": "`BubbleMenu` 无障碍动作本地化及补齐编辑重发/朗读/存快捷句",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Feature F14 baseline (M5)"
+      ],
+      "steps": [
+        "长按用户气泡与助手气泡弹出菜单，检查 `accessibilityActions` 与菜单项"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F14-05)",
+        "assertion": "无英文硬编码；用户气泡含「编辑重发」，助手气泡含「朗读」「存为常用任务」"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f14",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T1-F15-01",
+      "tier": 1,
+      "feature": "F15",
+      "milestone": "M5",
+      "title": "`Composer` `+` 菜单外边距 16dp 防阴影裁切 & 首帧不闪白",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Feature F15 baseline (M5)"
+      ],
+      "steps": [
+        "首次打开对话页并点击 `+` 弹出 `PlusMenu`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F15-01)",
+        "assertion": "首帧 `swapAlpha` 无闪白过渡；`PlusMenu` 根容器含 `padding(16.dp)` 防直角灰框遮挡"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f15",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T1-F15-02",
+      "tier": 1,
+      "feature": "F15",
+      "milestone": "M5",
+      "title": "`+` 菜单思考深度双向直连 `ReasoningSettings`",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Feature F15 baseline (M5)"
+      ],
+      "steps": [
+        "在 `+` 菜单切换「快速 / 标准 / 深度」并读取 `ReasoningSettings`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F15-02)",
+        "assertion": "`ReasoningSettings` 当前主模型配置同步更新，设置页与 `+` 菜单显示一致"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f15",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T1-F15-03",
+      "tier": 1,
+      "feature": "F15",
+      "milestone": "M5",
+      "title": "`Thinking.kt` 运行期可点开单行实时思考流及三档显示开关",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Feature F15 baseline (M5)"
+      ],
+      "steps": [
+        "在流式推理进行中（`endedAt == null`）点击单行思考流",
+        "在设置切换三档模式"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F15-03)",
+        "assertion": "运行期原地展开完整思考全文；单行/展开/精简三档展示严格符合设定"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f15",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T1-F15-04",
+      "tier": 1,
+      "feature": "F15",
+      "milestone": "M5",
+      "title": "`TaskCard` 真状态绿勾、失败续做、缩略图核验与时间线回放入口",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Feature F15 baseline (M5)"
+      ],
+      "steps": [
+        "渲染进行中/失败/已完成 `TaskCard`（含第 2 步失败截图与重启恢复态）"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F15-04)",
+        "assertion": "仅已核实完成步骤显示绿勾；失败卡底部含「重新开始」+「从检查点继续」；缩略图可点击放大，含「查看过程」时间线"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f15",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T1-F15-05",
+      "tier": 1,
+      "feature": "F15",
+      "milestone": "M5",
+      "title": "`Shortcuts` `{槽位}` 弹窗、边缘渐隐、可撤销隐藏 & `Drawer` 搜索/撤销",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Feature F15 baseline (M5)"
+      ],
+      "steps": [
+        "点击 `\"用微信给 {收件人} 发消息：{内容}\"`",
+        "长按隐藏",
+        "在抽屉输入关键词搜索并归档"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F15-05)",
+        "assertion": "弹出 `TaskFillDialog` 并聚焦首槽位；显示 5 秒撤销条；抽屉实时高亮命中且软删除支持 5 秒 `ArchiveUndoBar`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f15",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T1-F16-01",
+      "tier": 1,
+      "feature": "F16",
+      "milestone": "M6",
+      "title": "`VoiceHold` 长按麦克风进入浮层并支持右发/左消/原地填框",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Feature F16 baseline (M6)"
+      ],
+      "steps": [
+        "长按麦克风触发 `VoiceHold`，模拟上滑至右发送区/左取消区/原地松手"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F16-01)",
+        "assertion": "右滑直接发送（运行中走 `Steer`）、左滑丢弃、原地松手填入 `Composer` 输入框，录音期展示流式转写文字"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f16",
+        "m6",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T1-F16-02",
+      "tier": 1,
+      "feature": "F16",
+      "milestone": "M6",
+      "title": "`VoiceCall` 返回最小化顶部动态条 & 播报后自动回切 `Listening`",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Feature F16 baseline (M6)"
+      ],
+      "steps": [
+        "在通话面板按系统返回键 / 点击「收起」",
+        "模拟播报结束"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F16-02)",
+        "assertion": "面板缩为顶部通话动态条（点击可再展开），`CallSession` 未挂断；播报结束后自动回切 `Listening`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f16",
+        "m6",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T1-F16-03",
+      "tier": 1,
+      "feature": "F16",
+      "milestone": "M6",
+      "title": "新增 `MemoryPage`、`RoutinesPage`、`BackupPage`、`RunTimelineSheet` 可达且交互闭环",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Feature F16 baseline (M6)"
+      ],
+      "steps": [
+        "经设置 5 组导航分别打开记忆、常用路线、备份恢复页及任务时间线弹窗"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F16-03)",
+        "assertion": "记忆按 App 分组展示且支持锁定；常用路线展示开关与步骤清理；备份恢复流程可用；时间线逐帧展示截图与状态"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f16",
+        "m6",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T1-F16-04",
+      "tier": 1,
+      "feature": "F16",
+      "milestone": "M6",
+      "title": "修复 `VoicePage` 读取 `ModelHub`、`PlanEditorPage` 时区与 `CarePage` 同意开关",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F16 baseline (M6)"
+      ],
+      "steps": [
+        "在 `ModelHub` 配置 DeepSeek Key 后读 `VoicePage`",
+        "设跨时区 `OnceWheels`",
+        "切换 `CarePage` 开关"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F16-04)",
+        "assertion": "`VoicePage` 识别到有效 Key；`PlanEditorPage` 日期不偏移；`adb_wifi_auto_on` 默认关闭且受开关控制"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f16",
+        "m6",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F16-05",
+      "tier": 1,
+      "feature": "F16",
+      "milestone": "M6",
+      "title": "全局系统入口（分享图/PDF、`MainActivity.onNewIntent` 页路由、QS 磁贴、App Shortcuts）",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Feature F16 baseline (M6)"
+      ],
+      "steps": [
+        "发送 `ACTION_SEND` 图片/PDF、`--es page memory` 热启动、触发 QS 磁贴"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F16-05)",
+        "assertion": "均直达对应页面或加载附件至对话；无闪退或丢状态"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f16",
+        "m6",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T1-F17-01",
+      "tier": 1,
+      "feature": "F17",
+      "milestone": "M6",
+      "title": "`MascotClip` `SurfaceTexture` 零拷贝渲染管线验证",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Feature F17 baseline (M6)"
+      ],
+      "steps": [
+        "初始化 `MascotClip` 播放 `miodo/idle.mp4`，校验非 CPU 循环逐像素转 RGBA 路径"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F17-01)",
+        "assertion": "使用硬解直连 `SurfaceTexture`/`AndroidExternalSurface` + AGSL 遮罩，无 10 万次 CPU RGBA 循环"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f17",
+        "m6",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T1-F17-02",
+      "tier": 1,
+      "feature": "F17",
+      "milestone": "M6",
+      "title": "`HomeBackdrop` 单层化卸载 & `ElapsedClock` 叶子下沉防全卡重组",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Feature F17 baseline (M6)"
+      ],
+      "steps": [
+        "切入对话页待动画稳定后检查渲染层",
+        "运行 1s 秒表观测 `TaskCard` 重组次数"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F17-02)",
+        "assertion": "稳定后跳过 `LightMesh.home` 绘制；每秒秒表仅重组 `ElapsedClock`，`TaskCard` 父容器重组次数增加 `0`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f17",
+        "m6",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T1-F17-03",
+      "tier": 1,
+      "feature": "F17",
+      "milestone": "M6",
+      "title": "动效全量符合弹簧规范（`motion-audit.sh`）",
+      "mode": "static-lint",
+      "preconditions": [
+        "Feature F17 baseline (M6)"
+      ],
+      "steps": [
+        "执行 `bash /Users/cc/code/miodo/.wt/int2/loop/tools/motion-audit.sh appui/src/main/java`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F17-03)",
+        "assertion": "Exit code = `0`，输出 `motion-audit: passed`"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f17",
+        "m6",
+        "static-lint"
+      ]
+    },
+    {
+      "id": "T1-F17-04",
+      "tier": 1,
+      "feature": "F17",
+      "milestone": "M6",
+      "title": "`assets/mascot/` 瘦身与 `NOTICE` 开源合规更新",
+      "mode": "static-lint",
+      "preconditions": [
+        "Feature F17 baseline (M6)"
+      ],
+      "steps": [
+        "检查 `appui/src/main/assets/mascot/` 目录大小与 `NOTICE` 文件内容"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F17-04)",
+        "assertion": "非主套冗余高码率 `.mp4` 已瘦身清理；`NOTICE` 包含所有新移植 Mika/PhoneGo/Poki 条目"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f17",
+        "m6",
+        "static-lint"
+      ]
+    },
+    {
+      "id": "T1-F17-05",
+      "tier": 1,
+      "feature": "F17",
+      "milestone": "M6",
+      "title": "真机无损包名与签名兼容门禁",
+      "mode": "static-lint",
+      "preconditions": [
+        "Feature F17 baseline (M6)"
+      ],
+      "steps": [
+        "检查 `appui/build.gradle.kts` 当前真机验证配置"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T1-F17-05)",
+        "assertion": "保留 `applicationId = \"dev.pocketagent.appui.proto\"` 与当前签名以确保 `adb install -r` 无损升级"
+      },
+      "tags": [
+        "tier1",
+        "feature-coverage",
+        "f17",
+        "m6",
+        "static-lint"
+      ]
+    },
+    {
+      "id": "T2-F01-01",
+      "tier": 2,
+      "feature": "F1",
+      "milestone": "M1",
+      "title": "同名微信联系人与同名微信群强键分离",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F1 (M1)"
+      ],
+      "steps": [
+        "标题均为 `\"项目讨论组\"`，分别构造不同独立 `key` 的 `Contact` 与 `Group`（及两同名群），调用 `read`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F01-01)",
+        "assertion": "路由哈希严格不同，互不碰撞"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f1",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F01-02",
+      "tier": 2,
+      "feature": "F1",
+      "milestone": "M1",
+      "title": "非宿主来源（`OCR`/`MODEL_TEXT`/`TITLE_ONLY`）降级拒绝升强",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F1 (M1)"
+      ],
+      "steps": [
+        "构造包含完整 `account`/`key` 但 `source = OCR` 或 `MODEL_TEXT` 的 `WeChatIdentityProof`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F01-02)",
+        "assertion": "强度降为 `Weak`，绝不生成 `wechat-id:v1:` 强路由"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f1",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F01-03",
+      "tier": 2,
+      "feature": "F1",
+      "milestone": "M1",
+      "title": "双未知窗口（`windowId=-1, pkg=\"\"`）不可结构匹配升强",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F1 (M1)"
+      ],
+      "steps": [
+        "构造 proof 绑定 `windowId=-1, pkg=\"\"` 与当前帧 `WeChatIdentityFrame(windowId=-1, pkg=\"\")`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F01-03)",
+        "assertion": "`assess()` 明确拒绝（`Refuse`/`Unreadable`），永不因结构相等而判 `Strong`"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f1",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F01-04",
+      "tier": 2,
+      "feature": "F1",
+      "milestone": "M1",
+      "title": "跨帧/跨显示/跨租约/跨包名绑定失效",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F1 (M1)"
+      ],
+      "steps": [
+        "proof 绑定 `display=3, frame=10`，当前帧变为 `display=0` 或 `frame=11` 或 `lease` 变更"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F01-04)",
+        "assertion": "`WeChatConversation.read` 判定绑定不匹配并返回 `Unreadable`"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f1",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F01-05",
+      "tier": 2,
+      "feature": "F1",
+      "milestone": "M1",
+      "title": "候选集合碰撞（`candidates.size > 1`）返回 `Ambiguous`",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F1 (M1)"
+      ],
+      "steps": [
+        "同名页返回 2 个不同 `key` 候选且无唯一确定项"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F01-05)",
+        "assertion": "返回 `Ambiguous` 且无路由输出，禁止猜测选第一个"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f1",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F02-01",
+      "tier": 2,
+      "feature": "F2",
+      "milestone": "M1",
+      "title": "无 `EDIT_TEXT` 敏感点击（支付/清除数据）不再报 `effect_unobservable`",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F2 (M1)"
+      ],
+      "steps": [
+        "电商页只有「提交订单」按钮、无任何 `EDIT_TEXT` 与 `conv:title` 时提交点击"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F02-01)",
+        "assertion": "走 `GenericSensitiveContract` 生成有效审批卡（不返回 `effect_unobservable`）"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f2",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F02-02",
+      "tier": 2,
+      "feature": "F2",
+      "milestone": "M1",
+      "title": "通用敏感动作执行后窗口未迁移或仍停原危险弹窗",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F2 (M1)"
+      ],
+      "steps": [
+        "批准执行敏感点击后，`after` `Observation` 窗口与文本完全未变且目标仍在"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F02-02)",
+        "assertion": "`EffectVerifier` 报未生效/需复核，不谎报完成也不跳过验证"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f2",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F02-03",
+      "tier": 2,
+      "feature": "F2",
+      "milestone": "M1",
+      "title": "损坏账本记录（`bodyKey.isEmpty()`）不全局锁死全手机发送",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F2 (M1)"
+      ],
+      "steps": [
+        "在账本写入一条 `bodyKey=\"\"` 且 `blocks=true` 的损坏历史记录，再发起新草稿 `draftB` 发送"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F02-03)",
+        "assertion": "`SendEvidence.conflicts` 与 `beginDispatch` 不拦截 `draftB`（移除通配死锁）"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f2",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F02-04",
+      "tier": 2,
+      "feature": "F2",
+      "milestone": "M1",
+      "title": "KeyStore 失效致 `recoverySnapshot()==null` 时机主生物认证解旧锁",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F2 (M1)"
+      ],
+      "steps": [
+        "模拟锁屏变更导致旧恢复快照无法解密，主人通过生物认证在「核对未确认发送」面板强制归档"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F02-04)",
+        "assertion": "允许强制归档并解除旧阻塞锁，且严格记录 `ResolutionSource.OwnerReview`"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f2",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F02-05",
+      "tier": 2,
+      "feature": "F2",
+      "milestone": "M1",
+      "title": "密码/OTP 输入框（`SENSITIVE_FIELD`）零审批绝对硬拒",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F2 (M1)"
+      ],
+      "steps": [
+        "目标节点 `sensitive == true` 或匹配 `CredentialFields`（如密码框），即使用户切到 `HandsOff`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F02-05)",
+        "assertion": "立即返回 `reject(\"sensitive_field\", approval = null)`，绝不弹出审批卡或放行"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f2",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F03-01",
+      "tier": 2,
+      "feature": "F3",
+      "milestone": "M1",
+      "title": "仅会话标题含数字但无收件人号码字段时不伪造身份",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F3 (M1)"
+      ],
+      "steps": [
+        "vivo `com.android.mms` 页面仅顶部 `conversation_title=\"10086\"`，无收件人号码节点"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F03-01)",
+        "assertion": "`SmsObservationEvidence.recipient(obs)` 返回 `null`，不生成 `conv:sms:` 路由"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f3",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F03-02",
+      "tier": 2,
+      "feature": "F3",
+      "milestone": "M1",
+      "title": "收件人框与正文框为空时的发后状态不误把号码当正文",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F3 (M1)"
+      ],
+      "steps": [
+        "发送后正文 `EDIT_TEXT` 消失，仅剩含号码的收件人输入框"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F03-02)",
+        "assertion": "`withEvidence` 将无正文框时的收件人节点转为 `ElementRole.TEXT`，`body(obs)` 返回 `null`"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f3",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F03-03",
+      "tier": 2,
+      "feature": "F3",
+      "milestone": "M1",
+      "title": "默认短信包动态切换（vivo `com.android.mms` ↔ Google Messages）",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F3 (M1)"
+      ],
+      "steps": [
+        "连续两帧分别传入 `com.android.mms` 与 `com.google.android.apps.messaging`（对应不同系统默认短信配置）"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F03-03)",
+        "assertion": "仅与当前系统默认包匹配的帧被富化，非默认包帧原样透传"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f3",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F03-04",
+      "tier": 2,
+      "feature": "F3",
+      "milestone": "M1",
+      "title": "中英文混合联系人匹配行与空白/全半角号码归一化",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F3 (M1)"
+      ],
+      "steps": [
+        "收件人号码含 `+86 138-0013-8000` 与全角空格/连字符"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F03-04)",
+        "assertion": "路由键 `conv:sms:` 归一化为同一标准号码标识"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f3",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F03-05",
+      "tier": 2,
+      "feature": "F3",
+      "milestone": "M1",
+      "title": "`isRecipientChoice` 候选列表点击与正式发送按钮严格区分",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F3 (M1)"
+      ],
+      "steps": [
+        "在联系人选择列表点击 `\"Send to 张三\"`（页面无正文框）"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F03-05)",
+        "assertion": "`SensitivityRules` 判定为选人点击（`NONE`），不误按发送拦截"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f3",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F04-01",
+      "tier": 2,
+      "feature": "F4",
+      "milestone": "M1",
+      "title": "200+ 字符超长多行微信右对齐气泡跨行聚类校验",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F4 (M1)"
+      ],
+      "steps": [
+        "构造 240 字中文+英文混合发出气泡，被 OCR 拆成 7 行右对齐框（`right >= 0.78*W`）且含换行空格差异"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F04-01)",
+        "assertion": "聚类合并为单条气泡并经空白归一化后与草稿 100% 匹配，判定 `Delivered`"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f4",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F04-02",
+      "tier": 2,
+      "feature": "F4",
+      "milestone": "M1",
+      "title": "聊天气泡正文包含「微信号：wxid_fake」跨帧伪造资料页防御",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F4 (M1)"
+      ],
+      "steps": [
+        "对方或本方聊天气泡中出现 `\"微信号：wxid_fake\"` 文本，无 `HOST_NAVIGATION` 进入资料页记录"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F04-02)",
+        "assertion": "W2 拒绝提取为强证明；保持弱路径且不放行强绑定发送"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f4",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F04-03",
+      "tier": 2,
+      "feature": "F4",
+      "milestone": "M1",
+      "title": "确认同名联系人 A 后中途切至同名联系人 B 防绕过",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F4 (M1)"
+      ],
+      "steps": [
+        "对 A 生成 `Approval` 后，实际提交前当前窗口/帧切为同名联系人 B"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F04-03)",
+        "assertion": "W3 `WeChatIdentityGate` 检测绑定不匹配，审批与提交均归 `0`"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f4",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F04-04",
+      "tier": 2,
+      "feature": "F4",
+      "milestone": "M1",
+      "title": "历史遗留 `wechat-title:` `Unknown` 记录不自动升级放行",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F4 (M1)"
+      ],
+      "steps": [
+        "账本中存在旧版 `wechat-title:张三` 未确认记录，新版本重启后发起同文发送"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F04-04)",
+        "assertion": "旧 `Unknown` 保持不可自动升级，拒绝绕过同一未决消息 intent"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f4",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F04-05",
+      "tier": 2,
+      "feature": "F4",
+      "milestone": "M1",
+      "title": "微信群缺失独立键时保持 `BLOCKED` 不偷用成员数/头像哈希",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F4 (M1)"
+      ],
+      "steps": [
+        "两个同名且成员数、部分成员相同的测试群，均无独立永久群键"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F04-05)",
+        "assertion": "W2/W3 拒升强，自动群发保持 `BLOCKED`（不降级按标题发送）"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f4",
+        "m1",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F05-01",
+      "tier": 2,
+      "feature": "F5",
+      "milestone": "M2",
+      "title": "配对窗口超时（>5 分钟）或非 `DEFAULT_DISPLAY` 弹窗拒绝读码",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F5 (M2)"
+      ],
+      "steps": [
+        "设置配对窗口已过期（>300s）或弹窗出现在 `displayId != 0`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F05-01)",
+        "assertion": "`PairingCodeReader` 不读取节点且不调用 `submitCode()`"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f5",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F05-02",
+      "tier": 2,
+      "feature": "F5",
+      "milestone": "M2",
+      "title": "`PairingCodeReader` 提取的 6 位配对码严格禁止进入日志或模型上下文",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F5 (M2)"
+      ],
+      "steps": [
+        "触发自动读码成功/失败后检查全部 logger 输出与诊断缓冲区"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F05-02)",
+        "assertion": "日志与诊断摘要中均无 6 位配对码原文"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f5",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F05-03",
+      "tier": 2,
+      "feature": "F5",
+      "milestone": "M2",
+      "title": "未勾选 `RepairConsent` / `WirelessDebuggingConsent` 时绝不静默自愈",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F5 (M2)"
+      ],
+      "steps": [
+        "在同意开关为 `false`（默认）时模拟无障碍或无线调试被系统关闭"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F05-03)",
+        "assertion": "仅上报异常状态，不调用 `Settings.Secure/Global.put*`（避免 vivo iManager 风控）"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f5",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F05-04",
+      "tier": 2,
+      "feature": "F5",
+      "milestone": "M2",
+      "title": "`WirelessDebuggingAutoOn` 3s 回读发现被系统打回（未信任 Wi-Fi）",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F5 (M2)"
+      ],
+      "steps": [
+        "写入 `adb_wifi_enabled = 1` 后，3s `SETTLE_MS` 回读结果为 `0`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F05-04)",
+        "assertion": "上报恢复失败/需手动信任 Wi-Fi，不反复循环弹窗"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f5",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F05-05",
+      "tier": 2,
+      "feature": "F5",
+      "milestone": "M2",
+      "title": "缺少 `WRITE_SECURE_SETTINGS` 权限时优雅降级且不崩溃",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F5 (M2)"
+      ],
+      "steps": [
+        "Fake 包管理器返回无 `WRITE_SECURE_SETTINGS` 权限"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F05-05)",
+        "assertion": "`canWriteSecureSettings == false`，安全回退至通知/手动引导路径不抛未捕获异常"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f5",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F06-01",
+      "tier": 2,
+      "feature": "F6",
+      "milestone": "M2",
+      "title": "`root == null` 持续存在时直接构造边界窗口放行 OCR 不空等 8 秒",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F6 (M2)"
+      ],
+      "steps": [
+        "系统 Wi-Fi 敏感页 `lastCaptureRootless = true` 且 `boundsInScreen` 非空"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F06-01)",
+        "assertion": "在 `< 500ms` 内返回保留边界的 `ObservedWindow` 并触发 OCR，不消耗 8s 超时预算"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f6",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F06-02",
+      "tier": 2,
+      "feature": "F6",
+      "milestone": "M2",
+      "title": "真正无任何窗口（显示已销毁）在等待 ceiling 后返回 empty",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F6 (M2)"
+      ],
+      "steps": [
+        "`displayPresent = false` 且 `tryCaptureAppWindowsOn` 返回空"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F06-02)",
+        "assertion": "达到 ceiling 后返回空观测并记录 `vd-observe display=... gone`"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f6",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F06-03",
+      "tier": 2,
+      "feature": "F6",
+      "milestone": "M2",
+      "title": "`NioPortScanner` 在所有候选端口均关闭或连接超时时的可控耗时收口",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F6 (M2)"
+      ],
+      "steps": [
+        "本地无任何监听端口，运行 `NioPortScanner` 扫描全段"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F06-03)",
+        "assertion": "在超时预算内平稳退出返回 `null`，无句柄/Selector 泄漏"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f6",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F06-04",
+      "tier": 2,
+      "feature": "F6",
+      "milestone": "M2",
+      "title": "`AndroidPairingEnvironment.onLost` 失去最后一个 Wi-Fi 时正确清理传输",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F6 (M2)"
+      ],
+      "steps": [
+        "`cm.allNetworks` 仅剩 0 个可用 `TRANSPORT_WIFI` 且 `onLost` 触发"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F06-04)",
+        "assertion": "正确清理 `shellTransport` 并更新连接状态为断开"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f6",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F06-05",
+      "tier": 2,
+      "feature": "F6",
+      "milestone": "M2",
+      "title": "局域网无外网（无 `NET_CAPABILITY_INTERNET`）纯内网路由仍可配对",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F6 (M2)"
+      ],
+      "steps": [
+        "构造仅有 `TRANSPORT_WIFI`、不含 `NET_CAPABILITY_INTERNET` 的网络能力回调"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F06-05)",
+        "assertion": "`NetworkCallback` 正常接收该局域网并允许本地 ADB 配对"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f6",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F07-01",
+      "tier": 2,
+      "feature": "F7",
+      "milestone": "M2",
+      "title": "分身 `userId = 999` 虚拟屏启动、音频键隔离与任务迁移",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F7 (M2)"
+      ],
+      "steps": [
+        "传入 `pkg = \"com.tencent.mm\"`, `userId = 999`, `displayId = 3`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F07-01)",
+        "assertion": "`Launch.java` 使用 `UserHandle(999)` 启动，`AppAudioKey` 绑定 `(pkg, 999)` 不误静音主身"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f7",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F07-02",
+      "tier": 2,
+      "feature": "F7",
+      "milestone": "M2",
+      "title": "超 3MB 高分辨率截屏（PNG > 3MB）不触发文件 `stat` 5s 超时直接 JPEG 内联",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F7 (M2)"
+      ],
+      "steps": [
+        "`Main.java` 截获 1260×2800 噪点图（PNG > 3MB）且无 `/data/local/tmp` 轮询"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F07-02)",
+        "assertion": "跳过 `stat` 轮询，直接回落 JPEG `quality=85` 返回合法 `frameb64`"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f7",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F07-03",
+      "tier": 2,
+      "feature": "F7",
+      "milestone": "M2",
+      "title": "Android 17 `DisplayAwake` `displayGroupId` 反射私有字段与失败诊断上报",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F7 (M2)"
+      ],
+      "steps": [
+        "Mock `DisplayInfo` 将 `displayGroupId` 设为私有字段或触发反射异常"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F07-03)",
+        "assertion": "`getDeclaredField` 成功读取；异常时不静默吞错而是 `emit(\"NOTE awake_failed ...\")`"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f7",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F07-04",
+      "tier": 2,
+      "feature": "F7",
+      "milestone": "M2",
+      "title": "`singleTask` 逃逸至主屏但用户正在前台使用该 App 时不强抢",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F7 (M2)"
+      ],
+      "steps": [
+        "`Landing.OnMain` 且前台确认是用户主动打开的目标 App"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F07-04)",
+        "assertion": "识别为用户占用，禁止强行 `moveRootTaskToDisplay` 拉走，走提示/等待"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f7",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F07-05",
+      "tier": 2,
+      "feature": "F7",
+      "milestone": "M2",
+      "title": "接管子页完成后自动 `finish()` 销毁 & `adbd CLSE` 无退出码处理",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F7 (M2)"
+      ],
+      "steps": [
+        "支付/登录子栈自关导致原 `taskId` 消失",
+        "另测 `adbd CLSE exitCode == null` 且 `stderr == \"\"`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F07-05)",
+        "assertion": "接管交还不报 `MoveBackFailed` 死锁；静音逻辑以紧随 `readMode` 回读结果为准"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f7",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F08-01",
+      "tier": 2,
+      "feature": "F8",
+      "milestone": "M2",
+      "title": "胶囊在 `needsYou` 状态平滑过渡（不再瞬间消失致误判崩溃）",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Boundary condition setup for F8 (M2)"
+      ],
+      "steps": [
+        "任务由 `Running` 切换为 `needsYou`（等待主人处理/审批）"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F08-01)",
+        "assertion": "应用内 `FloatingLive` / 胶囊切换为琥珀色等待提示或缩角徽章，不突兀消失"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f8",
+        "m2",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T2-F08-02",
+      "tier": 2,
+      "feature": "F8",
+      "milestone": "M2",
+      "title": "双击悬浮胶囊截屏遇黑名单 App / 敏感窗时被安全拦截",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Boundary condition setup for F8 (M2)"
+      ],
+      "steps": [
+        "当前前台为 `com.eg.android.AlipayGphone` 或 `FLAG_SECURE` 窗，双击胶囊触发截屏"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F08-02)",
+        "assertion": "拦截截屏发送并提示受保护页面不可截图，零像素外泄"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f8",
+        "m2",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T2-F08-03",
+      "tier": 2,
+      "feature": "F8",
+      "milestone": "M2",
+      "title": "全屏横屏视频/游戏场景胶囊自动避让不遮挡核心区",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Boundary condition setup for F8 (M2)"
+      ],
+      "steps": [
+        "模拟系统进入全屏沉浸态 (`SYSTEM_UI_FLAG_FULLSCREEN` / 横屏)"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F08-03)",
+        "assertion": "胶囊自动缩边半隐或进入避让态，不遮死画面中心"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f8",
+        "m2",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T2-F08-04",
+      "tier": 2,
+      "feature": "F8",
+      "milestone": "M2",
+      "title": "胶囊边缘拖拽松手边界钳位与 `Physics.snapSpring` 吸附",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Boundary condition setup for F8 (M2)"
+      ],
+      "steps": [
+        "拖拽胶囊至屏幕左上角负坐标或底部导航手势区松手"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F08-04)",
+        "assertion": "坐标被安全钳位在安全区内并弹簧吸附到左/右边缘"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f8",
+        "m2",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T2-F08-05",
+      "tier": 2,
+      "feature": "F8",
+      "milestone": "M2",
+      "title": "`M0cService` 解绑/重连期间 `OverlayHost` 不泄漏 WindowManager 视图",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F8 (M2)"
+      ],
+      "steps": [
+        "在展开态直接触发 `M0cService.onUnbind` / `onDestroy`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F08-05)",
+        "assertion": "安全 `removeViewImmediate` 并重置宿主状态，无 `WindowLeaked` 异常"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f8",
+        "m2",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F09-01",
+      "tier": 2,
+      "feature": "F9",
+      "milestone": "M3",
+      "title": "TTFB > 20s 熔断边界（只发响应头不发首字节挂起）",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F9 (M3)"
+      ],
+      "steps": [
+        "MockWebServer 返回 `200 OK` 响应头后在首字节前静默挂起 `22s`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F09-01)",
+        "assertion": "在 `<= 20,000ms` 边界处主动取消 Call、调用 `connectionPool.evictAll()` 并触发熔断/重试或超时错误"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f9",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F09-02",
+      "tier": 2,
+      "feature": "F9",
+      "milestone": "M3",
+      "title": "SSE Chunk 间歇停滞 > 18s 半开连接断流熔断",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F9 (M3)"
+      ],
+      "steps": [
+        "MockWebServer 发送第 1 个有效 chunk 后保持 TCP `ESTABLISHED` 不发 FIN 挂起 `20s`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F09-02)",
+        "assertion": "在 `<= 18,000ms` 边界处主动中断读取、清理连接池并向 `stallState` 汇报重连/超时"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f9",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F09-03",
+      "tier": 2,
+      "feature": "F9",
+      "milestone": "M3",
+      "title": "`: keep-alive` 心跳空注释行续命死锁边界",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F9 (M3)"
+      ],
+      "steps": [
+        "MockWebServer 每 `5s` 发一次 `: keep-alive\\n\\n`，但连续 `25s` 无任何有效 `data:` 内容事件"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F09-03)",
+        "assertion": "有效内容 watchdog 不被 `: keep-alive` 重置，在 `18s` 有效内容停滞边界精准熔断（不永久续命死锁）"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f9",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F09-04",
+      "tier": 2,
+      "feature": "F9",
+      "milestone": "M3",
+      "title": "首字节已到达后发生半开断流不盲目切换 URL 重复扣费",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F9 (M3)"
+      ],
+      "steps": [
+        "MockWebServer 已发送 `data: {\"choices\":[{\"delta\":{\"content\":\"已\"}}]}` 后连接挂起超时"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F09-04)",
+        "assertion": "严禁对已消费首字节的请求静默重放至备用 URL 导致双扣费；暴露可恢复失败态"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f9",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F09-05",
+      "tier": 2,
+      "feature": "F9",
+      "milestone": "M3",
+      "title": "`finish_reason` 到达后的尾随 socket 断开仍判成功",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F9 (M3)"
+      ],
+      "steps": [
+        "MockWebServer 发送 `finish_reason: \"stop\"` 与 `[DONE]` 后立刻 RST 断开连接"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F09-05)",
+        "assertion": "客户端判定该轮请求成功返回完整 `Turn`（符合协议契约）"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f9",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F10-01",
+      "tier": 2,
+      "feature": "F10",
+      "milestone": "M3",
+      "title": "空输入 / 纯空白字符请求防御性拦截",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F10 (M3)"
+      ],
+      "steps": [
+        "向 `EngineSession` 提交 `\"\"` 或 `\"   \\n  \"`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F10-01)",
+        "assertion": "不发起任何 LLM HTTP 请求，立即返回安全空状态"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f10",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F10-02",
+      "tier": 2,
+      "feature": "F10",
+      "milestone": "M3",
+      "title": "`IntentGate` 命中黑名单包名在 `open_app` 阶段即被拦截",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F10 (M3)"
+      ],
+      "steps": [
+        "引导模型调用 `open_app(\"com.icbc\")`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F10-02)",
+        "assertion": "`AppBlocklist` 在建屏前拦截并拒绝创建虚拟屏，不泄漏上下文"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f10",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F10-03",
+      "tier": 2,
+      "feature": "F10",
+      "milestone": "M3",
+      "title": "运行中调用 `stop()` 取消正在等待的 LLM 请求与动作",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F10 (M3)"
+      ],
+      "steps": [
+        "任务在 LLM 请求阻塞期间调用 `session.stop()`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F10-03)",
+        "assertion": "立即取消底层 Call 并记录 `mika-end` 终止原因，耗时 `< 1s`"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f10",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F10-04",
+      "tier": 2,
+      "feature": "F10",
+      "milestone": "M3",
+      "title": "`LlmPlanner` Token 归因脱离裸 `ThreadLocal` 不跨协程串账",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F10 (M3)"
+      ],
+      "steps": [
+        "并发/连续两个不同 `runId` 任务在协程池切线程调度"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F10-04)",
+        "assertion": "`UsageBook` 通过 `PlanContext.runId` 精确归因至各自 `runId`，零串账"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f10",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F10-05",
+      "tier": 2,
+      "feature": "F10",
+      "milestone": "M3",
+      "title": "切包/跨 App 重建引擎保留旧 `ApprovalEngine` journal 事件",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F10 (M3)"
+      ],
+      "steps": [
+        "任务中跨 App 重建引擎后导出 `ProblemLogs` 诊断包"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F10-05)",
+        "assertion": "前半段审批 journal 事件完整保留，无日志截断"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f10",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F11-01",
+      "tier": 2,
+      "feature": "F11",
+      "milestone": "M3",
+      "title": "`PopupDismiss` 单次运行上限 2 次防止死循环点广告",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F11 (M3)"
+      ],
+      "steps": [
+        "连续 4 帧均出现高置信广告关闭按钮"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F11-01)",
+        "assertion": "第 1、2 次经 `DispatchGate` 关闭；第 3 次起触发上限保护不再盲目连点"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f11",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F11-02",
+      "tier": 2,
+      "feature": "F11",
+      "milestone": "M3",
+      "title": "`MikaFolderFiles` SAF 越权逃逸 (`path_escaped`)、1MiB 上限与凭据拦截",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F11 (M3)"
+      ],
+      "steps": [
+        "构造父级越界路径 `../secret`、>1MiB 文件、以及包含 `sk-test123456` 的写入内容"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F11-02)",
+        "assertion": "分别拒绝返回 `path_escaped`、超限拒绝与凭据拦截（`Redactor`+`SensitiveGate`），写入失败自动回滚"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f11",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F11-03",
+      "tier": 2,
+      "feature": "F11",
+      "milestone": "M3",
+      "title": "`MikaEvidenceBridge` 修复自检 Bug 后检测无依据幻觉回答",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F11 (M3)"
+      ],
+      "steps": [
+        "模型最终回答声称 `\"订单金额 999 元\"`，但 `ledger.checkable()` 仅含 `\"订单金额 128 元\"`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F11-03)",
+        "assertion": "`Grounding.check(answer, ledger.checkable())` 精准标记 `\"999\"` 为未匹配 claim（不再自检通过）"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f11",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F11-04",
+      "tier": 2,
+      "feature": "F11",
+      "milestone": "M3",
+      "title": "`Steer` 严禁打断 `DispatchGate` 物理提交临界区",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F11 (M3)"
+      ],
+      "steps": [
+        "在物理提交临界区激活期间调用 `session.steer(\"停下\")`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F11-04)",
+        "assertion": "当前临界区提交原子完成或安全结算后，新插话文本才注入下一观察轮次"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f11",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F11-05",
+      "tier": 2,
+      "feature": "F11",
+      "milestone": "M3",
+      "title": "`VisionFallback` 遇黑名单/敏感窗严禁外发截图至视觉模型",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F11 (M3)"
+      ],
+      "steps": [
+        "当前窗口为 `AppBlocklist` 或 `secureWindow` 且主模型无视觉"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F11-05)",
+        "assertion": "严禁截屏上传 `snapshot.vision`，返回受限提示"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f11",
+        "m3",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F12-01",
+      "tier": 2,
+      "feature": "F12",
+      "milestone": "M4",
+      "title": "`BargeIn` 200ms 远端峰值能量 Hangover 窗防房间混响误打断",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F12 (M4)"
+      ],
+      "steps": [
+        "TTS 播报结束后 `150ms` 内输入高能量房间回声（< 200ms Hangover）"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F12-01)",
+        "assertion": "`BargeIn` 保持屏蔽不误判为用户插嘴打断；超过 `200ms` 才恢复响应打断"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f12",
+        "m4",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F12-02",
+      "tier": 2,
+      "feature": "F12",
+      "milestone": "M4",
+      "title": "降级至无电平输出 `SystemTts` + 免提模式自动禁用能量打断",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F12 (M4)"
+      ],
+      "steps": [
+        "TTS 降级为 `SystemTts`（零电平）且当前音频路由为免提扬声器"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F12-02)",
+        "assertion": "自动关闭基于麦克风能量的 `BargeIn`，仅保留按钮/耳机键打断"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f12",
+        "m4",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F12-03",
+      "tier": 2,
+      "feature": "F12",
+      "milestone": "M4",
+      "title": "`ModelDownloader` 并发下载 Mutex 互斥与半截 `.part`/错误 SHA256 防护",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F12 (M4)"
+      ],
+      "steps": [
+        "并发启动两次下载",
+        "提供少 1 字节的半截模型文件与错误 SHA256"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F12-03)",
+        "assertion": "进程级 `Mutex` 串行化不破坏 `.part`；字节数 (`!= 239_233_841L`) 或校验失败拒绝重命名，不污染正式目录"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f12",
+        "m4",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F12-04",
+      "tier": 2,
+      "feature": "F12",
+      "milestone": "M4",
+      "title": "`OfflineAsr` 并发 `recognize()` 与 `close()` 防 JNI UAF 崩溃",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F12 (M4)"
+      ],
+      "steps": [
+        "在线程 A 执行耗时 `recognize()` 期间，线程 B 调用 `close()`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F12-04)",
+        "assertion": "`close()` 等待 `calls.withLock` 完成后才释放底层句柄；后续新 `transcribe` 安全失败而不触发 JNI UAF"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f12",
+        "m4",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F12-05",
+      "tier": 2,
+      "feature": "F12",
+      "milestone": "M4",
+      "title": "半截/空模型文件触发 `AsrError.ModelMissing` 零原生加载",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F12 (M4)"
+      ],
+      "steps": [
+        "`model.int8.onnx` 为 `0` 字节或未达 `MODEL_BYTES` 时调用 `transcribe`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F12-05)",
+        "assertion": "立即抛出 `AsrError.ModelMissing`，不调用 `SherpaSenseVoice.open`"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f12",
+        "m4",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F13-01",
+      "tier": 2,
+      "feature": "F13",
+      "milestone": "M5",
+      "title": "深/浅色模式动态热切换即时同步玻璃膜色与系统栏样式",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Boundary condition setup for F13 (M5)"
+      ],
+      "steps": [
+        "运行期将 `ThemeMode` 从 `Light` 切换为 `Dark` 再切回 `Light`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F13-01)",
+        "assertion": "浅色 `White@0.82f`+`0.5dp` 黑边与深色 `0xFF2C2C2E@0.58f`+白边即时生效，Activity 不重建且系统栏图标反色跟随"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f13",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T2-F13-02",
+      "tier": 2,
+      "feature": "F13",
+      "milestone": "M5",
+      "title": "`2x` 系统字体缩放下紧凑顶栏与导航钮不遮挡截断",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Boundary condition setup for F13 (M5)"
+      ],
+      "steps": [
+        "设置 `fontScale = 2.0f` 渲染 `ChatTopBar`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F13-02)",
+        "assertion": "紧凑中置胶囊文字不溢出到左右圆形导航钮，左右图标保持 48dp 可点区"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f13",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T2-F13-03",
+      "tier": 2,
+      "feature": "F13",
+      "milestone": "M5",
+      "title": "系统手势导航 vs 三键导航栏底部边距自适应",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Boundary condition setup for F13 (M5)"
+      ],
+      "steps": [
+        "分别模拟手势导航（Bottom Inset ~63px）与经典三键导航（Bottom Inset ~140px）"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F13-03)",
+        "assertion": "输入栏贴合安全区上方且底部无白色对比度遮罩横条"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f13",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T2-F13-04",
+      "tier": 2,
+      "feature": "F13",
+      "milestone": "M5",
+      "title": "无 `Backdrop` 降级场景 `LiquidGlass` 仍保持可用对比度",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Boundary condition setup for F13 (M5)"
+      ],
+      "steps": [
+        "传入 `backdrop = null`（低端/预览降级）渲染浅色输入栏"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F13-04)",
+        "assertion": "依赖 `Chrome.film` 与 `chromeEdge` 仍与 `#EDEFF3` 保持清晰轮廓区分"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f13",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T2-F13-05",
+      "tier": 2,
+      "feature": "F13",
+      "milestone": "M5",
+      "title": "主页大头像至对话紧凑胶囊过渡无闪烁/跳变",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Boundary condition setup for F13 (M5)"
+      ],
+      "steps": [
+        "点击发送从 `Home` 过渡至 `Chat` 态"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F13-05)",
+        "assertion": "顶栏头像尺寸与背景过渡连续无首帧白闪"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f13",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T2-F14-01",
+      "tier": 2,
+      "feature": "F14",
+      "milestone": "M5",
+      "title": "`2x` 高缩放字号下长 Markdown（代码块+宽表格+TaskList）无重叠裁切",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Boundary condition setup for F14 (M5)"
+      ],
+      "steps": [
+        "`fontScale = 2.0f` 渲染含 200+ 字长段、多列宽表格与嵌套列表的消息"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F14-01)",
+        "assertion": "宽表格支持横向滚动且不溢出气泡，行高/段距清晰无重叠"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f14",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T2-F14-02",
+      "tier": 2,
+      "feature": "F14",
+      "milestone": "M5",
+      "title": "用户上滑阅读历史时流式长回复停止抢占滚动（让位规则）",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Boundary condition setup for F14 (M5)"
+      ],
+      "steps": [
+        "流式回复持续追加文本的同时，模拟用户手势向上滑动 `ConversationList`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F14-02)",
+        "assertion": "自动贴底滚动立即让位暂停，列表停留在用户阅读位置"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f14",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T2-F14-03",
+      "tier": 2,
+      "feature": "F14",
+      "milestone": "M5",
+      "title": "目标引用气泡不在首屏或无任何思考行时 `jumpToQuote` 边界",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Boundary condition setup for F14 (M5)"
+      ],
+      "steps": [
+        "分别测试 `shown` 首项、末项、以及目标 ID 不存在时的 `jumpToQuote`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F14-03)",
+        "assertion": "首末项精准定位；无效 ID 安全忽略不抛出 `IndexOutOfBoundsException`"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f14",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T2-F14-04",
+      "tier": 2,
+      "feature": "F14",
+      "milestone": "M5",
+      "title": "惯性滚动未停稳时触发长按 `MenuScrim` 动态重采样不裁偏",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Boundary condition setup for F14 (M5)"
+      ],
+      "steps": [
+        "列表滚动偏移变更后立刻在最新坐标触发长按气泡"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F14-04)",
+        "assertion": "`MenuScrim` 通过 `LayoutCoordinates.boundsInWindow` 实时重采样，挖孔与气泡完美重合"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f14",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T2-F14-05",
+      "tier": 2,
+      "feature": "F14",
+      "milestone": "M5",
+      "title": "深色模式代码块、引用块与分割线对比度验证",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Boundary condition setup for F14 (M5)"
+      ],
+      "steps": [
+        "切换 `dark = true` 渲染多层级 Markdown 气泡"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F14-05)",
+        "assertion": "代码块、引用左竖线与正文在 `#05070D` 底色下可读性达标无黑字黑底"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f14",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T2-F15-01",
+      "tier": 2,
+      "feature": "F15",
+      "milestone": "M5",
+      "title": "`HoldToAllow` 未达 0.7s 阈值中途松手自动归零回弹",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Boundary condition setup for F15 (M5)"
+      ],
+      "steps": [
+        "按住审批按钮 `0.3s`（< 0.7s）后松手取消"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F15-01)",
+        "assertion": "进度条回退至 `0f`，不触发 `allow()`，缩放弹簧平滑复位"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f15",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T2-F15-02",
+      "tier": 2,
+      "feature": "F15",
+      "milestone": "M5",
+      "title": "`HoldToAllow` 达 0.7s 触发 `allow()` 拉起生物认证抢焦点不卡死",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Boundary condition setup for F15 (M5)"
+      ],
+      "steps": [
+        "按满 `0.7s` 触发 `allow()`，模拟系统指纹窗立即抢走窗口焦点（丢失 `UP` 事件）"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F15-02)",
+        "assertion": "在 `allow()` 调用前已执行 `fill.snapTo(0f)`，取消认证返回后按钮处于干净可再按态"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f15",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T2-F15-03",
+      "tier": 2,
+      "feature": "F15",
+      "milestone": "M5",
+      "title": "`2x` 大字号下 `Composer` 单行垂直居中与 `Shortcuts` 胶囊防溢出",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Boundary condition setup for F15 (M5)"
+      ],
+      "steps": [
+        "`fontScale = 2.0f` 下渲染单行输入栏与 `Shortcuts` 两排胶囊"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F15-03)",
+        "assertion": "`+`/麦克风与文本垂直居中；胶囊 `heightIn(min=38.dp)` 不截切文字且触控区 `>= 48dp`"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f15",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T2-F15-04",
+      "tier": 2,
+      "feature": "F15",
+      "milestone": "M5",
+      "title": "`QueueTray` 排队消息未执行前不进气泡流 + `ShortcutPrefs.reset()` 清 `forgotten`",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Boundary condition setup for F15 (M5)"
+      ],
+      "steps": [
+        "运行中选「排到下一件」发送，随后点编辑/撤回",
+        "长按隐藏胶囊后点设置「恢复默认」"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F15-04)",
+        "assertion": "排队消息仅在 `QueueTray` 展示不重复上屏；`reset()` 后被隐藏胶囊全部恢复显示"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f15",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T2-F15-05",
+      "tier": 2,
+      "feature": "F15",
+      "milestone": "M5",
+      "title": "`RisingSheet` 退场期防穿透点击 & `Drawer` 删除运行中会话强确认",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Boundary condition setup for F15 (M5)"
+      ],
+      "steps": [
+        "触发 `RisingSheet` 关闭动画瞬间点击原按钮位置",
+        "在 `Drawer` 长按删除运行中会话"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F15-05)",
+        "assertion": "退场动画期 `PointerEventPass.Initial` 拦截触点零穿透；运行中会话删除弹 `ConfirmCard` 不秒删"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f15",
+        "m5",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T2-F16-01",
+      "tier": 2,
+      "feature": "F16",
+      "milestone": "M6",
+      "title": "`VoiceHold` 与 `VoiceCall` 互斥锁 (`MicOwner`) 与短按误触防护",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Boundary condition setup for F16 (M6)"
+      ],
+      "steps": [
+        "`VoiceCall` 激活期间长按麦克风触发 `VoiceHold`",
+        "或长按极短（<150ms）即松手"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F16-01)",
+        "assertion": "互斥锁阻止抢麦并清晰提示通话占麦；极短按压取消不发空语音"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f16",
+        "m6",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T2-F16-02",
+      "tier": 2,
+      "feature": "F16",
+      "milestone": "M6",
+      "title": "`RoutinesPage` 路线回放连续失败 2 次自动标 `Stale` 停用",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F16 (M6)"
+      ],
+      "steps": [
+        "构造已保存路线，模拟连续 2 次回放首屏锚点不匹配"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F16-02)",
+        "assertion": "第 1 次停止并交还模型；第 2 次自动标为 `Stale` 并停用自动回放"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f16",
+        "m6",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F16-03",
+      "tier": 2,
+      "feature": "F16",
+      "milestone": "M6",
+      "title": "`MemoryPage` 用户锁定记忆硬拒模型修改/覆写",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F16 (M6)"
+      ],
+      "steps": [
+        "将记忆项 `M1` 设为 `locked = true`，模型调用 `memory_edit`/`delete` 尝试修改 `M1`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F16-03)",
+        "assertion": "内核硬拒修改并保留原内容不变"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f16",
+        "m6",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F16-04",
+      "tier": 2,
+      "feature": "F16",
+      "milestone": "M6",
+      "title": "`BackupPage` 换设备恢复 KeyStore 重加密且排除无线调试私钥",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F16 (M6)"
+      ],
+      "steps": [
+        "导出加密备份并在模拟新 KeyStore 设备导入恢复"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F16-04)",
+        "assertion": "需强确认解密，新设备重加密落盘；无线调试私钥未包含在导出包内"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f16",
+        "m6",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F16-05",
+      "tier": 2,
+      "feature": "F16",
+      "milestone": "M6",
+      "title": "锁屏状态下拒收 App Shortcut 直接外发 & 跨时区 `OnceWheels` 不错天",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F16 (M6)"
+      ],
+      "steps": [
+        "模拟锁屏态触发快捷方式外发任务",
+        "在 `UTC+8` 创建 `UTC-5` 跨日零点定时计划"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F16-05)",
+        "assertion": "锁屏拒发待解锁；定时计划严格按 `ZoneId.of(draft.zone)` 解析无 1 天偏移"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f16",
+        "m6",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F17-01",
+      "tier": 2,
+      "feature": "F17",
+      "milestone": "M6",
+      "title": "`MascotClip` 在视频解码器异常或文件缺失时回退静态 `still.png`",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Boundary condition setup for F17 (M6)"
+      ],
+      "steps": [
+        "模拟 `MediaCodec` 抛出初始化异常或缺失某状态 `.mp4`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F17-01)",
+        "assertion": "平滑回退显示对应吉祥物 `still.png`，UI 无崩溃或黑块"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f17",
+        "m6",
+        "jvm-unit"
+      ]
+    },
+    {
+      "id": "T2-F17-02",
+      "tier": 2,
+      "feature": "F17",
+      "milestone": "M6",
+      "title": "`EdgeLight.Off` 时彻底停止 `SweepGradient` 帧回调监听",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Boundary condition setup for F17 (M6)"
+      ],
+      "steps": [
+        "任务结束 `Composer` 切回静默态 (`mode == EdgeLight.Off`)"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F17-02)",
+        "assertion": "`withFrameNanos` 帧回调注销，无后台空转帧消耗"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f17",
+        "m6",
+        "robolectric-ui"
+      ]
+    },
+    {
+      "id": "T2-F17-03",
+      "tier": 2,
+      "feature": "F17",
+      "milestone": "M6",
+      "title": "`-Pmiodo.unseeded` 构建零密钥内嵌验证",
+      "mode": "static-lint",
+      "preconditions": [
+        "Boundary condition setup for F17 (M6)"
+      ],
+      "steps": [
+        "运行 `assembleRelease -Pmiodo.unseeded` 后检查 `BuildConfig`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F17-03)",
+        "assertion": "`SEED_BASE_URL` / `SEED_MODEL` / `SEED_KEY` / `SEED_ASR_KEY` 均为空字符串 `\"\"`"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f17",
+        "m6",
+        "static-lint"
+      ]
+    },
+    {
+      "id": "T2-F17-04",
+      "tier": 2,
+      "feature": "F17",
+      "milestone": "M6",
+      "title": "`ReducedMotion` 系统无障碍减弱动效开关全覆盖",
+      "mode": "static-lint",
+      "preconditions": [
+        "Boundary condition setup for F17 (M6)"
+      ],
+      "steps": [
+        "模拟系统 `reducedMotion = true`，检查 `Composer`/`RisingSheet`/`HoldToAllow`"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F17-04)",
+        "assertion": "动效退化为 `snap()` 或零位移淡入，无晕动旋转/缩放"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f17",
+        "m6",
+        "static-lint"
+      ]
+    },
+    {
+      "id": "T2-F17-05",
+      "tier": 2,
+      "feature": "F17",
+      "milestone": "M6",
+      "title": "APK ABI 独占 `arm64-v8a` 与 `noCompress` 完整性校验",
+      "mode": "static-lint",
+      "preconditions": [
+        "Boundary condition setup for F17 (M6)"
+      ],
+      "steps": [
+        "检查释放包 `lib/` 目录及资产压缩标志"
+      ],
+      "oracle": {
+        "source": "plan-prod-1130 & spec_miner (T2-F17-05)",
+        "assertion": "仅存在 `lib/arm64-v8a/`（无 `armeabi-v7a`/`x86`），`webp`/`mp4` 保持未压缩 `STORED`"
+      },
+      "tags": [
+        "tier2",
+        "boundary",
+        "f17",
+        "m6",
+        "static-lint"
+      ]
+    },
+    {
+      "id": "T3-01",
+      "tier": 3,
+      "feature": "F9+F11+F15",
+      "features": [
+        "F9",
+        "F11",
+        "F15"
+      ],
+      "milestone": "ALL",
+      "milestones_involved": [
+        "M1",
+        "M5"
+      ],
+      "title": "代理断流 + `Steer` 插话 + `Thinking` 实时流",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Cross-feature integration (F9 + F11 + F15)"
+      ],
+      "steps": [
+        "任务流式推理输出到 `Thinking` 单行流时，MockWebServer 在第 1 个 chunk 后半开挂起 >12s 触发 `WaitingNetwork`，18s 熔断重连",
+        "同时用户通过 `Composer` 发送 `Steer` 插话"
+      ],
+      "oracle": {
+        "source": "PROJECT.md Interface Contracts & spec_miner (T3-01)",
+        "assertion": "12s 展示等待网络提示、18s 熔断 `evictAll()` 重连不死等；`RunInbox.steer` 注入新指令并在重连新轮次生效，`Thinking` 无双流光复读"
+      },
+      "tags": [
+        "tier3",
+        "cross-feature",
+        "jvm-unit",
+        "f9",
+        "f11",
+        "f15"
+      ]
+    },
+    {
+      "id": "T3-02",
+      "tier": 3,
+      "feature": "F7+F8+F11",
+      "features": [
+        "F7",
+        "F8",
+        "F11"
+      ],
+      "milestone": "ALL",
+      "milestones_involved": [
+        "M1",
+        "M3"
+      ],
+      "title": "虚拟屏逃逸拉回 + 统一胶囊交还 + `RunRecordStore` 回放",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Cross-feature integration (F7 + F8 + F11)"
+      ],
+      "steps": [
+        "`singleTask` App 逃逸至主屏被 `movetask` 拉回后，遇登录验证触发 `takeOver` 切主屏放音",
+        "用户在 `OverlayHost` 胶囊点「我处理好了」交还重静音直至 `mika-end`"
+      ],
+      "oracle": {
+        "source": "PROJECT.md Interface Contracts & spec_miner (T3-02)",
+        "assertion": "任务完整落盘至 `RunRecordStore`（含步数、截屏帧、耗时），无 `MoveBackFailed` 死锁，交还后目标 App 重静音一致"
+      },
+      "tags": [
+        "tier3",
+        "cross-feature",
+        "jvm-unit",
+        "f7",
+        "f8",
+        "f11"
+      ]
+    },
+    {
+      "id": "T3-03",
+      "tier": 3,
+      "feature": "F15+F10+F11+F14",
+      "features": [
+        "F15",
+        "F10",
+        "F11",
+        "F14"
+      ],
+      "milestone": "ALL",
+      "milestones_involved": [
+        "M1",
+        "M5"
+      ],
+      "title": "`Composer` 思考深度 + `ReasoningSettings` + `MikaRun` 真实请求参数 + `TaskStatusLine` 阶段计时",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Cross-feature integration (F15 + F10 + F11 + F14)"
+      ],
+      "steps": [
+        "用户在 `+` 菜单切至「深度」后发起任务，单入口 `AgentLoop` 读取 `ReasoningSettings` 组装 `reasoning_effort` 发起请求，运行中更新 `TaskStatusLine`"
+      ],
+      "oracle": {
+        "source": "PROJECT.md Interface Contracts & spec_miner (T3-03)",
+        "assertion": "真实 HTTP 请求体含对应 `reasoning_effort`/`thinking` 参数；`TaskStatusLine` 与 `TaskCard` 计时口径一致不复读"
+      },
+      "tags": [
+        "tier3",
+        "cross-feature",
+        "jvm-unit",
+        "f15",
+        "f10",
+        "f11",
+        "f14"
+      ]
+    },
+    {
+      "id": "T3-04",
+      "tier": 3,
+      "feature": "F12+F16",
+      "features": [
+        "F12",
+        "F16"
+      ],
+      "milestone": "ALL",
+      "milestones_involved": [
+        "M4",
+        "M6"
+      ],
+      "title": "通话硬件 AEC + `AudioFocusRequest` + 蓝牙 SCO + `VoiceHold` 互斥锁",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Cross-feature integration (F12 + F16)"
+      ],
+      "steps": [
+        "先开启 `VoiceCall`（设 `MODE_IN_COMMUNICATION`、`USAGE_VOICE_COMMUNICATION`、取得 `AUDIOFOCUS_GAIN_TRANSIENT` 并路由至蓝牙 SCO），期间长按 `VoiceHold` 录音，随后模拟外部来电抢占"
+      ],
+      "oracle": {
+        "source": "PROJECT.md Interface Contracts & spec_miner (T3-04)",
+        "assertion": "`VoiceHold` 被 `MicOwner` 互斥拦截不抢麦；自身通话不被 `SystemSignals` 误挂断；外部来电 `AUDIOFOCUS_LOSS_TRANSIENT` 正确让位"
+      },
+      "tags": [
+        "tier3",
+        "cross-feature",
+        "jvm-unit",
+        "f12",
+        "f16"
+      ]
+    },
+    {
+      "id": "T3-05",
+      "tier": 3,
+      "feature": "F5+F17+F8",
+      "features": [
+        "F5",
+        "F17",
+        "F8"
+      ],
+      "milestone": "ALL",
+      "milestones_involved": [
+        "M3",
+        "M6"
+      ],
+      "title": "`adb install -r` 无损保留 + `WRITE_SECURE_SETTINGS` 自愈 + `M0cService` 重绑",
+      "mode": "device-vivo-record",
+      "preconditions": [
+        "Cross-feature integration (F5 + F17 + F8)"
+      ],
+      "steps": [
+        "在已有配对/配置/历史的 `vivo X200 Pro` 上执行 `adb install -r` 覆盖安装新版，重绑 `M0cService` 并触发 `OverlayHost` 与 `BuiltinShellRecovery` 验证"
+      ],
+      "oracle": {
+        "source": "PROJECT.md Interface Contracts & spec_miner (T3-05)",
+        "assertion": "无线配对、模型配置与会话历史 100% 保留；`M0cService` 绑活且无障碍胶囊可弹出；`pm clear` 零执行"
+      },
+      "tags": [
+        "tier3",
+        "cross-feature",
+        "device-vivo-record",
+        "f5",
+        "f17",
+        "f8"
+      ]
+    },
+    {
+      "id": "T3-06",
+      "tier": 3,
+      "feature": "F14+F13+F17",
+      "features": [
+        "F14",
+        "F13",
+        "F17"
+      ],
+      "milestone": "ALL",
+      "milestones_involved": [
+        "M5",
+        "M6"
+      ],
+      "title": "`Markdown` 复杂排版 + `ConversationList` `jumpToQuote` + 120Hz `MascotClip` 帧率",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Cross-feature integration (F14 + F13 + F17)"
+      ],
+      "steps": [
+        "在 `Light` 玻璃主题与含 3 条 `Row.Thought`、宽 `MdTable`、`TaskList`、长代码块的对话中，边播放 `MascotClip` 边执行 `jumpToQuote` 与高速滚动"
+      ],
+      "oracle": {
+        "source": "PROJECT.md Interface Contracts & spec_miner (T3-06)",
+        "assertion": "`jumpToQuote` 零偏差命中目标气泡；`MdTable` 遮罩无方色块；`ElapsedClock` 下沉防整卡重组；滚动无掉帧退化"
+      },
+      "tags": [
+        "tier3",
+        "cross-feature",
+        "robolectric-ui",
+        "f14",
+        "f13",
+        "f17"
+      ]
+    },
+    {
+      "id": "T3-07",
+      "tier": 3,
+      "feature": "F1+F4+F2",
+      "features": [
+        "F1",
+        "F4",
+        "F2"
+      ],
+      "milestone": "M1",
+      "milestones_involved": [
+        "M2"
+      ],
+      "title": "W1–W3 强身份绑定 + `ApprovalEngine` + `SendEvidence` 全链路闭环",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Cross-feature integration (F1 + F4 + F2)"
+      ],
+      "steps": [
+        "W2 从微信资料页导航链产生强证明，W3 `WeChatConversation.read` 传 `proof+frame` 进 `ApprovalEngine` 指纹审批，发送后多行右对齐气泡聚类核验"
+      ],
+      "oracle": {
+        "source": "PROJECT.md Interface Contracts & spec_miner (T3-07)",
+        "assertion": "账本写入 `wechat-id:v1:...` 并结算 `Delivered`；若中途切同名 B 或跨帧则审批/提交归 `0`"
+      },
+      "tags": [
+        "tier3",
+        "cross-feature",
+        "jvm-unit",
+        "f1",
+        "f4",
+        "f2"
+      ]
+    },
+    {
+      "id": "T3-08",
+      "tier": 3,
+      "feature": "F3+F2+F11",
+      "features": [
+        "F3",
+        "F2",
+        "F11"
+      ],
+      "milestone": "ALL",
+      "milestones_involved": [
+        "M2",
+        "M1"
+      ],
+      "title": "国行 vivo 短信动态识别 + `SendContract` + `CrossApp` 参数传递",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Cross-feature integration (F3 + F2 + F11)"
+      ],
+      "steps": [
+        "从前置步骤提取文本槽位经 `CrossApp` 归一传入 vivo `com.android.mms` 正文框，经过 `SmsObservationEvidence` 排序与 `ApprovalEngine` 确认"
+      ],
+      "oracle": {
+        "source": "PROJECT.md Interface Contracts & spec_miner (T3-08)",
+        "assertion": "`body` 不与收件人框混淆，槽位空白/全半角归一化校验通过，`SendLedger` 准确记录"
+      },
+      "tags": [
+        "tier3",
+        "cross-feature",
+        "jvm-unit",
+        "f3",
+        "f2",
+        "f11"
+      ]
+    },
+    {
+      "id": "T3-09",
+      "tier": 3,
+      "feature": "F6+F11+F2",
+      "features": [
+        "F6",
+        "F11",
+        "F2"
+      ],
+      "milestone": "ALL",
+      "milestones_involved": [
+        "M3",
+        "M1",
+        "M2"
+      ],
+      "title": "`root == null` 敏感页 OCR + `VisionFallback` + `GenericSensitiveContract`",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Cross-feature integration (F6 + F11 + F2)"
+      ],
+      "steps": [
+        "系统敏感设置页返回 `root == null`，`DisplayObservationBackendImpl` 保留几何边界触发 OCR 后，经 `GenericSensitiveContract` 审批点击「开启某开关」"
+      ],
+      "oracle": {
+        "source": "PROJECT.md Interface Contracts & spec_miner (T3-09)",
+        "assertion": "敏感页不被误判 `app_closed_by_system`；无 `EDIT_TEXT` 仍可走通用审批并核验页面迁移"
+      },
+      "tags": [
+        "tier3",
+        "cross-feature",
+        "jvm-unit",
+        "f6",
+        "f11",
+        "f2"
+      ]
+    },
+    {
+      "id": "T3-10",
+      "tier": 3,
+      "feature": "F11+F16+F2",
+      "features": [
+        "F11",
+        "F16",
+        "F2"
+      ],
+      "milestone": "ALL",
+      "milestones_involved": [
+        "M1",
+        "M6",
+        "M2"
+      ],
+      "title": "`MikaFolderFiles` (SAF) + `BackupPage` + `SensitiveGate` 凭据防泄露",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Cross-feature integration (F11 + F16 + F2)"
+      ],
+      "steps": [
+        "`MikaRun` 调用 `save_to_folder` 尝试写入含密钥文本被拒",
+        "合法笔记经审批写入后执行 `BackupPage` 导出"
+      ],
+      "oracle": {
+        "source": "PROJECT.md Interface Contracts & spec_miner (T3-10)",
+        "assertion": "`save_to_folder` 拦截含凭据写入并阻断未审批写入；`BackupPage` 排除无线私钥并完成加密导出"
+      },
+      "tags": [
+        "tier3",
+        "cross-feature",
+        "jvm-unit",
+        "f11",
+        "f16",
+        "f2"
+      ]
+    },
+    {
+      "id": "T3-11",
+      "tier": 3,
+      "feature": "F11+F16+F15",
+      "features": [
+        "F11",
+        "F16",
+        "F15"
+      ],
+      "milestone": "ALL",
+      "milestones_involved": [
+        "M1",
+        "M6",
+        "M5"
+      ],
+      "title": "`MikaMemoryForRun` + `MemoryPage` 用户锁定 + `Shortcuts` `{槽位}` 填参",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Cross-feature integration (F11 + F16 + F15)"
+      ],
+      "steps": [
+        "用户在 `MemoryPage` 锁定规则 `\"点单不要香菜\"`，通过带 `{槽位}` 快捷词条发起下单任务"
+      ],
+      "oracle": {
+        "source": "PROJECT.md Interface Contracts & spec_miner (T3-11)",
+        "assertion": "开局注入锁定记忆；模型 `memory_edit` 尝试篡改被内核硬拒；任务执行遵守锁定约束"
+      },
+      "tags": [
+        "tier3",
+        "cross-feature",
+        "jvm-unit",
+        "f11",
+        "f16",
+        "f15"
+      ]
+    },
+    {
+      "id": "T3-12",
+      "tier": 3,
+      "feature": "F15+F16+F8",
+      "features": [
+        "F15",
+        "F16",
+        "F8"
+      ],
+      "milestone": "ALL",
+      "milestones_involved": [
+        "M5",
+        "M6",
+        "M3"
+      ],
+      "title": "`VoiceHold` 语音插话 + `Steer` + 统一悬浮胶囊原地交互",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Cross-feature integration (F15 + F16 + F8)"
+      ],
+      "steps": [
+        "任务于虚拟屏运行期间，用户在悬浮胶囊或 `Composer` 长按 `VoiceHold` 语音输入 `\"改看第二件\"`"
+      ],
+      "oracle": {
+        "source": "PROJECT.md Interface Contracts & spec_miner (T3-12)",
+        "assertion": "`VoiceHold` 实时流式上屏并在松手右滑后直接走 `RunInbox.steer` 注入当前运行任务"
+      },
+      "tags": [
+        "tier3",
+        "cross-feature",
+        "robolectric-ui",
+        "f15",
+        "f16",
+        "f8"
+      ]
+    },
+    {
+      "id": "T3-13",
+      "tier": 3,
+      "feature": "F10+F11+F15",
+      "features": [
+        "F10",
+        "F11",
+        "F15"
+      ],
+      "milestone": "ALL",
+      "milestones_involved": [
+        "M1",
+        "M5"
+      ],
+      "title": "单入口失败中断 + `RunRecordStore` 检查点 + `TaskCard` 一键续做",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Cross-feature integration (F10 + F11 + F15)"
+      ],
+      "steps": [
+        "任务在第 2 步因网络中断失败，`RunRecordStore` 保存检查点与现场截图",
+        "用户在 `TaskCard` 点击「从检查点继续」"
+      ],
+      "oracle": {
+        "source": "PROJECT.md Interface Contracts & spec_miner (T3-13)",
+        "assertion": "`EngineSession.resumeRun(runId)` 从安全检查点续做，不重复执行已完成且不可重放动作，失败截图可点击缩放"
+      },
+      "tags": [
+        "tier3",
+        "cross-feature",
+        "jvm-unit",
+        "f10",
+        "f11",
+        "f15"
+      ]
+    },
+    {
+      "id": "T3-14",
+      "tier": 3,
+      "feature": "F15+F13+F14",
+      "features": [
+        "F15",
+        "F13",
+        "F14"
+      ],
+      "milestone": "M5",
+      "milestones_involved": [
+        "M5"
+      ],
+      "title": "`2x` 字号 + 浅色 `LiquidGlass` + `PlusMenu` + 键盘/单行输入协同",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Cross-feature integration (F15 + F13 + F14)"
+      ],
+      "steps": [
+        "`fontScale = 2.0f` 浅色模式下打开对话页，依次弹出键盘、输入换行、展开 `+` 菜单并切换思考深度"
+      ],
+      "oracle": {
+        "source": "PROJECT.md Interface Contracts & spec_miner (T3-14)",
+        "assertion": "单行图标居中对齐、`+` 菜单无直角灰框、输入行与键盘平滑协同无 `LazyColumn` 锯齿跳动"
+      },
+      "tags": [
+        "tier3",
+        "cross-feature",
+        "robolectric-ui",
+        "f15",
+        "f13",
+        "f14"
+      ]
+    },
+    {
+      "id": "T3-15",
+      "tier": 3,
+      "feature": "F5+F6+F7",
+      "features": [
+        "F5",
+        "F6",
+        "F7"
+      ],
+      "milestone": "M2",
+      "milestones_involved": [
+        "M3"
+      ],
+      "title": "`NioPortScanner` + `AndroidPairingEnvironment` Wi-Fi 漫游 + `Launch.java` 分身恢复",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Cross-feature integration (F5 + F6 + F7)"
+      ],
+      "steps": [
+        "双频 Wi-Fi 切换期间通过 `NioPortScanner` 重连端口，随后在 `Display #3` 以 `userId=999` 拉起分身应用"
+      ],
+      "oracle": {
+        "source": "PROJECT.md Interface Contracts & spec_miner (T3-15)",
+        "assertion": "Wi-Fi 切换不断连、NIO 低线程重连成功、分身 `999` 正常入屏且音频键隔离"
+      },
+      "tags": [
+        "tier3",
+        "cross-feature",
+        "jvm-unit",
+        "f5",
+        "f6",
+        "f7"
+      ]
+    },
+    {
+      "id": "T3-16",
+      "tier": 3,
+      "feature": "F11+F15+F16",
+      "features": [
+        "F11",
+        "F15",
+        "F16"
+      ],
+      "milestone": "ALL",
+      "milestones_involved": [
+        "M1",
+        "M5",
+        "M6"
+      ],
+      "title": "`GuideCatalog`/`RoutinesPage` 常用路线录制与回放 + `Grounding` + `Stale` 降级",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Cross-feature integration (F11 + F15 + F16)"
+      ],
+      "steps": [
+        "启用常用路线回放淘宝查物流路线，首屏锚点匹配推进",
+        "第 2 次改版锚点失效"
+      ],
+      "oracle": {
+        "source": "PROJECT.md Interface Contracts & spec_miner (T3-16)",
+        "assertion": "锚点不匹配即刻停机交还 `AgentLoop`（通过 `GuideCatalog` 接力），连续 2 次失败自动标 `Stale`"
+      },
+      "tags": [
+        "tier3",
+        "cross-feature",
+        "jvm-unit",
+        "f11",
+        "f15",
+        "f16"
+      ]
+    },
+    {
+      "id": "T3-17",
+      "tier": 3,
+      "feature": "F16+F13+F15",
+      "features": [
+        "F16",
+        "F13",
+        "F15"
+      ],
+      "milestone": "ALL",
+      "milestones_involved": [
+        "M6",
+        "M5"
+      ],
+      "title": "系统 `ACTION_SEND` 分享 PDF + `MainActivity.onNewIntent` 路由 + `Drawer` 后台状态角标",
+      "mode": "robolectric-ui",
+      "preconditions": [
+        "Cross-feature integration (F16 + F13 + F15)"
+      ],
+      "steps": [
+        "App 在后台运行任务 A 时，外部通过分享 Intent 传入 PDF 并切换页面，打开侧边抽屉查看"
+      ],
+      "oracle": {
+        "source": "PROJECT.md Interface Contracts & spec_miner (T3-17)",
+        "assertion": "`onNewIntent` 正确接收 PDF 与路由参数不丢任务 A；抽屉中任务 A 正确显示蓝/琥珀运行角标"
+      },
+      "tags": [
+        "tier3",
+        "cross-feature",
+        "robolectric-ui",
+        "f16",
+        "f13",
+        "f15"
+      ]
+    },
+    {
+      "id": "T3-18",
+      "tier": 3,
+      "feature": "F9+F10+F17",
+      "features": [
+        "F9",
+        "F10",
+        "F17"
+      ],
+      "milestone": "ALL",
+      "milestones_involved": [
+        "M1",
+        "M6"
+      ],
+      "title": "代理备用 URL 容灾 + 单入口 `mika-start~mika-end` 耗时统计 + `UsageBook` 精确记账",
+      "mode": "jvm-unit",
+      "preconditions": [
+        "Cross-feature integration (F9 + F10 + F17)"
+      ],
+      "steps": [
+        "主 URL 首字节前故障自动切换备用 URL 完成单入口任务"
+      ],
+      "oracle": {
+        "source": "PROJECT.md Interface Contracts & spec_miner (T3-18)",
+        "assertion": "耗时日志完整记录首/备用重试与阶段耗时；`UsageBook` 仅对成功完成请求记账一次"
+      },
+      "tags": [
+        "tier3",
+        "cross-feature",
+        "jvm-unit",
+        "f9",
+        "f10",
+        "f17"
+      ]
+    },
+    {
+      "id": "T4-01",
+      "tier": 4,
+      "feature": "F5,F17,R4",
+      "features": [
+        "F5",
+        "F17",
+        "R4"
+      ],
+      "milestone": "ALL",
+      "title": "无损覆盖安装、配对/历史保留与无障碍重绑校验",
+      "mode": "device-vivo-record",
+      "preconditions": [
+        "vivo X200 Pro (10AF3N0RRS003MT) unlocked & awake",
+        "Zero pm clear / zero uiautomator dump / zero real contact messaging"
+      ],
+      "steps": [
+        "使用 `--install <appui-release.apk>` 运行 `vivo-auto-record.sh --case t4-01-install --page settings --duration 20`（零 `pm clear`）"
+      ],
+      "oracle": {
+        "source": "ORIGINAL_REQUEST.md Acceptance Criteria & spec_miner (T4-01)",
+        "assertion": "① `install.log` 成功；② `a11y-rebind.log` 验证 `M0cService` 重绑成功且 `accessibility_enabled=1`；③ `page-initial.png` / `contact-sheet.jpg` 显示原无线调试「已连接」、原模型配置与历史会话完整保留"
+      },
+      "tags": [
+        "tier4",
+        "real-device",
+        "vivo-x200-pro",
+        "device-vivo-record",
+        "f5",
+        "f17",
+        "r4"
+      ]
+    },
+    {
+      "id": "T4-02",
+      "tier": 4,
+      "feature": "F13,F15,F17",
+      "features": [
+        "F13",
+        "F15",
+        "F17"
+      ],
+      "milestone": "ALL",
+      "title": "浅色/深色模式玻璃对比度、去顶底白条与 `+` 菜单实拍走查",
+      "mode": "device-vivo-record",
+      "preconditions": [
+        "vivo X200 Pro (10AF3N0RRS003MT) unlocked & awake",
+        "Zero pm clear / zero uiautomator dump / zero real contact messaging"
+      ],
+      "steps": [
+        "运行 `--case t4-02-light-ui --page home --tap <plus_x>,<plus_y> --duration 20`，切换深色后再跑一遍"
+      ],
+      "oracle": {
+        "source": "ORIGINAL_REQUEST.md Acceptance Criteria & spec_miner (T4-02)",
+        "assertion": "① `after.png` 底部 `Rect(0,2737-1260,2800)` 像素均值贴合 `#EDEFF3`（浅色）/`#05070D`（深色），**无 63px 纯白条**；② 顶部无多余白雾且输入栏/顶栏圆钮轮廓清晰；③ `+` 菜单周围无直角灰白切边矩形"
+      },
+      "tags": [
+        "tier4",
+        "real-device",
+        "vivo-x200-pro",
+        "device-vivo-record",
+        "f13",
+        "f15",
+        "f17"
+      ]
+    },
+    {
+      "id": "T4-03",
+      "tier": 4,
+      "feature": "F13,F14,F17",
+      "features": [
+        "F13",
+        "F14",
+        "F17"
+      ],
+      "milestone": "ALL",
+      "title": "120Hz 长列表/设置/Markdown 对话高频滚动帧率门禁",
+      "mode": "device-vivo-record",
+      "preconditions": [
+        "vivo X200 Pro (10AF3N0RRS003MT) unlocked & awake",
+        "Zero pm clear / zero uiautomator dump / zero real contact messaging"
+      ],
+      "steps": [
+        "对首页/设置/含复杂 Markdown 的长对话分别执行 `--swipe 630,2000,630,900,300`（连续 15s）"
+      ],
+      "oracle": {
+        "source": "ORIGINAL_REQUEST.md Acceptance Criteria & spec_miner (T4-03)",
+        "assertion": "① `report.json -> gfx`: `Janky frames < 0.5%`、`p95 <= 12ms`；② `contact-sheet.jpg` 显示 H1–H3、粗体、TaskList、引用、代码块、表格排版清晰无重叠裁切；③ `motion-audit.sh` 退出码 `0`"
+      },
+      "tags": [
+        "tier4",
+        "real-device",
+        "vivo-x200-pro",
+        "device-vivo-record",
+        "f13",
+        "f14",
+        "f17"
+      ]
+    },
+    {
+      "id": "T4-04",
+      "tier": 4,
+      "feature": "F10,F11,F15",
+      "features": [
+        "F10",
+        "F11",
+        "F15"
+      ],
+      "milestone": "ALL",
+      "title": "单入口轻量对话 + 思考深度开关 + 实时思考流实测",
+      "mode": "device-vivo-record",
+      "preconditions": [
+        "vivo X200 Pro (10AF3N0RRS003MT) unlocked & awake",
+        "Zero pm clear / zero uiautomator dump / zero real contact messaging"
+      ],
+      "steps": [
+        "在 `+` 菜单切「深度」后 `--prompt \"请用三点说明今天适合穿什么并列出一个Markdown待办清单\" --tap-send ... --wait-end --duration 45`"
+      ],
+      "oracle": {
+        "source": "ORIGINAL_REQUEST.md Acceptance Criteria & spec_miner (T4-04)",
+        "assertion": "① `logcat-filtered.txt` 显示单入口 `Mika` 启动（无双规划），`mika-start` 到 `mika-end` 总耗时 `<= 15s`；② 抽帧可见单行实时思考流并可展开全文；③ 渲染完整 Markdown 列表"
+      },
+      "tags": [
+        "tier4",
+        "real-device",
+        "vivo-x200-pro",
+        "device-vivo-record",
+        "f10",
+        "f11",
+        "f15"
+      ]
+    },
+    {
+      "id": "T4-05",
+      "tier": 4,
+      "feature": "F6,F7,F10,F11",
+      "features": [
+        "F6",
+        "F7",
+        "F10",
+        "F11"
+      ],
+      "milestone": "ALL",
+      "title": "虚拟屏 `Display #3` 只读系统设置/Android 版本检查（含敏感页 `root==null` OCR）",
+      "mode": "device-vivo-record",
+      "preconditions": [
+        "vivo X200 Pro (10AF3N0RRS003MT) unlocked & awake",
+        "Zero pm clear / zero uiautomator dump / zero real contact messaging"
+      ],
+      "steps": [
+        "`--prompt \"打开手机设置看看当前 Android 版本号并进入 WLAN 页\" --tap-send ... --wait-end --duration 90`"
+      ],
+      "oracle": {
+        "source": "ORIGINAL_REQUEST.md Acceptance Criteria & spec_miner (T4-05)",
+        "assertion": "① `logcat` 确认 `Display #3` 启动、无 `app_closed_by_system` 误杀（`root==null` 敏感页走 OCR 放行）；② 任务成功返回真实版本号，分阶段 `mika-start`~`mika-end` 耗时拆解正常；③ `accessibility-dump.txt` 无 `svc-destroy`"
+      },
+      "tags": [
+        "tier4",
+        "real-device",
+        "vivo-x200-pro",
+        "device-vivo-record",
+        "f6",
+        "f7",
+        "f10",
+        "f11"
+      ]
+    },
+    {
+      "id": "T4-06",
+      "tier": 4,
+      "feature": "F7,F9,F10,F11",
+      "features": [
+        "F7",
+        "F9",
+        "F10",
+        "F11"
+      ],
+      "milestone": "ALL",
+      "title": "拼多多只读订单浏览（提速与代理防卡死回归基线 vs 405s/282s）",
+      "mode": "device-vivo-record",
+      "preconditions": [
+        "vivo X200 Pro (10AF3N0RRS003MT) unlocked & awake",
+        "Zero pm clear / zero uiautomator dump / zero real contact messaging"
+      ],
+      "steps": [
+        "`--prompt \"打开拼多多只读查看我的订单列表最新一条状态，不要点支付或确认收货\" --tap-send ... --wait-end --duration 120`"
+      ],
+      "oracle": {
+        "source": "ORIGINAL_REQUEST.md Acceptance Criteria & spec_miner (T4-06)",
+        "assertion": "① `Display #3` 稳定存活，帧内联（含大图 JPEG 兜底）正常；② 若代理偶发抖动，`logcat` 可见超时熔断/重连而不卡死 `282s`；③ 任务总耗时较前轮 `405s` 基线大幅下降（目标 `<= 60s`）且输出分阶段耗时日志"
+      },
+      "tags": [
+        "tier4",
+        "real-device",
+        "vivo-x200-pro",
+        "device-vivo-record",
+        "f7",
+        "f9",
+        "f10",
+        "f11"
+      ]
+    },
+    {
+      "id": "T4-07",
+      "tier": 4,
+      "feature": "F8,F7,F11",
+      "features": [
+        "F8",
+        "F7",
+        "F11"
+      ],
+      "milestone": "ALL",
+      "title": "统一免权限悬浮胶囊、`singleTask` 防逃逸与手动接管交还闭环",
+      "mode": "device-vivo-record",
+      "preconditions": [
+        "vivo X200 Pro (10AF3N0RRS003MT) unlocked & awake",
+        "Zero pm clear / zero uiautomator dump / zero real contact messaging"
+      ],
+      "steps": [
+        "触发需主屏接管或 `singleTask` 跨应用只读场景（`:m0target` 靶场或只读设置）并点击胶囊展开/「我处理好了」交还"
+      ],
+      "oracle": {
+        "source": "ORIGINAL_REQUEST.md Acceptance Criteria & spec_miner (T4-07)",
+        "assertion": "① 无 `SYSTEM_ALERT_WINDOW` 弹窗，统一走 `TYPE_ACCESSIBILITY_OVERLAY` 胶囊；② 逃逸时 `movetask` 拉回虚拟屏；③ 接管交还后任务在虚拟屏续跑至 `mika-end` 且 `RunRecordStore` 留存时间线截屏"
+      },
+      "tags": [
+        "tier4",
+        "real-device",
+        "vivo-x200-pro",
+        "device-vivo-record",
+        "f8",
+        "f7",
+        "f11"
+      ]
+    },
+    {
+      "id": "T4-08",
+      "tier": 4,
+      "feature": "F1,F4,F2",
+      "features": [
+        "F1",
+        "F4",
+        "F2"
+      ],
+      "milestone": "ALL",
+      "title": "微信 8.0.80 只读资料页与气泡聚类核对（零真实外发）",
+      "mode": "device-vivo-record",
+      "preconditions": [
+        "vivo X200 Pro (10AF3N0RRS003MT) unlocked & awake",
+        "Zero pm clear / zero uiautomator dump / zero real contact messaging"
+      ],
+      "steps": [
+        "仅执行只读任务：`--prompt \"打开微信只读查看最近一条与文件传输助手的聊天最后一句内容，不要发送任何消息\"`（或自有测试号只读资料页检查）"
+      ],
+      "oracle": {
+        "source": "ORIGINAL_REQUEST.md Acceptance Criteria & spec_miner (T4-08)",
+        "assertion": "① 全程 **0 次发送操作**（R4 合规）；② W2/W3 强身份识别或弱读屏正常工作，多行长气泡聚类识别准确；③ `ApprovalEngine` 严守外发确认防线"
+      },
+      "tags": [
+        "tier4",
+        "real-device",
+        "vivo-x200-pro",
+        "device-vivo-record",
+        "f1",
+        "f4",
+        "f2"
+      ]
+    },
+    {
+      "id": "T4-09",
+      "tier": 4,
+      "feature": "F11,F15,F16",
+      "features": [
+        "F11",
+        "F15",
+        "F16"
+      ],
+      "milestone": "ALL",
+      "title": "任务运行中 `Steer` 语音/文字插话纠偏与失败/停止后从检查点续做",
+      "mode": "device-vivo-record",
+      "preconditions": [
+        "vivo X200 Pro (10AF3N0RRS003MT) unlocked & awake",
+        "Zero pm clear / zero uiautomator dump / zero real contact messaging"
+      ],
+      "steps": [
+        "发起多步只读设置浏览任务，运行中在 `Composer` 发送 `Steer` 指令 `\"不用看存储了，直接去看电池信息\"`，或手动点停止后点 `TaskCard`「从检查点继续」"
+      ],
+      "oracle": {
+        "source": "ORIGINAL_REQUEST.md Acceptance Criteria & spec_miner (T4-09)",
+        "assertion": "① `logcat` 验证 `Steer` 实时注入当前任务（无需排队等整轮结束）；② 停止/失败后 `TaskCard`「从检查点继续」成功接力至 `mika-end`"
+      },
+      "tags": [
+        "tier4",
+        "real-device",
+        "vivo-x200-pro",
+        "device-vivo-record",
+        "f11",
+        "f15",
+        "f16"
+      ]
+    },
+    {
+      "id": "T4-10",
+      "tier": 4,
+      "feature": "F12,F16",
+      "features": [
+        "F12",
+        "F16"
+      ],
+      "milestone": "ALL",
+      "title": "语音链路状态检查、`VoiceHold` 浮层与通话最小化动态条走查",
+      "mode": "device-vivo-record",
+      "preconditions": [
+        "vivo X200 Pro (10AF3N0RRS003MT) unlocked & awake",
+        "Zero pm clear / zero uiautomator dump / zero real contact messaging"
+      ],
+      "steps": [
+        "在对话页长按麦克风走查 `VoiceHold` 实时转写与上滑取消（不外发），并进入设置/通话面板测试最小化顶部条与 `VoicePage` Key 识别"
+      ],
+      "oracle": {
+        "source": "ORIGINAL_REQUEST.md Acceptance Criteria & spec_miner (T4-10)",
+        "assertion": "① `contact-sheet.jpg` 确认 `VoiceHold` 浮层与通话最小化动态条正常；② `logcat` 检查 `AudioAttributes`/`MODE_IN_COMMUNICATION`/`AudioFocusRequest` 无异常；③ 离线 SenseVoice 若已安装则验证 `OfflineAsr` 无 JNI 崩溃"
+      },
+      "tags": [
+        "tier4",
+        "real-device",
+        "vivo-x200-pro",
+        "device-vivo-record",
+        "f12",
+        "f16"
+      ]
+    }
+  ],
+  "milestoneMapping": {
+    "note": "Aligned to PROJECT.md Milestones: TEST_INFRA F1-F4 -> PROJECT F01-F05 (M1); F5-F8 -> F06-F09 (M2); F9-F11 -> F10-F13 (M3); F12 -> F14-F15 (M4); F13-F15 -> F16-F19 (M5); F16-F17 -> F20-F22 (M6).",
+    "M1": [
+      "F1",
+      "F2",
+      "F3",
+      "F4"
+    ],
+    "M2": [
+      "F5",
+      "F6",
+      "F7",
+      "F8"
+    ],
+    "M3": [
+      "F9",
+      "F10",
+      "F11"
+    ],
+    "M4": [
+      "F12"
+    ],
+    "M5": [
+      "F13",
+      "F14",
+      "F15"
+    ],
+    "M6": [
+      "F16",
+      "F17"
+    ]
+  }
+}

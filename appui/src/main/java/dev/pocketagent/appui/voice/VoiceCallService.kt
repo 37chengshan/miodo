@@ -12,6 +12,8 @@ import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import dev.pocketagent.appui.MainActivity
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * The microphone foreground service: what keeps a voice call alive while the user is in M0 Inbox.
@@ -69,6 +71,20 @@ class VoiceCallService : Service() {
     /** The phone's events. Null until a test or the real `onCreate` installs one. */
     @Volatile private var signals: SystemSignals? = null
 
+    /** Owns audio focus, `MODE_IN_COMMUNICATION` (hardware AEC), and earpiece/speaker/SCO routing. */
+    @Volatile private var audioRouter: CallAudioRouter? = null
+
+    /** Current call audio route (earpiece / speaker / Bluetooth SCO). */
+    val audioRoute: StateFlow<CallAudioRoute>
+        get() = audioRouter?.route ?: DEFAULT_ROUTE_FLOW
+
+    /** Currently available call audio routes. */
+    val availableAudioRoutes: StateFlow<Set<CallAudioRoute>>
+        get() = audioRouter?.availableRoutes ?: DEFAULT_ROUTES_FLOW
+
+    /** Switches call audio route (听筒 / 免提 / 蓝牙 SCO) while the call is active. */
+    fun setAudioRoute(route: CallAudioRoute): Boolean = audioRouter?.setRoute(route) ?: false
+
     /** The permission answer to re-check before every resume. */
     @Volatile private var permissions: VoiceCallService.CallPermissions = VoiceCallService.CallPermissions.System
 
@@ -77,8 +93,18 @@ class VoiceCallService : Service() {
     override fun onCreate() {
         super.onCreate()
         notifications = CallNotifications(this)
+        val router = CallAudioRouter(
+            context = this,
+            onFocusPreempted = { onEvent(MicEvent.PhoneCall) },
+            onRouteChanged = { route, available -> listener?.onAudioRouteChanged(route, available) },
+        )
+        audioRouter = router
         // The real signals; a test replaces this before `onStartCommand` runs.
-        signals = AndroidSystemSignals(this)
+        signals = AndroidSystemSignals(
+            context = this,
+            ownsCommunication = { router.ownsCommunicationMode },
+            hasAudioFocus = { router.hasAudioFocus },
+        )
         listener?.onServiceCreated(this)
     }
 
@@ -141,6 +167,15 @@ class VoiceCallService : Service() {
         }
         lease = claimed
         phase = Phase.Listening
+        val router = audioRouter
+        if (router != null) {
+            if (!router.start()) {
+                Log.w(TAG, "audio focus request denied; ending voice call")
+                stopEverything()
+                return START_NOT_STICKY
+            }
+            listener?.onAudioRouteChanged(router.route.value, router.availableRoutes.value)
+        }
         // Only now: registering before the microphone is ours would let a phone call stop a service
         // that never started.
         signals?.register { event -> onEvent(event) }
@@ -170,6 +205,9 @@ class VoiceCallService : Service() {
             is MicDecision.Pause -> {
                 // A route change is the one pause that lifts itself once the new path settles.
                 if (event is MicEvent.RouteChanged) {
+                    audioRouter?.refreshAvailableRoutes()?.let { available ->
+                        listener?.onAudioRouteChanged(audioRoute.value, available)
+                    }
                     pauses.add(event.javaClass)
                     pause(decision.reason)
                     scheduleRouteSettle(event.javaClass)
@@ -237,6 +275,7 @@ class VoiceCallService : Service() {
         if (!first) return
         // Stop listening to the phone first: a callback delivered during teardown must find nothing.
         signals?.unregister()
+        runCatching { audioRouter?.stop() }
         // Release this call's own lease before the service dies: handing back a *stale* lease would be
         // refused by MicOwner and would leave the bar locked out until the process restarted.
         lease?.let { owner.release(it) }
@@ -254,6 +293,7 @@ class VoiceCallService : Service() {
         ending = true
         // Idempotent, and the pair to `register`: a receiver that outlives the service keeps it alive.
         signals?.unregister()
+        runCatching { audioRouter?.stop() }
         lease?.let { owner.release(it) }
         lease = null
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
@@ -274,6 +314,8 @@ class VoiceCallService : Service() {
         const val NOTIFICATION_ID = 0x5643414c
         const val ACTION_END = "dev.pocketagent.appui.voice.END"
         const val EXTRA_LOCALE = "locale"
+        private val DEFAULT_ROUTE_FLOW = MutableStateFlow(CallAudioRoute.Speaker)
+        private val DEFAULT_ROUTES_FLOW = MutableStateFlow(setOf(CallAudioRoute.Earpiece, CallAudioRoute.Speaker))
 
         /**
          * The controller half, installed by whoever owns the call (the panel, or a test).
@@ -379,6 +421,9 @@ class VoiceCallService : Service() {
 
         /** For a panel that wants to show why it is paused. */
         fun onStateChanged(phase: Phase, reason: String?) = Unit
+
+        /** Active call audio route or available routes changed (听筒 / 免提 / 蓝牙 SCO). */
+        fun onAudioRouteChanged(route: CallAudioRoute, available: Set<CallAudioRoute>) = Unit
     }
 }
 

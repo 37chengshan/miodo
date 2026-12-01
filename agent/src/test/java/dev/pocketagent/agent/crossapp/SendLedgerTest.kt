@@ -394,4 +394,97 @@ class SendLedgerTest {
         )
         assertTrue(!ledger().conflicts(draft))
     }
+
+    @Test
+    fun emptyBodyKeyBlockingRecordDoesNotDeadlockOtherAppsOrMessages() {
+        var fakeNow = now
+        val ledger = SendLedger(store, { fakeNow })
+        // Simulate legacy/unrecoverable record with empty bodyKey (`record(key, DeliveryResult.Unknown)` without draft).
+        assertTrue(ledger.record("legacy-run:ap-legacy", DeliveryResult.Unknown))
+        assertTrue(ledger.unconfirmed().contains("legacy-run:ap-legacy"))
+
+        // Other apps and other messages must NOT be globally deadlocked.
+        val otherDraft = approved(runId = "run-2", approvalId = "ap-2", body = "正常消息")
+        assertFalse(ledger.conflicts(otherDraft))
+        assertTrue(ledger.beginDispatch(otherDraft, ApprovalOrigin.Owner) is SendLedger.DispatchBegin.Recorded)
+
+        // Legacy empty-bodyKey record remains in unconfirmed until resolved by owner.
+        assertTrue(ledger.unconfirmed().contains("legacy-run:ap-legacy"))
+    }
+
+    @Test
+    fun settledRecordsOlderThan30DaysArePrunedWhileBlockingRecordsArePreserved() {
+        var fakeNow = now
+        val ledger = SendLedger(store, { fakeNow })
+        val oldDelivered = approved(runId = "run-old-del", approvalId = "ap-old-del", body = "旧消息1")
+        val oldNotSent = approved(runId = "run-old-ns", approvalId = "ap-old-ns", body = "旧消息2")
+        val oldUnknown = approved(runId = "run-old-unk", approvalId = "ap-old-unk", body = "未确认旧消息")
+
+        assertTrue(ledger.beginDispatch(oldDelivered) is SendLedger.DispatchBegin.Recorded)
+        assertTrue(ledger.record(oldDelivered.ledgerKey, DeliveryResult.Delivered, oldDelivered))
+        assertTrue(ledger.beginDispatch(oldNotSent) is SendLedger.DispatchBegin.Recorded)
+        assertTrue(ledger.record(oldNotSent.ledgerKey, DeliveryResult.NotSent, oldNotSent))
+        assertTrue(ledger.beginDispatch(oldUnknown) is SendLedger.DispatchBegin.Recorded)
+        assertTrue(ledger.record(oldUnknown.ledgerKey, DeliveryResult.Unknown, oldUnknown))
+
+        // Advance clock by 31 days.
+        fakeNow += 31L * 24 * 60 * 60 * 1000
+        val fresh = approved(runId = "run-new", approvalId = "ap-new", body = "新消息")
+        assertTrue(ledger.beginDispatch(fresh, ApprovalOrigin.Owner) is SendLedger.DispatchBegin.Recorded)
+
+        assertNull("delivered >30d should be pruned", ledger.state(oldDelivered.ledgerKey))
+        assertNull("not_sent >30d should be pruned", ledger.state(oldNotSent.ledgerKey))
+        assertEquals(SendLedger.State.Settled(DeliveryResult.Unknown), ledger.state(oldUnknown.ledgerKey))
+        assertTrue(ledger.unconfirmed().contains(oldUnknown.ledgerKey))
+    }
+
+    @Test
+    fun resolveUnrecoverableFromOwnerUnlocksMissingSnapshotRecordAfterOwnerReview() {
+        val ledger = ledger()
+        val recovery = PendingSendRecovery(ledger)
+        val stuck = approved(runId = "run-stuck", approvalId = "ap-stuck", body = "卡住的消息")
+        assertTrue(ledger.beginDispatch(stuck) is SendLedger.DispatchBegin.Recorded)
+        assertNull(recovery.snapshot(stuck.ledgerKey))
+
+        // Passing Unknown must not clear a lock.
+        assertFalse(recovery.resolveUnrecoverableFromOwner(stuck.ledgerKey, DeliveryResult.Unknown))
+        assertTrue(recovery.blocks(stuck.copy(runId = "run-retry", approvalId = "ap-retry")))
+
+        // Owner confirms it was not sent -> unlocks future sends and records OwnerReview source.
+        assertTrue(recovery.resolveUnrecoverableFromOwner(stuck.ledgerKey, DeliveryResult.NotSent))
+        assertFalse(recovery.blocks(stuck.copy(runId = "run-retry", approvalId = "ap-retry")))
+        assertEquals(SendLedger.ResolutionSource.OwnerReview, ledger.resolutionSourceOf(stuck.ledgerKey))
+    }
+
+    @Test
+    fun unrecoverablePendingListsStuckRecordsRequiresOwnerConfirmationAndPrunesOrphanedApprovingAfter30Days() {
+        var fakeNow = now
+        val store = MemoryKeyValueStore()
+        val ledger = SendLedger(store, clock = { fakeNow })
+        val recovery = PendingSendRecovery(ledger)
+
+        val orphanedApproving = approved(runId = "run-appr", approvalId = "ap-appr", body = "未发送的审批")
+        assertTrue(ledger.approvalSnapshot(orphanedApproving, ApprovalOrigin.Owner))
+
+        val stuck = approved(runId = "run-stuck-2", approvalId = "ap-stuck-2", body = "待主人确认")
+        assertTrue(ledger.beginDispatch(stuck, ApprovalOrigin.Owner) is SendLedger.DispatchBegin.Recorded)
+        val pendingList = recovery.unrecoverablePending()
+        assertEquals(1, pendingList.size)
+        assertEquals(stuck.ledgerKey, pendingList.single().key)
+        assertEquals(SendLedger.State.Dispatching, pendingList.single().state)
+
+        // Missing owner confirmation must refuse unlocking.
+        assertFalse(recovery.resolveUnrecoverableFromOwner(stuck.ledgerKey, DeliveryResult.NotSent, ownerConfirmed = false))
+        assertTrue(recovery.blocks(stuck.copy(runId = "run-retry-2", approvalId = "ap-retry-2")))
+
+        // Advance >30 days and trigger prune via beginDispatch: orphaned Approving is pruned while blocking Dispatching survives.
+        fakeNow += 31L * 24 * 60 * 60 * 1000
+        val fresh = approved(runId = "run-fresh", approvalId = "ap-fresh", body = "另一条新消息")
+        assertTrue(ledger.beginDispatch(fresh, ApprovalOrigin.Owner) is SendLedger.DispatchBegin.Recorded)
+        assertNull("orphaned Approving >30d should be pruned", ledger.state(orphanedApproving.ledgerKey))
+        assertEquals(SendLedger.State.Dispatching, ledger.state(stuck.ledgerKey))
+
+        assertTrue(recovery.resolveUnrecoverableFromOwner(stuck.ledgerKey, DeliveryResult.NotSent, ownerConfirmed = true))
+        assertTrue(recovery.unrecoverablePending().none { it.key == stuck.ledgerKey })
+    }
 }

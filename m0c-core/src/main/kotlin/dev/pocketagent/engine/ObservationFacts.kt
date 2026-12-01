@@ -44,6 +44,63 @@ object ObservationFacts {
     fun foregroundPackage(observation: Observation): String? =
         foregroundWindow(observation)?.pkg
 
+    /**
+     * Shared weak-tree OCR admission predicate used by both [ApprovalEngine] and `OcrObservation`/`ScreenObservationMedia`.
+     *
+     * Allows OCR enrichment when the tree is empty or contains at most 2 unlabeled/empty decorative nodes.
+     */
+    fun isWeakTreeForOcr(observation: Observation): Boolean =
+        !observation.blockedApp && (
+            observation.elements.isEmpty() ||
+                (observation.elements.size <= 2 &&
+                    observation.elements.none { !it.label.isNullOrBlank() || !it.value.isNullOrBlank() })
+            )
+
+    /** Canonical SHA-256 identity hash of the foreground window for [dev.pocketagent.contracts.ApprovalContract.GenericSensitiveAction]. */
+    fun windowIdentityHash(observation: Observation): String {
+        val window = foregroundWindow(observation)
+        val canonical = if (window == null) {
+            "none:${observation.displayId}"
+        } else {
+            "pkg=${window.pkg};win=${window.windowId};act=${window.activity.orEmpty()};disp=${window.displayId}"
+        }
+        return EffectDigests.sha256(canonical)
+    }
+
+    /**
+     * Checks whether the target [WindowType.APPLICATION] window is occluded by any window stacked above it
+     * (system dialogs, accessibility overlays, owned windows, another app window, or an overlapping IME).
+     */
+    fun isTargetWindowOccluded(
+        observation: Observation,
+        targetPkg: String,
+        targetWindowId: Int,
+        targetBounds: dev.pocketagent.contracts.Bounds? = null,
+    ): Boolean {
+        if (observation.windows.isEmpty()) return false
+        val fw = foregroundWindow(observation) ?: return true
+        if (fw.pkg != targetPkg || fw.ownedByUs) return true
+        if (targetWindowId > 0 && fw.windowId != targetWindowId) return true
+        val fwIndex = observation.windows.lastIndexOf(fw)
+        if (fwIndex < 0) return true
+        for (i in (fwIndex + 1) until observation.windows.size) {
+            val above = observation.windows[i]
+            when (above.type) {
+                WindowType.SYSTEM,
+                WindowType.ACCESSIBILITY_OVERLAY,
+                WindowType.APPLICATION,
+                -> return true
+                WindowType.INPUT_METHOD -> {
+                    val imeBounds = above.bounds
+                    if (imeBounds == null || targetBounds == null || SensitivityRules.intersects(imeBounds, targetBounds)) {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
     fun recipient(observation: Observation, pkg: String, recipientRef: String?): String? {
         if (recipientRef.isNullOrBlank()) return null
         return observation.elements.firstOrNull {
@@ -112,15 +169,20 @@ object ObservationFacts {
             dev.pocketagent.contracts.ActionParams.LongPress,
             dev.pocketagent.contracts.ActionParams.DoubleTap,
             -> elementsMatching(request, observation)
-            is dev.pocketagent.contracts.ActionParams.TapAt -> observation.elements
-                .lastOrNull {
-                    // S3: bounds are only meaningful within their own display. Without this, a tap at (x, y) on
-                    // display 0 could resolve to whatever happened to sit at the same coordinates on display 4.
+            is dev.pocketagent.contracts.ActionParams.TapAt -> {
+                // C4: match SensitivityRules.classifyPointTap — filter by displayId and target pkg,
+                // prefer actionable controls, and break ties by smallest bounding area.
+                val hits = observation.elements.filter {
                     it.displayId == request.target.displayId &&
+                        (request.target.pkg.isBlank() || it.pkg == request.target.pkg) &&
                         it.visible &&
                         params.x >= it.bounds.left && params.x < it.bounds.right &&
                         params.y >= it.bounds.top && params.y < it.bounds.bottom
                 }
+                hits.filter { it.actionable }.ifEmpty { hits }.minByOrNull {
+                    (it.bounds.right - it.bounds.left).toLong() * (it.bounds.bottom - it.bounds.top)
+                }
+            }
 
             // A swipe names no ref; what it touches is the control under the finger when it lands. The same choice
             // [SensitivityRules] judges it by (the smallest control there), so an approval is bound to exactly what

@@ -66,4 +66,15 @@
     <string name="vd_pair_not_connected_hint">回喵办的无线调试页点「重新连接」</string>
     <string name="vd_pair_connected">已连上，可以开始用了</string>
     <string name="vd_pair_connected_hint">虚拟屏可以用了</string>
+    <string name="capsule_hand_back">我处理好了</string>
+    <string name="capsule_pause">暂停</string>
+    <string name="capsule_resume">继续</string>
+    <string name="capsule_screenshot">截屏</string>
+    <string name="capsule_steer">插话</string>
+    <string name="capsule_queue">排队</string>
+    <string name="capsule_input_hint">补充指令或插话…</string>
+    <string name="capsule_send">发送</string>
+    <string name="capsule_collapse">收起</string>
+    <string name="capsule_paused_label">已暂停</string>
+    <string name="capsule_takeover_label">等待处理</string>
 </resources>

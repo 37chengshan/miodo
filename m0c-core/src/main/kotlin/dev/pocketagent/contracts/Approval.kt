@@ -78,7 +78,35 @@ data class Approval(
      * path keeps the send card it always showed.
      */
     val isSend: Boolean = true,
+    /**
+     * Which approval & post-dispatch verification contract this ticket carries.
+     *
+     * Defaults to [ApprovalContract.Send] so existing callers remain source-compatible while non-chat sensitive
+     * actions (e-commerce checkout, settings destructive taps, unlabeled icon taps) bind target/window/screen state
+     * via [ApprovalContract.GenericSensitiveAction] instead of failing `effect_unobservable`.
+     */
+    val contract: ApprovalContract = ApprovalContract.Send,
 ) {
     /** True when the monotonic TTL has elapsed at [nowElapsed]. */
     fun isExpired(nowElapsed: Long): Boolean = nowElapsed >= ttlElapsed
+}
+
+/** Verification contract bound into an [Approval] ticket. */
+sealed interface ApprovalContract {
+    /** Messaging/submit contract: requires conversation recipient/body or editor submit effect. */
+    data object Send : ApprovalContract
+
+    /** Non-chat sensitive action contract: binds target description, bounds, foreground window hash, and pre-screen signature. */
+    data class GenericSensitiveAction(
+        val targetDescription: String,
+        val targetBounds: Bounds,
+        val windowIdentityHash: String,
+        val beforeScreenSignature: String,
+        val targetHint: String? = null,
+        val targetStateDescription: String? = null,
+        val targetEnabled: Boolean = true,
+    ) : ApprovalContract
+
+    /** Outward system intent contract. */
+    data object SystemIntent : ApprovalContract
 }

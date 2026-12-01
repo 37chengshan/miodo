@@ -105,6 +105,10 @@ data class RunDiagnostic(
     val evidence: EvidenceDiagnostic = EvidenceDiagnostic(),
     /** Present only when the adapter set it; written only with [DiagnosticExport.buildExport]'s includeContent. */
     val taskText: String? = null,
+    /** F11: stage-by-stage timing breakdown (ms) for Mika single-entry diagnostics. */
+    val llmTotalMs: Long? = null,
+    val actionWaitTotalMs: Long? = null,
+    val stageTimings: Map<String, Long> = emptyMap(),
 )
 
 /**
@@ -228,6 +232,13 @@ object DiagnosticExport {
                 put("export", run.evidence.export)
                 put("screenFrames", run.evidence.screenFrames)
             })
+            run.llmTotalMs?.let { put("llmTotalMs", it) }
+            run.actionWaitTotalMs?.let { put("actionWaitTotalMs", it) }
+            if (run.stageTimings.isNotEmpty()) {
+                put("stageTimings", JSONObject().apply {
+                    run.stageTimings.forEach { (k, v) -> put(scrub(k), v) }
+                })
+            }
         })
     }
 

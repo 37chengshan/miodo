@@ -73,9 +73,15 @@ class ThinkingGateTest {
         compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithText("Thinking", useUnmergedTree = true).assertExists()
         compose.onNodeWithText(" · 2s", useUnmergedTree = true).assertExists()
-        // Grok reference (tt 11-29): live is one line, its newest sentence beside the head.
-        compose.onNodeWithText(ThinkText.latest(reasoning)!!, useUnmergedTree = true).assertExists()
-        compose.onNode(hasClickAction()).assertDoesNotExist()
+        val head = compose.onNode(hasText("Thinking", substring = true) and hasClickAction(), useUnmergedTree = false)
+        head.performClick()
+        compose.mainClock.advanceTimeBy(300)
+        compose.waitForIdle()
+        compose.onNodeWithText("Only M0 Inbox", substring = true).assertExists()
+        head.performClick()
+        compose.mainClock.advanceTimeBy(1500)
+        compose.waitForIdle()
+        compose.onNodeWithText("Only M0 Inbox", substring = true).assertDoesNotExist()
     }
 
     /** Real plans can think for under two seconds: the first words must not wait for a once-a-second tick. */

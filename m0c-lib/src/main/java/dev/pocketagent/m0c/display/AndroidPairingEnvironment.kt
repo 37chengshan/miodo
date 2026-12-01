@@ -59,10 +59,15 @@ class AndroidPairingEnvironment(private val context: Context) : PairingEnvironme
         val connectivity = app.getSystemService(ConnectivityManager::class.java)
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) = onWifiAvailable()
-            override fun onLost(network: Network) = onWifiLost()
+            override fun onLost(network: Network) {
+                if (WifiLossGuard.shouldNotifyLost(hasOtherActiveWifi(connectivity, network))) {
+                    onWifiLost()
+                }
+            }
         }
         val request = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .build()
         runCatching { connectivity?.registerNetworkCallback(request, callback) }
             .onFailure { Log.w(TAG, "wifi callback refused: ${it.javaClass.simpleName}") }
@@ -77,9 +82,26 @@ class AndroidPairingEnvironment(private val context: Context) : PairingEnvironme
         runCatching { Settings.Global.getInt(context.applicationContext.contentResolver, WIFI_DEBUGGING, 0) == 1 }
             .getOrDefault(true)
 
+    private fun hasOtherActiveWifi(connectivity: ConnectivityManager?, lost: Network): Boolean {
+        if (connectivity == null) return false
+        return runCatching {
+            @Suppress("DEPRECATION")
+            connectivity.allNetworks.any { net ->
+                net != lost &&
+                    connectivity.getNetworkCapabilities(net)
+                        ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            }
+        }.getOrDefault(false)
+    }
+
     private companion object {
         const val TAG = "M0C-VD-LINK"
         /** The setting Android's own wireless-debugging switch writes. */
         const val WIFI_DEBUGGING = "adb_wifi_enabled"
     }
+}
+
+/** Pure JVM guard that ignores transient `onLost` callbacks when another Wi-Fi network remains active (e.g. roaming). */
+object WifiLossGuard {
+    fun shouldNotifyLost(otherActiveWifiPresent: Boolean): Boolean = !otherActiveWifiPresent
 }

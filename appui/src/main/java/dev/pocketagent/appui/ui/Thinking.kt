@@ -57,6 +57,29 @@ internal object StatusWords {
     }
 }
 
+/** How the live / completed reasoning stream is displayed in chat rows. */
+enum class ReasoningDisplayMode(val wire: String) {
+    SingleLineTicker("ticker"),
+    Expanded("expanded"),
+    Compact("compact");
+
+    companion object {
+        const val PREFS = "miodo_ui_prefs"
+        const val KEY = "reasoning_display_mode"
+
+        fun fromWire(wire: String?): ReasoningDisplayMode =
+            entries.firstOrNull { it.wire == wire } ?: SingleLineTicker
+
+        fun read(context: android.content.Context): ReasoningDisplayMode =
+            fromWire(context.applicationContext.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).getString(KEY, null))
+
+        fun write(context: android.content.Context, mode: ReasoningDisplayMode) {
+            context.applicationContext.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+                .edit().putString(KEY, mode.wire).apply()
+        }
+    }
+}
+
 /** What the reasoning ticker shows: the newest finished sentence, or the tail of the first one still being written. */
 internal object ThinkText {
     private val enders = charArrayOf('。', '！', '？', '.', '!', '?', '\n', '；', ';')
@@ -99,8 +122,22 @@ fun ThoughtRow(
     liveLabel: String? = null,
     /** What the live sphere does (thinking / a step under way / waiting on the owner). */
     liveMode: DotMode = DotMode.Thinking,
+    /** Optional display mode override (single-line ticker / default expanded / compact steps only). */
+    displayMode: ReasoningDisplayMode? = null,
 ) {
     val t = tint
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val storedDisplayMode = remember(ctx) { ReasoningDisplayMode.read(ctx) }
+    var prefDisplayMode by remember(storedDisplayMode) { mutableStateOf(storedDisplayMode) }
+    androidx.compose.runtime.DisposableEffect(ctx) {
+        val prefs = ctx.applicationContext.getSharedPreferences(ReasoningDisplayMode.PREFS, android.content.Context.MODE_PRIVATE)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == ReasoningDisplayMode.KEY) prefDisplayMode = ReasoningDisplayMode.read(ctx)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val liveModePref = displayMode ?: prefDisplayMode
     val live = endedAt == null
     val hasText = text.isNotBlank()
     var userExpansion by rememberSaveable(startedAt) { mutableStateOf<Boolean?>(null) }
@@ -111,9 +148,10 @@ fun ThoughtRow(
         if (endedAt != null) { secs = ThinkText.seconds(startedAt, endedAt); return@LaunchedEffect }
         while (true) { secs = ThinkText.seconds(startedAt, now()); delay(1000 - (now() - startedAt) % 1000) } // clock: the seconds counter
     }
-    // Grok reference (tt 11-29): one quiet line in both states, no panel; the reasoning opens under it on a tap.
-    val canOpen = !live && hasText
-    val panel = canOpen && (userExpansion ?: expandedByDefault ?: false)
+    // F19: allow click-to-expand both while live (streaming thought) and after completion whenever text exists.
+    val canOpen = hasText && liveModePref != ReasoningDisplayMode.Compact
+    val defaultOpen = expandedByDefault ?: (liveModePref == ReasoningDisplayMode.Expanded)
+    val panel = canOpen && (userExpansion ?: defaultOpen)
     val shownLabel = stringResource(R.string.think_open_label)
     val hiddenLabel = stringResource(R.string.think_close_label)
     val openState = stringResource(R.string.think_state_open)
@@ -138,7 +176,8 @@ fun ThoughtRow(
                     // tt 11-29 (Grok): no blue in the status line. The verb in grey under a neutral glint, the detail
                     // (step target / newest sentence) in reading ink, regular 15sp; a 16dp ink mark 8dp before it.
                     ThinkingDots(t.label, Modifier.padding(end = 8.dp), size = 18.dp, mode = liveMode)
-                    val (verb, detail) = StatusWords.split(liveLabel) ?: (stringResource(R.string.think_live) to (if (liveLabel == null) ThinkText.latest(text) else null))
+                    val streamDetail = if (liveLabel == null && liveModePref != ReasoningDisplayMode.Compact) ThinkText.latest(text) else null
+                    val (verb, detail) = StatusWords.split(liveLabel) ?: (stringResource(R.string.think_live) to streamDetail)
                     BasicText(verb, Modifier.shimmer(t.label), maxLines = 1, style = style.copy(color = t.secondaryLabel))
                     detail?.let { BasicText(it, Modifier.padding(start = 6.dp).weight(1f, fill = false), style = style.copy(color = t.label), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
                     if (timed) BasicText(" · " + stringResource(R.string.think_secs, secs), style = style.copy(color = t.secondaryLabel))

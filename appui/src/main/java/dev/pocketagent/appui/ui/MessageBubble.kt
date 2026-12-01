@@ -156,6 +156,10 @@ internal fun Bubble(
     streaming: Boolean = false,
     /** Ask the owner's sentence (this one, or the one this reply answered) again; null leaves it off the menu. */
     onAskAgain: (() -> Unit)? = null,
+    /** Put the owner's own sentence back into the composer for editing and resending. */
+    onEditAndResend: (() -> Unit)? = null,
+    /** Save the prompt directly as a shortcut on the Home page. */
+    onSaveAsShortcut: (() -> Unit)? = null,
 ) {
     val t = tint
     val near = if (joinAbove) JOIN_R else BUBBLE_R
@@ -191,7 +195,7 @@ internal fun Bubble(
             }
         }
     }
-    val actions = remember(text, onReply, onAskAgain) {
+    val actions = remember(text, onReply, onAskAgain, onEditAndResend, onSaveAsShortcut) {
         BubbleActions(
             reply = onReply,
             copy = {
@@ -199,8 +203,10 @@ internal fun Bubble(
                 haptics.performHapticFeedback(HapticFeedbackType.Confirm)
             },
             selectText = { selecting = true },
+            editAndResend = if (outgoing) onEditAndResend else null,
             askAgain = onAskAgain,
             readAloud = if (outgoing) null else ({ ReadAloud.toggle(ctxNow, text) }),
+            saveAsShortcut = if (outgoing) onSaveAsShortcut else null,
             share = {
                 runCatching {
                     val i = android.content.Intent(android.content.Intent.ACTION_SEND)
@@ -221,7 +227,7 @@ internal fun Bubble(
             )
         }) {
             Box {
-                MenuScrim(menu, bubbleAt, cornerDp = BUBBLE_R.value, dark = t.dark) { menu = false }
+                MenuScrim(menu, BubbleMenu.sampleHoleBounds { bubbleAt }, cornerDp = BUBBLE_R.value, dark = t.dark) { menu = false }
                 if (onReply != null || actions.copy != null) MenuPopup(
                     visible = menu,
                     onDismissRequest = { menu = false },
@@ -238,7 +244,7 @@ internal fun Bubble(
                         val y = if (under + popup.height <= window.height) under else (top - popup.height - dpPx(Space.s)).coerceAtLeast(0)
                         IntOffset(x, y)
                     },
-                ) { BubbleMenu(actions, onDismiss = { menu = false }) }
+                ) { BubbleMenu(actions, outgoing = outgoing, onDismiss = { menu = false }) }
                 Column(horizontalAlignment = if (outgoing) Alignment.End else Alignment.Start) {
                     if (quote != null) {
                         Row(
@@ -261,7 +267,7 @@ internal fun Bubble(
                     }
                     Box {
                         val chrome = Modifier.graphicsLayer { scaleX = sink; scaleY = sink }
-                            .semantics { if (outgoing || onReply != null) customActions = accessibilityActions(actions, { menu = false }) }
+                            .semantics { if (outgoing || onReply != null) customActions = accessibilityActions(actions, { menu = false }, ctxNow) }
                             .combinedClickable(
                                 remember { MutableInteractionSource() },
                                 null,
@@ -276,8 +282,8 @@ internal fun Bubble(
                             .padding(horizontal = if (outgoing) 14.dp else 4.dp, vertical = if (outgoing) 10.dp else 2.dp)
                         // Figma A (tt 11-28): the agent's reply is Markdown — lists, tables, code, links; yours stays plain.
                         if (outgoing) BasicText(AnnotatedString(text), chrome,
-                            style = TextStyle(color = t.greetingInk, fontSize = 16.sp, lineHeight = 22.sp))
-                        else MarkdownReply(text, streaming, chrome)
+                            style = TextStyle(color = t.greetingInk, fontSize = 16.sp, lineHeight = 25.sp))
+                        else MarkdownReply(text, streaming, chrome, containerGround = t.page)
                     }
                 }
             }
@@ -333,6 +339,7 @@ internal fun Pictures(pics: List<ImageBitmap>) {
  * The assistant's reply as shown: paired `**…**` becomes bold.
  * Copy uses the raw text, not this formatted AnnotatedString.
  */
+@Deprecated("Superseded by MarkdownModel / MarkdownReply; retained for legacy ChatReplyFormatTest compatibility.")
 internal fun formatAssistantText(raw: String): AnnotatedString =
     buildAnnotatedString {
         var i = 0

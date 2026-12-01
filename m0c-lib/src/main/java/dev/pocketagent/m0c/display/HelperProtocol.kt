@@ -96,6 +96,18 @@ object HelperProtocol {
         /** `ERROR …` / `STREAM_FAILED …` / `LAUNCH_FAILED …` — a refusal with the helper's words. */
         data class Failed(val detail: String) : Reply
 
+        /** `MOVETASK_OK <taskId> <displayId>` — binder `moveRootTaskToDisplay` succeeded. */
+        data class MoveTaskOk(val taskId: Int, val displayId: Int) : Reply
+
+        /** `MOVETASK_ERR <reason>` — binder `moveRootTaskToDisplay` refused or threw. */
+        data class MoveTaskErr(val detail: String) : Reply
+
+        /** `TASK id=<n> display=<d> user=<u> pkg=<pkg>` — one root task from `list-tasks`. */
+        data class ListedTask(val id: Int, val displayId: Int, val userId: Int, val pkg: String?) : Reply
+
+        /** `LISTTASKS_END` — end of `list-tasks` output. */
+        data object ListTasksEnd : Reply
+
         /** Anything else: unknown to this version, so callers must treat it as a failure. */
         data class Unexpected(val line: String) : Reply
     }
@@ -118,6 +130,23 @@ object HelperProtocol {
         if (text == "NOFRAME") return Reply.NoFrame
         if (text == "KEYFRAME") return Reply.KeyFrame
         if (text == "FRAMEB64_END") return Reply.FrameB64End
+        if (text == "LISTTASKS_END") return Reply.ListTasksEnd
+        if (text.startsWith("MOVETASK_OK ")) {
+            val parts = text.removePrefix("MOVETASK_OK ").trim().split(Regex("""\s+"""))
+            val taskId = parts.getOrNull(0)?.toIntOrNull()
+            val dispId = parts.getOrNull(1)?.toIntOrNull()
+            return if (taskId != null && dispId != null) Reply.MoveTaskOk(taskId, dispId) else Reply.Failed("bad_movetask_ok")
+        }
+        if (text.startsWith("MOVETASK_ERR ")) {
+            return Reply.MoveTaskErr(text.removePrefix("MOVETASK_ERR ").trim())
+        }
+        if (text.startsWith("TASK ")) {
+            val id = Regex("""\bid=(\d+)""").find(text)?.groupValues?.get(1)?.toIntOrNull()
+            val disp = Regex("""\bdisplay=(-?\d+)""").find(text)?.groupValues?.get(1)?.toIntOrNull()
+            val user = Regex("""\buser=(-?\d+)""").find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            val pkg = Regex("""\bpkg=(\S+)""").find(text)?.groupValues?.get(1)?.takeIf { it != "-" }
+            return if (id != null && disp != null) Reply.ListedTask(id, disp, user, pkg) else Reply.Failed("bad_task_line")
+        }
         if (text.startsWith("FRAMEB64_BEGIN ")) {
             val parts = text.split(' ')
             val byteCount = parts.getOrNull(1)?.toIntOrNull()
@@ -224,6 +253,9 @@ object HelperProtocol {
 
     const val STOP_COMMAND: String = "stop"
     const val STREAM_STOP_COMMAND: String = "streamstop"
+    const val LIST_TASKS_COMMAND: String = "list-tasks"
+
+    fun moveTaskCommand(taskId: Int, displayId: Int): String = "movetask $taskId $displayId"
 
     /**
      * A frame header read off the stream, or null when the bytes cannot be trusted.

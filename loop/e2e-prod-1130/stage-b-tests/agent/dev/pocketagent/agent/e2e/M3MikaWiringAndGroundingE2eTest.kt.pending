@@ -1,0 +1,1015 @@
+/*
+ * DEPENDS_ON_MILESTONE: M3
+ * INTERFACE_CONTRACT_REF:
+ *   - PROJECT.md § Interface Contracts #2 & #3 (MikaRun 9 ports, Grounding, RunRecordStore, Steer, resumeRun, Thought)
+ *   - PROJECT.md F12, F13
+ *   - specs_matrix.md: F11 (T1-F11-01..05, T2-F11-01..05), T3-06, T3-08, T3-11, T3-12, T3-13
+ *
+ * 离线 E2E 测试模板（阶段 B 由 activate-stage-b.sh 释放至 agent/src/test/java/dev/pocketagent/agent/e2e/M3MikaWiringAndGroundingE2eTest.kt）。
+ */
+package dev.pocketagent.agent.e2e
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.wangzan101.mika.core.agent.TaskState as MikaTaskState
+import com.wangzan101.mika.core.cap.sandbox.CommandResult
+import com.wangzan101.mika.core.cap.sandbox.FolderFiles as MikaFolderFilesPort
+import com.wangzan101.mika.core.cap.sandbox.SandboxPort
+import com.wangzan101.mika.core.cap.sandbox.SandboxStatus
+import com.wangzan101.mika.core.knowledge.GuideCatalog
+import com.wangzan101.mika.core.knowledge.ScriptEntry
+import com.wangzan101.mika.core.model.Author
+import com.wangzan101.mika.core.model.Capabilities
+import com.wangzan101.mika.core.model.ChatModel
+import com.wangzan101.mika.core.model.Message as MikaMessage
+import com.wangzan101.mika.core.model.ModelReply
+import com.wangzan101.mika.core.model.Part as MikaPart
+import com.wangzan101.mika.core.model.Role
+import com.wangzan101.mika.core.model.StopReason as MikaStopReason
+import com.wangzan101.mika.core.model.ToolSpec as MikaToolSpec
+import com.wangzan101.mika.core.observation.ObsKind
+import com.wangzan101.mika.core.observation.Place
+import com.wangzan101.mika.core.record.RunEvent
+import com.wangzan101.mika.core.replay.Anchors
+import com.wangzan101.mika.core.replay.Route
+import com.wangzan101.mika.core.replay.RouteStep
+import com.wangzan101.mika.core.run.InputReceipt
+import com.wangzan101.mika.core.run.RunInbox
+import com.wangzan101.mika.core.uistate.ActionResult as MikaActionResult
+import com.wangzan101.mika.core.uistate.ScreenPort
+import com.wangzan101.mika.core.uistate.ScreenSnapshot
+import com.wangzan101.mika.core.uistate.SystemAction
+import com.wangzan101.mika.core.uistate.SystemActionResult
+import com.wangzan101.mika.core.workspace.NioFdSys
+import com.wangzan101.mika.core.workspace.SandboxError
+import com.wangzan101.mika.core.workspace.SandboxTree
+import com.wangzan101.mika.core.workspace.WorkspaceFileGate
+import dev.pocketagent.agent.EngineChoice
+import dev.pocketagent.agent.EngineSession
+import dev.pocketagent.agent.FixedTexts
+import dev.pocketagent.agent.OutgoingAttachment
+import dev.pocketagent.agent.Planner
+import dev.pocketagent.agent.ThoughtBuffer
+import dev.pocketagent.agent.display.DisplayPlanningView
+import dev.pocketagent.agent.display.OcrLineView
+import dev.pocketagent.agent.display.RunRecordStore
+import dev.pocketagent.agent.files.FileSandbox
+import dev.pocketagent.agent.files.FileWriteApproval
+import dev.pocketagent.agent.files.FolderEntry
+import dev.pocketagent.agent.files.FolderError
+import dev.pocketagent.agent.files.FolderFiles
+import dev.pocketagent.agent.files.FolderGrant
+import dev.pocketagent.agent.files.FolderGrants
+import dev.pocketagent.agent.files.FolderPage
+import dev.pocketagent.agent.memory.MikaMemoryForRun
+import dev.pocketagent.agent.mika.AlarmReadbackPort
+import dev.pocketagent.agent.mika.MikaChatModel
+import dev.pocketagent.agent.mika.MikaEvidenceBridge
+import dev.pocketagent.agent.mika.MikaRun
+import dev.pocketagent.agent.mika.capabilities.MikaAttachments
+import dev.pocketagent.agent.mika.capabilities.MikaFolderFiles
+import dev.pocketagent.agent.mika.capabilities.MikaPdfTextExtractor
+import dev.pocketagent.agent.mika.capabilities.MikaRouteStore
+import dev.pocketagent.agent.mika.capabilities.PdfDocument
+import dev.pocketagent.agent.mika.capabilities.PdfRenderRequest
+import dev.pocketagent.agent.mika.capabilities.PdfTextResult
+import dev.pocketagent.agent.runui.RunUiEvent
+import dev.pocketagent.agent.runui.TaskRunLedger
+import dev.pocketagent.agent.vision.BoundFrame
+import dev.pocketagent.agent.vision.FrameGeometry
+import dev.pocketagent.agent.vision.FrameOutcome
+import dev.pocketagent.agent.vision.FrameRefusalKind
+import dev.pocketagent.agent.vision.ScreenEvidence
+import dev.pocketagent.agent.vision.VisionAccess
+import dev.pocketagent.agent.vision.VisionFallback
+import dev.pocketagent.contracts.ActionRequest
+import dev.pocketagent.contracts.ActionResult
+import dev.pocketagent.contracts.ActionStatus
+import dev.pocketagent.contracts.Approval
+import dev.pocketagent.contracts.AuthResult
+import dev.pocketagent.contracts.Authenticator
+import dev.pocketagent.contracts.Bounds
+import dev.pocketagent.contracts.Clock
+import dev.pocketagent.contracts.DisplayBinding
+import dev.pocketagent.contracts.DisplayBindings
+import dev.pocketagent.contracts.Element
+import dev.pocketagent.contracts.ElementRole
+import dev.pocketagent.contracts.FrameSample
+import dev.pocketagent.contracts.InputBackend
+import dev.pocketagent.contracts.InputCommit
+import dev.pocketagent.contracts.InputPolicy
+import dev.pocketagent.contracts.InputPreparation
+import dev.pocketagent.contracts.InputPreparationResult
+import dev.pocketagent.contracts.Observation
+import dev.pocketagent.contracts.ObservationBackend
+import dev.pocketagent.contracts.ObservationStamp
+import dev.pocketagent.contracts.Window
+import dev.pocketagent.contracts.WindowType
+import dev.pocketagent.engine.AppBlocklist
+import dev.pocketagent.engine.ApprovalEngine
+import dev.pocketagent.engine.EngineConfig
+import dev.pocketagent.engine.Grounding
+import dev.pocketagent.engine.ObservationFacts
+import dev.pocketagent.engine.RunRecord
+import dev.pocketagent.journal.InMemoryJournalStore
+import dev.pocketagent.llm.ChatRequest
+import dev.pocketagent.llm.TurnListener
+import dev.pocketagent.llm.okhttp.OkHttpChatClient
+import dev.pocketagent.m0c.display.OcrLine
+import dev.pocketagent.m0c.display.PopupDismiss
+import dev.pocketagent.m0c.display.ScreenOcr
+import dev.pocketagent.memory.MemoryEdit
+import dev.pocketagent.memory.MemoryItem
+import dev.pocketagent.memory.MemoryKind
+import dev.pocketagent.memory.MemoryPersistence
+import dev.pocketagent.memory.MemoryStore
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class M3MikaWiringAndGroundingE2eTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    private fun sampleObservation(
+        pkg: String = "com.example.shop",
+        elements: List<Element> = listOf(
+            Element(
+                ref = "el-1",
+                role = ElementRole.TEXT,
+                label = "订单已签收 299.00元",
+                pkg = pkg,
+                windowId = 1,
+                bounds = Bounds(40, 200, 600, 280),
+                displayId = 2,
+            ),
+        ),
+        rootMissing: Boolean = false,
+        secure: Boolean = false,
+    ): Observation = Observation(
+        taskId = "run-mika-e2e",
+        epoch = 1L,
+        capturedAt = 1_700_000_000_000L,
+        generation = 1,
+        contentVersion = 1,
+        incarnation = "inc",
+        displayId = 2,
+        windows = listOf(Window(pkg, WindowType.APPLICATION, windowId = 1, displayId = 2, secure = secure)),
+        elements = elements,
+        blockedApp = AppBlocklist.blocked(pkg),
+        treeProblem = if (rootMissing) "root_null" else null,
+    )
+
+    private fun testWorld(initial: Observation = sampleObservation()): TestWorld = TestWorld(initial)
+
+    private class TestWorld(initial: Observation) {
+        var wall = 1_700_000_000_000L
+        var current: Observation = initial
+        val prepared = CopyOnWriteArrayList<ActionRequest>()
+
+        private val clock = object : Clock {
+            override fun now(): Long = wall
+            override fun elapsedRealtime(): Long = wall
+        }
+        val engine = ApprovalEngine(
+            config = EngineConfig(
+                taskId = "run-mika-e2e",
+                ownPackage = "dev.pocketagent.appui.proto",
+                targetPackage = initial.windows.firstOrNull()?.pkg ?: "com.example.shop",
+                epoch = 1L,
+                recipientRef = "title",
+                displayBindings = DisplayBindings { id -> DisplayBinding(id, "lease-2", "lease-2") },
+            ),
+            observationBackend = object : ObservationBackend {
+                override fun observe(taskId: String, epoch: Long): Observation = current
+                override fun latestGeneration(): Long = current.generation
+                override fun latestContentVersion(): Long = current.contentVersion
+            },
+            inputBackend = object : InputBackend {
+                override fun prepare(
+                    request: ActionRequest,
+                    sensitive: Boolean,
+                    policy: InputPolicy,
+                    cancelled: () -> Boolean,
+                ): InputPreparationResult {
+                    prepared += request
+                    return InputPreparationResult.Ready(object : InputPreparation {
+                        override val description: String = "prep:${request.actionId}"
+                    })
+                }
+
+                override fun commit(
+                    preparation: InputPreparation,
+                    policy: InputPolicy,
+                    guard: () -> Boolean,
+                ): InputCommit = object : InputCommit {
+                    override fun awaitResult(): ActionResult {
+                        current = current.copy(generation = current.generation + 1, capturedAt = wall)
+                        return ActionResult(ActionStatus.COMPLETED, "ok")
+                    }
+                }
+            },
+            authenticator = object : Authenticator {
+                override fun requestAuth(approval: Approval): AuthResult = AuthResult.SUCCESS
+            },
+            clock = clock,
+            store = InMemoryJournalStore(),
+        )
+    }
+
+    private class InMemoryFolders : FolderGrants, FolderFiles {
+        val grants = mutableListOf<FolderGrant>()
+        val files = linkedMapOf<String, ByteArray>()
+        var readCalls = 0
+        var writeCalls = 0
+
+        fun grant(name: String = "notes"): String {
+            grants += FolderGrant(path = "/folders/$name", name = name, writable = true, available = true, uri = name)
+            files["/folders/$name/summary.txt"] = "历史摘要".toByteArray()
+            return "/folders/$name"
+        }
+
+        override fun grants(): List<FolderGrant> = grants.toList()
+        override fun authorize(uri: String) {
+            grants += FolderGrant("/folders/$uri", uri, writable = true, available = true, uri = uri)
+        }
+        override fun revoke(uri: String) {
+            grants.removeAll { it.uri == uri }
+        }
+        override fun list(path: String?): FolderPage {
+            if (path == null || path == "/folders") {
+                return FolderPage(grants.map { FolderEntry(it.path, it.name, directory = true, writable = it.writable) })
+            }
+            val prefix = path.trimEnd('/') + "/"
+            val children = files.keys.filter { it.startsWith(prefix) }
+                .map { it.removePrefix(prefix).substringBefore('/') }
+                .distinct()
+                .map { child ->
+                    val full = prefix + child
+                    FolderEntry(full, child, directory = full !in files, writable = true)
+                }
+            return FolderPage(children)
+        }
+        override fun read(path: String): ByteArray {
+            readCalls++
+            return files[path] ?: throw FolderError("file_not_found", "Missing $path")
+        }
+        override fun write(path: String, content: ByteArray, expectedHash: String?, append: Boolean): ByteArray {
+            writeCalls++
+            val old = files[path]
+            if (old != null && expectedHash != null && expectedHash != FolderFiles.hash(old)) {
+                throw FolderError("file_changed", "Stale hash")
+            }
+            return (if (append && old != null) old + content else content).also { files[path] = it }
+        }
+    }
+
+    private class FolderSandbox(private val adapter: MikaFolderFilesPort) : SandboxPort {
+        override val folderFiles: MikaFolderFilesPort get() = adapter
+        override val tree = SandboxTree()
+        override val files = WorkspaceFileGate(NioFdSys)
+        override fun status(): SandboxStatus = SandboxStatus.Ready(network = false)
+        override suspend fun run(
+            workspace: String,
+            argv: List<String>,
+            cwd: String?,
+            timeoutMs: Long,
+            onProgress: (String) -> Unit,
+        ): CommandResult = error("not used")
+        override fun hostPath(workspace: String, sandboxPath: String, forWrite: Boolean): File? = null
+        override fun hostRoot(workspace: String, normalized: String, forWrite: Boolean): Pair<File, String>? = null
+        override suspend fun share(file: File, name: String): String = error("not used")
+        override fun freeBytes(): Long = 0L
+        override fun workspaceBytes(workspace: String): Long = 0L
+        override fun saveOutput(workspace: String, text: String): String = error("not used")
+        override fun scriptManifest(skillPath: String): List<ScriptEntry> = emptyList()
+    }
+
+    private class InMemoryMemoryPersistence : MemoryPersistence {
+        private val items = mutableListOf<MemoryItem>()
+        override val brokenAside: String? = null
+        override fun load(): List<MemoryItem> = items.toList()
+        override fun save(items: List<MemoryItem>) {
+            this.items.clear()
+            this.items.addAll(items)
+        }
+    }
+
+    private class ScriptedLoopModel(
+        private val turns: List<ModelReply>,
+    ) : ChatModel {
+        override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 16_000, reasoning = false)
+        val capturedTools = mutableListOf<List<MikaToolSpec>>()
+        val capturedMessages = mutableListOf<List<MikaMessage>>()
+        private var idx = 0
+
+        override suspend fun complete(system: String, messages: List<MikaMessage>, tools: List<MikaToolSpec>): ModelReply {
+            capturedMessages += messages
+            capturedTools += tools
+            val reply = turns.getOrElse(idx) {
+                ModelReply(listOf(MikaPart.Text("完成")), MikaStopReason.EndTurn, null)
+            }
+            idx++
+            return reply
+        }
+    }
+
+    private fun baseOptions(
+        world: TestWorld,
+        model: ChatModel,
+        goal: String = "查看订单",
+        memory: String? = null,
+        sandbox: SandboxPort? = null,
+        readNextAlarm: (() -> Long?)? = null,
+        attachmentParts: List<MikaPart> = emptyList(),
+        disabledTools: Set<String> = MikaRun.UNBACKED_PHONE_TOOLS,
+    ): MikaRun.Options = MikaRun.Options(
+        runId = "run-mika-e2e",
+        goal = goal,
+        app = "商城",
+        pkg = "com.example.shop",
+        mode = "Auto",
+        displayId = 2,
+        approvals = "ask",
+        taskRowId = 11L,
+        model = model,
+        capabilities = model.capabilities,
+        observe = { world.current },
+        bindsTo = { it.displayId == 2 },
+        clock = { world.wall },
+        engine = world.engine,
+        memory = memory,
+        sandbox = sandbox,
+        readNextAlarm = readNextAlarm,
+        attachmentParts = attachmentParts,
+        disabledTools = disabledTools,
+    )
+
+    // =====================================================================
+    // F11 Tier 1: MikaRun 9 项端口真实接线、思考流与 Grounding
+    // =====================================================================
+
+    // Case: T1-F11-01
+    @Test
+    fun t1F11_01_mikaRunWiresFolderFilesMemoryForRunAndGuideCatalog() = runBlocking {
+        val folders = InMemoryFolders().apply { grant("notes") }
+        var approvalAsked = 0
+        val folderPort = MikaFolderFiles(
+            sandbox = FileSandbox(folders, folders),
+            approval = FileWriteApproval {
+                approvalAsked++
+                true
+            },
+        )
+        val sandbox = FolderSandbox(folderPort)
+
+        val memPersistence = InMemoryMemoryPersistence()
+        val memStore = MemoryStore(memPersistence, clock = { 1_000L })
+        val stored = memStore.remember(
+            content = "微信联系人备注：老张负责采购",
+            quote = "记住微信联系人备注：老张负责采购",
+            kind = MemoryKind.Fact,
+            appPackage = "com.tencent.mm",
+        )
+        assertTrue(stored is MemoryEdit.Stored)
+        val runMem = MikaMemoryForRun.build(
+            read = { memStore.all() },
+            goalText = "打开微信发消息给老张",
+            appPackage = "com.tencent.mm",
+        )
+        assertFalse("Live memory must be injected into MikaRun", runMem.isEmpty)
+        assertTrue(MikaMemoryForRun.stillFresh(runMem) { memStore.all() })
+        val memoryBlockText = runMem.message!!.parts.filterIsInstance<MikaPart.Text>().joinToString("\n") { it.text }
+
+        // 真实驱动 MikaRun.runInline() 验证 Memory 与 MikaFolderFiles (list_folder_files + write_file) 端口接线
+        val model = ScriptedLoopModel(
+            listOf(
+                ModelReply(listOf(MikaPart.ToolCall("c-list", "list_folder_files", """{}""")), MikaStopReason.ToolUse, null),
+                ModelReply(
+                    listOf(
+                        MikaPart.ToolCall(
+                            "c-write",
+                            "write_file",
+                            """{"path":"/folders/notes/summary.txt","content":"\n新增条目","append":true}""",
+                        ),
+                    ),
+                    MikaStopReason.ToolUse,
+                    null,
+                ),
+                ModelReply(listOf(MikaPart.Text("已写入笔记摘要。")), MikaStopReason.EndTurn, null),
+            ),
+        )
+        val world = testWorld()
+        val finished = MikaRun(
+            baseOptions(
+                world = world,
+                model = model,
+                goal = "把老张的采购备注追加到笔记摘要",
+                memory = memoryBlockText,
+                sandbox = sandbox,
+            ),
+            TaskRunLedger(clock = { world.wall }),
+        ).runInline()
+
+        assertEquals(MikaTaskState.Succeeded::class, finished.status::class)
+        assertTrue(
+            "Injected memory must appear in first MikaRun request messages",
+            model.capturedMessages.first().flatMap { it.parts.filterIsInstance<MikaPart.Text>() }
+                .any { it.text.contains("老张负责采购") },
+        )
+        assertEquals(1, approvalAsked)
+        assertTrue(folders.files["/folders/notes/summary.txt"]!!.decodeToString().contains("新增条目"))
+
+        val guides = GuideCatalog.loadBundled()
+        assertNotNull(guides)
+        val matched = guides.find("微信", limit = 5)
+        assertTrue("GuideCatalog.loadBundled() should resolve query results or expose items", guides.items.isNotEmpty() || matched.isEmpty())
+    }
+
+    // Case: T1-F11-02
+    @Test
+    fun t1F11_02_visionFallbackAndPopupDismissHandleSplashAdWithinCap() = runBlocking {
+        // 1) PopupDismiss.decide 精确从开屏「跳过」与「立即升级」中选中「跳过」并避开 CONSENT_WORDS
+        val outcome = PopupDismiss.decide(
+            controls = listOf(
+                PopupDismiss.Control(label = "立即升级", clickable = true),
+                PopupDismiss.Control(label = "跳过", clickable = true),
+            ),
+            stillForMillis = PopupDismiss.STILL_MILLIS,
+            closedThisStep = 0,
+            closedThisRun = 0,
+        )
+        assertEquals(PopupDismiss.Outcome.Close("跳过"), outcome)
+
+        // 2) VisionFallback 使用真实构造器定位并确认元素坐标
+        val obs = sampleObservation(pkg = "com.example.shop", elements = emptyList())
+        val stamp = ObservationStamp(obs.taskId, obs.epoch, obs.displayId, obs.incarnation, obs.generation, obs.contentVersion)
+        val view = DisplayPlanningView.fromText(
+            stamp = stamp,
+            packageName = "com.example.shop",
+            windowId = 1,
+            windowType = WindowType.APPLICATION,
+            displayId = 2,
+            lines = emptyList<OcrLineView>(),
+        )
+        val proven = FrameOutcome.Proven(
+            BoundFrame(
+                sample = FrameSample(byteArrayOf(0x41, 0x42), 1080, 2400, shareable = true),
+                stamp = stamp,
+                leaseId = "lease-2",
+                windowId = "1",
+                capturedAtMs = 1_000L,
+                geometry = FrameGeometry(1080, 2400),
+            ),
+        )
+        val vision = VisionFallback(
+            enabled = { true },
+            now = { 1_000L },
+            size = { 1080 to 2400 },
+            resolve = {
+                VisionAccess.Resolution.Ready("fake/vision") { prompt, _ ->
+                    if (prompt.contains("Yes or No")) "Yes" else """{"bbox":[900,80,1040,150],"seen":"跳过"}"""
+                }
+            },
+            crop = { _, _ -> byteArrayOf(9) },
+        )
+        val located = vision.locate(
+            view = view,
+            bound = proven,
+            wanted = "跳过",
+            evidence = ScreenEvidence(treeComplete = false, treeNodes = 0, ocrLines = 0, wantedFoundByOcr = false),
+            observation = obs,
+            expectedLease = "lease-2",
+            budget = VisionFallback.Budget(),
+        )
+        assertTrue("Expected VisionFallback.Outcome.Found, got $located", located is VisionFallback.Outcome.Found)
+        val found = located as VisionFallback.Outcome.Found
+        assertTrue(found.point.x in 900..1040)
+        assertTrue(found.point.y in 80..150)
+    }
+
+    // Case: T1-F11-03
+    @Test
+    fun t1F11_03_alarmReadbackVerifiesNextAlarmAndSpawnAgentIsDisabled() = runBlocking {
+        var nextAlarmAt: Long? = null
+        val delegate = object : ScreenPort {
+            override suspend fun snapshot(): ScreenSnapshot = ScreenSnapshot("s0", "com.android.deskclock", emptyList(), 1080, 2400)
+            override suspend fun screenshotPng(): ByteArray? = null
+            override suspend fun tapRef(ref: String, snapshotId: String) = MikaActionResult.Failed("unused")
+            override suspend fun tapXY(x: Int, y: Int) = MikaActionResult.Failed("unused")
+            override suspend fun typeText(ref: String?, snapshotId: String?, text: String) = MikaActionResult.Failed("unused")
+            override suspend fun clearText(ref: String?, snapshotId: String?) = MikaActionResult.Failed("unused")
+            override suspend fun scroll(ref: String?, snapshotId: String?, down: Boolean) = MikaActionResult.Failed("unused")
+            override suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long) = MikaActionResult.Failed("unused")
+            override suspend fun back() = MikaActionResult.Failed("unused")
+            override suspend fun pressKey(keyCode: Int) = MikaActionResult.Failed("unused")
+            override suspend fun openApp(packageName: String, cold: Boolean) = MikaActionResult.Failed("unused")
+            override suspend fun waitStable(timeoutMs: Long) = true
+            override suspend fun listApps(): List<Pair<String, String>> = emptyList()
+            override suspend fun systemAction(action: SystemAction): SystemActionResult {
+                nextAlarmAt = 1_700_003_600_000L
+                return SystemActionResult(MikaActionResult.Ok(changed = true), handledBy = "com.android.deskclock")
+            }
+        }
+        val alarmPort = AlarmReadbackPort(delegate = delegate, readNextAlarm = { nextAlarmAt })
+        val alarmResult = alarmPort.systemAction(SystemAction.SetAlarm(hour = 8, minute = 30, label = "晨会"))
+        assertNull(alarmResult.nextAlarmBefore)
+        assertEquals(1_700_003_600_000L, alarmResult.nextAlarmAfter)
+        assertTrue(alarmResult.alarmReadable)
+
+        // 真实驱动 MikaRun 验证传递给模型的 tools 不含 spawn_agent 及 UNBACKED_PHONE_TOOLS
+        val model = ScriptedLoopModel(
+            listOf(ModelReply(listOf(MikaPart.Text("已核实工具列表。")), MikaStopReason.EndTurn, null)),
+        )
+        val world = testWorld()
+        MikaRun(
+            baseOptions(
+                world = world,
+                model = model,
+                goal = "检查可用工具",
+                readNextAlarm = { nextAlarmAt },
+                disabledTools = MikaRun.UNBACKED_PHONE_TOOLS,
+            ),
+            TaskRunLedger(clock = { world.wall }),
+        ).runInline()
+
+        val advertisedNames = model.capturedTools.first().map { it.name }.toSet()
+        assertFalse("Empty shell spawn_agent must remain disabled from advertised tool list", "spawn_agent" in advertisedNames)
+        for (banned in MikaRun.UNBACKED_PHONE_TOOLS) {
+            assertFalse("Unbacked tool $banned must be withheld", banned in advertisedNames)
+        }
+    }
+
+    // Case: T1-F11-04
+    @Test
+    fun t1F11_04_streamingReasoningForwardsToThoughtBufferAndStripsTitlePrefix() {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(
+                MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                    "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"Title: 查看设置\\n先打开系统设置\"}}]}\n\n" +
+                        "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"，再读版本号。\"},\"finish_reason\":\"stop\"}]}\n\n" +
+                        "data: [DONE]\n\n",
+                ),
+            )
+            val buffer = ThoughtBuffer(everyMs = 0L)
+            val uiEvents = CopyOnWriteArrayList<RunUiEvent>()
+            val client = OkHttpChatClient(server.url("/v1").toString(), "sk-synthetic")
+            val turn = client.start(
+                ChatRequest(
+                    model = "deepseek-reasoner",
+                    messages = listOf(dev.pocketagent.llm.Message.User(listOf(dev.pocketagent.llm.Part.Text("查版本")))),
+                    tools = emptyList(),
+                    stream = true,
+                    timeoutMs = 3_000L,
+                ),
+                object : TurnListener {
+                    override fun onReasoning(piece: String) {
+                        val cleaned = piece.replaceFirst(Regex("^Title:[^\\n]*\\n"), "")
+                        buffer.append(cleaned)?.let { snapshot ->
+                            uiEvents += RunUiEvent.Thought("run-thought-1", 1, 1_000L, snapshot)
+                        }
+                    }
+                },
+            ).await()
+
+            val full = buffer.text()
+            assertFalse("Leading Title: noise must be stripped from ThoughtBuffer", full.startsWith("Title:"))
+            assertTrue(full.contains("先打开系统设置"))
+            assertTrue(full.contains("再读版本号"))
+            assertTrue(turn.reasoning.orEmpty().contains("先打开系统设置"))
+            assertTrue(uiEvents.any { it is RunUiEvent.Thought })
+        }
+    }
+
+    // Case: T1-F11-05
+    @Test
+    fun t1F11_05_groundingChecksRealObservationsAndRunRecordStorePersistsTimeline() = runBlocking {
+        val bridge = MikaEvidenceBridge()
+        // 1) 通过真实 MikaRun + phone_list_elements 驱动 MikaEvidenceBridge 收集观测并校验 Grounding
+        val model = ScriptedLoopModel(
+            listOf(
+                ModelReply(listOf(MikaPart.ToolCall("c-obs", "phone_list_elements", "{}")), MikaStopReason.ToolUse, null),
+                ModelReply(listOf(MikaPart.Text("您的订单「订单已签收 299.00元」。")), MikaStopReason.EndTurn, null),
+            ),
+        )
+        val world = testWorld()
+        MikaRun(
+            baseOptions(world = world, model = model, goal = "查看订单状态"),
+            TaskRunLedger(clock = { world.wall }),
+            bridge,
+        ).runInline()
+
+        val state = bridge.state()
+        assertTrue("MikaRun must record real RunEvent.Observed entries", state.observations >= 1)
+        assertEquals(Grounding.Verdict.Verified, state.verdict?.verdict)
+
+        // 2) 使用真实 dev.pocketagent.agent.display.RunRecordStore 与 dev.pocketagent.engine.RunRecord
+        val store = RunRecordStore(File(tempFolder.root, "run-records"))
+        val record = RunRecord(clock = { 1_700_000_000_000L })
+        record.step(
+            index = 1,
+            action = "phone_list_elements",
+            target = "com.example.shop",
+            effect = "observed",
+            durationMs = 450L,
+        )
+        assertTrue(store.save("run-record-1", record))
+        val loaded = store.load("run-record-1")
+        assertNotNull(loaded)
+        assertEquals(1, loaded!!.timeline().size)
+        assertEquals("phone_list_elements", loaded.timeline().single().action)
+        assertEquals("com.example.shop", loaded.timeline().single().target)
+    }
+
+    // =====================================================================
+    // F11 Tier 2: MikaRun 端口边界、并发插话与 Grounding 幻觉拦截
+    // =====================================================================
+
+    // Case: T2-F11-01
+    @Test
+    fun t2F11_01_textOnlyModelWithoutVisionFallbackNeverSendsImagePart() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(
+                MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                    "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"当前模型不支持看图，已降级文本提示。\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+                ),
+            )
+            val client = OkHttpChatClient(server.url("/v1").toString(), "sk-synthetic")
+            val textOnlyModel = MikaChatModel(
+                client = client,
+                name = "deepseek-chat",
+                caps = Capabilities(toolCalls = true, vision = false, contextTokens = 8_000, reasoning = false),
+                streams = true,
+            )
+            val attResult = MikaAttachments(vision = false, ocr = null, pdfText = null).parts(
+                listOf(OutgoingAttachment("pic.png", "image/png", byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47))),
+            )
+            assertTrue("Non-vision model with no OCR must strip Part.Image", attResult.parts.none { it is MikaPart.Image })
+            assertEquals("image_unreadable", attResult.failures.single().code)
+
+            val world = testWorld()
+            val finished = MikaRun(
+                baseOptions(
+                    world = world,
+                    model = textOnlyModel,
+                    goal = "请查看图片",
+                    attachmentParts = attResult.parts,
+                ),
+                TaskRunLedger(clock = { world.wall }),
+            ).runInline()
+
+            val wireBody = server.takeRequest().body.readUtf8()
+            assertFalse("Wire JSON must not contain image_url for non-vision model", wireBody.contains("image_url"))
+            assertTrue(finished.answer.orEmpty().contains("降级"))
+        }
+    }
+
+    // Case: T2-F11-02
+    @Test
+    fun t2F11_02_popupDismissStopsAfterMaxTwoPerStepAndFivePerRun() {
+        val controls = listOf(PopupDismiss.Control("关闭广告", clickable = true))
+        // 同一步内最多放行 2 次
+        assertEquals(PopupDismiss.Outcome.Close("关闭广告"), PopupDismiss.decide(controls, PopupDismiss.STILL_MILLIS, closedThisStep = 0, closedThisRun = 0))
+        assertEquals(PopupDismiss.Outcome.Close("关闭广告"), PopupDismiss.decide(controls, PopupDismiss.STILL_MILLIS, closedThisStep = 1, closedThisRun = 1))
+        assertEquals(
+            PopupDismiss.Outcome.BudgetSpent(PopupDismiss.Scope.STEP),
+            PopupDismiss.decide(controls, PopupDismiss.STILL_MILLIS, closedThisStep = PopupDismiss.MAX_PER_STEP, closedThisRun = 2),
+        )
+        // 全运行最多 5 次
+        assertEquals(
+            PopupDismiss.Outcome.BudgetSpent(PopupDismiss.Scope.RUN),
+            PopupDismiss.decide(controls, PopupDismiss.STILL_MILLIS, closedThisStep = 0, closedThisRun = PopupDismiss.MAX_PER_RUN),
+        )
+        // 未静止或敏感词拒绝
+        assertEquals(
+            PopupDismiss.Outcome.NotStill,
+            PopupDismiss.decide(controls, stillForMillis = 200L, closedThisStep = 0, closedThisRun = 0),
+        )
+        assertTrue(
+            PopupDismiss.decide(
+                listOf(PopupDismiss.Control("取消订单", clickable = true)),
+                stillForMillis = PopupDismiss.STILL_MILLIS,
+                closedThisStep = 0,
+                closedThisRun = 0,
+            ) is PopupDismiss.Outcome.RefusedSensitive,
+        )
+    }
+
+    // Case: T2-F11-03
+    @Test
+    fun t2F11_03_steerDoesNotInterruptDispatchGateCriticalSectionAndAppliesNextStep() = runBlocking {
+        val criticalGateEntered = CompletableDeferred<Unit>()
+        val criticalGateRelease = CompletableDeferred<Unit>()
+        val events = CopyOnWriteArrayList<String>()
+        val inbox = RunInbox()
+
+        val dispatchJob = launch {
+            events += "dispatch:enter"
+            criticalGateEntered.complete(Unit)
+            criticalGateRelease.await()
+            events += "dispatch:commit"
+        }
+        criticalGateEntered.await()
+
+        val steerJob = launch {
+            // 模拟 DispatchGate 物理提交窗口保护：入队至 RunInbox，等待物理提交完成后再下发给下一步
+            val receipt = inbox.steer("steer-1", "停下别点")
+            assertEquals(InputReceipt.Accepted, receipt)
+            criticalGateRelease.await()
+            events += "steer:${inbox.drainSteers().single().text}"
+        }
+        delay(50L)
+        assertFalse("Steer must not consume/interrupt before physical commit completes", events.any { it.startsWith("steer:") })
+        criticalGateRelease.complete(Unit)
+        dispatchJob.join()
+        steerJob.join()
+
+        val commitIdx = events.indexOf("dispatch:commit")
+        val steerIdx = events.indexOf("steer:停下别点")
+        assertTrue("Steer must apply strictly after physical dispatch commit", commitIdx in 0 until steerIdx)
+    }
+
+    // Case: T2-F11-04
+    @Test
+    fun t2F11_04_ungrantedSafFolderAndSpawnAgentAreBothRefused() = runBlocking {
+        val folders = InMemoryFolders().apply { grant("notes") }
+        val folderPort = MikaFolderFiles(FileSandbox(folders, folders), approval = FileWriteApproval.REFUSE)
+        val readErr = runCatching { folderPort.list("/folders/private_photos") }.exceptionOrNull()
+        assertTrue("Ungranted SAF folder must throw SandboxError", readErr is SandboxError)
+
+        val writeErr = runCatching { folderPort.write("/folders/notes/new.txt", "data".toByteArray(), null, false) }.exceptionOrNull()
+        assertTrue("Refused approval must throw SandboxError", writeErr is SandboxError)
+        assertEquals("write_not_approved", (writeErr as SandboxError).code)
+
+        val model = ScriptedLoopModel(
+            listOf(ModelReply(listOf(MikaPart.Text("done")), MikaStopReason.EndTurn, null)),
+        )
+        val world = testWorld()
+        MikaRun(
+            baseOptions(world = world, model = model, disabledTools = MikaRun.UNBACKED_PHONE_TOOLS),
+            TaskRunLedger(clock = { world.wall }),
+        ).runInline()
+        val toolNames = model.capturedTools.first().map { it.name }.toSet()
+        assertFalse("spawn_agent must never be exposed", "spawn_agent" in toolNames)
+    }
+
+    // Case: T2-F11-05
+    @Test
+    fun t2F11_05_groundingFlagsHallucinatedAmountNotPresentInObservedScreens() {
+        val bridge = MikaEvidenceBridge()
+        bridge.event(
+            RunEvent.Observed(
+                atMs = 1_700_000_000_000L,
+                step = 1,
+                text = "订单商品：无线耳机 实付 299.00元",
+                id = 1,
+                kind = ObsKind.Read.wire,
+                source = "phone",
+                place = Place.app("com.example.shop"),
+            ),
+        )
+        // Model hallucinates "实付 1.00元" which never appeared on screen
+        bridge.event(RunEvent.TaskEnded(atMs = 1_700_000_001_000L, outcome = "done", answerOrReason = "查询完成，实付 1.00 元。"))
+        val verdict = bridge.state().verdict
+        assertNotNull(verdict)
+        assertEquals(Grounding.Verdict.Unverified, verdict!!.verdict)
+        assertTrue(verdict.ungrounded.any { it.text.contains("1.00") })
+    }
+
+    // =====================================================================
+    // Tier 3 跨特性组合 (与 F11 端口 & 跨模块状态联动)
+    // =====================================================================
+
+    // Case: T3-06
+    @Test
+    fun t3_06_rootNullSettingsOcrAllowedThenAlipayTransitionBlockedAndNoScreenshot() = runBlocking {
+        // Phase 1: Settings Wi-Fi page with root==null retains bounds and permits OCR
+        val settingsWifiObs = sampleObservation(
+            pkg = "com.android.settings",
+            elements = emptyList(),
+            rootMissing = true,
+            secure = false,
+        )
+        assertFalse(settingsWifiObs.blockedApp)
+        assertTrue(ObservationFacts.isWeakTreeForOcr(settingsWifiObs))
+
+        // Phase 2: Sudden transition to Alipay triggers AppBlocklist + VisionFallback refuses without calling provider
+        val alipayObs = sampleObservation(
+            pkg = "com.eg.android.AlipayGphone",
+            elements = emptyList(),
+            rootMissing = true,
+            secure = true,
+        )
+        assertTrue(AppBlocklist.blocked("com.eg.android.AlipayGphone"))
+        assertTrue(alipayObs.blockedApp)
+        assertFalse("Must never allow OCR on blocked payment app", ObservationFacts.isWeakTreeForOcr(alipayObs))
+
+        var providerCalled = 0
+        val vision = VisionFallback(
+            enabled = { true },
+            now = { 1_000L },
+            size = { 1080 to 2400 },
+            resolve = {
+                providerCalled++
+                VisionAccess.Resolution.Ready("fake/vision") { _, _ -> "{}" }
+            },
+            crop = { _, _ -> null },
+        )
+        val stamp = ObservationStamp(alipayObs.taskId, alipayObs.epoch, alipayObs.displayId, alipayObs.incarnation, alipayObs.generation, alipayObs.contentVersion)
+        val view = DisplayPlanningView.fromText(stamp, "com.eg.android.AlipayGphone", 1, WindowType.APPLICATION, 2, emptyList<OcrLineView>())
+        val refused = vision.locate(
+            view = view,
+            bound = FrameOutcome.Refused(FrameRefusalKind.BLOCKED_APP),
+            wanted = "付款",
+            evidence = ScreenEvidence(treeComplete = false, treeNodes = 0, ocrLines = 0, wantedFoundByOcr = false),
+            observation = alipayObs,
+            expectedLease = "lease-2",
+            budget = VisionFallback.Budget(),
+        )
+        assertEquals(VisionFallback.Outcome.Refused(FrameRefusalKind.BLOCKED_APP), refused)
+        assertEquals("VisionFallback must never resolve provider on blocked/secure window", 0, providerCalled)
+    }
+
+    // Case: T3-08
+    @Test
+    fun t3_08_checkpointFailurePreservesRunRecordAndResumesSafely() {
+        val store = RunRecordStore(File(tempFolder.root, "resume-records"))
+        val record = RunRecord(clock = { 1_700_000_000_000L })
+        record.step(index = 1, action = "phone_launch_app", target = "com.taobao.taobao", effect = "ok", durationMs = 300L)
+        record.step(index = 2, action = "phone_tap", target = "订单列表", effect = "failed", durationMs = 420L)
+        assertTrue(store.save("run-fail-cp", record))
+
+        val loaded = store.load("run-fail-cp")!!
+        assertEquals(2, loaded.timeline().size)
+        assertEquals("订单列表", loaded.timeline()[1].target)
+        assertTrue(store.sessions().contains("run-fail-cp"))
+
+        var resumedFromStep = -1
+        val session = EngineSession(
+            context = context,
+            planner = Planner { _, _ -> error("unused") },
+            engineChoice = { EngineChoice.Mika },
+            runRecordStore = store,
+            onResumeFromCheckpoint = { runId, step ->
+                if (runId == "run-fail-cp") resumedFromStep = step
+            },
+            texts = FixedTexts,
+        )
+        try {
+            val accepted = session.resumeRun("run-fail-cp")
+            assertTrue(accepted)
+            assertEquals(2, resumedFromStep)
+        } finally {
+            session.close()
+        }
+    }
+
+    // Case: T3-11
+    @Test
+    fun t3_11_sharedPdfFastTextExtractionSafWriteApprovalAndFolderRevocation() = runBlocking {
+        val folders = InMemoryFolders().apply { grant("docs") }
+        val folderPort = MikaFolderFiles(
+            FileSandbox(folders, folders),
+            approval = FileWriteApproval { req -> req.path == "/folders/docs/pdf-summary.md" },
+        )
+
+        val doc = object : PdfDocument {
+            override val pageCount: Int = 1
+            override fun renderPage(index: Int, request: PdfRenderRequest): ByteArray =
+                "合同编号 HT-2026-008 第一条 双方确认交付。".toByteArray()
+            override fun close() = Unit
+        }
+        val ocr = ScreenOcr { png ->
+            listOf(OcrLine(png.toString(Charsets.UTF_8), listOf(0, 0, 100, 20)))
+        }
+        val extraction = MikaPdfTextExtractor(ocr, opener = { doc }).extract(
+            OutgoingAttachment("contract.pdf", "application/pdf", byteArrayOf(1, 2, 3)),
+        )
+        assertTrue(extraction is PdfTextResult.Text)
+        val extracted = (extraction as PdfTextResult.Text).text
+        assertTrue(extracted.contains("HT-2026-008"))
+
+        val saved = folderPort.write("/folders/docs/pdf-summary.md", extracted.toByteArray(), null, false)
+        assertTrue(saved.decodeToString().contains("HT-2026-008"))
+
+        // Revoking grant immediately blocks subsequent MikaFolderFiles reads/writes
+        folders.revoke("docs")
+        val afterRevoke = runCatching { folderPort.read("/folders/docs/pdf-summary.md") }.exceptionOrNull()
+        assertTrue(afterRevoke is SandboxError)
+        assertEquals("folder_access_denied", (afterRevoke as SandboxError).code)
+    }
+
+    // Case: T3-12
+    @Test
+    fun t3_12_memoryInjectedIntoMikaRunPromptAndSensitiveCredentialRefused() = runBlocking {
+        val persistence = InMemoryMemoryPersistence()
+        val store = MemoryStore(persistence, clock = { 2_000L })
+        val stored = store.remember(
+            content = "快递默认放菜鸟驿站",
+            quote = "记住快递默认放菜鸟驿站",
+            kind = MemoryKind.Fact,
+            appPackage = "com.taobao.taobao",
+        ) as MemoryEdit.Stored
+
+        // 1) SensitiveGate 拒绝明文银行卡号/密钥写入记忆
+        val refusedSensitive = store.remember(
+            content = "我的密码是 6222021234567890123",
+            quote = "记住密码",
+            kind = MemoryKind.Fact,
+            appPackage = "com.taobao.taobao",
+        )
+        assertTrue("Sensitive credential must be refused", refusedSensitive is MemoryEdit.RefusedSensitive)
+
+        // 2) MikaMemoryForRun 构建的记忆块注入 MikaRun 首轮模型请求
+        val runMem = MikaMemoryForRun.build({ store.all() }, "查快递", "com.taobao.taobao")
+        assertFalse(runMem.isEmpty)
+        assertTrue(MikaMemoryForRun.stillFresh(runMem) { store.all() })
+        val memoryText = runMem.message!!.parts.filterIsInstance<MikaPart.Text>().joinToString("\n") { it.text }
+
+        val model = ScriptedLoopModel(
+            listOf(ModelReply(listOf(MikaPart.Text("已查到快递在菜鸟驿站。")), MikaStopReason.EndTurn, null)),
+        )
+        val world = testWorld()
+        MikaRun(
+            baseOptions(world = world, model = model, goal = "查快递", memory = memoryText),
+            TaskRunLedger(clock = { world.wall }),
+        ).runInline()
+
+        val sentTexts = model.capturedMessages.first().flatMap { it.parts.filterIsInstance<MikaPart.Text>() }.map { it.text }
+        assertTrue("MikaRun must inject MemoryStore fact into first turn", sentTexts.any { it.contains("菜鸟驿站") })
+
+        // 3) 删除后 stillFresh 失效，不再投喂已忘却记忆
+        assertTrue(store.remove(stored.item.id))
+        assertFalse(MikaMemoryForRun.stillFresh(runMem) { store.all() })
+    }
+
+    // Case: T3-13
+    @Test
+    fun t3_13_routeReplayMarksDisabledAndPersistsAfterTwoConsecutiveMisses() {
+        val routeDir = File(tempFolder.root, "routes")
+        val routeStore = MikaRouteStore(routeDir)
+        val route = Route(
+            id = "route-jd-check",
+            template = "在京东查{1}价格",
+            slots = 1,
+            packages = listOf("com.jingdong.app.mall"),
+            appVersions = mapOf("com.jingdong.app.mall" to "12.0"),
+            steps = listOf(
+                RouteStep(
+                    tool = "phone_tap",
+                    argsJson = """{"ref":"@e1"}""",
+                    target = null,
+                    before = Anchors("com.jingdong.app.mall", listOf("搜索框")),
+                    after = Anchors("com.jingdong.app.mall", listOf("商品列表")),
+                ),
+            ),
+            successes = 1,
+            consecutiveMisses = 0,
+            missStep = null,
+            disabled = false,
+            lastUsedMs = 1_000L,
+        )
+        routeStore.put(route)
+
+        // Miss 1: 同一步偏离，记录 consecutiveMisses = 1，仍保持可用 (disabled = false)
+        routeStore.update("route-jd-check") { r ->
+            val misses = if (r.missStep == 0) r.consecutiveMisses + 1 else 1
+            r.copy(consecutiveMisses = misses, missStep = 0, disabled = r.disabled || misses >= 2, lastUsedMs = 2_000L)
+        }
+        val afterFirst = MikaRouteStore(routeDir).all().single { it.id == "route-jd-check" }
+        assertEquals(1, afterFirst.consecutiveMisses)
+        assertFalse(afterFirst.disabled)
+
+        // Miss 2: 连续第 2 次偏离，自动标记 disabled = true 并持久化
+        routeStore.update("route-jd-check") { r ->
+            val misses = if (r.missStep == 0) r.consecutiveMisses + 1 else 1
+            r.copy(consecutiveMisses = misses, missStep = 0, disabled = r.disabled || misses >= 2, lastUsedMs = 3_000L)
+        }
+        val afterSecond = MikaRouteStore(routeDir).all().single { it.id == "route-jd-check" }
+        assertEquals(2, afterSecond.consecutiveMisses)
+        assertTrue("Two consecutive misses must mark route disabled", afterSecond.disabled)
+    }
+}

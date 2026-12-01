@@ -52,8 +52,14 @@ sealed interface MdBlock {
     /**
      * A bullet or numbered list. [start] is null for a bullet list, and the first number for an ordered one
      * (so a list that begins at 3 renders 3, 4, 5). [tight] is CommonMark's "no blank line between items".
+     * [checked] holds per-item GFM task-list state (`true` / `false`) or `null` for an ordinary item.
      */
-    data class ListBlock(val start: Int?, val tight: Boolean, val items: List<List<MdBlock>>) : MdBlock
+    data class ListBlock(
+        val start: Int?,
+        val tight: Boolean,
+        val items: List<List<MdBlock>>,
+        val checked: List<Boolean?> = emptyList(),
+    ) : MdBlock
 
     /**
      * A GFM table.

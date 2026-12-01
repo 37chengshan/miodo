@@ -1,5 +1,6 @@
 package dev.pocketagent.m0c.ui
 
+import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -14,8 +15,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +40,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,14 +52,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.stringResource
@@ -70,7 +80,6 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import dev.pocketagent.m0c.R
 
@@ -89,6 +98,8 @@ sealed interface CapsuleState {
     data class Review(val facts: List<Fact>, val send: Boolean = true) : CapsuleState {
         val allVerified: Boolean get() = facts.all { it.value != null }
     }
+    /** Unified host card + ball driven by [CapsuleHostState] across `:appui` and `:m0c-lib` (F09). */
+    data class Host(val host: CapsuleHostState) : CapsuleState
 }
 
 enum class CapsuleButton { ALLOW, DENY, STOP }
@@ -102,10 +113,43 @@ fun Capsule(
     onOpen: () -> Unit = {},
     onButtonPlaced: (CapsuleButton, LayoutCoordinates) -> Unit = { _, _ -> },
     onBallDrag: (Float) -> Unit = {},
+    onBallDragDelta: (Float, Float) -> Unit = { _, dy -> onBallDrag(dy) },
+    onBallDragEnd: () -> Unit = {},
+    onBallDoubleTap: () -> Unit = {},
+    onHostToggleExpanded: () -> Unit = {},
+    onHostTogglePause: () -> Unit = {},
+    onHostStop: () -> Unit = {},
+    onHostHandBack: () -> Unit = {},
+    onHostSelectOption: (String) -> Unit = {},
+    onHostSendFollowUp: (String, CapsuleFollowUpMode) -> Unit = { _, _ -> },
+    onHostFollowUpModeChange: (CapsuleFollowUpMode) -> Unit = {},
+    onHostScreenshot: () -> Unit = {},
+    onHostFocusInput: (Boolean) -> Unit = {},
     maxCardWidth: androidx.compose.ui.unit.Dp = Size.cardMaxWidth,
     maxCardHeight: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp.Unspecified,
 ) {
     if (state is CapsuleState.Hidden) return
+    if (state is CapsuleState.Host) {
+        HostCapsule(
+            host = state.host,
+            onOpen = onOpen,
+            onBallDragDelta = onBallDragDelta,
+            onBallDragEnd = onBallDragEnd,
+            onBallDoubleTap = onBallDoubleTap,
+            onToggleExpanded = onHostToggleExpanded,
+            onTogglePause = onHostTogglePause,
+            onStop = onHostStop,
+            onHandBack = onHostHandBack,
+            onSelectOption = onHostSelectOption,
+            onSendFollowUp = onHostSendFollowUp,
+            onFollowUpModeChange = onHostFollowUpModeChange,
+            onScreenshot = onHostScreenshot,
+            onFocusInput = onHostFocusInput,
+            maxCardWidth = maxCardWidth,
+            maxCardHeight = maxCardHeight,
+        )
+        return
+    }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     // Felt once: when it needs your yes, and when the task ends.
     LaunchedEffect(state is CapsuleState.Review) { if (state is CapsuleState.Review) capsuleBuzz(ctx, needsYou = true) }
@@ -143,7 +187,406 @@ fun Capsule(
         Ball(
             mode = when (state) { is CapsuleState.Review -> BallMode.Attention; is CapsuleState.Finished -> if (state.ok) BallMode.Done else BallMode.Failed; is CapsuleState.Working -> if (state.needsYou) BallMode.Attention else BallMode.Working; else -> BallMode.Working },
             onTap = { if (state !is CapsuleState.Review) folded = !folded },
-            onDrag = onBallDrag,
+            onDoubleTap = onBallDoubleTap,
+            onDragDelta = onBallDragDelta,
+            onDragEnd = onBallDragEnd,
+        )
+    }
+}
+
+@Composable
+private fun HostCapsule(
+    host: CapsuleHostState,
+    onOpen: () -> Unit,
+    onBallDragDelta: (Float, Float) -> Unit,
+    onBallDragEnd: () -> Unit,
+    onBallDoubleTap: () -> Unit,
+    onToggleExpanded: () -> Unit,
+    onTogglePause: () -> Unit,
+    onStop: () -> Unit,
+    onHandBack: () -> Unit,
+    onSelectOption: (String) -> Unit,
+    onSendFollowUp: (String, CapsuleFollowUpMode) -> Unit,
+    onFollowUpModeChange: (CapsuleFollowUpMode) -> Unit,
+    onScreenshot: () -> Unit,
+    onFocusInput: (Boolean) -> Unit,
+    maxCardWidth: androidx.compose.ui.unit.Dp,
+    maxCardHeight: androidx.compose.ui.unit.Dp,
+) {
+    if (host.phase == CapsulePhase.HIDDEN || host.fullscreenHidden) return
+    val mode = when (host.phase) {
+        CapsulePhase.RUNNING -> BallMode.Working
+        CapsulePhase.PAUSED, CapsulePhase.WAITING_OWNER, CapsulePhase.TAKEOVER -> BallMode.Attention
+        CapsulePhase.COMPLETED -> BallMode.Done
+        CapsulePhase.FAILED -> BallMode.Failed
+        CapsulePhase.HIDDEN -> BallMode.Working
+    }
+    val alpha by animateFloatAsState(if (host.dimmed && !host.expanded) 0.55f else 1f, tween(200), label = "dim")
+    val pillText = host.currentAction.ifBlank {
+        host.taskTitle.ifBlank {
+            when (host.phase) {
+                CapsulePhase.PAUSED -> stringResource(R.string.capsule_paused_label)
+                CapsulePhase.TAKEOVER, CapsulePhase.WAITING_OWNER -> stringResource(R.string.capsule_takeover_label)
+                else -> ""
+            }
+        }
+    }
+    val ballBlock: @Composable () -> Unit = {
+        Ball(
+            mode = mode,
+            onTap = onToggleExpanded,
+            onDoubleTap = onBallDoubleTap,
+            onDragDelta = onBallDragDelta,
+            onDragEnd = onBallDragEnd,
+        )
+    }
+    val contentBlock: @Composable () -> Unit = {
+        if (host.expanded) {
+            HostExpandedCard(
+                host = host,
+                onOpen = onOpen,
+                onCollapse = onToggleExpanded,
+                onTogglePause = onTogglePause,
+                onStop = onStop,
+                onHandBack = onHandBack,
+                onSelectOption = onSelectOption,
+                onSendFollowUp = onSendFollowUp,
+                onFollowUpModeChange = onFollowUpModeChange,
+                onScreenshot = onScreenshot,
+                onFocusInput = onFocusInput,
+                maxCardWidth = maxCardWidth,
+                maxCardHeight = maxCardHeight,
+            )
+        } else if (pillText.isNotBlank() || host.canHandBack) {
+            HostCompactPill(
+                host = host,
+                pillText = pillText,
+                onTapPill = onToggleExpanded,
+                onHandBack = onHandBack,
+                onStop = onStop,
+            )
+        }
+    }
+    Row(
+        verticalAlignment = Alignment.Top,
+        modifier = Modifier
+            .padding(Space.xs)
+            .graphicsLayer { this.alpha = alpha },
+    ) {
+        if (host.dockSide == DockSide.START) {
+            ballBlock()
+            Spacer(Modifier.width(Space.s))
+            contentBlock()
+        } else {
+            contentBlock()
+            Spacer(Modifier.width(Space.s))
+            ballBlock()
+        }
+    }
+}
+
+@Composable
+private fun HostCompactPill(
+    host: CapsuleHostState,
+    pillText: String,
+    onTapPill: () -> Unit,
+    onHandBack: () -> Unit,
+    onStop: () -> Unit,
+) {
+    val c = LocalCapsuleColors.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .padding(top = Space.xs)
+            .shadow(10.dp, CircleShape, clip = false, ambientColor = Color.Black.copy(alpha = .15f), spotColor = Color.Black.copy(alpha = .15f))
+            .background(c.card, CircleShape)
+            .clickable(onClick = onTapPill)
+            .padding(start = Space.l),
+    ) {
+        BasicText(
+            pillText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = TextStyle(color = c.ink, fontSize = Type.label, fontWeight = FontWeight.Medium),
+            modifier = Modifier.widthIn(max = 175.dp),
+        )
+        if (host.canHandBack) {
+            PlainButton(
+                label = host.handBackLabel.ifBlank { stringResource(R.string.capsule_hand_back) },
+                ink = c.primary,
+                onClick = onHandBack,
+                modifier = Modifier,
+            )
+        } else {
+            PlainButton(
+                label = stringResource(R.string.capsule_stop),
+                ink = c.danger,
+                onClick = onStop,
+                modifier = Modifier,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HostExpandedCard(
+    host: CapsuleHostState,
+    onOpen: () -> Unit,
+    onCollapse: () -> Unit,
+    onTogglePause: () -> Unit,
+    onStop: () -> Unit,
+    onHandBack: () -> Unit,
+    onSelectOption: (String) -> Unit,
+    onSendFollowUp: (String, CapsuleFollowUpMode) -> Unit,
+    onFollowUpModeChange: (CapsuleFollowUpMode) -> Unit,
+    onScreenshot: () -> Unit,
+    onFocusInput: (Boolean) -> Unit,
+    maxCardWidth: androidx.compose.ui.unit.Dp,
+    maxCardHeight: androidx.compose.ui.unit.Dp,
+) {
+    val c = LocalCapsuleColors.current
+    var draft by remember { mutableStateOf("") }
+    val shotBitmap = remember(host.screenshotBytes) {
+        host.screenshotBytes?.let { bytes ->
+            runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
+        }
+    }
+    val shape = RoundedCornerShape(Size.cardRadius)
+    Column(
+        modifier = Modifier
+            .widthIn(max = maxCardWidth)
+            .then(if (maxCardHeight != androidx.compose.ui.unit.Dp.Unspecified) Modifier.heightIn(max = maxCardHeight) else Modifier)
+            .shadow(16.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = .18f), spotColor = Color.Black.copy(alpha = .18f))
+            .background(c.card, shape)
+            .padding(Space.m)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(Space.s),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                BasicText(
+                    host.taskTitle.ifBlank { stringResource(R.string.app_name) },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(color = c.ink, fontSize = Type.title, fontWeight = FontWeight.SemiBold),
+                )
+                if (host.elapsedLabel.isNotBlank() || host.currentAction.isNotBlank()) {
+                    BasicText(
+                        listOf(host.elapsedLabel, host.currentAction).filter { it.isNotBlank() }.joinToString(" · "),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(color = c.sub, fontSize = Type.caption),
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+                PlainButton(stringResource(R.string.capsule_open), c.primary, onOpen, Modifier)
+                PlainButton(stringResource(R.string.capsule_collapse), c.sub, onCollapse, Modifier)
+            }
+        }
+
+        if (shotBitmap != null) {
+            Image(
+                bitmap = shotBitmap,
+                contentDescription = stringResource(R.string.capsule_screenshot),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(104.dp)
+                    .clip(RoundedCornerShape(Size.rowRadius))
+                    .background(c.rowFill),
+            )
+        }
+
+        if (host.steps.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(c.rowFill, RoundedCornerShape(Size.rowRadius))
+                    .padding(Space.s),
+                verticalArrangement = Arrangement.spacedBy(Space.xs),
+            ) {
+                host.steps.takeLast(4).forEach { step ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                        Box(
+                            Modifier
+                                .size(8.dp)
+                                .background(
+                                    when {
+                                        step.done -> c.verified
+                                        step.current -> c.primary
+                                        else -> c.sub.copy(alpha = 0.45f)
+                                    },
+                                    CircleShape,
+                                ),
+                        )
+                        BasicText(
+                            if (step.detail.isBlank()) step.title else "${step.title} · ${step.detail}",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(
+                                color = if (step.current) c.ink else c.sub,
+                                fontSize = Type.caption,
+                                fontWeight = if (step.current) FontWeight.SemiBold else FontWeight.Normal,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+
+        host.statusMessage?.takeIf { it.isNotBlank() }?.let { msg ->
+            BasicText(
+                msg,
+                style = TextStyle(color = c.sub, fontSize = Type.caption),
+            )
+        }
+
+        if (host.canHandBack) {
+            PillButton(
+                label = host.handBackLabel.ifBlank { stringResource(R.string.capsule_hand_back) },
+                fill = c.primary,
+                ink = c.onPrimary,
+                onClick = onHandBack,
+                modifier = Modifier.fillMaxWidth(),
+                bold = true,
+            )
+        }
+
+        if (host.options.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(Space.s),
+            ) {
+                host.options.forEach { opt ->
+                    PillButton(
+                        label = opt.label,
+                        fill = if (opt.primary) c.primary else c.neutralFill,
+                        ink = if (opt.primary) c.onPrimary else c.ink,
+                        onClick = { onSelectOption(opt.id) },
+                        modifier = Modifier,
+                        bold = opt.primary,
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.xs),
+        ) {
+            ModeChip(
+                label = stringResource(R.string.capsule_steer),
+                selected = host.followUpMode == CapsuleFollowUpMode.STEER,
+                onClick = { onFollowUpModeChange(CapsuleFollowUpMode.STEER) },
+            )
+            ModeChip(
+                label = stringResource(R.string.capsule_queue),
+                selected = host.followUpMode == CapsuleFollowUpMode.QUEUE,
+                onClick = { onFollowUpModeChange(CapsuleFollowUpMode.QUEUE) },
+            )
+            Spacer(Modifier.weight(1f))
+            PlainButton(stringResource(R.string.capsule_screenshot), c.primary, onScreenshot, Modifier)
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(c.rowFill, RoundedCornerShape(Size.rowRadius))
+                .border(1.dp, c.neutralFill, RoundedCornerShape(Size.rowRadius))
+                .padding(horizontal = Space.m, vertical = Space.s),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.s),
+        ) {
+            Box(modifier = Modifier.weight(1f)) {
+                if (draft.isEmpty()) {
+                    BasicText(
+                        stringResource(R.string.capsule_input_hint),
+                        style = TextStyle(color = c.sub, fontSize = Type.caption),
+                    )
+                }
+                BasicTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    textStyle = TextStyle(color = c.ink, fontSize = Type.body),
+                    cursorBrush = SolidColor(c.primary),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { onFocusInput(it.isFocused) },
+                )
+            }
+            PlainButton(
+                label = stringResource(R.string.capsule_send),
+                ink = if (draft.isNotBlank()) c.primary else c.sub,
+                onClick = {
+                    val trimmed = draft.trim()
+                    if (trimmed.isNotEmpty()) {
+                        onSendFollowUp(trimmed, host.followUpMode)
+                        draft = ""
+                        onFocusInput(false)
+                    }
+                },
+                modifier = Modifier,
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Space.s),
+        ) {
+            val pauseLabel = if (host.paused || host.phase == CapsulePhase.PAUSED) {
+                stringResource(R.string.capsule_resume)
+            } else {
+                stringResource(R.string.capsule_pause)
+            }
+            PillButton(
+                label = pauseLabel,
+                fill = c.neutralFill,
+                ink = c.ink,
+                onClick = onTogglePause,
+                modifier = Modifier.weight(1f),
+            )
+            PillButton(
+                label = stringResource(R.string.capsule_stop),
+                fill = c.dangerFill,
+                ink = c.danger,
+                onClick = onStop,
+                modifier = Modifier.weight(1f),
+                bold = true,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModeChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val c = LocalCapsuleColors.current
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(if (selected) c.primary.copy(alpha = 0.14f) else c.neutralFill)
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = Space.m, vertical = Space.xs),
+    ) {
+        BasicText(
+            label,
+            style = TextStyle(
+                color = if (selected) c.primary else c.sub,
+                fontSize = Type.caption,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            ),
         )
     }
 }
@@ -378,7 +821,13 @@ private val ringColors = listOf(Color(0xFF4D8DFF), Color(0xFFA772FF), Color(0xFF
  * on its corner. A tap squashes it a little (and folds or opens the step bubble); drag it up or down.
  */
 @Composable
-private fun Ball(mode: BallMode, onTap: () -> Unit, onDrag: (Float) -> Unit) {
+private fun Ball(
+    mode: BallMode,
+    onTap: () -> Unit,
+    onDoubleTap: () -> Unit = {},
+    onDragDelta: (Float, Float) -> Unit,
+    onDragEnd: () -> Unit = {},
+) {
     val c = LocalCapsuleColors.current
     val ballCd = stringResource(R.string.capsule_cd_ball)
     val loop = rememberInfiniteTransition(label = "ball")
@@ -396,15 +845,24 @@ private fun Ball(mode: BallMode, onTap: () -> Unit, onDrag: (Float) -> Unit) {
                 val pulse = if (mode == BallMode.Attention) 1f + 0.05f * breath else 1f
                 scaleY = squash.value * pulse; scaleX = (2f - squash.value) * pulse
             }
-            .ballDrag(onDrag)
+            .ballDrag(onDragDelta, onDragEnd)
             .pointerInput(Unit) {
-                detectTapGestures {
-                    onTap()
-                    scope.launch {
-                        squash.animateTo(0.92f, tween(70)); squash.animateTo(1.05f, tween(110))
-                        squash.animateTo(1f, androidx.compose.animation.core.spring(0.45f, 420f))
-                    }
-                }
+                detectTapGestures(
+                    onDoubleTap = {
+                        onDoubleTap()
+                        scope.launch {
+                            squash.animateTo(0.9f, tween(60)); squash.animateTo(1.06f, tween(90))
+                            squash.animateTo(1f, androidx.compose.animation.core.spring(0.45f, 420f))
+                        }
+                    },
+                    onTap = {
+                        onTap()
+                        scope.launch {
+                            squash.animateTo(0.92f, tween(70)); squash.animateTo(1.05f, tween(110))
+                            squash.animateTo(1f, androidx.compose.animation.core.spring(0.45f, 420f))
+                        }
+                    },
+                )
             }
             .semantics { contentDescription = ballCd },
     ) {
@@ -450,8 +908,19 @@ private fun Ball(mode: BallMode, onTap: () -> Unit, onDrag: (Float) -> Unit) {
 }
 
 
-private fun Modifier.ballDrag(onDrag: (Float) -> Unit): Modifier =
-    pointerInput(Unit) { detectVerticalDragGestures { change, dy -> change.consume(); onDrag(dy) } }
+private fun Modifier.ballDrag(
+    onDragDelta: (Float, Float) -> Unit,
+    onDragEnd: () -> Unit = {},
+): Modifier =
+    pointerInput(Unit) {
+        detectDragGestures(
+            onDragEnd = { onDragEnd() },
+            onDragCancel = { onDragEnd() },
+        ) { change, dragAmount ->
+            change.consume()
+            onDragDelta(dragAmount.x, dragAmount.y)
+        }
+    }
 
 @Composable
 private fun PillButton(label: String, fill: Color, ink: Color, onClick: () -> Unit, modifier: Modifier, bold: Boolean = false) {

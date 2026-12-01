@@ -246,4 +246,57 @@ class ContractUnitTest {
         assertEquals("x\n\"y\"", rewritten.stringOrNull("b"))
         assertEquals(JsonValue.JsonNumber(2.5), (rewritten["a"] as JsonValue.JsonArray).items[1])
     }
+
+    @Test
+    fun unlabeledControlWithNonTermHintOrChromeIdStaysFailClosedUnknown() {
+        val hintBtn = Element(
+            ref = "$TARGET_PKG:id/action_close",
+            role = ElementRole.BUTTON,
+            label = null,
+            hint = "Proceed now",
+            pkg = TARGET_PKG,
+            windowId = 10,
+            bounds = Bounds(100, 100, 220, 200),
+            actionable = true,
+        )
+        val stateBtn = hintBtn.copy(
+            ref = "$TARGET_PKG:id/btn_1",
+            hint = null,
+            stateDescription = "Ready to commit",
+        )
+        val syntheticSendIcon = hintBtn.copy(
+            ref = "send_icon",
+            hint = null,
+            stateDescription = null,
+        )
+        val obs = Observation(
+            taskId = "t",
+            epoch = 1L,
+            capturedAt = 0L,
+            generation = 1L,
+            windows = listOf(Window(TARGET_PKG, WindowType.APPLICATION, windowId = 10)),
+            elements = listOf(hintBtn, stateBtn, syntheticSendIcon),
+        )
+        for (el in listOf(hintBtn, stateBtn, syntheticSendIcon)) {
+            val tapReq = ActionRequest(
+                actionId = "a-${el.ref}",
+                toolCallId = "c-${el.ref}",
+                observationGeneration = 1L,
+                target = ActionTarget(el.ref, TARGET_PKG, 10, WindowType.APPLICATION, el.role, null),
+                params = ActionParams.Tap,
+                deadline = Long.MAX_VALUE,
+            )
+            assertEquals(
+                SensitivityReason.UNKNOWN,
+                SensitivityRules.classify(tapReq, obs),
+                "unlabeled ${el.ref} must stay fail-closed UNKNOWN",
+            )
+            val pointReq = tapReq.copy(params = ActionParams.TapAt(150, 150))
+            assertEquals(
+                SensitivityReason.UNKNOWN,
+                SensitivityRules.classify(pointReq, obs),
+                "point tap on unlabeled ${el.ref} must stay fail-closed UNKNOWN",
+            )
+        }
+    }
 }

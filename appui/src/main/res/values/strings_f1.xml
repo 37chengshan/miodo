@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Composer Steer / Queue -->
+    <string name="cd_steer">中途纠偏</string>
+    <string name="cd_queue">排队等待</string>
+    <string name="steer_label">直接插话</string>
+    <string name="queue_label">稍后排队</string>
+
+    <!-- BubbleMenu Actions & Accessibility -->
+    <string name="action_edit_resend">编辑重发</string>
+    <string name="action_speak">朗读消息</string>
+    <string name="action_save_shortcut">存为快捷指令</string>
+    <string name="a11y_bubble_reply">回复此消息</string>
+    <string name="a11y_bubble_copy">复制内容</string>
+    <string name="a11y_bubble_select">选择文字</string>
+    <string name="a11y_bubble_ask_again">追问</string>
+    <string name="a11y_bubble_read_aloud">朗读</string>
+    <string name="a11y_bubble_share">分享</string>
+    <string name="a11y_bubble_edit_resend">编辑并重发</string>
+    <string name="a11y_bubble_save_shortcut">保存为快捷指令</string>
+
+    <!-- Thinking / Reasoning Display Mode & Stall Status -->
+    <string name="think_mode_ticker">单行实时流</string>
+    <string name="think_mode_expanded">默认展开</string>
+    <string name="think_mode_compact">精简仅步骤</string>
+    <string name="think_stall_slow">响应较慢（已等 %1$ds）</string>
+    <string name="think_stall_reconnecting">重连中（已等 %1$ds）</string>
+    <string name="think_stall_retry_wait">等待重试（%1$ds）</string>
+
+    <!-- TaskCard / RunProcess Resume & Evidence -->
+    <string name="task_resume_checkpoint">从检查点继续</string>
+    <string name="task_restart">重新开始</string>
+    <string name="task_view_timeline">查看时间线</string>
+    <string name="task_open_shot">点击放大查看</string>
+    <string name="task_shot_close">关闭预览</string>
+
+    <!-- Shortcuts / TaskFillDialog / Undo -->
+    <string name="shortcut_fill_title">填写快捷指令参数</string>
+    <string name="shortcut_fill_confirm">确认并发送</string>
+    <string name="shortcut_fill_insert">仅填入输入框</string>
+    <string name="shortcut_fill_cancel">取消</string>
+    <string name="shortcut_fill_missing">请填写 %1$s</string>
+    <string name="shortcut_forgotten_undo">已隐藏快捷指令</string>
+    <string name="shortcut_undo">撤销</string>
+
+    <!-- Drawer Search & Sections -->
+    <string name="drawer_search_hint">搜索对话标题或摘要</string>
+    <string name="drawer_search_clear">清空搜索</string>
+    <string name="drawer_section_active">进行中</string>
+    <string name="drawer_section_pinned">已置顶</string>
+    <string name="drawer_section_recent">最近对话</string>
+    <string name="drawer_empty_search">没有匹配的对话</string>
+    <string name="drawer_pin">置顶</string>
+    <string name="drawer_unpin">取消置顶</string>
+    <string name="drawer_rename">重命名</string>
+    <string name="drawer_archive">归档</string>
+    <string name="drawer_archived_undo">已归档对话</string>
+    <string name="drawer_deleted_undo">已删除对话</string>
+    <string name="drawer_running_delete_title">任务仍在运行中</string>
+    <string name="drawer_running_delete_body">删除后将立即停止当前运行并移除该对话。</string>
+    <string name="drawer_running_delete_confirm">停止并删除</string>
+
+    <!-- ChatTopBar & Look Labels -->
+    <string name="look_standard">经典亮色</string>
+    <string name="look_obsidian">夜幕黑曜</string>
+    <string name="look_paper">暖纸护眼</string>
+    <string name="look_glass">清透玻璃</string>
+</resources>

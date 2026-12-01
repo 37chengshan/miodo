@@ -1,5 +1,7 @@
 package dev.pocketagent.llm.okhttp
 
+import dev.pocketagent.agent.NetworkStallPhase
+import dev.pocketagent.agent.NetworkStallState
 import dev.pocketagent.llm.ChatClient
 import dev.pocketagent.llm.ChatRequest
 import dev.pocketagent.llm.LlmError
@@ -42,6 +44,8 @@ import java.util.Base64
 import java.util.HashSet
 import java.util.TreeMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLException
@@ -81,18 +85,21 @@ class OkHttpChatClient(
      */
     private val reasoningEffort: String? = null,
     /**
-     * Idle budget of a streaming body (THINK): 15 s to the first byte and 15 s of silence after it.
-     * 0 keeps the client's behaviour of "the whole-call deadline governs". Implemented as OkHttp's
-     * read timeout, which restarts on every read — exactly "no byte for this long means dead".
+     * Inter-chunk stall budget (in ms) for streaming bodies: 15-18s of effective content silence terminates
+     * half-open streams (0 disables chunk idle checks for tests). Keep-alive comments never reset this deadline.
      */
-    private val idleTimeoutMs: Long = 0,
+    private val idleTimeoutMs: Long = DEFAULT_IDLE_TIMEOUT_MS,
     /**
-     * Absolute budget from start() to the first SSE body byte (THINK-FIX1 item 4). Separate from the
-     * idle timeout on purpose: a server can answer headers in time and then start the body late, and
-     * a per-read timeout measures the gap, not the elapsed time. Only used when [idleTimeoutMs] > 0.
+     * Absolute budget from attempt start to the first effective SSE byte (<=20s).
      */
     private val firstByteTimeoutMs: Long = FIRST_BYTE_TIMEOUT_MS,
     private val retryWithoutReasoningEffort: Boolean = false,
+    /** Threshold (ms) after which a silent stream emits [NetworkStallState] for UI feedback (default 12s). */
+    private val slowThresholdMs: Long = DEFAULT_SLOW_THRESHOLD_MS,
+    /** Optional callback for structured network stall / reconnect state updates. */
+    private val onStallStateChanged: ((NetworkStallState?) -> Unit)? = null,
+    /** Bounded idempotent reconnect retries after a half-open / TTFB stall (with connection pool eviction). */
+    private val maxStallRetries: Int = 0,
 ) : ChatClient {
 
     /** The configured base URL, kept for the refusal memory's key (a20). */
@@ -125,14 +132,40 @@ class OkHttpChatClient(
         /** Whole-call deadline in [System.nanoTime] units, measured from start(). */
         private val deadlineAt: Long = deadlineNanos(request.timeoutMs)
 
-        /** Absolute deadline for the first SSE body byte, counted from start() (THINK-FIX1 item 4). */
-        private val firstByteDeadlineAt: Long = deadlineNanos(firstByteTimeoutMs)
-
         private val cancelled = AtomicBoolean(false)
         private val done = CountDownLatch(1)
 
         @Volatile
         private var activeCall: Call? = null
+
+        @Volatile
+        private var watchdogFuture: ScheduledFuture<*>? = null
+
+        @Volatile
+        private var attemptFirstByteDeadlineNanos: Long = NO_DEADLINE
+
+        @Volatile
+        private var progressDeadlineNanos: Long = NO_DEADLINE
+
+        @Volatile
+        private var lastProgressNanos: Long = 0L
+
+        @Volatile
+        private var effectiveChunkSeen: Boolean = false
+
+        @Volatile
+        private var effectiveOutputEmitted: Boolean = false
+
+        @Volatile
+        private var stallTimeoutKind: String? = null
+
+        @Volatile
+        private var stallRetryCount: Int = 0
+
+        @Volatile
+        private var lastPublishedStall: NetworkStallState? = null
+
+        private fun startAttemptWatchdogIfNeeded() = startAttemptWatchdog()
 
         // Written by the worker (or cancel's publication conversion) before done.countDown(), so
         // await() sees them through the latch's happens-before edge; reads are lock-free so the
@@ -182,7 +215,9 @@ class OkHttpChatClient(
         override fun cancel() {
             // First statement: the linearization point for "no Turn after cancel()".
             if (!cancelled.compareAndSet(false, true)) return
+            watchdogFuture?.cancel(false)
             activeCall?.cancel()
+            notifyStall(null)
             worker.interrupt()
             done.countDown()
             if (Thread.currentThread() !== worker) {
@@ -192,6 +227,13 @@ class OkHttpChatClient(
                     Thread.currentThread().interrupt()
                 }
             }
+        }
+
+        private fun notifyStall(state: NetworkStallState?) {
+            val prev = lastPublishedStall
+            if (prev == state) return
+            lastPublishedStall = state
+            onStallStateChanged?.let { cb -> runCatching { cb(state) } }
         }
 
         private fun executeSafely() {
@@ -249,9 +291,14 @@ class OkHttpChatClient(
             var effort = reasoningEffort?.takeUnless { retryWithoutReasoningEffort && baseUrlKey in endpointsWithoutEffort }
             var payload = RequestJson.encode(request, effort, toolChoice)
             var droppedRequired = false
+            val socketReadBudget = if (request.stream) {
+                listOf(idleTimeoutMs, firstByteTimeoutMs).filter { it > 0L }.minOrNull()
+            } else {
+                null
+            }
             val client = http.newBuilder()
                 // A streaming call fails when the provider goes silent, not only at the overall deadline.
-                .apply { if (request.stream && idleTimeoutMs > 0) readTimeout(idleTimeoutMs, TimeUnit.MILLISECONDS) }
+                .apply { if (socketReadBudget != null) readTimeout(socketReadBudget, TimeUnit.MILLISECONDS) }
                 // A delegating wrapper changes the selector identity, which makes OkHttp create a
                 // fresh RouteDatabase for this client. Otherwise a route marked failed by a
                 // cancelled connect is postponed for every later call sharing the caller's client
@@ -269,89 +316,202 @@ class OkHttpChatClient(
                 .build()
 
             var attempt = 0
-            while (true) {
-                attempt++
-                if (cancelled.get()) throw LlmError.Cancelled()
-                val remainingMs = remainingMillis(deadlineAt)
-                if (remainingMs <= 0L) throw LlmError.Timeout()
-                val outgoing = try {
-                    Request.Builder()
-                        .url(endpoint)
-                        .header("Authorization", "Bearer $apiKey")
-                        .post(payload.toRequestBody(JSON_MEDIA_TYPE))
-                        .build()
-                } catch (e: IllegalArgumentException) {
-                    // Never copy the message: OkHttp's header validation quotes the value (the key).
-                    throw LlmError.Malformed("the request headers are not valid")
-                }
-                val call = client.newCall(outgoing)
-                activeCall = call
-                if (remainingMs != NO_DEADLINE) {
-                    call.timeout().timeout(remainingMs, TimeUnit.MILLISECONDS)
-                }
-                if (cancelled.get()) {
-                    call.cancel()
-                    throw LlmError.Cancelled()
-                }
-                val response = try {
-                    call.execute()
-                } catch (e: IOException) {
-                    throw asLlmError(e, duringBody = false)
-                }
-                response.use { received ->
-                    val code = received.code
-                    if (isRetryable(code) && attempt < RetryPolicy.MAX_ATTEMPTS) {
-                        received.body?.close()
-                        val delayMs = retryDelayMillis(received, attempt)
+            try {
+                while (true) {
+                    attempt++
+                    if (cancelled.get()) throw LlmError.Cancelled()
+                    val remainingMs = remainingMillis(deadlineAt)
+                    if (remainingMs <= 0L) throw LlmError.Timeout()
+                    val outgoing = try {
+                        Request.Builder()
+                            .url(endpoint)
+                            .header("Authorization", "Bearer $apiKey")
+                            .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                            .build()
+                    } catch (e: IllegalArgumentException) {
+                        // Never copy the message: OkHttp's header validation quotes the value (the key).
+                        throw LlmError.Malformed("the request headers are not valid")
+                    }
+
+                    val nowNanos = System.nanoTime()
+                    lastProgressNanos = nowNanos
+                    effectiveChunkSeen = false
+                    effectiveOutputEmitted = false
+                    stallTimeoutKind = null
+                    attemptFirstByteDeadlineNanos = if (request.stream && firstByteTimeoutMs > 0L) {
+                        nowNanos + millisToNanos(firstByteTimeoutMs)
+                    } else {
+                        NO_DEADLINE
+                    }
+                    progressDeadlineNanos = if (request.stream && idleTimeoutMs > 0L) {
+                        nowNanos + millisToNanos(idleTimeoutMs)
+                    } else {
+                        NO_DEADLINE
+                    }
+
+                    val call = client.newCall(outgoing)
+                    activeCall = call
+                    if (remainingMs != NO_DEADLINE) {
+                        call.timeout().timeout(remainingMs, TimeUnit.MILLISECONDS)
+                    }
+                    if (cancelled.get()) {
+                        call.cancel()
+                        throw LlmError.Cancelled()
+                    }
+                    startAttemptWatchdog()
+                    try {
+                        val response = try {
+                            call.execute()
+                        } catch (e: IOException) {
+                            throw mapAttemptIoError(e, duringBody = false)
+                        }
+                        response.use { received ->
+                            val code = received.code
+                            if (isRetryable(code) && attempt < RetryPolicy.MAX_ATTEMPTS) {
+                                received.body?.close()
+                                val delayMs = retryDelayMillis(received, attempt)
+                                if (cancelled.get()) throw LlmError.Cancelled()
+                                val remainingBeforeSleep = remainingMillis(deadlineAt)
+                                // Contract: the deadline spans the back-off; never sleep past it.
+                                if (remainingBeforeSleep <= 0L || remainingBeforeSleep < delayMs) {
+                                    throw LlmError.Timeout("backoff")
+                                }
+                                try {
+                                    Thread.sleep(delayMs)
+                                } catch (e: InterruptedException) {
+                                    throw LlmError.Cancelled()
+                                }
+                                return@use
+                            }
+                            if (code !in 200..299) {
+                                val errorBody = readErrorBody(received)
+                                if (code == 400 && retryWithoutReasoningEffort && effort != null &&
+                                    refusesReasoningEffort(errorBody)
+                                ) {
+                                    endpointsWithoutEffort += baseUrlKey
+                                    effort = null
+                                    payload = RequestJson.encode(request, effort, toolChoice)
+                                    return@use
+                                }
+                                // a20: exactly one fallback, and only for the case it exists for — a provider that will not
+                                // take "required". Anything else (auth, quota, a bad field of ours, 5xx, a timeout) keeps its
+                                // path and its attempt count: this must not become a second retry loop.
+                                if (code in 400..499 && !droppedRequired && toolChoice == "required" &&
+                                    RequestJson.refusesRequiredToolChoice(errorBody)
+                                ) {
+                                    droppedRequired = true
+                                    RefusesRequiredToolChoice.remember(key)
+                                    toolChoice = "auto"
+                                    payload = RequestJson.encode(request, effort, toolChoice)
+                                    // The refused request counted: `attempts` is "HTTP requests made", and two were made.
+                                    return@use
+                                }
+                                throw LlmError.Http(code, errorBody, attempt)
+                            }
+                            val turn = if (request.stream) parseStream(received, attempt)
+                            else parseNonStream(received, attempt)
+                            // Contract: the deadline is checked before publishing a Turn.
+                            if (remainingMillis(deadlineAt) <= 0L) throw LlmError.Timeout()
+                            notifyStall(null)
+                            return turn
+                        }
+                    } catch (e: LlmError) {
+                        watchdogFuture?.cancel(false)
                         if (cancelled.get()) throw LlmError.Cancelled()
-                        val remainingBeforeSleep = remainingMillis(deadlineAt)
-                        // Contract: the deadline spans the back-off; never sleep past it.
-                        if (remainingBeforeSleep <= 0L || remainingBeforeSleep < delayMs) {
-                            throw LlmError.Timeout("backoff")
+                        val kind = stallTimeoutKind
+                        val resolved = if (kind != null && e is LlmError.Cancelled) {
+                            LlmError.Timeout(kind)
+                        } else {
+                            e
                         }
-                        try {
-                            Thread.sleep(delayMs)
-                        } catch (e: InterruptedException) {
-                            throw LlmError.Cancelled()
+                        if (resolved is LlmError.Timeout || resolved is LlmError.Truncated) {
+                            evictPoolSafely(client)
                         }
-                        return@use
-                    }
-                    if (code !in 200..299) {
-                        val errorBody = readErrorBody(received)
-                        if (code == 400 && retryWithoutReasoningEffort && effort != null &&
-                            refusesReasoningEffort(errorBody)
-                        ) {
-                            endpointsWithoutEffort += baseUrlKey
-                            effort = null
-                            payload = RequestJson.encode(request, effort, toolChoice)
+                        val canRecoverHalfOpen = request.stream &&
+                            !effectiveOutputEmitted &&
+                            stallRetryCount < maxStallRetries &&
+                            (resolved is LlmError.Truncated ||
+                                (resolved is LlmError.Timeout && stallTimeoutKind == "first-byte")) &&
+                            remainingMillis(deadlineAt) > 100L
+                        if (canRecoverHalfOpen) {
+                            stallRetryCount++
+                            val waitedSec = ((System.nanoTime() - lastProgressNanos) / 1_000_000_000L)
+                                .toInt().coerceAtLeast(1)
+                            notifyStall(
+                                NetworkStallState(
+                                    phase = NetworkStallPhase.Reconnecting,
+                                    waitedSeconds = waitedSec,
+                                    retryCount = stallRetryCount,
+                                    detail = resolved.message,
+                                ),
+                            )
                             continue
                         }
-                        // a20: exactly one fallback, and only for the case it exists for — a provider that will not
-                        // take "required". Anything else (auth, quota, a bad field of ours, 5xx, a timeout) keeps its
-                        // path and its attempt count: this must not become a second retry loop.
-                        if (code in 400..499 && !droppedRequired && toolChoice == "required" &&
-                            RequestJson.refusesRequiredToolChoice(errorBody)
-                        ) {
-                            droppedRequired = true
-                            RefusesRequiredToolChoice.remember(key)
-                            toolChoice = "auto"
-                            payload = RequestJson.encode(request, effort, toolChoice)
-                            // The refused request counted: `attempts` is "HTTP requests made", and two were made.
-                            continue
-                        }
-                        throw LlmError.Http(code, errorBody, attempt)
+                        throw resolved
+                    } finally {
+                        watchdogFuture?.cancel(false)
                     }
-                    val turn = if (request.stream) parseStream(received, attempt)
-                    else parseNonStream(received, attempt)
-                    // Contract: the deadline is checked before publishing a Turn.
-                    if (remainingMillis(deadlineAt) <= 0L) throw LlmError.Timeout()
-                    return turn
                 }
+            } finally {
+                watchdogFuture?.cancel(false)
+                notifyStall(null)
             }
+        }
+
+        private fun startAttemptWatchdog() {
+            watchdogFuture?.cancel(false)
+            if (!request.stream) return
+            val hasStallBudget = idleTimeoutMs > 0L || firstByteTimeoutMs > 0L || slowThresholdMs > 0L
+            if (!hasStallBudget) return
+            val minBudget = listOfNotNull(
+                slowThresholdMs.takeIf { it > 0L },
+                idleTimeoutMs.takeIf { it > 0L },
+                firstByteTimeoutMs.takeIf { it > 0L },
+            ).minOrNull() ?: 250L
+            val tickMs = (minBudget / 4L).coerceIn(15L, 250L)
+            watchdogFuture = SSE_WATCHDOG_EXECUTOR.scheduleWithFixedDelay({
+                if (cancelled.get() || done.count == 0L) return@scheduleWithFixedDelay
+                val now = System.nanoTime()
+                val fbDeadline = attemptFirstByteDeadlineNanos
+                val idleDeadline = progressDeadlineNanos
+                if (!effectiveChunkSeen && fbDeadline != NO_DEADLINE && now >= fbDeadline) {
+                    if (stallTimeoutKind == null) stallTimeoutKind = "first-byte"
+                    activeCall?.cancel()
+                    return@scheduleWithFixedDelay
+                }
+                if (idleDeadline != NO_DEADLINE && now >= idleDeadline) {
+                    if (stallTimeoutKind == null) {
+                        stallTimeoutKind = "idle"
+                    }
+                    activeCall?.cancel()
+                    return@scheduleWithFixedDelay
+                }
+                if (slowThresholdMs > 0L && now - lastProgressNanos >= millisToNanos(slowThresholdMs)) {
+                    val waitedSec = ((now - lastProgressNanos) / 1_000_000_000L).toInt().coerceAtLeast(1)
+                    val phase = if (!effectiveChunkSeen) NetworkStallPhase.WaitingFirstByte else NetworkStallPhase.Stalled
+                    notifyStall(
+                        NetworkStallState(
+                            phase = phase,
+                            waitedSeconds = waitedSec,
+                            retryCount = stallRetryCount,
+                            detail = request.model,
+                        ),
+                    )
+                }
+            }, tickMs, tickMs, TimeUnit.MILLISECONDS)
+        }
+
+        private fun mapAttemptIoError(e: IOException, duringBody: Boolean): LlmError {
+            if (cancelled.get()) return LlmError.Cancelled()
+            stallTimeoutKind?.let { kind -> return LlmError.Timeout(kind) }
+            return asLlmError(e, duringBody)
         }
 
         private fun nextProgressDeadline(): Long =
             if (idleTimeoutMs > 0) deadlineNanos(idleTimeoutMs) else NO_DEADLINE
+
+        private fun millisToNanos(millis: Long): Long =
+            millis.coerceAtMost(NO_DEADLINE / 1_000_000L) * 1_000_000L
 
         /** [System.nanoTime] value of the whole-call deadline, or [NO_DEADLINE] when disabled. */
         private fun deadlineNanos(timeoutMs: Long): Long {
@@ -469,7 +629,7 @@ class OkHttpChatClient(
             val reader = SseLineReader(
                 body,
                 // Headers alone do not start the stream: the first body byte has its own budget.
-                firstByteDeadlineAt = if (idleTimeoutMs > 0) firstByteDeadlineAt else NO_DEADLINE,
+                firstByteDeadlineAt = if (firstByteTimeoutMs > 0L) attemptFirstByteDeadlineNanos else NO_DEADLINE,
             )
 
             val text = StringBuilder()
@@ -482,6 +642,7 @@ class OkHttpChatClient(
             val reasoningPieces = ReasoningPieces(apiKey) { piece ->
                 reasoning.append(piece)
                 reasoningSeen = true
+                effectiveOutputEmitted = true
                 // Contract: the listener sees exactly what the Turn will hold.
                 if (!cancelled.get() && finishReason == null) runCatching { listener?.onReasoning(piece) }
             }
@@ -495,13 +656,16 @@ class OkHttpChatClient(
                 val line = try {
                     reader.readLine(progressDeadline)
                 } catch (e: LlmError) {
+                    if (e is LlmError.Timeout && stallTimeoutKind == null) {
+                        stallTimeoutKind = if (e.message?.contains("first-byte") == true) "first-byte" else "idle"
+                    }
                     throw e
                 } catch (e: IOException) {
                     // A socket *drop* after finish_reason is a success. A read that timed out is not
                     // a drop: the server still holds the connection and simply stopped talking,
                     // which the idle budget exists to fail.
-                    if (finishReason != null && !isTimeout(e)) break
-                    throw asLlmError(e, duringBody = true)
+                    if (finishReason != null && !isTimeout(e) && stallTimeoutKind == null) break
+                    throw mapAttemptIoError(e, duringBody = true)
                 }
                 if (line == null) break
                 if (line.isEmpty()) {
@@ -545,6 +709,11 @@ class OkHttpChatClient(
                                 val contentPiece = strictStringOrNull(delta, "content", "chunk.delta")
                                 if (contentPiece != null && contentPiece.isNotEmpty()) {
                                     progressDeadline = nextProgressDeadline()
+                                    progressDeadlineNanos = progressDeadline
+                                    effectiveChunkSeen = true
+                                    effectiveOutputEmitted = true
+                                    lastProgressNanos = System.nanoTime()
+                                    notifyStall(null)
                                     text.append(contentPiece)
                                     textSeen = true
                                     if (!cancelled.get() && finishReason == null) {
@@ -555,11 +724,21 @@ class OkHttpChatClient(
                                     ?: strictStringOrNull(delta, "reasoning_content", "chunk.delta")
                                 if (!rawReasoning.isNullOrEmpty()) {
                                     progressDeadline = nextProgressDeadline()
+                                    progressDeadlineNanos = progressDeadline
+                                    effectiveChunkSeen = true
+                                    effectiveOutputEmitted = true
+                                    lastProgressNanos = System.nanoTime()
+                                    notifyStall(null)
                                     reasoningPieces.onRaw(rawReasoning)
                                 }
                                 strictArrayOrNull(delta, "tool_calls", "chunk.delta")?.let { fragments ->
                                     if (fragments.length() > 0) {
                                         progressDeadline = nextProgressDeadline()
+                                        progressDeadlineNanos = progressDeadline
+                                        effectiveChunkSeen = true
+                                        effectiveOutputEmitted = true
+                                        lastProgressNanos = System.nanoTime()
+                                        notifyStall(null)
                                         if (!cancelled.get()) runCatching { listener?.onToolDelta() }
                                     }
                                     for (fragmentIndex in 0 until fragments.length()) {
@@ -576,6 +755,10 @@ class OkHttpChatClient(
                                 // closes: the finish chunk's own piece belongs to the Turn.
                                 reasoningPieces.finish()
                                 progressDeadline = nextProgressDeadline()
+                                progressDeadlineNanos = progressDeadline
+                                effectiveChunkSeen = true
+                                lastProgressNanos = System.nanoTime()
+                                notifyStall(null)
                                 finishReason = it
                             }
                         }
@@ -787,10 +970,29 @@ private val RETRY_AFTER_SHIELD = Interceptor { chain ->
 private const val NO_DEADLINE = Long.MAX_VALUE
 
 /**
- * Absolute budget for the first SSE body byte, counted from start(): headers arriving at 14 s do not
- * buy the body another window (THINK-FIX1 item 4).
+ * Absolute budget for the first effective SSE byte, counted from attempt start (<=20s).
  */
-private const val FIRST_BYTE_TIMEOUT_MS = 15_000L
+private const val FIRST_BYTE_TIMEOUT_MS = 20_000L
+private const val DEFAULT_IDLE_TIMEOUT_MS = 18_000L
+private const val DEFAULT_SLOW_THRESHOLD_MS = 12_000L
+private const val MAX_STALL_RECOVERIES = 1
+private const val CONNECT_TIMEOUT_MS = 15_000L
+private const val WRITE_TIMEOUT_MS = 30_000L
+
+private val SSE_WATCHDOG_EXECUTOR = Executors.newScheduledThreadPool(2) { r ->
+    Thread(r, "pocket-agent-sse-watchdog").apply { isDaemon = true }
+}
+
+private val POOL_EVICT_EXECUTOR = Executors.newSingleThreadExecutor { r ->
+    Thread(r, "pocket-agent-pool-evict").apply { isDaemon = true }
+}
+
+private fun evictPoolSafely(client: OkHttpClient) {
+    val future = POOL_EVICT_EXECUTOR.submit {
+        runCatching { client.connectionPool.evictAll() }
+    }
+    runCatching { future.get(150L, TimeUnit.MILLISECONDS) }
+}
 
 /**
  * Reasoning text, redacted before it leaves the client: the row is shown, then persisted in plaintext
@@ -870,9 +1072,9 @@ private val DEFAULT_HTTP_CLIENT: OkHttpClient = OkHttpClient.Builder()
     .followRedirects(false)
     .followSslRedirects(false)
     .retryOnConnectionFailure(false)
-    .connectTimeout(0, TimeUnit.MILLISECONDS)
+    .connectTimeout(CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
     .readTimeout(0, TimeUnit.MILLISECONDS)
-    .writeTimeout(0, TimeUnit.MILLISECONDS)
+    .writeTimeout(WRITE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
     .build()
 
 private class ToolCallAccumulator(val index: Int) {

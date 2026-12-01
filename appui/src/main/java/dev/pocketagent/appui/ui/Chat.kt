@@ -175,12 +175,24 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     /** A run mode for the next send only (long press on Send); null uses the stored setting. */
     var runOverride by remember { mutableStateOf<dev.pocketagent.agent.RunMode?>(null) }
     val attachments = remember { mutableStateListOf<Attachment>() }
-    // Words shared from another app land in the field, after anything already typed, and the field takes focus.
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    // Words or media shared from another app land in the draft/attachments, and the field takes focus.
     val shared by dev.pocketagent.appui.SharedIn.pending.collectAsState()
-    LaunchedEffect(shared) {
-        val s = shared ?: return@LaunchedEffect
-        draft = dev.pocketagent.appui.SharedIn.merge(draft, s)
-        dev.pocketagent.appui.SharedIn.pending.value = null
+    val sharedAtts by dev.pocketagent.appui.SharedIn.pendingAttachments.collectAsState()
+    LaunchedEffect(shared, sharedAtts) {
+        val s = shared
+        if (s != null) {
+            draft = dev.pocketagent.appui.SharedIn.merge(draft, s)
+            dev.pocketagent.appui.SharedIn.pending.value = null
+        }
+        if (sharedAtts.isNotEmpty()) {
+            val incoming = dev.pocketagent.appui.SharedIn.consumeAttachments()
+            val room = (6 - attachments.size).coerceAtLeast(0)
+            if (room > 0) {
+                val loaded = incoming.take(room).mapNotNull { sa -> readAttachment(ctx, sa.uri, sa.mimeType) }
+                if (loaded.isNotEmpty()) attachments.addAll(loaded)
+            }
+        }
     }
     val names = LocalNames.current
     var renameAsk by remember { mutableIntStateOf(0) }
@@ -209,13 +221,31 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     // The cat's answer to a joke outlives the send that carries the joke to the model.
     var eggFace by remember { mutableStateOf<MascotState?>(null) }
     LaunchedEffect(ui.busy) { if (ui.busy && pokeFace != eggFace) pokeFace = null }
-    val ctx = androidx.compose.ui.platform.LocalContext.current
     val store = remember { ShortcutStore(ctx.applicationContext) }
     val shortcutPrefs = remember { ShortcutPrefs(ctx.applicationContext) }
     // AUDIT-G: the settings page writes these; the version below is bumped there too, so the pills follow.
     var shortcutCfg by remember { mutableStateOf(shortcutPrefs.snapshot()) }
     var shortcutsVersion by remember { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf<Shortcut?>(null) }
+    var pendingTemplate by remember { mutableStateOf<String?>(null) }
+    var forgottenUndoKey by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(forgottenUndoKey) {
+        if (forgottenUndoKey != null) {
+            kotlinx.coroutines.delay(5000) // clock: 5s undo shortcut timeout
+            forgottenUndoKey = null
+        }
+    }
+    val appearance = remember(ctx) { AppearancePrefs(ctx.applicationContext) }
+    var avatarDp by remember(appearance) { mutableIntStateOf(appearance.avatar.dp) }
+    androidx.compose.runtime.DisposableEffect(ctx) {
+        val prefs = ctx.applicationContext.getSharedPreferences(AppearancePrefs.PREFS, android.content.Context.MODE_PRIVATE)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            avatarDp = appearance.avatar.dp
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val stallState by session.stallState.collectAsState()
     // AUDIT-H #2: what "Reply" is answering, and which bubble is briefly lit after jumping to it.
     var replyTo by remember { mutableStateOf<Pair<Long, String>?>(null) }
     var litRow by remember { mutableStateOf<Long?>(null) }
@@ -421,18 +451,23 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     var cloudAsking by remember { mutableStateOf(false) }
     // FIX1 #2/#5: leaving, rotating or going to the background ends capture and the call, and releases the lease
     // directly and idempotently — never through a collector that is cancelled with the page.
+    val voiceHold = remember(ctx, voiceScope) { VoiceHoldController(ctx.applicationContext, voiceScope) }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(lifecycle) {
+    DisposableEffect(lifecycle, voiceHold) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
             // The bar dictates into a field that is no longer on screen, so it stops. The call does not: it is a
             // foreground service with its own notification, which is the way back and the way to end it.
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) voiceBar.abandon()
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                voiceBar.abandon()
+                voiceHold.cancel()
+            }
         }
         lifecycle.addObserver(obs)
         onDispose {
             lifecycle.removeObserver(obs)
             // Dispose runs on rotation as well as on leaving; both must leave the microphone free.
             voiceBar.abandon()
+            voiceHold.cancel()
             // A rotation keeps the call (the next page binds to the same one); leaving the app for good ends it.
             if (ctx.findActivity()?.isFinishing == true) call.end()
         }
@@ -489,6 +524,11 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                         dev.pocketagent.agent.RetryRefusal.Blank -> R.string.retry_refused_blank
                     })
                 },
+                onEditAndResend = { text -> draft = text; runCatching { focus.requestFocus() } },
+                onSaveAsShortcut = { text -> store.record(text); store.record(text); shortcutsVersion++ },
+                stallState = stallState,
+                onResumeRun = { runId -> session.resumeRun(runId) },
+                onRestartTask = { tk -> val p = tk.title; if (p.isNotBlank()) session.send(p) },
                 onRunAnswer = { answer ->
                     val q = projected?.question
                     if (q != null && runProjection != null) {
@@ -521,8 +561,23 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             backdrop = backdrop,
             editing = editing != null,
             onHomeAnchor = { homeRaw = it },
-            onPickShortcut = { if (typedFade.value > 0.5f) draft = mergeDraft(draft, it) },
-            onShortcutAction = { s, edit -> if (edit) editing = s else { store.forget(s.key); shortcutsVersion++ } },
+            onPickShortcut = { picked ->
+                if (typedFade.value > 0.5f) {
+                    if (ShortcutTemplate.hasSlots(picked)) pendingTemplate = picked
+                    else {
+                        draft = mergeDraft(draft, picked)
+                        runCatching { focus.requestFocus() }
+                    }
+                }
+            },
+            onShortcutAction = { s, edit ->
+                if (edit) editing = s
+                else {
+                    store.forget(s.key)
+                    shortcutsVersion++
+                    forgottenUndoKey = s.key
+                }
+            },
         )
 
         // The status card's words: what it is doing, the model, how sending is approved.
@@ -548,7 +603,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         // Laid out at its largest and scaled while drawing: the flight reads `flight` inside offset{} and
         // graphicsLayer{}, so the page (and the mascot's frame lookup) is composed once, not once per frame.
         if (homePlace.isSpecified && topPlace.isSpecified) {
-            val big = HomeMotion.homeAvatar
+            val big = avatarDp.dp
             val half = with(density) { big.toPx() / 2f }
             val from = homePlace
             val to = topPlace
@@ -570,7 +625,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                         IntOffset((lerp(from.x, to.x, k) - half).roundToInt(), (lerp(from.y, to.y, k) - half).roundToInt())
                     }
                     .graphicsLayer {
-                        val s = lerp(HomeMotion.homeAvatar.value, HomeMotion.avatar.value, picFlight.value) / HomeMotion.homeAvatar.value
+                        val s = lerp(big.value, HomeMotion.avatar.value, picFlight.value) / big.value
                         scaleX = s; scaleY = s
                     }
                     // UIREVIEW a2: a faded-out cat (home, keyboard up) is not there to be poked.
@@ -673,35 +728,83 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             AnimatedVisibility(replyTo != null, enter = expandVertically(Physics.fold()) + fadeIn(Physics.quick()), exit = shrinkVertically(Physics.fold()) + fadeOut(Physics.quick())) {
                 ReplyPreviewStrip(excerpt = lastReply, onCancel = { replyTo = null })
             }
+            forgottenUndoKey?.let { undoKey ->
+                Row(
+                    Modifier.padding(horizontal = Space.l, vertical = 4.dp).fillMaxWidth()
+                        .clip(RoundedCornerShape(Radius.row)).background(t.card)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BasicText(stringResource(R.string.shortcut_forgotten_undo), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.footnote))
+                    BasicText(
+                        stringResource(R.string.shortcut_undo),
+                        Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                            store.unforget(undoKey)
+                            shortcutsVersion++
+                            forgottenUndoKey = null
+                        }.padding(horizontal = 8.dp, vertical = 4.dp),
+                        style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold),
+                    )
+                }
+            }
             BottomStatusStrip(busy = ui.busy, screenActual = screenStatus.actual, jump = jump.value, attachmentProblem = attachmentProblem)
-            Composer(draft, { draft = it }, busy = ui.busy, canQueue = canQueue, backdrop = backdrop,
-                waiting = waitingOwner != null || ui.waiting != null || degrade?.asksMain == true,
-                hintOverride = waitingOwner?.takeIf { WaitingForOwner.Action.Answer in it.actions }?.let { stringResource(R.string.owner_answer_hint) },
-                attachments = attachments, onAttach = { attachments.addAll(it.take(6 - attachments.size)) }, onRemove = { attachments.remove(it) },
-                focus = focus, screenActual = screenStatus.actual, onPair = { fix(Need.Pairing) },
-                send = { sendNow() }, sendWith = { m -> runOverride = m; sendNow() },
-                stop = session::stop,
-                // The field's own microphone turns the field into the bar in place (VOICE-UI2 #1).
-                talk = {
-                    if (!voiceBarOpen) {
-                        // AUDIT-H #5: the first cloud take says where the audio goes — once, before it starts. The
-                        // card's own buttons start the take (or switch to on-device first).
-                        if (needsCloudNotice(voiceSettings, cloudNotice.answered)) cloudAsking = true
-                        else beginTake()
-                    }
-                },
-                voiceBar = voiceBar,
-                // Its own entry, never the same control: this one opens a full spoken call (VOICE-UI2 #2).
-                onVoiceCall = {
-                    // FIX1 #1: the decision is synchronous and here, not in a later effect. A queued tap that runs
-                    // after the bar took the microphone is refused rather than starting a silent call.
-                    // Android's permission is asked first; CallSession takes the lease synchronously in start().
-                    if (!dev.pocketagent.appui.voice.CallSession.hasPermission(ctx)) callMicAsk.launch(android.Manifest.permission.RECORD_AUDIO)
-                    else call.start()
-                },
-                // Disabled, saying why, only while the bar really holds the microphone.
-                voiceCallBusy = if (dev.pocketagent.appui.voice.MicOwner.shared.current == dev.pocketagent.appui.voice.MicOwner.Feature.Bar) stringResource(R.string.voice_call_busy) else null,
+            CompositionLocalProvider(LocalVoiceHoldController provides voiceHold) {
+                Composer(draft, { draft = it }, busy = ui.busy, canQueue = canQueue, backdrop = backdrop,
+                    waiting = waitingOwner != null || ui.waiting != null || degrade?.asksMain == true,
+                    hintOverride = waitingOwner?.takeIf { WaitingForOwner.Action.Answer in it.actions }?.let { stringResource(R.string.owner_answer_hint) },
+                    attachments = attachments, onAttach = { attachments.addAll(it.take(6 - attachments.size)) }, onRemove = { attachments.remove(it) },
+                    focus = focus, screenActual = screenStatus.actual, onPair = { fix(Need.Pairing) },
+                    send = { sendNow() }, sendWith = { m -> runOverride = m; sendNow() },
+                    onSteer = { text ->
+                        if (session.steer(text)) {
+                            feel.sent()
+                            draft = ""
+                        } else if (canQueue) {
+                            sendNow()
+                        }
+                    },
+                    onQueue = { _ -> sendNow() },
+                    onVoiceHoldGesture = {
+                        if (!voiceBarOpen) {
+                            if (needsCloudNotice(voiceSettings, cloudNotice.answered)) cloudAsking = true
+                            else beginTake()
+                        }
+                    },
+                    stop = session::stop,
+                    // The field's own microphone turns the field into the bar in place (VOICE-UI2 #1).
+                    talk = {
+                        if (!voiceBarOpen) {
+                            // AUDIT-H #5: the first cloud take says where the audio goes — once, before it starts. The
+                            // card's own buttons start the take (or switch to on-device first).
+                            if (needsCloudNotice(voiceSettings, cloudNotice.answered)) cloudAsking = true
+                            else beginTake()
+                        }
+                    },
+                    voiceBar = voiceBar,
+                    // Its own entry, never the same control: this one opens a full spoken call (VOICE-UI2 #2).
+                    onVoiceCall = {
+                        // FIX1 #1: the decision is synchronous and here, not in a later effect. A queued tap that runs
+                        // after the bar took the microphone is refused rather than starting a silent call.
+                        // Android's permission is asked first; CallSession takes the lease synchronously in start().
+                        if (!dev.pocketagent.appui.voice.CallSession.hasPermission(ctx)) callMicAsk.launch(android.Manifest.permission.RECORD_AUDIO)
+                        else call.start()
+                    },
+                    // Disabled, saying why, only while the bar really holds the microphone.
+                    voiceCallBusy = if (dev.pocketagent.appui.voice.MicOwner.shared.current == dev.pocketagent.appui.voice.MicOwner.Feature.Bar) stringResource(R.string.voice_call_busy) else null,
                 )
+            }
+            VoiceHoldOverlay(
+                controller = voiceHold,
+                onSend = { text ->
+                    draft = text
+                    sendNow()
+                },
+                onKeep = { text ->
+                    draft = mergeDraft(draft, text)
+                    runCatching { focus.requestFocus() }
+                },
+                onError = { msg -> if (msg.isNotBlank()) pageNotice = msg },
+            )
             if (onGalleryNext != null) {
                 BasicText(stringResource(R.string.gallery_next), Modifier.align(Alignment.CenterHorizontally).clickable { onGalleryNext() }.padding(8.dp),
                     style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
@@ -754,17 +857,47 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             onCancel = { cloudAsking = false },
         )
         val live = callController
+        var callMinimized by remember(live) { mutableStateOf(false) }
+        val callStartedAtMs = remember(live) { System.currentTimeMillis() }
+        val activeAudioRoute by call.audioRoute.collectAsState()
+        val availableRoutes by call.availableAudioRoutes.collectAsState()
         if (live != null) {
             val callState by live.state.collectAsState()
             val mutedFlow = (live as? FakeCallController)?.muted ?: (live as? dev.pocketagent.appui.voice.RealCallController)?.muted
             val muted by mutedFlow?.collectAsState() ?: remember { mutableStateOf(false) }
-            BackHandler { endCall() }
-            VoiceCallPanel(
-                state = callState, level = { live.level() }, muted = muted,
-                onMute = { live.mute() }, onEnd = { endCall() },
-                onAllow = { live.allow() }, onDeny = { live.deny() }, onRetry = { live.retry() },
-                modifier = Modifier.fillMaxSize(), frame = if (liveOn) liveFrame else null, stream = if (liveOn) liveStream else null,
-            )
+            if (callMinimized) {
+                VoiceCallMinimizedBar(
+                    state = callState,
+                    startedAtMs = callStartedAtMs,
+                    muted = muted,
+                    onRestore = { callMinimized = false },
+                    onToggleMute = { live.mute() },
+                    onEnd = { endCall() },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = with(density) { (barBottom).toDp().coerceAtLeast(56.dp) }),
+                )
+            } else {
+                BackHandler { callMinimized = true }
+                VoiceCallPanel(
+                    state = callState,
+                    level = { live.level() },
+                    muted = muted,
+                    onMute = { live.mute() },
+                    onEnd = { endCall() },
+                    onAllow = { live.allow() },
+                    onDeny = { live.deny() },
+                    onRetry = { live.retry() },
+                    modifier = Modifier.fillMaxSize(),
+                    frame = if (liveOn) liveFrame else null,
+                    stream = if (liveOn) liveStream else null,
+                    onMinimize = { callMinimized = true },
+                    audioRoute = activeAudioRoute,
+                    availableRoutes = availableRoutes,
+                    onSelectAudioRoute = { route -> call.setAudioRoute(route) },
+                )
+            }
         }
         val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
         val scopePrompt = ui.crossApp?.takeIf { it.state == CrossAppPrompt.State.AwaitingOwner }
@@ -796,6 +929,22 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         // The bar releases the microphone when its phase closes (sent, deleted, or failed), so the call entry
         // becomes usable again without the page being recreated.
         LaunchedEffect(voiceBar.phase) { if (voiceBar.phase == null) voiceBarOpen = false }
+        pendingTemplate?.let { tpl ->
+            TaskFillDialog(
+                template = tpl,
+                onConfirm = { filled ->
+                    pendingTemplate = null
+                    draft = mergeDraft(draft, filled)
+                    runCatching { focus.requestFocus() }
+                },
+                onFillAndSend = { filled ->
+                    pendingTemplate = null
+                    draft = filled
+                    sendNow()
+                },
+                onDismiss = { pendingTemplate = null },
+            )
+        }
         editing?.let { s -> ShortcutEditor(s, (shortcuts(lang) + knownApps).distinctBy { it.pkg }, lang.startsWith("zh"), backdrop, onSave = { sentence, pkg -> store.edit(s.key, sentence, pkg); shortcutsVersion++ }, onClose = { editing = null }) }
     }
 }

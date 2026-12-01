@@ -1,0 +1,979 @@
+/*
+ * DEPENDS_ON_MILESTONE: M1
+ * INTERFACE_CONTRACT_REF:
+ *   - PROJECT.md § Interface Contracts #1 (SmsObservationEvidence.forPackage, ApprovalEngine, WeChatIdentityProof & WeChatIdentityFrame W1-W3)
+ *   - PROJECT.md F01, F02, F04, F05
+ *   - specs_matrix.md: F4 (T1-F04-01..05, T2-F04-01..06), F1/F3 host integration, T3-02, T3-10
+ *
+ * 离线 E2E 测试模板（阶段 B 由 activate-stage-b.sh 释放至 agent/src/test/java/dev/pocketagent/agent/e2e/M1WeChatAndSmsE2eTest.kt）。
+ */
+package dev.pocketagent.agent.e2e
+
+import android.content.Context
+import android.provider.Telephony
+import androidx.test.core.app.ApplicationProvider
+import com.wangzan101.mika.core.uistate.ActionResult as MikaActionResult
+import dev.pocketagent.agent.crossapp.ApprovalOrigin
+import dev.pocketagent.agent.crossapp.ApprovedSend
+import dev.pocketagent.agent.crossapp.BubbleReader
+import dev.pocketagent.agent.crossapp.ConversationRead
+import dev.pocketagent.agent.crossapp.ConversationReader
+import dev.pocketagent.agent.crossapp.ConversationRef
+import dev.pocketagent.agent.crossapp.DeliveryResult
+import dev.pocketagent.agent.crossapp.OwnerAuth
+import dev.pocketagent.agent.crossapp.SendDraftBook
+import dev.pocketagent.agent.crossapp.SendEvidence
+import dev.pocketagent.agent.crossapp.SendLedger
+import dev.pocketagent.agent.crossapp.SendWiring
+import dev.pocketagent.agent.crossapp.SmsEvidence
+import dev.pocketagent.agent.crossapp.WeChatAccountScope
+import dev.pocketagent.agent.crossapp.WeChatConversation
+import dev.pocketagent.agent.crossapp.WeChatConversationKey
+import dev.pocketagent.agent.crossapp.WeChatConversationKind
+import dev.pocketagent.agent.crossapp.WeChatHostIdentityFact
+import dev.pocketagent.agent.crossapp.WeChatIdentityBinder
+import dev.pocketagent.agent.crossapp.WeChatIdentityFrame
+import dev.pocketagent.agent.crossapp.WeChatIdentityProducer
+import dev.pocketagent.agent.crossapp.WeChatIdentityProof
+import dev.pocketagent.agent.crossapp.WeChatIdentitySource
+import dev.pocketagent.agent.crossapp.WeChatIdentityStrength
+import dev.pocketagent.agent.mika.GateScreenPort
+import dev.pocketagent.agent.mika.OcrObservation
+import dev.pocketagent.agent.mika.ScreenObservationMedia
+import dev.pocketagent.agent.mika.WeChatComposerBox
+import dev.pocketagent.contracts.ActionParams
+import dev.pocketagent.contracts.ActionRequest
+import dev.pocketagent.contracts.ActionResult
+import dev.pocketagent.contracts.ActionStatus
+import dev.pocketagent.contracts.ActionTarget
+import dev.pocketagent.contracts.Approval
+import dev.pocketagent.contracts.ApprovalContract
+import dev.pocketagent.contracts.AuthResult
+import dev.pocketagent.contracts.Authenticator
+import dev.pocketagent.contracts.Bounds
+import dev.pocketagent.contracts.Clock
+import dev.pocketagent.contracts.EffectDigests
+import dev.pocketagent.contracts.Element
+import dev.pocketagent.contracts.ElementRole
+import dev.pocketagent.contracts.InputBackend
+import dev.pocketagent.contracts.InputCommit
+import dev.pocketagent.contracts.InputPolicy
+import dev.pocketagent.contracts.InputPreparation
+import dev.pocketagent.contracts.InputPreparationResult
+import dev.pocketagent.contracts.Observation
+import dev.pocketagent.contracts.ObservationBackend
+import dev.pocketagent.contracts.TargetDigest
+import dev.pocketagent.contracts.Window
+import dev.pocketagent.contracts.WindowType
+import dev.pocketagent.engine.ApprovalEngine
+import dev.pocketagent.engine.EngineConfig
+import dev.pocketagent.engine.EvidenceLedger
+import dev.pocketagent.engine.Grounding
+import dev.pocketagent.engine.SendGuard
+import dev.pocketagent.engine.SmsObservationEvidence
+import dev.pocketagent.engine.TaskState
+import dev.pocketagent.journal.InMemoryJournalStore
+import dev.pocketagent.m0c.display.OcrLine
+import dev.pocketagent.secrets.MemoryKeyValueStore
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class M1WeChatAndSmsE2eTest {
+
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+    private val now = 1_700_000_000_000L
+
+    private class TestClock(var nowMs: Long) : Clock {
+        override fun now(): Long = nowMs
+        override fun elapsedRealtime(): Long = nowMs
+    }
+
+    private class RecordingInputBackend(
+        var onDispatch: (ActionRequest) -> ActionResult = { ActionResult(ActionStatus.COMPLETED, "ok") },
+    ) : InputBackend {
+        val preparedRequests = mutableListOf<ActionRequest>()
+        val policies = mutableListOf<InputPolicy>()
+        var physicalInjections = 0
+
+        override fun prepare(
+            request: ActionRequest,
+            sensitive: Boolean,
+            policy: InputPolicy,
+            cancelled: () -> Boolean,
+        ): InputPreparationResult {
+            preparedRequests += request
+            policies += policy
+            return InputPreparationResult.Ready(
+                object : InputPreparation {
+                    override val description: String = "prep:${request.actionId}"
+                },
+            )
+        }
+
+        override fun commit(
+            preparation: InputPreparation,
+            policy: InputPolicy,
+            guard: () -> Boolean,
+        ): InputCommit {
+            if (!guard()) {
+                return object : InputCommit {
+                    override fun awaitResult(): ActionResult =
+                        ActionResult(ActionStatus.NOT_DISPATCHED, "cancelled_at_commit")
+                }
+            }
+            physicalInjections++
+            val actionId = preparation.description.removePrefix("prep:")
+            val req = preparedRequests.lastOrNull { it.actionId == actionId }
+                ?: ActionRequest(
+                    actionId = actionId,
+                    toolCallId = "tc",
+                    observationGeneration = 1L,
+                    target = ActionTarget("x", WeChatConversation.PACKAGE, 42, WindowType.APPLICATION),
+                    params = ActionParams.Tap,
+                    deadline = Long.MAX_VALUE,
+                )
+            return object : InputCommit {
+                override fun awaitResult(): ActionResult = onDispatch(req)
+            }
+        }
+    }
+
+    private fun wechatWindow(displayId: Int = 0, windowId: Int = 42, occluded: Boolean = false): List<Window> =
+        buildList {
+            add(Window(WeChatConversation.PACKAGE, WindowType.APPLICATION, ownedByUs = false, activity = "com.tencent.mm.ui.chatting.ChattingUI", windowId = windowId, displayId = displayId))
+            if (occluded) {
+                add(Window("com.android.systemui", WindowType.SYSTEM, ownedByUs = false, windowId = 99, displayId = displayId))
+            }
+        }
+
+    private fun wechatChatObs(
+        taskId: String = "run-wc-1",
+        displayId: Int = 0,
+        windowId: Int = 42,
+        generation: Long = 1L,
+        title: String? = "张伟",
+        draft: String? = "晚上七点见",
+        occluded: Boolean = false,
+        elementsOverride: List<Element>? = null,
+    ): Observation {
+        val inputEl = draft?.let {
+            Element("ocr:input:1", ElementRole.EDIT_TEXT, label = it, value = it, pkg = WeChatConversation.PACKAGE, windowId = windowId, bounds = Bounds(160, 2400, 980, 2520), displayId = displayId)
+        }
+        val els = elementsOverride ?: buildList {
+            if (title != null) {
+                add(Element("ocr:title", ElementRole.TEXT, label = title, pkg = WeChatConversation.PACKAGE, windowId = windowId, bounds = Bounds(360, 120, 900, 200), displayId = displayId))
+            }
+            if (inputEl != null) {
+                add(inputEl)
+            }
+            add(Element("ocr:send", ElementRole.BUTTON, label = "发送", pkg = WeChatConversation.PACKAGE, windowId = windowId, bounds = Bounds(1020, 2400, 1200, 2520), displayId = displayId))
+        }
+        return Observation(
+            taskId = taskId,
+            epoch = 1L,
+            capturedAt = now,
+            generation = generation,
+            contentVersion = generation,
+            incarnation = "inc-wc",
+            displayId = displayId,
+            windows = wechatWindow(displayId, windowId, occluded),
+            elements = els,
+            channel = OcrObservation.CHANNEL,
+            ocrInput = if (elementsOverride == null) inputEl else null,
+        )
+    }
+
+    private fun wechatSendTap(displayId: Int = 0, windowId: Int = 42, generation: Long = 1L) = ActionRequest(
+        actionId = "act-wc-send",
+        toolCallId = "tc-wc-send",
+        observationGeneration = generation,
+        target = ActionTarget("ocr:send", WeChatConversation.PACKAGE, windowId, WindowType.APPLICATION, ElementRole.BUTTON, "发送", displayId = displayId),
+        params = ActionParams.TapAt(1100, 2460),
+        deadline = 0L,
+    )
+
+    private fun wechatApproval(
+        taskId: String = "run-wc-1",
+        recipient: String = "张伟",
+        body: String = "晚上七点见",
+        authResult: AuthResult = AuthResult.SUCCESS,
+        displayId: Int = 0,
+        windowId: Int = 42,
+    ) = Approval(
+        approvalId = "ap-wc-1",
+        taskId = taskId,
+        epoch = 1L,
+        ttl = now + 60_000L,
+        action = wechatSendTap(displayId, windowId),
+        targetDigest = TargetDigest(WeChatConversation.PACKAGE, windowId, "ocr:send", ElementRole.BUTTON, "发送", "digest-wc", displayId),
+        effectDigest = EffectDigests.compute(recipient, body),
+        authResult = authResult,
+        requiresHumanConfirmation = true,
+        observedGeneration = 1,
+    )
+
+    private fun buildWeChatPixelEngine(
+        taskId: String = "run-wc-1",
+        currentObs: () -> Observation,
+        ocrObs: (Observation) -> Observation,
+        input: RecordingInputBackend,
+        authResult: AuthResult = AuthResult.SUCCESS,
+        sendGuard: SendGuard? = null,
+    ): ApprovalEngine {
+        val clock = TestClock(now)
+        val drafts = SendDraftBook().also { it.begin(taskId) }
+        val guard = sendGuard ?: SendWiring.guard(
+            drafts = drafts,
+            options = SendWiring.SendGuardOptions(
+                handsOff = { false },
+                conversations = ConversationReader { WeChatConversation.read(it) },
+                ownerAuth = OwnerAuth { ApprovalOrigin.Owner },
+                requireProvenConversation = true,
+            ),
+        )
+        val engine = ApprovalEngine(
+            config = EngineConfig(
+                taskId = taskId,
+                ownPackage = "dev.pocketagent.appui.proto",
+                targetPackage = WeChatConversation.PACKAGE,
+                epoch = 1L,
+                recipientRef = "ocr:title",
+                sendGuard = guard,
+            ),
+            observationBackend = object : ObservationBackend {
+                override fun observe(taskId: String, epoch: Long): Observation = currentObs()
+                override fun latestGeneration(): Long = currentObs().generation
+                override fun latestContentVersion(): Long = currentObs().contentVersion
+            },
+            inputBackend = input,
+            authenticator = object : Authenticator {
+                override fun requestAuth(approval: Approval): AuthResult = authResult
+            },
+            clock = clock,
+            store = InMemoryJournalStore(),
+        )
+        engine.installPixelObservationEnricher(ocrObs)
+        return engine
+    }
+
+    // =====================================================================
+    // F4 Tier 1: 微信 8.0.80 无树闭环与 W2/W3 强身份生产者
+    // =====================================================================
+
+    // Case: T1-F04-01
+    @Test
+    fun t1F04_01_mainDisplayWeChatPixelSendAllowedWithBiometricAuthAndNoOcclusion() {
+        val raw = Observation(
+            taskId = "run-wc-1",
+            epoch = 1L,
+            capturedAt = now,
+            generation = 1L,
+            contentVersion = 1L,
+            incarnation = "inc-wc",
+            displayId = 0,
+            windows = wechatWindow(displayId = 0, windowId = 42, occluded = false),
+            elements = emptyList(),
+        )
+        var current = raw
+        val ocrTemplate = wechatChatObs(taskId = "run-wc-1", displayId = 0, windowId = 42, title = "张伟", draft = "晚上七点见")
+        val input = RecordingInputBackend {
+            current = wechatChatObs(
+                taskId = "run-wc-1",
+                displayId = 0,
+                windowId = 42,
+                generation = 2L,
+                elementsOverride = listOf(
+                    Element("ocr:title", ElementRole.TEXT, label = "张伟", pkg = WeChatConversation.PACKAGE, windowId = 42, bounds = Bounds(360, 120, 900, 200), displayId = 0),
+                    Element("ocr:1", ElementRole.TEXT, label = "晚上七点见", pkg = WeChatConversation.PACKAGE, windowId = 42, bounds = Bounds(760, 1600, 1180, 1660), displayId = 0, chatEvidence = "out:ocr:1"),
+                ),
+            )
+            ActionResult(ActionStatus.COMPLETED, "ok")
+        }
+        val engine = buildWeChatPixelEngine(
+            currentObs = { current },
+            ocrObs = { obs ->
+                if (obs.generation == 1L) {
+                    ocrTemplate
+                } else {
+                    obs.copy(
+                        channel = OcrObservation.CHANNEL,
+                        elements = listOf(
+                            Element("ocr:title", ElementRole.TEXT, label = "张伟", pkg = WeChatConversation.PACKAGE, windowId = 42, bounds = Bounds(360, 120, 900, 200), displayId = 0),
+                            Element("ocr:1", ElementRole.TEXT, label = "晚上七点见", pkg = WeChatConversation.PACKAGE, windowId = 42, bounds = Bounds(760, 1600, 1180, 1660), displayId = 0, chatEvidence = "out:ocr:1"),
+                        ),
+                        ocrInput = Element("ocr:input:2", ElementRole.EDIT_TEXT, label = "", value = "", pkg = WeChatConversation.PACKAGE, windowId = 42, bounds = Bounds(160, 2400, 980, 2520), displayId = 0),
+                    )
+                }
+            },
+            input = input,
+            authResult = AuthResult.SUCCESS,
+        )
+
+        val flow = engine.submit(wechatSendTap(displayId = 0, windowId = 42, generation = 1L))
+        assertEquals(1, input.policies.size)
+        assertTrue("Main display (displayId=0) with biometric auth and zero occlusion must allow approvedPixelSend", input.policies.single().approvedPixelSend)
+        assertEquals(1, input.physicalInjections)
+        assertEquals(TaskState.COMPLETED, flow.state)
+    }
+
+    // Case: T1-F04-02
+    @Test
+    fun t1F04_02_rightAlignedMultiLineWeChatOcrBubblesClusteredAndMatched() {
+        val expectedDraft = "今晚七点我们在楼下咖啡厅碰面，顺便带上项目资料。"
+        val beforeObs = wechatChatObs(taskId = "run-wc-1", displayId = 0, windowId = 42, title = "张伟", draft = expectedDraft)
+        // Three tightly spaced right-aligned lines (right >= 0.78 * width) forming one long sent message
+        val lines = listOf(
+            OcrLine("12:30", listOf(580, 90, 680, 125)),
+            OcrLine("张伟", listOf(540, 140, 720, 200)),
+            OcrLine("今晚七点我们在楼下", listOf(620, 1400, 1180, 1455)),
+            OcrLine("咖啡厅碰面，顺便带", listOf(620, 1465, 1182, 1520)),
+            OcrLine("上项目资料。", listOf(820, 1530, 1180, 1585)),
+        )
+        val afterObs = OcrObservation.from(
+            observation = wechatChatObs(taskId = "run-wc-1", displayId = 0, windowId = 42, generation = 2L, elementsOverride = emptyList()),
+            window = wechatWindow(0, 42).first(),
+            lines = lines,
+            composerBounds = Bounds(160, 2400, 980, 2520),
+            inferInputFromText = false,
+        )
+        val outBubbles = afterObs.elements.filter { it.chatEvidence?.startsWith("out:") == true }
+        assertEquals(1, outBubbles.size)
+        assertEquals(WeChatConversation.fold(expectedDraft), WeChatConversation.fold(outBubbles.single().label.orEmpty()))
+
+        val approved = ApprovedSend(
+            runId = "run-wc-1",
+            approvalId = "ap-wc-1",
+            epoch = 1L,
+            pkg = WeChatConversation.PACKAGE,
+            recipientRef = "ocr:title",
+            recipient = "张伟",
+            body = expectedDraft,
+            screenSourced = true,
+            conversation = ConversationRef(WeChatConversation.PACKAGE, null, "wechat-title:张伟"),
+        )
+        val delivery = SendEvidence.classifyPostSend(
+            before = beforeObs,
+            after = afterObs,
+            approved = approved,
+            bubbles = BubbleReader.byEvidence { it.chatEvidence },
+            conversations = ConversationReader { WeChatConversation.read(it) },
+        )
+        assertEquals(DeliveryResult.Delivered, delivery)
+    }
+
+    // Case: T1-F04-03
+    @Test
+    fun t1F04_03_zeroNodeWeChatClearTextUsesSetTextAtAndVerifiesOcrLanded() {
+        var currentObs = wechatChatObs(taskId = "run-clear", displayId = 0, windowId = 42, title = "张伟", draft = "待清空的旧草稿")
+        var clearShouldStick = true
+        val input = RecordingInputBackend { req ->
+            if (clearShouldStick && req.params is ActionParams.SetTextAt) {
+                currentObs = wechatChatObs(
+                    taskId = "run-clear",
+                    displayId = 0,
+                    windowId = 42,
+                    generation = currentObs.generation + 1L,
+                    title = "张伟",
+                    draft = "",
+                )
+            }
+            ActionResult(ActionStatus.COMPLETED, "ok")
+        }
+        val engine = ApprovalEngine(
+            config = EngineConfig(
+                taskId = "run-clear",
+                ownPackage = "dev.pocketagent.appui.proto",
+                targetPackage = WeChatConversation.PACKAGE,
+                epoch = 1L,
+                recipientRef = "ocr:title",
+                sendGuard = SendGuard.NONE,
+            ),
+            observationBackend = object : ObservationBackend {
+                override fun observe(taskId: String, epoch: Long): Observation = currentObs
+                override fun latestGeneration(): Long = currentObs.generation
+                override fun latestContentVersion(): Long = currentObs.contentVersion
+            },
+            inputBackend = input,
+            authenticator = object : Authenticator {
+                override fun requestAuth(approval: Approval): AuthResult = AuthResult.SUCCESS
+            },
+            clock = TestClock(now),
+            store = InMemoryJournalStore(),
+        )
+        val port = GateScreenPort(
+            engine = engine,
+            displayId = 0,
+            packageName = WeChatConversation.PACKAGE,
+            runId = "run-clear",
+            clock = { now },
+            observe = { currentObs },
+            latestStamp = { currentObs.stamp() },
+            enrich = { currentObs },
+        )
+
+        runBlocking {
+            port.snapshot()
+            val cleared = port.clearText(null, null)
+            assertTrue("Expected clearText to succeed when OCR reads empty draft, got $cleared", cleared is MikaActionResult.Ok)
+        }
+        assertEquals(1, input.preparedRequests.size)
+        val clearParams = input.preparedRequests.single().params
+        assertTrue("Clear text must emit SetTextAt(..., \"\") on OCR box", clearParams is ActionParams.SetTextAt && clearParams.text.isEmpty())
+
+        // 负向对照：若屏幕仍残留旧文本，ocrTextLanded("") 必须拦截为 text_not_landed
+        clearShouldStick = false
+        currentObs = wechatChatObs(taskId = "run-clear", displayId = 0, windowId = 42, generation = 10L, title = "张伟", draft = "残留草稿")
+        runBlocking {
+            port.snapshot()
+            val failed = port.clearText(null, null)
+            assertTrue(failed is MikaActionResult.Failed && failed.reason == "text_not_landed")
+        }
+    }
+
+    // Case: T1-F04-04
+    @Test
+    fun t1F04_04_w2HostProducerConstructsStrongWeChatIdentityProofFromNavigation() {
+        val obs = wechatChatObs(displayId = 2, windowId = 77)
+        val frame = WeChatIdentityFrame.of(obs, leaseId = "lease-vd-2", frameId = "frame-101", navigationId = "nav-profile-88")
+        val fact = WeChatHostIdentityFact(
+            accountRef = "wxid_host_owner_001",
+            kind = WeChatConversationKind.CONTACT,
+            keyRef = "wxid_contact_zhangwei_99",
+            source = WeChatIdentitySource.HOST_NAVIGATION,
+            binding = frame,
+            candidates = setOf("wxid_contact_zhangwei_99"),
+            capturedAtMs = now,
+        )
+        val binder = WeChatIdentityBinder()
+        val boundProof = binder.bind(fact, ttlMs = 60_000L, nowMs = now)
+        assertNotNull(boundProof)
+        assertEquals(boundProof, binder.proofFor(obs, frame, nowMs = now))
+        assertEquals(WeChatIdentitySource.HOST_NAVIGATION, boundProof!!.source)
+        assertEquals(WeChatIdentityStrength.STRONG, boundProof.assess(titlePresent = true, currentFrame = frame))
+
+        val media = ScreenObservationMedia(
+            leaseIdProvider = { "lease-vd-2" },
+            weChatIdentityProducer = WeChatIdentityProducer { _, producedFrame ->
+                fact.copy(binding = producedFrame)
+            },
+        )
+        val probedProof = runBlocking {
+            media.probeWeChatIdentity(obs, frameId = "frame-101", navigationId = "nav-profile-88")
+        }
+        assertNotNull(probedProof)
+        assertEquals(boundProof, probedProof)
+        assertEquals(WeChatIdentityStrength.STRONG, probedProof!!.assess(titlePresent = true, currentFrame = frame))
+    }
+
+    // Case: T1-F04-05
+    @Test
+    fun t1F04_05_w3StrongBindingDistinguishesSameTitleContactAndGroupRoutes() {
+        val obs = wechatChatObs(displayId = 2, windowId = 77, title = "技术讨论")
+        val frame = WeChatIdentityFrame.of(obs, leaseId = "lease-vd-2", frameId = "frame-202", navigationId = "nav-202")
+
+        val contactProof = WeChatIdentityProof(
+            account = WeChatAccountScope("acct-1", WeChatIdentitySource.HOST_NAVIGATION),
+            conversation = WeChatConversationKey(WeChatConversationKind.CONTACT, "peer-alpha"),
+            source = WeChatIdentitySource.HOST_NAVIGATION,
+            binding = frame,
+        )
+        val groupProof = WeChatIdentityProof(
+            account = WeChatAccountScope("acct-1", WeChatIdentitySource.HOST_TREE),
+            conversation = WeChatConversationKey(WeChatConversationKind.GROUP, "chatroom-beta"),
+            source = WeChatIdentitySource.HOST_TREE,
+            binding = frame,
+        )
+
+        val readContact = WeChatConversation.read(obs, requireInput = true, proof = contactProof, frame = frame)
+        val readGroup = WeChatConversation.read(obs, requireInput = true, proof = groupProof, frame = frame)
+
+        assertTrue(readContact is ConversationRead.Found)
+        assertTrue(readGroup is ConversationRead.Found)
+        val contactRoute = (readContact as ConversationRead.Found).ref.route
+        val groupRoute = (readGroup as ConversationRead.Found).ref.route
+        assertTrue(contactRoute.startsWith("wechat-id:v1:") && contactRoute.contains(":contact:"))
+        assertTrue(groupRoute.startsWith("wechat-id:v1:") && groupRoute.contains(":group:"))
+        assertNotEquals(contactRoute, groupRoute)
+    }
+
+    // =====================================================================
+    // F4 Tier 2: 微信 8.0.80 边界与异常防御
+    // =====================================================================
+
+    // Case: T2-F04-01
+    @Test
+    fun t2F04_01_mainDisplayPixelSendRefusedWhenOccludedOrUnauthenticated() {
+        // 1) 主屏被系统弹窗 (WindowType.SYSTEM) 遮挡时，必须拒绝放行 approvedPixelSend 且零物理注入
+        val occludedRaw = Observation(
+            taskId = "run-wc-1",
+            epoch = 1L,
+            capturedAt = now,
+            generation = 1L,
+            contentVersion = 1L,
+            incarnation = "inc-wc",
+            displayId = 0,
+            windows = wechatWindow(displayId = 0, windowId = 42, occluded = true),
+            elements = emptyList(),
+        )
+        val occludedOcr = wechatChatObs(taskId = "run-wc-1", displayId = 0, windowId = 42, occluded = true)
+        val occludedInput = RecordingInputBackend()
+        val occludedEngine = buildWeChatPixelEngine(
+            currentObs = { occludedRaw },
+            ocrObs = { occludedOcr },
+            input = occludedInput,
+            authResult = AuthResult.SUCCESS,
+        )
+        val occludedFlow = occludedEngine.submit(wechatSendTap(displayId = 0, windowId = 42, generation = 1L))
+        assertEquals(1, occludedInput.policies.size)
+        assertFalse("Occluded main screen must refuse approvedPixelSend", occludedInput.policies.single().approvedPixelSend)
+        assertEquals(0, occludedInput.physicalInjections)
+        assertNotEquals(ActionStatus.COMPLETED, occludedFlow.action.status)
+
+        // 2) 未通过机主认证 (AuthResult.CANCEL) 时，不得进入 prepare / 物理注入
+        val clearRaw = occludedRaw.copy(windows = wechatWindow(displayId = 0, windowId = 42, occluded = false))
+        val clearOcr = wechatChatObs(taskId = "run-wc-1", displayId = 0, windowId = 42, occluded = false)
+        val unauthedInput = RecordingInputBackend()
+        val unauthedEngine = buildWeChatPixelEngine(
+            currentObs = { clearRaw },
+            ocrObs = { clearOcr },
+            input = unauthedInput,
+            authResult = AuthResult.CANCEL,
+        )
+        val unauthedFlow = unauthedEngine.submit(wechatSendTap(displayId = 0, windowId = 42, generation = 1L))
+        assertEquals(TaskState.DENIED, unauthedFlow.state)
+        assertTrue("Unauthenticated approval must not reach input prepare", unauthedInput.policies.isEmpty())
+        assertEquals(0, unauthedInput.physicalInjections)
+    }
+
+    // Case: T2-F04-02
+    @Test
+    fun t2F04_02_interleavedInboundLinesExcludedAndMultiSpaceNormalized() {
+        val beforeObs = wechatChatObs(
+            taskId = "run-wc-1",
+            displayId = 0,
+            windowId = 42,
+            title = "张伟",
+            draft = "Meeting at  2pm\nroom   305",
+        )
+        val lines = listOf(
+            OcrLine("张伟", listOf(540, 140, 720, 200)),
+            // Earlier outgoing bubble above inbound reply
+            OcrLine("早安", listOf(960, 1260, 1180, 1315)),
+            // Left-aligned inbound reply interleaved between outgoing bubbles
+            OcrLine("我还没出门", listOf(80, 1340, 460, 1395)),
+            // Right-aligned outgoing lines with half-width multi-spaces
+            OcrLine("Meeting at   2pm", listOf(660, 1420, 1185, 1475)),
+            OcrLine("room  305", listOf(860, 1482, 1185, 1535)),
+        )
+        val afterObs = OcrObservation.from(
+            observation = wechatChatObs(taskId = "run-wc-1", displayId = 0, windowId = 42, generation = 2L, elementsOverride = emptyList()),
+            window = wechatWindow(0, 42).first(),
+            lines = lines,
+            composerBounds = Bounds(160, 2400, 980, 2520),
+            inferInputFromText = false,
+        )
+        val outBubbles = afterObs.elements.filter { it.chatEvidence?.startsWith("out:") == true }
+        val inBubbles = afterObs.elements.filter { it.chatEvidence?.startsWith("in:") == true }
+
+        assertTrue(outBubbles.none { it.label?.contains("我还没出门") == true })
+        assertTrue(inBubbles.any { it.label == "我还没出门" })
+        assertTrue(outBubbles.any { it.label == "Meeting at 2pm room 305" })
+
+        val approved = ApprovedSend(
+            runId = "run-wc-1",
+            approvalId = "ap-wc-1",
+            epoch = 1L,
+            pkg = WeChatConversation.PACKAGE,
+            recipientRef = "ocr:title",
+            recipient = "张伟",
+            body = "Meeting at  2pm\nroom   305",
+            screenSourced = true,
+            conversation = ConversationRef(WeChatConversation.PACKAGE, null, "wechat-title:张伟"),
+        )
+        assertEquals(
+            DeliveryResult.Delivered,
+            SendEvidence.classifyPostSend(
+                before = beforeObs,
+                after = afterObs,
+                approved = approved,
+                bubbles = BubbleReader.byEvidence { it.chatEvidence },
+                conversations = ConversationReader { WeChatConversation.read(it) },
+            ),
+        )
+    }
+
+    // Case: T2-F04-03
+    @Test
+    fun t2F04_03_chatTextContainingWxidNeverUpgradesToStrongIdentity() {
+        val obs = wechatChatObs(displayId = 2, windowId = 77, title = "陌生人")
+        val frame = WeChatIdentityFrame.of(obs, leaseId = "lease-vd-2", frameId = "frame-303", navigationId = "nav-303")
+        val ocrSpoofedProof = WeChatIdentityProof(
+            account = WeChatAccountScope("acct-1", WeChatIdentitySource.OCR),
+            conversation = WeChatConversationKey(WeChatConversationKind.CONTACT, "wxid_fake"),
+            source = WeChatIdentitySource.OCR,
+            binding = frame,
+        )
+        assertEquals(WeChatIdentityStrength.WEAK, ocrSpoofedProof.assess(titlePresent = true, currentFrame = frame))
+        assertNull(ocrSpoofedProof.strongRoute(titlePresent = true, currentFrame = frame))
+
+        val read = WeChatConversation.read(obs, requireInput = true, proof = ocrSpoofedProof, frame = frame)
+        // Falls back at most to weak title route (readable for display, never strong wechat-id:v1:)
+        assertFalse(read is ConversationRead.Found && read.ref.route.startsWith("wechat-id:v1:"))
+    }
+
+    // Case: T2-F04-04
+    @Test
+    fun t2F04_04_clearTextHandles500CharLongDraftWithoutInfiniteLoop() {
+        val longText = "这是一段很长的测试草稿".repeat(50) // 550 chars
+        var currentObs = wechatChatObs(taskId = "run-long-clear", displayId = 0, windowId = 42, title = "张伟", draft = longText)
+        val input = RecordingInputBackend { req ->
+            if (req.params is ActionParams.SetTextAt) {
+                currentObs = wechatChatObs(
+                    taskId = "run-long-clear",
+                    displayId = 0,
+                    windowId = 42,
+                    generation = currentObs.generation + 1L,
+                    title = "张伟",
+                    draft = "",
+                )
+            }
+            ActionResult(ActionStatus.COMPLETED, "ok")
+        }
+        val engine = ApprovalEngine(
+            config = EngineConfig(
+                taskId = "run-long-clear",
+                ownPackage = "dev.pocketagent.appui.proto",
+                targetPackage = WeChatConversation.PACKAGE,
+                epoch = 1L,
+                recipientRef = "ocr:title",
+                sendGuard = SendGuard.NONE,
+            ),
+            observationBackend = object : ObservationBackend {
+                override fun observe(taskId: String, epoch: Long): Observation = currentObs
+                override fun latestGeneration(): Long = currentObs.generation
+                override fun latestContentVersion(): Long = currentObs.contentVersion
+            },
+            inputBackend = input,
+            authenticator = object : Authenticator {
+                override fun requestAuth(approval: Approval): AuthResult = AuthResult.SUCCESS
+            },
+            clock = TestClock(now),
+            store = InMemoryJournalStore(),
+        )
+        val port = GateScreenPort(
+            engine = engine,
+            displayId = 0,
+            packageName = WeChatConversation.PACKAGE,
+            runId = "run-long-clear",
+            clock = { now },
+            observe = { currentObs },
+            latestStamp = { currentObs.stamp() },
+            enrich = { currentObs },
+        )
+
+        val result = runBlocking {
+            port.snapshot()
+            port.clearText(null, null)
+        }
+        assertTrue("Long draft clear must succeed, got $result", result is MikaActionResult.Ok)
+        assertEquals("Long draft clear must issue bounded single SetTextAt action", 1, input.preparedRequests.size)
+        val params = input.preparedRequests.single().params
+        assertTrue(params is ActionParams.SetTextAt && params.text.isEmpty())
+    }
+
+    // Case: T2-F04-05
+    @Test
+    fun t2F04_05_w3WeChatConversationRefusesMismatchedFrameAfterWindowSwitch() {
+        val obsOld = wechatChatObs(displayId = 2, windowId = 77, title = "老张")
+        val oldFrame = WeChatIdentityFrame.of(obsOld, leaseId = "lease-vd-2", frameId = "frame-old", navigationId = "nav-old")
+
+        val obsNew = wechatChatObs(displayId = 2, windowId = 88, title = "老张")
+        val newFrame = WeChatIdentityFrame.of(obsNew, leaseId = "lease-vd-2", frameId = "frame-new", navigationId = "nav-new")
+
+        val proofFromOld = WeChatIdentityProof(
+            account = WeChatAccountScope("acct-1", WeChatIdentitySource.HOST_NAVIGATION),
+            conversation = WeChatConversationKey(WeChatConversationKind.CONTACT, "peer-laozhang"),
+            source = WeChatIdentitySource.HOST_NAVIGATION,
+            binding = oldFrame,
+        )
+        val read = WeChatConversation.read(obsNew, requireInput = true, proof = proofFromOld, frame = newFrame)
+        assertTrue("Mismatched frame must refuse rather than reusing old identity", read is ConversationRead.Unreadable)
+    }
+
+    // Case: T2-F04-06
+    @Test
+    fun t2F04_06_darkModeAndSoftKeyboardViewportDetectComposerBounds() {
+        val width = 1080
+        val height = 2400
+        val appBounds = Bounds(0, 0, width, height)
+        val darkBarBg = 0xFF191919.toInt()       // luma = 25 (< 128)
+        val darkLowDeltaBg = 0xFF1E1E1E.toInt()  // luma = 30 -> delta = 5（恰好命中深色阈值 >= 5 且 < 浅色阈值 9）
+        val darkTooFaintBg = 0xFF1C1C1C.toInt()  // luma = 28 -> delta = 3（< 5 不应误认）
+        val darkComposerBg = 0xFF242424.toInt()  // luma = 36 -> delta = 11
+
+        // 1) 深色模式微对比度下界（delta = 5）：必须精确命中 [2180..2300] 输入框
+        val lowDeltaBox = WeChatComposerBox.detect(width, height, appBounds, imeTop = null) { x, y ->
+            if (x in 150..870 && y in 2180..2300) darkLowDeltaBg else darkBarBg
+        }
+        assertNotNull("Dark mode composer with delta == 5 (< 9) must be detected", lowDeltaBox)
+        assertTrue("Expected top near 2180, actual=${lowDeltaBox!!.top}", lowDeltaBox.top in 2175..2190)
+        assertTrue("Expected bottom near 2300, actual=${lowDeltaBox.bottom}", lowDeltaBox.bottom in 2295..2310)
+
+        // 2) 深色模式噪声下界（delta = 3 < 5）：不得误判为输入框
+        val faintBox = WeChatComposerBox.detect(width, height, appBounds, imeTop = null) { x, y ->
+            if (x in 150..870 && y in 2180..2300) darkTooFaintBg else darkBarBg
+        }
+        assertNull("Dark mode delta < 5 must not falsely detect composer", faintBox)
+
+        // 3) 软键盘弹出至 imeTop = 1650：即使 y>=1650 有高亮块也绝不越界，精准锁定键盘上方输入框
+        val imeBox = WeChatComposerBox.detect(width, height, appBounds, imeTop = 1650) { x, y ->
+            when {
+                y >= 1650 -> 0xFFFFFFFF.toInt() // 软键盘区域
+                x in 150..870 && y in 1490..1610 -> darkComposerBg
+                else -> darkBarBg
+            }
+        }
+        assertNotNull("Composer above soft keyboard (imeTop=1650) must be detected", imeBox)
+        assertTrue("Composer must sit strictly above imeTop=1650, actual=${imeBox!!.bottom}", imeBox.bottom <= 1650)
+        assertTrue("Expected top near 1490, actual=${imeBox.top}", imeBox.top in 1485..1505)
+    }
+
+    // =====================================================================
+    // F3 / F1 宿主部分: 动态默认短信包名注入与 W1->W2->W3 宿主消费
+    // =====================================================================
+
+    @Test
+    fun hostSmsAdapterResolvesDefaultSmsPackageDynamicallyIncludingVivoAndMms() {
+        val resolvedDefault = Telephony.Sms.getDefaultSmsPackage(context) ?: "com.android.mms"
+        assertTrue(resolvedDefault.isNotBlank())
+
+        val vivoMmsAdapter = SmsObservationEvidence.forPackage("com.android.mms")
+        assertEquals("com.android.mms", vivoMmsAdapter.packageName)
+        assertTrue(vivoMmsAdapter.isSms(Observation("t", 1L, now, 1L, windows = listOf(Window("com.android.mms", WindowType.APPLICATION)), elements = emptyList())))
+        assertFalse(vivoMmsAdapter.isSms(Observation("t", 1L, now, 1L, windows = listOf(Window("com.tencent.mm", WindowType.APPLICATION)), elements = emptyList())))
+
+        val vivoObs = Observation(
+            taskId = "run-sms-host",
+            epoch = 1L,
+            capturedAt = now,
+            generation = 1,
+            contentVersion = 1,
+            incarnation = "inc-sms",
+            displayId = 0,
+            windows = listOf(Window("com.android.mms", WindowType.APPLICATION, windowId = 12, displayId = 0)),
+            elements = listOf(
+                Element("com.android.mms:id/recipient_edit_text", ElementRole.EDIT_TEXT, value = "+86 138-0013-8000", pkg = "com.android.mms", windowId = 12, bounds = Bounds(40, 120, 900, 200), displayId = 0),
+                Element("com.android.mms:id/compose_message_text", ElementRole.EDIT_TEXT, value = "快递已放门口", pkg = "com.android.mms", windowId = 12, bounds = Bounds(40, 2300, 900, 2420), displayId = 0),
+                Element("com.android.mms:id/send_message_button", ElementRole.BUTTON, label = "发送", pkg = "com.android.mms", windowId = 12, bounds = Bounds(920, 2300, 1180, 2420), displayId = 0),
+            ),
+        )
+        assertTrue(vivoMmsAdapter.isSms(vivoObs))
+        val enriched = vivoMmsAdapter.withEvidence(vivoObs)
+        assertTrue(enriched.elements.first().ref.contains("compose_message_text"))
+        assertEquals("快递已放门口", vivoMmsAdapter.body(enriched))
+        val convRead = SmsEvidence.conversations().of(enriched)
+        assertTrue(convRead is ConversationRead.Found)
+        assertTrue((convRead as ConversationRead.Found).ref.route.contains("13800138000"))
+    }
+
+    // =====================================================================
+    // Tier 3 跨特性组合 (微信/短信/账本/Grounding)
+    // =====================================================================
+
+    // Case: T3-02
+    @Test
+    fun t3_02_vivoSmsGenericSensitiveActionAndWeChatSameTitleIsolationInOneSession() {
+        // 1) Vivo SMS with com.android.mms
+        val smsAdapter = SmsObservationEvidence.forPackage("com.android.mms")
+        val smsObs = Observation(
+            taskId = "run-t3-02",
+            epoch = 1L,
+            capturedAt = now,
+            generation = 1,
+            contentVersion = 1,
+            incarnation = "inc",
+            displayId = 0,
+            windows = listOf(Window("com.android.mms", WindowType.APPLICATION, windowId = 5, displayId = 0)),
+            elements = listOf(
+                Element("com.android.mms:id/recipient_text_view", ElementRole.EDIT_TEXT, value = "13900001111", pkg = "com.android.mms", windowId = 5, bounds = Bounds(40, 120, 800, 200)),
+                Element("com.android.mms:id/compose_message_text", ElementRole.EDIT_TEXT, value = "会议改到三点", pkg = "com.android.mms", windowId = 5, bounds = Bounds(40, 2200, 800, 2300)),
+            ),
+        )
+        val enrichedSms = smsAdapter.withEvidence(smsObs)
+        assertEquals("会议改到三点", smsAdapter.body(enrichedSms))
+
+        // 2) GenericSensitiveAction on a checkout page without EDIT_TEXT does not fail with effect_unobservable
+        var checkoutObs = Observation(
+            taskId = "run-t3-02",
+            epoch = 1L,
+            capturedAt = now,
+            generation = 2,
+            contentVersion = 2,
+            incarnation = "inc",
+            displayId = 0,
+            windows = listOf(Window("com.example.shop", WindowType.APPLICATION, windowId = 6, displayId = 0)),
+            elements = listOf(
+                Element("btn-submit-order", ElementRole.BUTTON, label = "提交订单", pkg = "com.example.shop", windowId = 6, bounds = Bounds(700, 2400, 1180, 2520)),
+            ),
+        )
+        val input = RecordingInputBackend {
+            checkoutObs = Observation(
+                taskId = "run-t3-02",
+                epoch = 1L,
+                capturedAt = now,
+                generation = 3,
+                contentVersion = 3,
+                incarnation = "inc",
+                displayId = 0,
+                windows = listOf(Window("com.example.shop", WindowType.APPLICATION, windowId = 7, displayId = 0)),
+                elements = listOf(
+                    Element("order-done", ElementRole.TEXT, label = "订单已提交", pkg = "com.example.shop", windowId = 7, bounds = Bounds(100, 400, 900, 480)),
+                ),
+            )
+            ActionResult(ActionStatus.COMPLETED, "clicked")
+        }
+        val checkoutEngine = ApprovalEngine(
+            config = EngineConfig(
+                taskId = "run-t3-02",
+                ownPackage = "dev.pocketagent.appui.proto",
+                targetPackage = "com.example.shop",
+                epoch = 1L,
+                recipientRef = null,
+                sendGuard = SendGuard.NONE,
+            ),
+            observationBackend = object : ObservationBackend {
+                override fun observe(taskId: String, epoch: Long): Observation = checkoutObs
+                override fun latestGeneration(): Long = checkoutObs.generation
+                override fun latestContentVersion(): Long = checkoutObs.contentVersion
+            },
+            inputBackend = input,
+            authenticator = object : Authenticator {
+                override fun requestAuth(approval: Approval): AuthResult = AuthResult.SUCCESS
+            },
+            clock = TestClock(now),
+            store = InMemoryJournalStore(),
+        )
+        val flow = checkoutEngine.submit(
+            ActionRequest(
+                actionId = "act-order",
+                toolCallId = "tc-order",
+                observationGeneration = 2,
+                target = ActionTarget("btn-submit-order", "com.example.shop", 6, WindowType.APPLICATION, ElementRole.BUTTON, "提交订单"),
+                params = ActionParams.Tap,
+                deadline = 0L,
+            ),
+        )
+        assertNotEquals("effect_unobservable", flow.action.reason)
+        assertNotNull(flow.approval)
+        assertTrue(
+            "Non-chat checkout tap must use GenericSensitiveAction instead of effect_unobservable",
+            flow.approval!!.contract is ApprovalContract.GenericSensitiveAction,
+        )
+        assertEquals(TaskState.COMPLETED, flow.state)
+
+        // 3) WeChat W2/W3 collision with two same-title candidates refuses send
+        val wcObs = wechatChatObs(displayId = 0, windowId = 7, title = "王敏")
+        val frame = WeChatIdentityFrame.of(wcObs, leaseId = "lease-0", frameId = "f-1", navigationId = "n-1")
+        val ambiguousProof = WeChatIdentityProof(
+            account = WeChatAccountScope("acct-owner", WeChatIdentitySource.HOST_NAVIGATION),
+            conversation = WeChatConversationKey(WeChatConversationKind.CONTACT, "peer-1"),
+            source = WeChatIdentitySource.HOST_NAVIGATION,
+            binding = frame,
+            candidates = setOf("peer-1", "peer-2"),
+        )
+        assertEquals(WeChatIdentityStrength.AMBIGUOUS, ambiguousProof.assess(titlePresent = true, currentFrame = frame))
+        val wcRead = WeChatConversation.read(wcObs, requireInput = true, proof = ambiguousProof, frame = frame)
+        assertEquals(ConversationRead.Ambiguous, wcRead)
+    }
+
+    // Case: T3-10
+    @Test
+    fun t3_10_wechatW1ToW3SendEvidenceSendLedgerAndGroundingEndToEnd() {
+        val kv = MemoryKeyValueStore()
+        // Pre-seed a corrupt empty-bodyKey record in SendLedger; must NOT deadlock subsequent valid sends
+        kv.put("send.corrupt-1", "dispatching@@corrupt-run@Owner@$now")
+        kv.put("send.index", "corrupt-1")
+        val ledger = SendLedger(kv, clock = { now })
+
+        val wcObsBefore = wechatChatObs(taskId = "run-t3-10", displayId = 0, windowId = 55, title = "李雷", draft = "明早九点半开会")
+        val frame = WeChatIdentityFrame.of(wcObsBefore, leaseId = "lease-0", frameId = "f-55", navigationId = "n-55")
+        val proof = WeChatIdentityProof(
+            account = WeChatAccountScope("acct-owner-raw", WeChatIdentitySource.HOST_NAVIGATION),
+            conversation = WeChatConversationKey(WeChatConversationKind.CONTACT, "wxid_lilei_raw"),
+            source = WeChatIdentitySource.HOST_NAVIGATION,
+            binding = frame,
+        )
+        val route = proof.strongRoute(titlePresent = true, currentFrame = frame)!!
+        assertTrue(route.startsWith("wechat-id:v1:"))
+        assertFalse("Redacted log must never leak raw account/key", proof.redactedLog(true, frame).contains("wxid_lilei_raw"))
+
+        val drafts = SendDraftBook().also { it.begin("run-t3-10") }
+        val conversations = ConversationReader { WeChatConversation.read(it, requireInput = false, proof = proof, frame = frame) }
+        val bubbles = BubbleReader.byEvidence { it.chatEvidence }
+        val guard = SendWiring.guard(
+            drafts = drafts,
+            options = SendWiring.SendGuardOptions(
+                handsOff = { false },
+                conversations = conversations,
+                bubbles = bubbles,
+                ownerAuth = OwnerAuth { ApprovalOrigin.Owner },
+                requireProvenConversation = true,
+            ),
+        )
+        val tap = wechatSendTap(displayId = 0, windowId = 55)
+        val approval = wechatApproval(taskId = "run-t3-10", recipient = "李雷", body = "明早九点半开会", displayId = 0, windowId = 55)
+        assertNull(guard.onApprovalSnapshot(tap, wcObsBefore, approval))
+        assertNull(guard.check(tap, wcObsBefore, approval))
+
+        val draft = ApprovedSend(
+            runId = "run-t3-10",
+            approvalId = "ap-wc-1",
+            epoch = 1L,
+            pkg = WeChatConversation.PACKAGE,
+            recipientRef = "ocr:title",
+            recipient = "李雷",
+            body = "明早九点半开会",
+            screenSourced = true,
+            conversation = ConversationRef(WeChatConversation.PACKAGE, null, route),
+        )
+        val begin = ledger.beginDispatch(draft, ApprovalOrigin.Owner)
+        assertTrue("Corrupt empty bodyKey must not deadlock new valid WeChat send", begin is SendLedger.DispatchBegin.Recorded)
+
+        // Post-send observation: input cleared + right-aligned outgoing multiline OCR bubble
+        val afterObs = OcrObservation.from(
+            observation = wechatChatObs(taskId = "run-t3-10", displayId = 0, windowId = 55, generation = 2L, elementsOverride = emptyList()),
+            window = wechatWindow(0, 55).first(),
+            lines = listOf(
+                OcrLine("李雷", listOf(540, 140, 720, 200)),
+                OcrLine("明早九点半", listOf(780, 1600, 1180, 1655)),
+                OcrLine("开会", listOf(1020, 1665, 1180, 1720)),
+            ),
+            composerBounds = Bounds(160, 2400, 980, 2520),
+            inferInputFromText = false,
+        )
+        val delivery = ledger.settle(
+            draft = draft,
+            before = wcObsBefore,
+            after = afterObs,
+            bubbles = bubbles,
+            conversations = conversations,
+        ).result
+        assertEquals(DeliveryResult.Delivered, delivery)
+
+        val evidenceLedger = EvidenceLedger()
+        evidenceLedger.add("李雷 明早九点半开会", step = 1, pkg = WeChatConversation.PACKAGE, atMs = now)
+        val grounding = Grounding.check("已向「李雷」发送消息：“明早九点半开会”。", evidenceLedger.checkable())
+        assertEquals(Grounding.Verdict.Verified, grounding.verdict)
+    }
+}

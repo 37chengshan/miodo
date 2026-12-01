@@ -1,6 +1,7 @@
 package dev.pocketagent.appui.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -18,8 +19,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,10 +70,11 @@ fun RowScope.Wheel(labels: List<String>, index: Int, description: String, weight
     val n = labels.size
     if (n == 0) return
     val rowH = with(LocalDensity.current) { 34.sp.toDp() }
-    // A looping wheel is the same rows many times over, opened in the middle turn.
-    val turns = if (loop) 200 else 1
+    // A looping wheel is the same rows repeated enough times without excessive virtual items.
+    val turns = if (loop) 40 else 1
     val start = (turns / 2) * n + index.coerceIn(0, n - 1)
     val list = rememberLazyListState(start)
+    val scope = rememberCoroutineScope()
     val centre by remember(list) { derivedStateOf {
         val size = list.layoutInfo.visibleItemsInfo.firstOrNull()?.size ?: 1
         list.firstVisibleItemIndex + (list.firstVisibleItemScrollOffset.toFloat() / size).roundToInt()
@@ -101,7 +105,9 @@ fun RowScope.Wheel(labels: List<String>, index: Int, description: String, weight
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         items(n * turns) { i ->
-            Box(Modifier.fillMaxWidth().height(rowH).graphicsLayer {
+            Box(Modifier.fillMaxWidth().height(rowH).clickable {
+                scope.launch { list.animateScrollToItem(i) }
+            }.graphicsLayer {
                 // Rows fade and shrink away from the bar with their distance from it, read while drawing.
                 val size = this.size.height.coerceAtLeast(1f)
                 val away = abs(i - list.firstVisibleItemIndex - list.firstVisibleItemScrollOffset / size).coerceIn(0f, 3f)

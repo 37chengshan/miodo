@@ -940,10 +940,22 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
         }
         Spacer(Modifier.height(Space.xl))
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.group)).background(t.card).clickable(role = Role.Button) {
-            // Removal pops the page once, from the missing-account check above; popping here too went back two pages.
-            if (!confirmDelete) confirmDelete = true else scope.launch { c.removeAccount(a.id) }
+            confirmDelete = true
         }.padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
-            BasicText(stringResource(if (confirmDelete) R.string.ma_delete_confirm else R.string.ma_delete), style = TextStyle(color = t.red, fontSize = IosType.body))
+            BasicText(stringResource(R.string.ma_delete), style = TextStyle(color = t.red, fontSize = IosType.body))
+        }
+        if (confirmDelete) {
+            ConfirmCard(
+                title = stringResource(R.string.ma_delete),
+                body = a.name,
+                confirm = stringResource(R.string.ma_delete_confirm),
+                cancel = stringResource(R.string.cancel),
+                onConfirm = {
+                    confirmDelete = false
+                    scope.launch { c.removeAccount(a.id) }
+                },
+                onCancel = { confirmDelete = false },
+            )
         }
     }
 }

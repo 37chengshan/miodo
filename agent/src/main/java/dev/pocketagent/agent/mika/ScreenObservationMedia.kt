@@ -8,9 +8,16 @@ import com.wangzan101.mika.core.uistate.ScreenState
 import com.wangzan101.mika.core.uistate.VisibleTextLine
 import com.wangzan101.mika.core.uistate.normalize
 import com.wangzan101.mika.core.visual.FrameGrid
+import dev.pocketagent.agent.crossapp.WeChatBoundIdentity
+import dev.pocketagent.agent.crossapp.WeChatIdentityBinder
+import dev.pocketagent.agent.crossapp.WeChatIdentityFrame
+import dev.pocketagent.agent.crossapp.WeChatIdentityProducer
+import dev.pocketagent.agent.crossapp.WeChatIdentityProof
+import dev.pocketagent.agent.crossapp.WeChatIdentityStrength
 import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.WindowType
 import dev.pocketagent.engine.AccessibilityEventHub
+import dev.pocketagent.engine.ObservationFacts
 import dev.pocketagent.m0c.display.OcrLine
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
@@ -59,7 +66,99 @@ internal class ScreenObservationMedia(
     private val mainScreenTopPackage: () -> String? = { null },
     private val captureRefusal: () -> String = { "none" },
     private val captureWasProtectedFor: (displayId: Int, windowId: Int?) -> Boolean = { _, _ -> captureWasProtected() },
+    private val leaseIdProvider: () -> String? = { null },
+    private val weChatIdentityProducer: WeChatIdentityProducer? = null,
+    private val weChatIdentityBinder: WeChatIdentityBinder? = WeChatIdentityBinder(),
 ) {
+    private data class BoundOcrFrame(
+        val displayId: Int,
+        val windowId: Int,
+        val leaseId: String?,
+        val digest: String,
+    )
+
+    @Volatile
+    private var lastProbedFrame: WeChatIdentityFrame? = null
+
+    @Volatile
+    private var lastOcrFrame: BoundOcrFrame? = null
+
+    @Volatile
+    private var probedOcrDigest: String? = null
+
+    fun weChatFrame(
+        obs: Observation,
+        frameId: String? = null,
+        navigationId: String? = null,
+    ): WeChatIdentityFrame = WeChatIdentityFrame.of(
+        observation = obs,
+        leaseId = runCatching { leaseIdProvider() }.getOrNull(),
+        frameId = frameId,
+        navigationId = navigationId,
+    )
+
+    fun bindWeChatFrame(obs: Observation, frameDigest: String) {
+        val windowId = foregroundWindowId(obs) ?: -1
+        val leaseId = runCatching { leaseIdProvider() }.getOrNull()
+        lastOcrFrame = BoundOcrFrame(obs.displayId, windowId, leaseId, frameDigest)
+        val probed = lastProbedFrame ?: return
+        if (probed.displayId != obs.displayId ||
+            probed.windowId != windowId ||
+            probed.leaseId != leaseId
+        ) {
+            weChatIdentityBinder?.invalidate()
+            lastProbedFrame = null
+            probedOcrDigest = null
+            return
+        }
+        val expectedDigest = probedOcrDigest
+        if (expectedDigest == null) {
+            probedOcrDigest = frameDigest
+        } else if (expectedDigest != frameDigest) {
+            weChatIdentityBinder?.invalidate()
+            lastProbedFrame = null
+            probedOcrDigest = null
+        }
+    }
+
+    fun latestWeChatIdentity(obs: Observation): WeChatBoundIdentity? {
+        val probed = lastProbedFrame ?: return null
+        val frame = weChatFrame(obs, frameId = probed.frameId, navigationId = probed.navigationId)
+        return weChatIdentityBinder?.boundIdentityFor(obs, frame)
+    }
+
+    /**
+     * W2 strong identity probe via [weChatIdentityProducer].
+     *
+     * Never falls back to OCR or title text; refuses non-host sources, unknown foreground windows (`windowId < 0`),
+     * blocked apps, and cross-frame/cross-window/cross-lease/cross-display mismatches.
+     */
+    suspend fun probeWeChatIdentity(
+        obs: Observation,
+        frameId: String? = null,
+        navigationId: String? = null,
+    ): WeChatIdentityProof? {
+        if (obs.blockedApp) return null
+        if (frameId.isNullOrBlank() || navigationId.isNullOrBlank()) return null
+        val frame = weChatFrame(obs, frameId = frameId, navigationId = navigationId)
+        if (frame.windowId < 0 || frame.pkg != WeChatIdentityFrame.PACKAGE || !frame.hasRequiredIds()) return null
+        val producer = weChatIdentityProducer ?: return null
+        val fact = runCatching { producer.produce(obs, frame) }.getOrNull() ?: return null
+        if (!fact.source.canProveStrong) return null
+        if (!fact.binding.matches(frame)) return null
+        val boundFact = fact.copy(binding = frame)
+        val proof = boundFact.toProof()
+        if (proof.assess(titlePresent = true, currentFrame = frame) != WeChatIdentityStrength.STRONG) return null
+        val binder = weChatIdentityBinder
+        if (binder != null) {
+            binder.bind(boundFact) ?: return null
+        }
+        lastProbedFrame = frame
+        probedOcrDigest = lastOcrFrame
+            ?.takeIf { it.displayId == frame.displayId && it.windowId == frame.windowId && it.leaseId == frame.leaseId }
+            ?.digest
+        return proof
+    }
     fun lastCaptureRefusal(): String = runCatching { captureRefusal() }.getOrDefault("none")
 
     private fun isProtectedRefusal(obs: Observation): Boolean =
@@ -120,7 +219,7 @@ internal class ScreenObservationMedia(
      * the crop origin: the gate's coordinate taps and the gesture injector both take display pixels.
      */
     suspend fun readOcrPage(obs: Observation): OcrPage? {
-        if (obs.blockedApp || obs.elements.isNotEmpty()) return null
+        if (!ObservationFacts.isWeakTreeForOcr(obs)) return null
         val frame = runCatching { captureFrame(allowedPackages(obs)) }.getOrNull() ?: return null
         val lines = runCatching { ocrRead(frame.png) }.getOrNull() ?: return null
         val translated = lines.map { line ->
@@ -375,6 +474,18 @@ internal class ScreenObservationMedia(
         internal fun isBlackFrame(grid: FrameGrid): Boolean =
             grid.luma.isNotEmpty() && grid.luma.all { it <= BLACK_LUMA_THRESHOLD }
 
+        internal fun resolveImeTop(
+            obs: Observation,
+            app: dev.pocketagent.contracts.Bounds,
+            originY: Int,
+            sy: Double,
+        ): Int? = obs.windows
+            .filter { it.type == WindowType.INPUT_METHOD }
+            .mapNotNull { it.bounds?.top }
+            .minOrNull()
+            ?.takeIf { it > app.top && it < app.bottom }
+            ?.let { ((it - originY) * sy).toInt() }
+
         fun forService(
             service: dev.pocketagent.m0c.M0cService,
             displayId: Int,
@@ -392,7 +503,8 @@ internal class ScreenObservationMedia(
                         val region = dev.pocketagent.contracts.Bounds(((app.left - frame.originX) * sx).toInt(),
                             ((app.top - frame.originY) * sy).toInt(), ((app.right - frame.originX) * sx).toInt(),
                             ((app.bottom - frame.originY) * sy).toInt())
-                        WeChatComposerBox.detect(bitmap.width, bitmap.height, region, bitmap::getPixel)?.let { box ->
+                        val imeTop = resolveImeTop(obs, app, frame.originY, sy)
+                        WeChatComposerBox.detect(bitmap.width, bitmap.height, region, imeTop = imeTop, bitmap::getPixel)?.let { box ->
                             dev.pocketagent.contracts.Bounds((box.left / sx).toInt() + frame.originX,
                                 (box.top / sy).toInt() + frame.originY, (box.right / sx).toInt() + frame.originX,
                                 (box.bottom / sy).toInt() + frame.originY)

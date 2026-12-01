@@ -13,6 +13,9 @@ class PendingSendRecovery(private val ledger: SendLedger) {
     /** Keys that may have reached the screen and still have no proof. */
     fun pending(): List<String> = ledger.unconfirmed()
 
+    /** Blocking records whose recovery snapshot is missing or undecryptable and thus require owner review. */
+    fun unrecoverablePending(): List<SendLedger.UnrecoverablePending> = ledger.unrecoverablePending()
+
     /** Whether these exact words to this exact conversation are already reserved by an earlier process. */
     fun blocks(draft: ApprovedSend): Boolean = ledger.conflicts(draft)
 
@@ -21,6 +24,14 @@ class PendingSendRecovery(private val ledger: SendLedger) {
 
     internal fun resolveFromOwner(snapshot: SendRecoverySnapshot, result: DeliveryResult): Boolean =
         ledger.resolveFromOwner(snapshot, result)
+
+    /** Resolves a blocking record when its recovery snapshot is missing or undecryptable, after owner authentication. */
+    fun resolveUnrecoverableFromOwner(key: String, result: DeliveryResult): Boolean =
+        ledger.resolveUnrecoverableFromOwner(key, result)
+
+    /** Resolves an unrecoverable blocking record only when [ownerConfirmed] is explicitly true. */
+    fun resolveUnrecoverableFromOwner(key: String, result: DeliveryResult, ownerConfirmed: Boolean): Boolean =
+        ledger.resolveUnrecoverableFromOwner(key, result, ownerConfirmed)
 
     fun settlePersistedFromScreen(after: dev.pocketagent.contracts.Observation, conversations: ConversationReader, bubbles: BubbleReader): Map<String, DeliveryResult> =
         pending().mapNotNull { key -> ledger.reconcilePersisted(key, after, conversations, bubbles)?.let { key to it } }.toMap()

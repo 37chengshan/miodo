@@ -38,6 +38,10 @@ class ShortcutStore(context: Context) {
 
     fun forget(key: String) { forgotten += key; edits.removeAll { it.replaces == key }; save() }
 
+    fun unforget(key: String) {
+        if (forgotten.remove(key)) save()
+    }
+
     fun edit(replaces: String, sentence: String, pkg: String?) {
         edits.removeAll { it.replaces == replaces }
         edits += Edit(replaces, sentence.trim(), pkg); save()
@@ -167,7 +171,7 @@ class ShortcutPrefs(context: Context) {
     data class Config(val rows: Int, val perRow: Int, val autoSuggest: Boolean, val order: List<String>, val hidden: Set<String>)
 
     fun reset() {
-        prefs.edit().remove(KEY_ROWS).remove(KEY_PER_ROW).remove(KEY_SUGGEST).remove(KEY_ORDER).remove(KEY_HIDDEN).apply()
+        prefs.edit().remove(KEY_ROWS).remove(KEY_PER_ROW).remove(KEY_SUGGEST).remove(KEY_ORDER).remove(KEY_HIDDEN).remove("forgotten").apply()
     }
 
     companion object {
@@ -222,4 +226,22 @@ fun moveShortcut(order: List<String>, key: String, delta: Int): List<String> {
 
 /** The order a list the owner has not arranged yet would have: the built-in one. */
 fun defaultOrder(all: List<Shortcut>): List<String> = all.map { it.key }
+
+/**
+ * Pure parser and filler for `{slot}` placeholders inside shortcut templates (e.g. `用微信发消息给{联系人}`).
+ */
+object ShortcutTemplate {
+    private val slotRegex = Regex("""\{([^{}]+)\}""")
+
+    fun slots(template: String): List<String> =
+        slotRegex.findAll(template).map { it.groupValues[1].trim() }.filter { it.isNotEmpty() }.distinct().toList()
+
+    fun hasSlots(template: String): Boolean = slotRegex.containsMatchIn(template)
+
+    fun fill(template: String, values: Map<String, String>): String =
+        slotRegex.replace(template) { m ->
+            val name = m.groupValues[1].trim()
+            values[name]?.trim().orEmpty().ifEmpty { m.value }
+        }
+}
 

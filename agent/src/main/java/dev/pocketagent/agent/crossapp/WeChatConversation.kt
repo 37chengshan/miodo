@@ -122,6 +122,50 @@ object WeChatConversation {
     fun titleMatches(observation: Observation, recipient: String): Boolean =
         titleElement(observation)?.label?.let(::titleText)?.let(::fold) == fold(recipient)
 
+    /** Whether [ref] carries a versioned W1/W2 strong WeChat identity route rather than a weak display-title route. */
+    fun isStrongRoute(ref: ConversationRef?): Boolean = isStrongRoute(ref?.route)
+
+    fun isStrongRoute(route: String?): Boolean =
+        route?.startsWith(WeChatIdentityProof.ROUTE_PREFIX) == true
+
+    fun isWeakRoute(ref: ConversationRef?): Boolean = isWeakRoute(ref?.route)
+
+    fun isWeakRoute(route: String?): Boolean =
+        route?.startsWith(ROUTE_PREFIX) == true
+
+    /** Checks WeChat conversation equivalence without ever letting strong and weak routes cross-match. */
+    fun sameIdentity(expected: ConversationRef?, actual: ConversationRef?): Boolean {
+        if (expected == null || actual == null) return false
+        if (expected.pkg != actual.pkg) return false
+        if (isStrongRoute(expected) != isStrongRoute(actual)) return false
+        if (expected.route != actual.route) return false
+        if (expected.activity != null && actual.activity != null && expected.activity != actual.activity) return false
+        return true
+    }
+
+    /** Production-ready [ConversationReader] backed by a live W2 identity provider; refuses weak routes when [requireStrongProof] is set. */
+    fun conversationReader(
+        identityProvider: (Observation) -> WeChatBoundIdentity? = { null },
+        requireStrongProof: Boolean = false,
+        requireInput: Boolean = false,
+    ): ConversationReader = ConversationReader { observation ->
+        val bound = identityProvider(observation)
+        if (requireStrongProof && bound == null) {
+            return@ConversationReader ConversationRead.Unreadable
+        }
+        val readResult = read(
+            observation = observation,
+            requireInput = requireInput,
+            proof = bound?.proof,
+            frame = bound?.frame,
+        )
+        if (requireStrongProof && readResult is ConversationRead.Found && !isStrongRoute(readResult.ref)) {
+            ConversationRead.Unreadable
+        } else {
+            readResult
+        }
+    }
+
     /** The same whitespace fold the send evidence uses: "same words" is about words, not layout. */
     fun fold(text: String): String = text.trim().replace(Regex("\\s+"), " ")
 

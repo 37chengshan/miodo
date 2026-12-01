@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Composer Steer / Queue -->
+    <string name="cd_steer">Steer running task</string>
+    <string name="cd_queue">Queue message</string>
+    <string name="steer_label">Steer now</string>
+    <string name="queue_label">Queue next</string>
+
+    <!-- BubbleMenu Actions & Accessibility -->
+    <string name="action_edit_resend">Edit &amp; Resend</string>
+    <string name="action_speak">Read aloud</string>
+    <string name="action_save_shortcut">Save as shortcut</string>
+    <string name="a11y_bubble_reply">Reply to message</string>
+    <string name="a11y_bubble_copy">Copy message</string>
+    <string name="a11y_bubble_select">Select text</string>
+    <string name="a11y_bubble_ask_again">Ask follow-up</string>
+    <string name="a11y_bubble_read_aloud">Read aloud</string>
+    <string name="a11y_bubble_share">Share message</string>
+    <string name="a11y_bubble_edit_resend">Edit and resend</string>
+    <string name="a11y_bubble_save_shortcut">Save as shortcut</string>
+
+    <!-- Thinking / Reasoning Display Mode & Stall Status -->
+    <string name="think_mode_ticker">Single-line ticker</string>
+    <string name="think_mode_expanded">Expanded by default</string>
+    <string name="think_mode_compact">Compact steps only</string>
+    <string name="think_stall_slow">Slow response (%1$ds)</string>
+    <string name="think_stall_reconnecting">Reconnecting (%1$ds)</string>
+    <string name="think_stall_retry_wait">Waiting to retry (%1$ds)</string>
+
+    <!-- TaskCard / RunProcess Resume & Evidence -->
+    <string name="task_resume_checkpoint">Resume from checkpoint</string>
+    <string name="task_restart">Start over</string>
+    <string name="task_view_timeline">View timeline</string>
+    <string name="task_open_shot">Tap to inspect</string>
+    <string name="task_shot_close">Close preview</string>
+
+    <!-- Shortcuts / TaskFillDialog / Undo -->
+    <string name="shortcut_fill_title">Fill shortcut details</string>
+    <string name="shortcut_fill_confirm">Fill &amp; send</string>
+    <string name="shortcut_fill_insert">Insert into input</string>
+    <string name="shortcut_fill_cancel">Cancel</string>
+    <string name="shortcut_fill_missing">Please enter %1$s</string>
+    <string name="shortcut_forgotten_undo">Shortcut hidden</string>
+    <string name="shortcut_undo">Undo</string>
+
+    <!-- Drawer Search & Sections -->
+    <string name="drawer_search_hint">Search conversations</string>
+    <string name="drawer_search_clear">Clear search</string>
+    <string name="drawer_section_active">Active</string>
+    <string name="drawer_section_pinned">Pinned</string>
+    <string name="drawer_section_recent">Recent</string>
+    <string name="drawer_empty_search">No matching conversations</string>
+    <string name="drawer_pin">Pin</string>
+    <string name="drawer_unpin">Unpin</string>
+    <string name="drawer_rename">Rename</string>
+    <string name="drawer_archive">Archive</string>
+    <string name="drawer_archived_undo">Conversation archived</string>
+    <string name="drawer_deleted_undo">Conversation deleted</string>
+    <string name="drawer_running_delete_title">Task is still running</string>
+    <string name="drawer_running_delete_body">Deleting will stop the active run and remove this conversation.</string>
+    <string name="drawer_running_delete_confirm">Stop &amp; delete</string>
+
+    <!-- ChatTopBar & Look Labels -->
+    <string name="look_standard">Classic Light</string>
+    <string name="look_obsidian">Obsidian</string>
+    <string name="look_paper">Warm Paper</string>
+    <string name="look_glass">Clear Glass</string>
+</resources>

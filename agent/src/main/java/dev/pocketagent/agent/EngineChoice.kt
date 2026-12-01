@@ -17,5 +17,10 @@ enum class EngineChoice {
     Old,
 
     /** Mika's `AgentLoop`, through [dev.pocketagent.agent.mika.MikaRun] and the host's gate. */
-    Mika,
+    Mika;
+
+    companion object {
+        /** Default engine for single-entry fast execution. */
+        val DEFAULT: EngineChoice = Mika
+    }
 }

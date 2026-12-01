@@ -53,6 +53,7 @@ object VdPairing {
         if (link == null) Log.w(TAG, "attach could not install a pairing link")
         // A pairing made in an earlier session is armed here, once the shell has somewhere to go.
         armIfPaired()
+        link?.let { PairingCodeReader.triggerScanIfReady(service, it) }
     }
 
     /**

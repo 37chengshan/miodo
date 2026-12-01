@@ -1,0 +1,1045 @@
+/*
+ * DEPENDS_ON_MILESTONE: M3
+ * INTERFACE_CONTRACT_REF:
+ *   - PROJECT.md § Interface Contracts #3 (EngineSession.steer, resumeRun, stallState, mika-start..mika-end)
+ *   - PROJECT.md F10 (SSE stallTimeout & half-open proxy connection eviction), F11 (Single-entry EngineChoice.Mika)
+ *   - specs_matrix.md: F9 (T1-F09-01..05, T2-F09-01..06), F10 (T1-F10-01..05, T2-F10-01..05), T3-01, T3-04, T3-17, T4-11
+ *
+ * 离线 E2E 测试模板（阶段 B 由 activate-stage-b.sh 释放至 agent/src/test/java/dev/pocketagent/agent/e2e/M3NetworkStallAndTimingE2eTest.kt）。
+ */
+package dev.pocketagent.agent.e2e
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.wangzan101.mika.core.model.Author
+import com.wangzan101.mika.core.model.Capabilities
+import com.wangzan101.mika.core.model.Message as MikaMessage
+import com.wangzan101.mika.core.model.Part as MikaPart
+import com.wangzan101.mika.core.model.Role
+import dev.pocketagent.agent.AgentPlan
+import dev.pocketagent.agent.EngineChoice
+import dev.pocketagent.agent.EngineSession
+import dev.pocketagent.agent.FixedTexts
+import dev.pocketagent.agent.InstalledApps
+import dev.pocketagent.agent.LaunchTarget
+import dev.pocketagent.agent.Planner
+import dev.pocketagent.agent.Row
+import dev.pocketagent.agent.display.NetworkStallState
+import dev.pocketagent.agent.mika.MikaChatModel
+import dev.pocketagent.agent.releaseDisplayRegardlessOfCancellation
+import dev.pocketagent.agent.usage.DiagnosticExport
+import dev.pocketagent.agent.usage.UsageBook
+import dev.pocketagent.engine.AppBlocklist
+import dev.pocketagent.llm.ChatRequest
+import dev.pocketagent.llm.LlmError
+import dev.pocketagent.llm.Message
+import dev.pocketagent.llm.Part
+import dev.pocketagent.llm.StopReason
+import dev.pocketagent.llm.TurnListener
+import dev.pocketagent.llm.http.WireClient
+import dev.pocketagent.llm.http.WireProtocol
+import dev.pocketagent.llm.okhttp.OkHttpChatClient
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class M3NetworkStallAndTimingE2eTest {
+
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    private fun simpleRequest(stream: Boolean = true, timeoutMs: Long = 3_000L): ChatRequest =
+        ChatRequest(
+            model = "deepseek-chat",
+            messages = listOf(Message.User(listOf(Part.Text("你好，今天几号？")))),
+            tools = emptyList(),
+            stream = stream,
+            timeoutMs = timeoutMs,
+        )
+
+    // =====================================================================
+    // F9 Tier 1: 流式 SSE stallTimeout、半开清理与重连提示
+    // =====================================================================
+
+    // Case: T1-F09-01
+    @Test
+    fun t1F09_01_streamingSseDeliversReasoningTextAndUsage() {
+        MockWebServer().use { server ->
+            server.start()
+            val body = buildString {
+                append("data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"reasoning_content\":\"先检查日期\"}}]}\n\n")
+                append("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"今天是\"}}]}\n\n")
+                append("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"11月30日\"},\"finish_reason\":\"stop\"}]}\n\n")
+                append("data: {\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":8,\"prompt_tokens_details\":{\"cached_tokens\":2},\"completion_tokens_details\":{\"reasoning_tokens\":3}}}\n\n")
+                append("data: [DONE]\n\n")
+            }
+            server.enqueue(
+                MockResponse()
+                    .setHeader("Content-Type", "text/event-stream")
+                    .setBody(body),
+            )
+            val reasonings = CopyOnWriteArrayList<String>()
+            val texts = CopyOnWriteArrayList<String>()
+            val client = OkHttpChatClient(
+                baseUrl = server.url("/v1").toString(),
+                apiKey = "sk-synthetic-e2e",
+                idleTimeoutMs = 500L,
+                firstByteTimeoutMs = 800L,
+            )
+            val turn = client.start(
+                simpleRequest(stream = true, timeoutMs = 3_000L),
+                object : TurnListener {
+                    override fun onReasoning(piece: String) { reasonings += piece }
+                    override fun onText(piece: String) { texts += piece }
+                },
+            ).await()
+
+            assertEquals("今天是11月30日", turn.text)
+            assertEquals("先检查日期", turn.reasoning)
+            assertEquals(listOf("先检查日期"), reasonings.toList())
+            assertEquals(listOf("今天是", "11月30日"), texts.toList())
+            assertEquals(StopReason.EndTurn, turn.stop)
+            assertEquals(12, turn.usage?.inputTokens)
+            assertEquals(8, turn.usage?.outputTokens)
+        }
+    }
+
+    // Case: T1-F09-02
+    @Test
+    fun t1F09_02_slowFirstByteEmitsModelSlowThenRecoversOnStream() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val sse = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"恢复完成\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+            server.enqueue(
+                MockResponse()
+                    .setHeader("Content-Type", "text/event-stream")
+                    .setBodyDelay(220, TimeUnit.MILLISECONDS)
+                    .setBody(sse),
+            )
+            val stallEvents = CopyOnWriteArrayList<NetworkStallState>()
+            // Inject short slowThresholdMs (100ms) < bodyDelay (220ms) < firstByteTimeoutMs (800ms)
+            val client = OkHttpChatClient(
+                baseUrl = server.url("/v1").toString(),
+                apiKey = "sk-synthetic-e2e",
+                idleTimeoutMs = 400L,
+                firstByteTimeoutMs = 800L,
+                slowThresholdMs = 100L,
+                onStallStateChanged = { state -> stallEvents += state },
+            )
+            val turn = client.start(simpleRequest(stream = true, timeoutMs = 3_000L)).await()
+            assertEquals("恢复完成", turn.text)
+            assertTrue("Should emit ModelSlow/Waiting state before first byte arrives", stallEvents.any { it.isSlowOrWaiting })
+            assertEquals("Should return to Normal after response completes", NetworkStallState.Normal, stallEvents.last())
+        }
+    }
+
+    // Case: T1-F09-03
+    @Test
+    fun t1F09_03_chunkStallTriggersEvictAllAndIdempotentReconnectSuccess() {
+        MockWebServer().use { primary ->
+            MockWebServer().use { fallback ->
+                primary.start()
+                fallback.start()
+                // Primary sends headers and a partial SSE comment/chunk then stalls forever (> idleTimeoutMs = 140ms)
+                primary.enqueue(
+                    MockResponse()
+                        .setHeader("Content-Type", "text/event-stream")
+                        .setBody(": keepalive\n\n")
+                        .setSocketPolicy(SocketPolicy.KEEP_OPEN),
+                )
+                fallback.enqueue(
+                    MockResponse()
+                        .setHeader("Content-Type", "text/event-stream")
+                        .setBody("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"备用重连成功\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"),
+                )
+
+                val pool = okhttp3.ConnectionPool(2, 5, TimeUnit.MINUTES)
+                val http = OkHttpClient.Builder()
+                    .connectionPool(pool)
+                    .retryOnConnectionFailure(false)
+                    .followRedirects(false)
+                    .build()
+
+                val primaryClient = OkHttpChatClient(
+                    baseUrl = primary.url("/v1").toString(),
+                    apiKey = "sk-synthetic-e2e",
+                    http = http,
+                    idleTimeoutMs = 140L,
+                    firstByteTimeoutMs = 400L,
+                )
+                val primaryErr = runCatching {
+                    primaryClient.start(simpleRequest(stream = true, timeoutMs = 600L)).await()
+                }.exceptionOrNull()
+                assertTrue("Expected Timeout on stalled primary stream, got $primaryErr", primaryErr is LlmError.Timeout)
+                assertEquals("Connection pool must be evicted on stall timeout", 0, pool.connectionCount())
+
+                // Reconnect via fallback endpoint succeeds cleanly
+                val fallbackClient = OkHttpChatClient(
+                    baseUrl = fallback.url("/v1").toString(),
+                    apiKey = "sk-synthetic-e2e",
+                    http = http,
+                    idleTimeoutMs = 500L,
+                    firstByteTimeoutMs = 800L,
+                )
+                val recovered = fallbackClient.start(simpleRequest(stream = true, timeoutMs = 2_000L)).await()
+                assertEquals("备用重连成功", recovered.text)
+            }
+        }
+    }
+
+    // Case: T1-F09-04
+    @Test
+    fun t1F09_04_http429RetryAfterZeroRetriesOnceAndSucceeds() {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "0").setBody("rate limited"))
+            server.enqueue(
+                MockResponse()
+                    .setHeader("Content-Type", "text/event-stream")
+                    .setBody("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"限流恢复\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"),
+            )
+            val client = OkHttpChatClient(server.url("/v1").toString(), "sk-synthetic-e2e", idleTimeoutMs = 400L)
+            val turn = client.start(simpleRequest(stream = true, timeoutMs = 3_000L)).await()
+            assertEquals("限流恢复", turn.text)
+            assertEquals(2, turn.attempts)
+            assertEquals(2, server.requestCount)
+        }
+    }
+
+    // Case: T1-F09-05
+    @Test
+    fun t1F09_05_wireClientHandlesNonStreamingParseAndMapsTimeout() {
+        MockWebServer().use { server ->
+            server.start()
+            val protocol = object : WireProtocol {
+                override fun path(model: String, request: ChatRequest): String = "messages"
+                override fun headers(request: ChatRequest): Map<String, String> = mapOf("x-api-key" to "sk-synthetic")
+                override fun body(request: ChatRequest): String = """{"model":"${request.model}"}"""
+                override fun parse(body: String, attempts: Int): dev.pocketagent.llm.Turn {
+                    val obj = JSONObject(body)
+                    return dev.pocketagent.llm.Turn(
+                        text = obj.getString("answer"),
+                        reasoning = null,
+                        toolCalls = emptyList(),
+                        stop = StopReason.EndTurn,
+                        usage = null,
+                        attempts = attempts,
+                    )
+                }
+            }
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"answer":"非流解析成功"}"""))
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+
+            val wire = WireClient(server.url("/v1").toString(), protocol)
+            val ok = wire.start(simpleRequest(stream = false, timeoutMs = 1_500L)).await()
+            assertEquals("非流解析成功", ok.text)
+
+            val err = runCatching {
+                wire.start(simpleRequest(stream = false, timeoutMs = 180L)).await()
+            }.exceptionOrNull()
+            assertTrue("Expected LlmError.Timeout, got $err", err is LlmError.Timeout)
+        }
+    }
+
+    // =====================================================================
+    // F9 Tier 2: SSE 边界与异常场景
+    // =====================================================================
+
+    // Case: T2-F09-01
+    @Test
+    fun t2F09_01_firstByteTimeoutFailsFastWithoutHanging() {
+        MockWebServer().use { server ->
+            server.start()
+            // Headers arrive immediately, body delayed beyond firstByteTimeoutMs
+            server.enqueue(
+                MockResponse()
+                    .setHeader("Content-Type", "text/event-stream")
+                    .setBodyDelay(700, TimeUnit.MILLISECONDS)
+                    .setBody("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"too late\"},\"finish_reason\":\"stop\"}]}\n\n"),
+            )
+            val client = OkHttpChatClient(
+                baseUrl = server.url("/v1").toString(),
+                apiKey = "sk-synthetic",
+                idleTimeoutMs = 500L,
+                firstByteTimeoutMs = 180L,
+            )
+            val start = System.currentTimeMillis()
+            val error = runCatching {
+                client.start(simpleRequest(stream = true, timeoutMs = 5_000L)).await()
+            }.exceptionOrNull()
+            val elapsed = System.currentTimeMillis() - start
+
+            assertTrue("Expected Timeout, got $error", error is LlmError.Timeout)
+            assertEquals("first-byte", (error as LlmError.Timeout).phase)
+            assertTrue("Must fail fast near firstByteTimeoutMs, elapsed=$elapsed", elapsed < 1_500L)
+        }
+    }
+
+    // Case: T2-F09-02
+    @Test
+    fun t2F09_02_keepAliveAndEmptyChoicesDoNotResetStallWatchdog() {
+        MockWebServer().use { server ->
+            server.start()
+            val heartbeats = ": keep-alive\n\n".repeat(12) +
+                "data: {\"choices\":[]}\n\n".repeat(12) +
+                "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"}}]}\n\n".repeat(12) +
+                "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"late\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+            server.enqueue(
+                MockResponse()
+                    .setHeader("Content-Type", "text/event-stream")
+                    .setBody(heartbeats)
+                    .throttleBody(32, 25, TimeUnit.MILLISECONDS),
+            )
+            val client = OkHttpChatClient(
+                baseUrl = server.url("/v1").toString(),
+                apiKey = "sk-synthetic",
+                idleTimeoutMs = 130L,
+                firstByteTimeoutMs = 600L,
+            )
+            val error = runCatching {
+                client.start(simpleRequest(stream = true, timeoutMs = 4_000L)).await()
+            }.exceptionOrNull()
+            assertTrue("Heartbeats & empty choices must not extend stream forever, got $error", error is LlmError.Timeout)
+        }
+    }
+
+    // Case: T2-F09-03
+    @Test
+    fun t2F09_03_midStreamHalfOpenDropEvictsPoolAndDoesNotBlindlyReplayBilledStream() {
+        MockWebServer().use { server ->
+            server.start()
+            // Emits effective first token then stalls silently mid-stream
+            server.enqueue(
+                MockResponse()
+                    .setHeader("Content-Type", "text/event-stream")
+                    .setChunkedBody("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"已输出首字\"}}]}\n\n", 1024)
+                    .setSocketPolicy(SocketPolicy.KEEP_OPEN),
+            )
+            val pool = okhttp3.ConnectionPool(2, 5, TimeUnit.MINUTES)
+            val http = OkHttpClient.Builder().connectionPool(pool).retryOnConnectionFailure(false).build()
+            val client = OkHttpChatClient(
+                baseUrl = server.url("/v1").toString(),
+                apiKey = "sk-synthetic",
+                http = http,
+                idleTimeoutMs = 150L,
+                firstByteTimeoutMs = 500L,
+            )
+            val seen = CopyOnWriteArrayList<String>()
+            val err = runCatching {
+                client.start(
+                    simpleRequest(stream = true, timeoutMs = 2_000L),
+                    object : TurnListener { override fun onText(piece: String) { seen += piece } },
+                ).await()
+            }.exceptionOrNull()
+
+            assertEquals(listOf("已输出首字"), seen.toList())
+            assertTrue(err is LlmError.Timeout)
+            assertEquals("Post-first-byte stall must not blindly replay billed stream", 1, server.requestCount)
+            assertEquals("Stalled connection must be evicted", 0, pool.connectionCount())
+        }
+    }
+
+    // Case: T2-F09-04
+    @Test
+    fun t2F09_04_redirect302IsRefusedAnd400ReasoningEffortFallsBackOnce() {
+        MockWebServer().use { authTarget ->
+            MockWebServer().use { primary ->
+                authTarget.start()
+                primary.start()
+
+                // 302 redirect attempt must never forward Authorization header to third-party target
+                primary.enqueue(
+                    MockResponse()
+                        .setResponseCode(302)
+                        .setHeader("Location", authTarget.url("/steal").toString()),
+                )
+                val client = OkHttpChatClient(primary.url("/v1").toString(), "sk-secret-do-not-leak")
+                val redirectErr = runCatching {
+                    client.start(simpleRequest(stream = false, timeoutMs = 2_000L)).await()
+                }.exceptionOrNull()
+                assertTrue(redirectErr is LlmError.Http)
+                assertEquals(302, (redirectErr as LlmError.Http).code)
+                assertEquals("302 target must receive zero requests", 0, authTarget.requestCount)
+
+                // 400 unsupported reasoning_effort triggers automatic fallback without reasoning_effort
+                primary.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"message":"Unknown parameter: reasoning_effort"}}"""))
+                primary.enqueue(
+                    MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"choices":[{"index":0,"message":{"role":"assistant","content":"回退成功"},"finish_reason":"stop"}]}"""),
+                )
+                val effortClient = OkHttpChatClient(
+                    baseUrl = primary.url("/v1").toString(),
+                    apiKey = "sk-synthetic",
+                    reasoningEffort = "high",
+                    retryWithoutReasoningEffort = true,
+                )
+                val turn = effortClient.start(simpleRequest(stream = false, timeoutMs = 3_000L)).await()
+                assertEquals("回退成功", turn.text)
+
+                val firstBody = primary.takeRequest() // 302
+                val secondBody = primary.takeRequest().body.readUtf8()
+                val thirdBody = primary.takeRequest().body.readUtf8()
+                assertTrue(secondBody.contains("reasoning_effort"))
+                assertFalse("Fallback request must omit reasoning_effort", thirdBody.contains("reasoning_effort"))
+                assertNotNull(firstBody)
+            }
+        }
+    }
+
+    // Case: T2-F09-05
+    @Test
+    fun t2F09_05_cancelDuringHalfOpenReadThrowsCancelledWithin500ms() {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(
+                MockResponse()
+                    .setHeader("Content-Type", "text/event-stream")
+                    .setBody(": keepalive\n\n")
+                    .setSocketPolicy(SocketPolicy.KEEP_OPEN),
+            )
+            val client = OkHttpChatClient(server.url("/v1").toString(), "sk-synthetic", idleTimeoutMs = 5_000L)
+            val pending = client.start(simpleRequest(stream = true, timeoutMs = 10_000L))
+            Thread.sleep(60)
+            val t0 = System.currentTimeMillis()
+            pending.cancel()
+            val err = runCatching { pending.await() }.exceptionOrNull()
+            val elapsed = System.currentTimeMillis() - t0
+            assertTrue("Expected Cancelled, got $err", err is LlmError.Cancelled)
+            assertTrue("Cancel must release await within 500ms, took $elapsed", elapsed < 500L)
+        }
+    }
+
+    // Case: T2-F09-06 (R1 非 steer 代理半开断流自动重连)
+    @Test
+    fun t2F09_06_engineSessionAutoReconnectsOnHalfOpenStallWithoutSteer() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            // 1) 首轮请求在代理/半开链路下先吐出半开心跳与部分推理后静默挂起，触发 idleTimeoutMs
+            server.enqueue(
+                MockResponse()
+                    .setHeader("Content-Type", "text/event-stream")
+                    .setChunkedBody(
+                        ": keep-alive\n\n" +
+                            "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"正在检查系统版本\"}}]}\n\n",
+                        64,
+                    )
+                    .setSocketPolicy(SocketPolicy.KEEP_OPEN),
+            )
+            // 2) 重连后正常返回结果（全程无 session.steer 调用）
+            server.enqueue(
+                MockResponse()
+                    .setHeader("Content-Type", "text/event-stream")
+                    .setBody("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Android 17\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"),
+            )
+
+            val stallStates = CopyOnWriteArrayList<NetworkStallState>()
+            val session = EngineSession(
+                context = context,
+                planner = Planner { _, _ -> error("Old planner unused on Mika path") },
+                engineChoice = { EngineChoice.Mika },
+                mikaChatClientFactory = {
+                    OkHttpChatClient(
+                        baseUrl = server.url("/v1").toString(),
+                        apiKey = "sk-synthetic",
+                        idleTimeoutMs = 150L,
+                        firstByteTimeoutMs = 400L,
+                        slowThresholdMs = 80L,
+                        onStallStateChanged = { stallStates += it },
+                    )
+                },
+                texts = FixedTexts,
+            )
+            try {
+                session.send("查系统版本")
+                val deadline = System.currentTimeMillis() + 5_000L
+                while (
+                    System.currentTimeMillis() < deadline &&
+                    (
+                        session.state.value.rows.none { it is Row.Assistant && it.text.contains("Android 17") } ||
+                            session.state.value.busy ||
+                            stallStates.lastOrNull() != NetworkStallState.Normal
+                        )
+                ) {
+                    delay(20L)
+                }
+                assertEquals("EngineSession must auto-reconnect without manual steer", 2, server.requestCount)
+                assertTrue("Must emit slow/reconnecting stallState during half-open stall", stallStates.any { it.isSlowOrWaiting })
+                assertEquals("Stall state must recover to Normal after reconnect", NetworkStallState.Normal, stallStates.lastOrNull())
+                val assistant = session.state.value.rows.filterIsInstance<Row.Assistant>().lastOrNull()
+                assertNotNull("Expected assistant reply after auto-reconnect", assistant)
+                assertTrue("Expected Android 17 in final reply, actual=${assistant!!.text}", assistant.text.contains("Android 17"))
+            } finally {
+                session.close()
+            }
+        }
+    }
+
+    // =====================================================================
+    // F10 Tier 1: EngineSession 单入口收敛与步骤提速
+    // =====================================================================
+
+    // Case: T1-F10-01
+    @Test
+    fun t1F10_01_defaultEngineChoiceIsMikaAndSkipsOldEngineConstruction() {
+        assertEquals(EngineChoice.Mika, EngineChoice.defaultForSession())
+        var oldPlannerBuilt = false
+        val session = EngineSession(
+            context = context,
+            planner = Planner { _, _ ->
+                oldPlannerBuilt = true
+                AgentPlan("t", "app", "pkg", "", "", emptyList())
+            },
+            engineChoice = { EngineChoice.Mika },
+            texts = FixedTexts,
+            apps = { pkg -> InstalledApps.Result.Ready(LaunchTarget.Resolved(pkg, "$pkg.Main", pkg)) },
+        )
+        try {
+            assertEquals(EngineChoice.Mika, session.activeEngineChoice())
+            assertFalse("Single-entry Mika path must not eagerly invoke Old planner", oldPlannerBuilt)
+        } finally {
+            session.close()
+        }
+    }
+
+    // Case: T1-F10-02
+    @Test
+    fun t1F10_02_chitchatAnswersInSingleRoundWithoutPrePlanningAppGuess() {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(
+                MockResponse()
+                    .setHeader("Content-Type", "text/event-stream")
+                    .setBody("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"今天是11月30日。\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"),
+            )
+            var legacyPlannerCalls = 0
+            val session = EngineSession(
+                context = context,
+                planner = Planner { _, _ ->
+                    legacyPlannerCalls++
+                    AgentPlan("legacy", "Settings", "com.android.settings", "", "", emptyList())
+                },
+                engineChoice = { EngineChoice.Mika },
+                mikaChatClientFactory = { OkHttpChatClient(server.url("/v1").toString(), "sk-synthetic") },
+                texts = FixedTexts,
+            )
+            try {
+                session.send("你好，今天几号？")
+                val deadline = System.currentTimeMillis() + 3_000L
+                while (System.currentTimeMillis() < deadline && session.state.value.rows.none { it is Row.Assistant }) {
+                    Thread.sleep(15)
+                }
+                assertEquals("Legacy LlmPlanner must not be called for chitchat", 0, legacyPlannerCalls)
+                assertEquals("Single-entry should complete in 1 LLM request", 1, server.requestCount)
+                val answer = session.state.value.rows.filterIsInstance<Row.Assistant>().lastOrNull()?.text
+                assertEquals("今天是11月30日。", answer)
+            } finally {
+                session.close()
+            }
+        }
+    }
+
+    // Case: T1-F10-03
+    @Test
+    fun t1F10_03_openAppOperationChecksBlocklistAndLogsPhaseTimings() {
+        MockWebServer().use { server ->
+            server.start()
+            // Round 1: call phone_launch_app("com.android.settings"); Round 2: conclude
+            server.enqueue(
+                MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                    "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"phone_launch_app\",\"arguments\":\"{\\\"package\\\":\\\"com.android.settings\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n",
+                ),
+            )
+            server.enqueue(
+                MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                    "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"已打开系统设置\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+                ),
+            )
+            val phaseLogs = CopyOnWriteArrayList<String>()
+            val launchedPkgs = CopyOnWriteArrayList<String>()
+            val session = EngineSession(
+                context = context,
+                planner = Planner { _, _ -> error("Old planner unused") },
+                engineChoice = { EngineChoice.Mika },
+                mikaChatClientFactory = { OkHttpChatClient(server.url("/v1").toString(), "sk-synthetic") },
+                apps = { pkg ->
+                    launchedPkgs += pkg
+                    InstalledApps.Result.Ready(LaunchTarget.Resolved(pkg, "$pkg.Settings", "设置"))
+                },
+                onStageTimingLog = { line -> phaseLogs += line },
+                texts = FixedTexts,
+            )
+            try {
+                session.send("打开设置")
+                val deadline = System.currentTimeMillis() + 4_000L
+                while (
+                    System.currentTimeMillis() < deadline &&
+                    (session.state.value.rows.none { it is Row.Assistant } || phaseLogs.none { it.contains("mika-end") })
+                ) {
+                    Thread.sleep(15)
+                }
+                assertTrue(launchedPkgs.contains("com.android.settings"))
+                assertTrue("Must log mika-start", phaseLogs.any { it.contains("mika-start") })
+                assertTrue("Must log mika-step", phaseLogs.any { it.contains("mika-step") })
+                assertTrue("Must log mika-end", phaseLogs.any { it.contains("mika-end") })
+                val secondReqBody = run {
+                    server.takeRequest()
+                    server.takeRequest().body.readUtf8()
+                }
+                val messages = JSONObject(secondReqBody).getJSONArray("messages")
+                val toolContents = (0 until messages.length())
+                    .map { messages.getJSONObject(it) }
+                    .filter { it.optString("role") == "tool" }
+                    .map { JSONObject(it.getString("content")) }
+                assertTrue("Expected at least one tool result in secondReqBody", toolContents.isNotEmpty())
+                val launchResult = toolContents.first()
+                assertTrue("phone_launch_app tool result must report ok=true: $launchResult", launchResult.optBoolean("ok", false))
+            } finally {
+                session.close()
+            }
+        }
+    }
+
+    // Case: T1-F10-04
+    @Test
+    fun t1F10_04_usageBookAttributesTokensPerPlanContextRunIdWithoutCrossTalk() = runBlocking {
+        val book = UsageBook(context)
+        book.clear()
+        val r1 = async(Dispatchers.Default) {
+            book.recordForRun(runId = "run-alpha", model = "deepseek-chat", inputTokens = 100, outputTokens = 25)
+        }
+        val r2 = async(Dispatchers.Default) {
+            book.recordForRun(runId = "run-beta", model = "deepseek-chat", inputTokens = 400, outputTokens = 80)
+        }
+        r1.await()
+        r2.await()
+
+        val alpha = book.summaryForRun("run-alpha")
+        val beta = book.summaryForRun("run-beta")
+        assertEquals(100, alpha.inputTokens)
+        assertEquals(25, alpha.outputTokens)
+        assertEquals(400, beta.inputTokens)
+        assertEquals(80, beta.outputTokens)
+    }
+
+    // Case: T1-F10-05
+    @Test
+    fun t1F10_05_diagnosticExportRetainsJournalsAcrossEngineRebuild() {
+        val export = DiagnosticExport(context)
+        val seg1Journals = listOf("APPROVAL_REQUESTED:wechat:a1", "DISPATCHED:wechat:a1")
+        val seg2Journals = listOf("APPROVAL_REQUESTED:sms:a2", "VERIFIED:sms:a2")
+        val combined = DiagnosticExport.mergeSegmentJournals(seg1Journals, seg2Journals)
+        assertEquals(4, combined.size)
+        assertTrue(combined.containsAll(seg1Journals))
+        assertTrue(combined.containsAll(seg2Journals))
+        val json = export.renderSummaryJson(
+            runId = "run-cross-1",
+            journals = combined,
+            finalState = "Done",
+        )
+        assertTrue(json.contains("APPROVAL_REQUESTED:wechat:a1"))
+        assertTrue(json.contains("VERIFIED:sms:a2"))
+    }
+
+    // =====================================================================
+    // F10 Tier 2: EngineSession 边界与取消安全
+    // =====================================================================
+
+    // Case: T2-F10-01
+    @Test
+    fun t2F10_01_blankPromptIsRejectedWithoutStartingLlmRequest() {
+        MockWebServer().use { server ->
+            server.start()
+            val session = EngineSession(
+                context = context,
+                planner = Planner { _, _ -> error("Must not plan blank input") },
+                engineChoice = { EngineChoice.Mika },
+                mikaChatClientFactory = { OkHttpChatClient(server.url("/v1").toString(), "sk-synthetic") },
+                texts = FixedTexts,
+            )
+            try {
+                session.send("   \n\t ")
+                Thread.sleep(100)
+                assertEquals("Blank prompt must never fire HTTP request", 0, server.requestCount)
+                assertTrue("No task row should be created for blank input", session.state.value.rows.isEmpty())
+            } finally {
+                session.close()
+            }
+        }
+    }
+
+    // Case: T2-F10-02
+    @Test
+    fun t2F10_02_blockedBankAppIsRefusedByOpenAppWithoutCreatingVirtualDisplay() {
+        var virtualDisplayCreated = false
+        assertTrue(AppBlocklist.blocked("com.icbc"))
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(
+                MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                    "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"phone_launch_app\",\"arguments\":\"{\\\"package\\\":\\\"com.icbc\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n",
+                ),
+            )
+            server.enqueue(
+                MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                    "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"银行应用受安全策略保护，无法代操作。\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+                ),
+            )
+            val session = EngineSession(
+                context = context,
+                planner = Planner { _, _ -> error("unused") },
+                engineChoice = { EngineChoice.Mika },
+                mikaChatClientFactory = { OkHttpChatClient(server.url("/v1").toString(), "sk-synthetic") },
+                onCreateVirtualDisplay = { virtualDisplayCreated = true },
+                texts = FixedTexts,
+            )
+            try {
+                session.send("打开工商银行")
+                val deadline = System.currentTimeMillis() + 4_000L
+                while (System.currentTimeMillis() < deadline && session.state.value.rows.none { it is Row.Assistant }) {
+                    Thread.sleep(15)
+                }
+                assertFalse("Virtual display must never be created for blocklisted bank app", virtualDisplayCreated)
+                val secondReqBody = run {
+                    server.takeRequest()
+                    server.takeRequest().body.readUtf8()
+                }
+                assertTrue("Tool result sent back to model must indicate blocked_app", secondReqBody.contains("blocked_app"))
+            } finally {
+                session.close()
+            }
+        }
+    }
+
+    // Case: T2-F10-03
+    @Test
+    fun t2F10_03_restoreIsRefusedWhileTaskIsRunning() {
+        val gate = CompletableDeferred<Unit>()
+        val session = EngineSession(
+            context = context,
+            planner = Planner { _, _ ->
+                runBlocking { gate.await() }
+                AgentPlan("t", "app", "pkg", "", "", emptyList())
+            },
+            texts = FixedTexts,
+        )
+        try {
+            session.send("运行中任务")
+            Thread.sleep(80)
+            val restored = session.restore(listOf(Row.User(99L, "旧历史")))
+            assertFalse("restore() must return false while a task is actively running", restored)
+            assertFalse(session.state.value.rows.any { it.id == 99L })
+        } finally {
+            gate.complete(Unit)
+            session.close()
+        }
+    }
+
+    // Case: T2-F10-04
+    @Test
+    fun t2F10_04_releaseDisplayRunsUnderNonCancellableAndTimesOutCleanlyWhenShellHung() = runBlocking {
+        var releaseEntered = false
+        val warnings = mutableListOf<String>()
+        val job = launch {
+            try {
+                delay(5_000L)
+            } finally {
+                releaseDisplayRegardlessOfCancellation(
+                    release = {
+                        releaseEntered = true
+                        delay(5_000L) // Simulate dead lease shell
+                    },
+                    limitMs = 120L,
+                    warn = { warnings += it },
+                )
+            }
+        }
+        delay(30L)
+        val t0 = System.currentTimeMillis()
+        job.cancel()
+        job.join()
+        val elapsed = System.currentTimeMillis() - t0
+
+        assertTrue("NonCancellable release block must execute even on cancellation", releaseEntered)
+        assertTrue("Must emit timeout warning instead of hanging forever", warnings.any { it.contains("timed out") })
+        assertTrue("Bounded release should finish quickly (< 1000ms), took $elapsed", elapsed < 1_000L)
+    }
+
+    // Case: T2-F10-05
+    @Test
+    fun t2F10_05_longMultiTurnRunConvergesWithinMikaTaskBudget() {
+        MockWebServer().use { server ->
+            server.start()
+            repeat(22) { idx ->
+                server.enqueue(
+                    MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                        "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c$idx\",\"type\":\"function\",\"function\":{\"name\":\"phone_wait\",\"arguments\":\"{\\\"condition\\\":\\\"stable\\\",\\\"timeoutMs\\\":10}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n",
+                    ),
+                )
+            }
+            val logs = CopyOnWriteArrayList<String>()
+            val session = EngineSession(
+                context = context,
+                planner = Planner { _, _ -> error("unused") },
+                engineChoice = { EngineChoice.Mika },
+                mikaChatClientFactory = { OkHttpChatClient(server.url("/v1").toString(), "sk-synthetic") },
+                maxSteps = 12,
+                onStageTimingLog = { logs += it },
+                texts = FixedTexts,
+            )
+            try {
+                session.send("循环等待直到预算收敛")
+                val deadline = System.currentTimeMillis() + 5_000L
+                while (System.currentTimeMillis() < deadline && !logs.any { it.contains("mika-end") }) {
+                    Thread.sleep(20)
+                }
+                assertTrue("Must record mika-start", logs.any { it.contains("mika-start") })
+                assertTrue("Must record mika-step", logs.any { it.contains("mika-step") })
+                assertTrue("Must record mika-end even on budget exhaustion", logs.any { it.contains("mika-end") })
+                assertFalse("Must not abort via too_many_failures", logs.any { it.contains("too_many_failures") })
+                assertTrue("Budget cap must terminate run within 2..13 requests, actual=${server.requestCount}", server.requestCount in 2..13)
+                val secondReqBody = run {
+                    server.takeRequest()
+                    server.takeRequest().body.readUtf8()
+                }
+                val messages = JSONObject(secondReqBody).getJSONArray("messages")
+                val toolContents = (0 until messages.length())
+                    .map { messages.getJSONObject(it) }
+                    .filter { it.optString("role") == "tool" }
+                    .map { JSONObject(it.getString("content")) }
+                assertTrue("Expected at least one tool result in secondReqBody", toolContents.isNotEmpty())
+                val firstResult = toolContents.first()
+                assertFalse(
+                    "phone_wait must not fail with invalid_arguments or unknown_tool: $firstResult",
+                    firstResult.optString("error") == "invalid_arguments" ||
+                        firstResult.optString("error") == "unknown_tool" ||
+                        firstResult.toString().contains("invalid_arguments") ||
+                        firstResult.toString().contains("unknown_tool") ||
+                        toolContents.any {
+                            it.optString("error") == "invalid_arguments" ||
+                                it.optString("error") == "unknown_tool" ||
+                                it.toString().contains("invalid_arguments") ||
+                                it.toString().contains("unknown_tool")
+                        },
+                )
+                assertTrue("phone_wait must succeed (ok=true): $firstResult", firstResult.optBoolean("ok", false))
+                assertTrue("phone_wait must report met=true: $firstResult", firstResult.optBoolean("met", false))
+                assertEquals("stable", firstResult.optString("condition"))
+            } finally {
+                session.close()
+            }
+        }
+    }
+
+    // =====================================================================
+    // Tier 3 & Tier 4 跨特性组合 & 离线端到端场景
+    // =====================================================================
+
+    // Case: T4-11
+    @Test
+    fun t4_11_proxyHalfOpenStallTriggersModelSlowEvictsPoolAndRecoversOnReconnect() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            // Attempt 1: outputs 2 reasoning tokens then hangs half-open
+            server.enqueue(
+                MockResponse()
+                    .setHeader("Content-Type", "text/event-stream")
+                    .setChunkedBody(
+                        "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"步骤1\"},\"finish_reason\":null}]}\n\n" +
+                            "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"步骤2\"},\"finish_reason\":null}]}\n\n",
+                        64,
+                    )
+                    .setSocketPolicy(SocketPolicy.KEEP_OPEN),
+            )
+            // Attempt 2: full recovery
+            server.enqueue(
+                MockResponse()
+                    .setHeader("Content-Type", "text/event-stream")
+                    .setBody("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"重连完成任务\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"),
+            )
+
+            val stallStates = CopyOnWriteArrayList<NetworkStallState>()
+            val pool = okhttp3.ConnectionPool(2, 5, TimeUnit.MINUTES)
+            val http = OkHttpClient.Builder().connectionPool(pool).retryOnConnectionFailure(false).build()
+            val client = OkHttpChatClient(
+                baseUrl = server.url("/v1").toString(),
+                apiKey = "sk-synthetic",
+                http = http,
+                idleTimeoutMs = 180L,
+                firstByteTimeoutMs = 400L,
+                slowThresholdMs = 90L,
+                onStallStateChanged = { stallStates += it },
+            )
+            val mikaModel = MikaChatModel(
+                client = client,
+                name = "deepseek-reasoner",
+                caps = Capabilities(toolCalls = true, vision = false, contextTokens = 8_000, reasoning = true),
+                timeoutMs = 2_000L,
+                streams = true,
+            )
+
+            val firstErr = runCatching {
+                mikaModel.completeStreaming(
+                    system = "sys",
+                    messages = listOf(MikaMessage(Role.User, listOf(MikaPart.Text("查询")), Author.User)),
+                    tools = emptyList(),
+                    onText = {},
+                )
+            }.exceptionOrNull()
+            assertNotNull("First half-open stream should fail with timeout", firstErr)
+            assertEquals("Stalled connection pool should be evicted", 0, pool.connectionCount())
+            assertTrue("Should expose slow/reconnecting state", stallStates.any { it.isSlowOrWaiting })
+
+            val second = mikaModel.completeStreaming(
+                system = "sys",
+                messages = listOf(MikaMessage(Role.User, listOf(MikaPart.Text("查询")), Author.User)),
+                tools = emptyList(),
+                onText = {},
+            )
+            assertEquals("重连完成任务", second.parts.filterIsInstance<MikaPart.Text>().joinToString("") { it.text })
+        }
+    }
+
+    // Case: T3-01
+    @Test
+    fun t3_01_deepThinkingSseStallReconnectCarriesSteerIntoNextTurn() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            // Round 1: reasoning stream stalls mid-chunk -> timeout
+            server.enqueue(
+                MockResponse()
+                    .setHeader("Content-Type", "text/event-stream")
+                    .setChunkedBody(
+                        "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"深度推理1\"},\"finish_reason\":null}]}\n\n" +
+                            "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"深度推理2\"},\"finish_reason\":null}]}\n\n",
+                        64,
+                    )
+                    .setSocketPolicy(SocketPolicy.KEEP_OPEN),
+            )
+            // Round 2: reconnect after steer
+            server.enqueue(
+                MockResponse()
+                    .setHeader("Content-Type", "text/event-stream")
+                    .setBody("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"已按插话调整为只看设置\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"),
+            )
+            val thoughts = CopyOnWriteArrayList<String>()
+            val stallStates = CopyOnWriteArrayList<NetworkStallState>()
+            val session = EngineSession(
+                context = context,
+                planner = Planner { _, _ -> error("unused") },
+                engineChoice = { EngineChoice.Mika },
+                mikaChatClientFactory = {
+                    OkHttpChatClient(
+                        baseUrl = server.url("/v1").toString(),
+                        apiKey = "sk-synthetic",
+                        reasoningEffort = "high",
+                        idleTimeoutMs = 160L,
+                        firstByteTimeoutMs = 400L,
+                        slowThresholdMs = 80L,
+                        onStallStateChanged = { stallStates += it },
+                    )
+                },
+                onThoughtPiece = { thoughts += it },
+                texts = FixedTexts,
+            )
+            try {
+                session.send("帮我查物流")
+                delay(100L)
+                session.steer("改查系统设置版本")
+                val deadline = System.currentTimeMillis() + 4_000L
+                while (System.currentTimeMillis() < deadline && session.state.value.rows.none { it is Row.Assistant }) {
+                    delay(20L)
+                }
+                val req1 = server.takeRequest().body.readUtf8()
+                val req2 = server.takeRequest().body.readUtf8()
+                assertTrue("First request must carry reasoning_effort=high", req1.contains("\"reasoning_effort\":\"high\""))
+                assertTrue("Reasoning pieces before stall must be forwarded", thoughts.any { it.contains("深度推理1") })
+                assertTrue("Reconnect turn must carry user steer text", req2.contains("改查系统设置版本"))
+                assertTrue(stallStates.any { it.isSlowOrWaiting })
+            } finally {
+                session.close()
+            }
+        }
+    }
+
+    // Case: T3-04
+    @Test
+    fun t3_04_singleEntryWithPopupDismissGroundingAndMarkdownTaskListReply() {
+        MockWebServer().use { server ->
+            server.start()
+            val mdAnswer = """
+                # 订单结果
+                - [x] 已自动跳过开屏广告
+                - [x] 已核对金额 **128.50元**
+                
+                | 项目 | 状态 |
+                | --- | --- |
+                | 物流 | 已签收 |
+            """.trimIndent()
+            server.enqueue(
+                MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                    "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":${JSONObject.quote(mdAnswer)}},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+                ),
+            )
+            val session = EngineSession(
+                context = context,
+                planner = Planner { _, _ -> error("Old LlmPlanner must not execute") },
+                engineChoice = { EngineChoice.Mika },
+                mikaChatClientFactory = { OkHttpChatClient(server.url("/v1").toString(), "sk-synthetic") },
+                texts = FixedTexts,
+            )
+            try {
+                session.send("帮我看一下任务清单和表格")
+                val deadline = System.currentTimeMillis() + 3_000L
+                while (System.currentTimeMillis() < deadline && session.state.value.rows.none { it is Row.Assistant }) {
+                    Thread.sleep(15)
+                }
+                val assistant = session.state.value.rows.filterIsInstance<Row.Assistant>().last()
+                assertTrue(assistant.text.contains("- [x] 已自动跳过开屏广告"))
+                assertTrue(assistant.text.contains("| 物流 | 已签收 |"))
+                assertEquals(1, server.requestCount)
+            } finally {
+                session.close()
+            }
+        }
+    }
+
+    // Case: T3-17
+    @Test
+    fun t3_17_diagnosticExportAndBackupRedactorProtectSecretsAcrossEngineRebuild() {
+        val export = DiagnosticExport(context)
+        val mergedJournals = DiagnosticExport.mergeSegmentJournals(
+            listOf("APPROVAL_REQUESTED:seg1"),
+            listOf("VERIFIED:seg2"),
+        )
+        val rawSummary = export.renderSummaryJson(
+            runId = "run-t3-17",
+            journals = mergedJournals,
+            finalState = "Done",
+            extraNotes = "Authorization: Bearer sk-live-secret-999999",
+        )
+        val redacted = DiagnosticExport.redactSecrets(rawSummary)
+        assertTrue(redacted.contains("APPROVAL_REQUESTED:seg1"))
+        assertTrue(redacted.contains("VERIFIED:seg2"))
+        assertFalse("Secret bearer token must never survive ExportRedactor", redacted.contains("sk-live-secret-999999"))
+    }
+}

@@ -74,6 +74,36 @@ internal fun shownRows(rows: List<Row>): List<Row> =
 internal fun sentUserRow(rows: List<Row>, before: Int): Row.User? =
     rows.drop(before.coerceAtLeast(0)).filterIsInstance<Row.User>().lastOrNull()
 
+/** Pure helpers & test-facing object facade for jump/scroll/filter invariants. */
+object ConversationList {
+    fun filterShownRows(rows: List<Row>): List<Row> =
+        shownRows(rows).let { s ->
+            s.filterIndexed { i, r -> !(r is Row.Thought && r.endedAt != null && s.getOrNull(i + 1) is Row.Task) }
+        }
+
+    fun jumpToQuoteIndex(shown: List<Row>, quoteId: Long): Int =
+        shown.indexOfFirst { it.id == quoteId }
+
+    fun shouldAutoScrollOnStreamDelta(
+        userScrolledUp: Boolean = false,
+        previousLen: Int = 0,
+        newLen: Int = 0,
+        shownNotEmpty: Boolean = true,
+        justSent: Boolean = false,
+    ): Boolean = !userScrolledUp && shownNotEmpty && (justSent || newLen > previousLen)
+}
+
+internal fun filterShownRows(rows: List<Row>): List<Row> = ConversationList.filterShownRows(rows)
+
+internal fun jumpToQuoteIndex(shown: List<Row>, id: Long): Int = ConversationList.jumpToQuoteIndex(shown, id)
+
+internal fun shouldAutoScrollOnStreamDelta(
+    hasStreamDelta: Boolean,
+    shownNotEmpty: Boolean,
+    justSent: Boolean,
+    wasAtBottom: Boolean,
+): Boolean = hasStreamDelta && shownNotEmpty && (justSent || wasAtBottom)
+
 @Composable
 internal fun Conversation(
     ui: AgentUiState,
@@ -92,11 +122,21 @@ internal fun Conversation(
     onRunAnswer: (String) -> Unit = {},
     /** Ask the owner's sentence with this id again (C5); null hides the action. */
     onAskAgain: ((Long) -> Unit)? = null,
+    /** Put an owner's prompt back into the composer to edit & resend. */
+    onEditAndResend: ((String) -> Unit)? = null,
+    /** Save an owner's prompt as a Home shortcut. */
+    onSaveAsShortcut: ((String) -> Unit)? = null,
+    /** Optional stall/reconnecting state from AgentSession. */
+    stallState: dev.pocketagent.agent.NetworkStallState? = null,
+    /** Trigger resume of an interrupted/failed run by runId. */
+    onResumeRun: ((String) -> Unit)? = null,
+    /** Trigger restarting a failed/stopped task from its prompt. */
+    onRestartTask: ((Row.Task) -> Unit)? = null,
 ) {
     val list = rememberLazyListState()
     val rows = ui.rows
     // A finished plan thought right before its task folds into the task's status line: one line per turn (Grok).
-    val shown = remember(rows) { shownRows(rows).let { s -> s.filterIndexed { i, r -> !(r is Row.Thought && r.endedAt != null && s.getOrNull(i + 1) is Row.Task) } } }
+    val shown = remember(rows) { filterShownRows(rows) }
     val leads = remember(rows) { shownRows(rows).zipWithNext().filter { (a, b) -> a is Row.Thought && a.endedAt != null && b is Row.Task }.associate { (a, b) -> b.id to (a as Row.Thought) } }
     val lastTaskId = rows.lastOrNull { it is Row.Task }?.id
     val played = remember { HashSet<Long>().apply { rows.forEach { add(it.id) } } }
@@ -110,7 +150,7 @@ internal fun Conversation(
     LaunchedEffect(litRow) { if (litRow != null) { delay(900); litRow = null } } // clock: how long a row stays lit
     var wasAtBottom by remember { mutableStateOf(true) }
     fun jumpToQuote(id: Long) {
-        val i = rows.indexOfFirst { it.id == id }
+        val i = jumpToQuoteIndex(shown, id)
         if (i >= 0) {
             wasAtBottom = false
             scope.launch { list.animateScrollToItem(i); wasAtBottom = !list.canScrollForward }
@@ -145,8 +185,10 @@ internal fun Conversation(
     }
     val liveLen = (rows.lastOrNull { it is Row.Thought } as? Row.Thought)?.takeIf { it.endedAt == null }?.text?.length
     val liveActivity = (rows.lastOrNull { it is Row.Task } as? Row.Task)?.activity?.lastOrNull()?.id
-    LaunchedEffect(liveLen, liveActivity) {
-        if ((liveLen != null || liveActivity != null) && shown.isNotEmpty() && (justSent || wasAtBottom)) {
+    val lastAssistantLen = (rows.lastOrNull() as? Row.Assistant)?.text?.length
+    LaunchedEffect(liveLen, liveActivity, lastAssistantLen) {
+        val hasDelta = liveLen != null || liveActivity != null || lastAssistantLen != null
+        if (shouldAutoScrollOnStreamDelta(hasDelta, shown.isNotEmpty(), justSent, wasAtBottom)) {
             justSent = false
             list.animateScrollToItem(shown.size)
         }
@@ -219,6 +261,8 @@ internal fun Conversation(
                                     onReply = { onReply(row.id, row.text) },
                                     onQuoteTap = { id -> jumpToQuote(id) },
                                     onAskAgain = onAskAgain?.let { ask -> { ask(row.id) } },
+                                    onEditAndResend = onEditAndResend?.let { edit -> { edit(row.text) } },
+                                    onSaveAsShortcut = onSaveAsShortcut?.let { save -> { save(row.text) } },
                                 )
                             }
                         }
@@ -255,12 +299,14 @@ internal fun Conversation(
                             }
                         }
                         is Row.Task -> Column {
-                            TaskStatusLine(row, taskRuns[row.id], leads[row.id])
+                            TaskStatusLine(row, taskRuns[row.id], leads[row.id], stall = if (row.id == lastTaskId) stallState else null)
                             TaskCard(
                                 row,
                                 lastFrame = if (row.id == lastTaskId) LocalLiveFrame.current else null,
                                 fresh = row.id in fresh,
                                 projected = taskRuns[row.id],
+                                onResumeRun = onResumeRun,
+                                onRestartTask = onRestartTask,
                             )
                         }
                         // U3: a thought left open while the run waits on the owner is not still thinking.
@@ -290,25 +336,54 @@ internal fun Conversation(
  * a wait said as a wait — then "思考了 Ns ›" over everything it reasoned, plan thought included.
  */
 @Composable
-private fun TaskStatusLine(task: Row.Task, projected: TaskRunCard?, lead: Row.Thought?) {
+private fun TaskStatusLine(
+    task: Row.Task,
+    projected: TaskRunCard?,
+    lead: Row.Thought?,
+    stall: dev.pocketagent.agent.NetworkStallState? = null,
+) {
     val state = projectedState(task, projected)
     val view = if (projected != null) processOf(projected) else processOf(task)
     val start = lead?.startedAt ?: projected?.startedAtMs ?: task.startedAt
     val waits = state == dev.pocketagent.agent.TaskState.NeedsYou || state == dev.pocketagent.agent.TaskState.YourTurn
     val live = state == dev.pocketagent.agent.TaskState.Running || waits
     val thought = view.liveThought
+    val slowWaitFallback = LocalRunProgress.current?.takeIf {
+        live && !waits && stall == null && it.reason == dev.pocketagent.agent.display.WaitReason.ModelSlow
+    }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val stallText = stall?.takeIf { live && !waits }?.let { s ->
+        when (s.phase) {
+            dev.pocketagent.agent.NetworkStallPhase.Reconnecting ->
+                androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.think_stall_reconnecting, s.waitedSeconds)
+            dev.pocketagent.agent.NetworkStallPhase.WaitingFirstByte,
+            dev.pocketagent.agent.NetworkStallPhase.Stalled ->
+                androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.think_stall_slow, s.waitedSeconds)
+        }
+    } ?: slowWaitFallback?.let {
+        remember(task.app) {
+            dev.pocketagent.agent.ResourcesTexts(ctx).text(dev.pocketagent.agent.TextKey.WaitModelSlow, task.app)
+        }
+    }
+    val hasRunningCardStep = view.steps.any { it.state == dev.pocketagent.agent.StepState.Current }
     val label = when {
         waits -> androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.needs_you)
+        stallText != null -> stallText
         thought != null -> null
-        // The step under way stays here (UI-AUDIT F1, UI-SYSTEM rule 4): a folded card shows no rail, so this line is the
-        // only progress in the chat. The card's own mark breathes instead of turning (UIREVIEW3), so only this ball spins.
-        else -> view.steps.firstOrNull { it.state == dev.pocketagent.agent.StepState.Current }?.text
+        // Avoid duplicating the current step shimmer & elapsed clock that the expanded TaskCard's StepRail already shows.
+        live && hasRunningCardStep -> null
+        else -> null
     }
     val reasoning = (listOfNotNull(lead?.text) + view.log.filterIsInstance<ProcessLog.Thought>().map { it.text })
         .filter { it.isNotBlank() }.joinToString("\n\n")
+    // Suppress duplicate line when TaskCard is running and already displays StepRail without live thought or stall notice.
+    if (live && !waits && stallText == null && thought == null && hasRunningCardStep) return
     val end = if (live) null else (projected?.endedAtMs ?: task.endedAt ?: start)
-    val mode = when { waits -> DotMode.Waiting; label != null -> DotMode.Working; else -> DotMode.Thinking }
-    // U3 (11-29 walk): a wait on the owner is not thinking time; "正在思考 · 403 秒" while a question sat unanswered
-    // read as the agent being slow. The wait says what it waits for, without a counter.
-    ThoughtRow(if (live) thought?.text.orEmpty() else reasoning, start, end, timed = !waits, liveLabel = label, liveMode = mode)
+    val mode = when {
+        waits || stallText != null -> DotMode.Waiting
+        label != null -> DotMode.Working
+        else -> DotMode.Thinking
+    }
+    val timed = !waits && stallText == null
+    ThoughtRow(if (live) thought?.text.orEmpty() else reasoning, start, end, timed = timed, liveLabel = label, liveMode = mode)
 }

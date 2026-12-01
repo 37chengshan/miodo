@@ -79,7 +79,7 @@ class PrefsPlanner(context: Context) : dev.pocketagent.agent.Planner {
         ).plan(userText, context)
 }
 
-private enum class SettingsPage { Main, Names, Model, Voice, Call, Shortcuts, Appearance, Approval, Setup, About, RunMode, Pairing, Live, Schedules, Care, Folders }
+private enum class SettingsPage { Main, Names, Model, Voice, Call, Shortcuts, Appearance, Approval, Setup, About, RunMode, Pairing, Live, Schedules, Care, Folders, Memory, Routines, Backup }
 
 @Composable
 fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boolean = false, startAtPairing: Boolean = false, startAt: String? = null) {
@@ -89,6 +89,7 @@ fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boo
         "approval" -> SettingsPage.Approval; "appearance" -> SettingsPage.Appearance; "schedules" -> SettingsPage.Schedules
         "shortcuts" -> SettingsPage.Shortcuts; "live" -> SettingsPage.Live
         "care" -> SettingsPage.Care; "runmode" -> SettingsPage.RunMode; "folders" -> SettingsPage.Folders
+        "memory" -> SettingsPage.Memory; "routines" -> SettingsPage.Routines; "backup" -> SettingsPage.Backup
         "setup" -> SettingsPage.Setup; else -> null
     }
     val start = asked ?: if (startAtModel) SettingsPage.Model else if (startAtPairing) SettingsPage.Pairing else SettingsPage.Main
@@ -123,6 +124,9 @@ fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boo
             // part of "what this assistant may touch", which is the section the page lives in.
             SettingsPage.Folders -> FoldersPage(back)
             SettingsPage.Schedules -> SchedulesPage(dev.pocketagent.appui.SessionHolder.session?.scheduled, back)
+            SettingsPage.Memory -> MemoryPage(back)
+            SettingsPage.Routines -> RoutinesPage(back)
+            SettingsPage.Backup -> BackupPage(back)
         } }
     }
 }
@@ -273,6 +277,8 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
         }
 
         Section(stringResource(R.string.ma_section_data)) {
+            SettingRow(stringResource(R.string.settings_memory), icon = Glyph.Sparkle, iconTone = IconTone.Blue, onClick = { go(SettingsPage.Memory) })
+            SettingRow(stringResource(R.string.settings_routines), icon = Glyph.Bolt, iconTone = IconTone.Blue, onClick = { go(SettingsPage.Routines) })
             SettingRow(
                 stringResource(R.string.settings_folders),
                 icon = Glyph.Document,
@@ -280,7 +286,8 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
                 value = if (folderCount == 0) stringResource(R.string.folders_none) else folderCount.toString(),
                 onClick = { go(SettingsPage.Folders) },
             )
-            SettingRow(stringResource(R.string.settings_schedules), icon = Glyph.Clock, iconTone = IconTone.Gray, last = true, onClick = { go(SettingsPage.Schedules) })
+            SettingRow(stringResource(R.string.settings_schedules), icon = Glyph.Clock, iconTone = IconTone.Gray, onClick = { go(SettingsPage.Schedules) })
+            SettingRow(stringResource(R.string.settings_backup), icon = Glyph.Layers, iconTone = IconTone.Gray, last = true, onClick = { go(SettingsPage.Backup) })
         }
 
         Section(stringResource(R.string.settings_section_about)) {
@@ -447,6 +454,10 @@ private fun AboutPage(onBack: () -> Unit) {
         }
         Section(stringResource(R.string.about_oss)) {
             SettingRow("Kyant0/AndroidLiquidGlass", value = "Apache-2.0", chevron = false)
+            SettingRow("wangzan101/Mika", value = "Apache-2.0", chevron = false)
+            SettingRow("HKUDS/PhoneGo", value = "MIT", chevron = false)
+            SettingRow("Poki iOS", value = "MIT", chevron = false)
+            SettingRow("kubai087/kubai-icons", value = "MIT", chevron = false)
             SettingRow("AndroidX CameraX", value = "Apache-2.0", chevron = false)
             SettingRow("Jetpack Compose", value = "Apache-2.0", chevron = false, last = true)
         }

@@ -99,14 +99,15 @@ fun SchedulesPage(tasks: ScheduledTasks?, onBack: () -> Unit) {
                 PlanEditorPage(draft, original != null, check, refusal, apps, saving,
                     onDraft = { session = session.withDraft(it); refusal = null }, onPickApp = { go(PlanStep.App) }, onBack = { if (draft == begun) go(PlanStep.List) else leaving = true },
                     onSave = {
-                        if (saving) return@PlanEditorPage
-                        saving = true
-                        scope.launch {
-                            val done = withContext(Dispatchers.IO) { book.save(session) }
-                            saving = false
-                            when (done) {
-                                is dev.pocketagent.trigger.ScheduleEditor.Check.Ready -> go(PlanStep.List)
-                                is dev.pocketagent.trigger.ScheduleEditor.Check.Refused -> refusal = ctx.getString(planProblem(done.problem))
+                        if (!saving) {
+                            saving = true
+                            scope.launch {
+                                val done = withContext(Dispatchers.IO) { book.save(session) }
+                                saving = false
+                                when (done) {
+                                    is dev.pocketagent.trigger.ScheduleEditor.Check.Ready -> go(PlanStep.List)
+                                    is dev.pocketagent.trigger.ScheduleEditor.Check.Refused -> refusal = ctx.getString(planProblem(done.problem))
+                                }
                             }
                         }
                     })

@@ -20,7 +20,10 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.*
+import dev.pocketagent.appui.ui.kit.MiodoButton
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -39,6 +42,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import com.kyant.backdrop.Backdrop
 import dev.pocketagent.appui.R
@@ -136,25 +140,27 @@ fun HomeGreeting(modifier: Modifier = Modifier) {
 private fun Int.sp2() = androidx.compose.ui.unit.TextUnit(this.toFloat(), androidx.compose.ui.unit.TextUnitType.Sp)
 
 data class Shortcut(val pkg: String, val app: String, val action: String, val prompt: String, val brand: Long,
-                    val key: String = ShortcutStore.normalize(prompt), val edited: Boolean = false)
+                    val key: String = ShortcutStore.normalize(prompt), val edited: Boolean = false) {
+    val sentence: String get() = prompt
+}
 
 /** Every app a pill can name, both languages: the examples' apps. */
 val knownApps: List<Shortcut> by lazy { (shortcuts("zh") + shortcuts("en")).distinctBy { it.pkg } }
 
 fun shortcuts(lang: String): List<Shortcut> = if (lang.startsWith("zh")) listOf(
-    Shortcut("com.tencent.mm", "微信", "发消息", "用微信发一条消息给", 0xFF07C160),
+    Shortcut("com.tencent.mm", "微信", "发消息", "用微信发一条消息给{联系人}：{内容}", 0xFF07C160),
     Shortcut("com.taobao.taobao", "淘宝", "查物流", "打开淘宝，看看我最近一单的物流到哪了", 0xFFFF5000),
     Shortcut("com.dianping.v1", "大众点评", "找附近餐厅", "用大众点评找附近评分高的餐厅", 0xFFFF6633),
     Shortcut("com.sankuai.meituan.takeoutnew", "美团外卖", "点外卖", "打开美团外卖，帮我看看附近有什么好吃的", 0xFFFFC300),
     Shortcut("com.xunmeng.pinduoduo", "拼多多", "查订单", "打开拼多多，看看我的订单到哪了", 0xFFE02E24),
-    Shortcut("com.xingin.xhs", "小红书", "搜攻略", "在小红书搜一下攻略：", 0xFFFF2442),
+    Shortcut("com.xingin.xhs", "小红书", "搜攻略", "在小红书搜一下攻略：{关键词}", 0xFFFF2442),
     Shortcut("com.taobao.idlefish", "闲鱼", "看我的闲置", "打开闲鱼，看看我发布的闲置有没有新消息", 0xFFFFDA00),
-    Shortcut("com.jingdong.app.mall", "京东", "查价格", "在京东查一下价格：", 0xFFE1251B),
+    Shortcut("com.jingdong.app.mall", "京东", "查价格", "在京东查一下价格：{商品}", 0xFFE1251B),
     Shortcut("com.baidu.BaiduMap", "百度地图", "导航回家", "打开百度地图，导航回家", 0xFF3385FF),
-    Shortcut("com.autonavi.minimap", "高德地图", "查路线", "打开高德地图，查一下路线，目的地是", 0xFF0091FF),
+    Shortcut("com.autonavi.minimap", "高德地图", "查路线", "打开高德地图，查一下路线，目的地是{目的地}", 0xFF0091FF),
 ) else listOf(
-    Shortcut("com.Slack", "Slack", "Tell the team I’m late", "In Slack, tell the team I’m late", 0xFF4A154B),
-    Shortcut("com.google.android.apps.messaging", "Messages", "Text Mom I’m on my way", "In Messages, text Mom I’m on my way", 0xFF1A73E8),
+    Shortcut("com.Slack", "Slack", "Message teammate", "In Slack, tell {teammate} {message}", 0xFF4A154B),
+    Shortcut("com.google.android.apps.messaging", "Messages", "Text someone", "In Messages, text {contact} {message}", 0xFF1A73E8),
     Shortcut("com.ubercab", "Uber", "Book a ride home", "In Uber, book a ride home", 0xFF000000),
     Shortcut("com.starbucks.mobilecard", "Starbucks", "Order my usual coffee", "In Starbucks, order my usual coffee", 0xFF00704A),
     Shortcut("com.google.android.keep", "Keep", "Add milk to my list", "In Keep, add milk to my list", 0xFFFBBC04),
@@ -195,13 +201,13 @@ private fun ShortcutPill(s: Shortcut, backdrop: Backdrop?, pick: (String) -> Uni
     var menu by remember { mutableStateOf(false) }
     Box {
     Row(
-        Modifier.height(38.dp)
+        Modifier.heightIn(min = 38.dp)
             .then(if (t.dark) Modifier.liquidGlass(backdrop, RoundedCornerShape(50), film = Color.White.copy(alpha = .04f), innerRim = Color.White.copy(alpha = .06f), highlight = null, lensHeight = 10.dp, lensAmount = 12.dp, interactive = false)
                 // Light mode sits on plain white (tt 2026-11-18): each shortcut is its own card, tinted with its app's colour.
                 else Modifier.brandCard(Color(s.brand), RoundedCornerShape(50)))
             .combinedClickable(source, indication = null, role = Role.Button,
                 onLongClick = if (act != null) ({ haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); menu = true; onMenu(true) }) else null) { dev.pocketagent.appui.glass.tick(view); pick(s.prompt) }
-            .padding(start = 9.dp, end = 14.dp)
+            .padding(start = 9.dp, end = 14.dp, top = 7.dp, bottom = 7.dp)
             .semantics { contentDescription = s.app + ", " + s.action },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -276,7 +282,7 @@ private fun Marquee(speed: Float, start: Dp, running: Boolean, content: @Composa
     var copies by remember { mutableIntStateOf(2) }
     Layout(
         content = { repeat(copies) { Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(end = 8.dp)) { content() } } },
-        modifier = Modifier.fillMaxWidth().height(38.dp).clipToBounds()
+        modifier = Modifier.fillMaxWidth().heightIn(min = 38.dp).clipToBounds()
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); held = true
@@ -353,9 +359,136 @@ fun ShortcutRows(
     }
 }
 
+/** Standalone horizontal shortcut bar supporting empty state fallback, tap, and long-press forget. */
+@Composable
+fun ShortcutsBar(
+    shortcuts: List<Shortcut>,
+    onSelect: (Shortcut) -> Unit,
+    onForget: (Shortcut) -> Unit = {},
+    backdrop: Backdrop? = null,
+) {
+    if (shortcuts.isEmpty()) return
+    ShortcutRows(
+        list = shortcuts,
+        backdrop = backdrop,
+        running = false,
+        pick = { prompt ->
+            shortcuts.firstOrNull { it.prompt == prompt }?.let(onSelect)
+        },
+        rows = 1,
+        act = { s, edit -> if (!edit) onForget(s) },
+    )
+}
+
 /** A shortcut card on white: a light wash of the app's colour, a matching hairline, a soft lift. */
 internal fun Modifier.brandCard(brand: Color, shape: androidx.compose.ui.graphics.Shape): Modifier =
     this.shadow(3.dp, shape, ambientColor = brand.copy(alpha = .25f), spotColor = brand.copy(alpha = .25f))
         .clip(shape)
         .background(brand.copy(alpha = .10f).compositeOver(Color.White))
         .border(1.dp, brand.copy(alpha = .24f), shape)
+
+/**
+ * Dialog that fills `{slot}` placeholders in a shortcut prompt before inserting or sending.
+ * Automatically requests focus on the first slot input when shown.
+ */
+@Composable
+fun TaskFillDialog(
+    template: String,
+    onConfirm: (String) -> Unit = {},
+    onFill: ((String) -> Unit)? = null,
+    onFillAndSend: ((String) -> Unit)? = null,
+    onDismiss: () -> Unit,
+) {
+    val t = tint
+    val slots = remember(template) { ShortcutTemplate.slots(template) }
+    val values = remember(template) { mutableStateMapOf<String, String>() }
+    val firstFocus = remember { FocusRequester() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val allFilled = slots.all { values[it].orEmpty().isNotBlank() }
+    val insertHandler: (String) -> Unit = onFill ?: onConfirm
+
+    LaunchedEffect(template) {
+        if (slots.isNotEmpty()) {
+            runCatching { firstFocus.requestFocus() }
+            keyboard?.show()
+        }
+    }
+
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        val shape = RoundedCornerShape(Radius.card)
+        Column(
+            Modifier.fillMaxWidth()
+                .clip(shape)
+                .background(t.card)
+                .padding(Space.xl),
+            verticalArrangement = Arrangement.spacedBy(Space.m),
+        ) {
+            BasicText(
+                androidx.compose.ui.res.stringResource(R.string.shortcut_fill_title),
+                style = TextStyle(color = t.label, fontSize = 18.sp, fontWeight = FontWeight.SemiBold),
+            )
+            BasicText(
+                template,
+                style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote),
+            )
+            slots.forEachIndexed { index, slot ->
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    BasicText(slot, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption, fontWeight = FontWeight.Medium))
+                    Box(
+                        Modifier.fillMaxWidth()
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(Radius.row))
+                            .background(t.fill)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        SoftField(
+                            value = values[slot].orEmpty(),
+                            onValueChange = { values[slot] = it },
+                            modifier = if (index == 0) Modifier.fillMaxWidth().focusRequester(firstFocus) else Modifier.fillMaxWidth(),
+                            hint = androidx.compose.ui.res.stringResource(R.string.shortcut_fill_missing, slot),
+                            hintColor = t.homePlaceholder,
+                            singleLine = true,
+                            textStyle = TextStyle(color = t.label, fontSize = IosType.body),
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                imeAction = if (index == slots.lastIndex) androidx.compose.ui.text.input.ImeAction.Done else androidx.compose.ui.text.input.ImeAction.Next,
+                            ),
+                        )
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                MiodoButton(
+                    text = androidx.compose.ui.res.stringResource(R.string.shortcut_fill_cancel),
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                    groundOverride = t.tertiaryFill,
+                    inkOverride = t.label,
+                )
+                if (onFillAndSend != null) {
+                    MiodoButton(
+                        text = androidx.compose.ui.res.stringResource(R.string.shortcut_fill_insert),
+                        onClick = { insertHandler(ShortcutTemplate.fill(template, values)) },
+                        modifier = Modifier.weight(1f),
+                        enabled = allFilled,
+                        groundOverride = t.tertiaryFill,
+                        inkOverride = t.label,
+                    )
+                    MiodoButton(
+                        text = androidx.compose.ui.res.stringResource(R.string.shortcut_fill_confirm),
+                        onClick = { onFillAndSend(ShortcutTemplate.fill(template, values)) },
+                        modifier = Modifier.weight(1.2f),
+                        enabled = allFilled,
+                    )
+                } else {
+                    MiodoButton(
+                        text = androidx.compose.ui.res.stringResource(R.string.shortcut_fill_confirm),
+                        onClick = { insertHandler(ShortcutTemplate.fill(template, values)) },
+                        modifier = Modifier.weight(1.2f),
+                        enabled = allFilled,
+                    )
+                }
+            }
+        }
+    }
+}

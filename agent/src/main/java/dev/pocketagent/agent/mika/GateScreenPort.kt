@@ -108,6 +108,12 @@ internal class GateScreenPort(
     private val ocrFallback: Boolean = false,
     /** The session's real receipt/ledger path, shared with its other send routes. */
     private val settleSend: ((Approval, Observation, Observation?) -> LoopResult)? = null,
+    /** F13: runtime resolver for the phone's default SMS package (e.g. `com.android.mms` on vivo). */
+    private val defaultSmsPackage: () -> String? = { null },
+    /** F12: closes unambiguous ad/upgrade popups via [dev.pocketagent.m0c.display.PopupDismiss] through the gate. */
+    private val dismissPopups: Boolean = true,
+    /** F12: callback invoked only with non-blocked, non-protected, non-sensitive observations for RunRecord capture. */
+    private val onSafeFrame: ((Observation) -> Unit)? = null,
 ) : ScreenPort {
 
     /** One action as the gate saw it, for the run record and for a test to assert on. */
@@ -207,9 +213,17 @@ internal class GateScreenPort(
     /** The generation the model's frames are stamped with; a submit must carry it or a newer one. */
     val observationGeneration: Long get() = current?.generation ?: 0L
 
+    @Volatile
+    private var lastPopupSignature: String? = null
+
+    @Volatile
+    private var lastPopupSinceMs: Long = 0L
+
+    private var popupsClosedThisRun: Int = 0
+
     override suspend fun snapshot(): ScreenSnapshot {
         val raw = observe()
-        val obs = SmsEvidence.withEvidence(enrich(raw) ?: raw)
+        var obs = SmsEvidence.withEvidence(enrich(raw) ?: raw, defaultSmsPkg = defaultSmsPackage())
         if (ocrFallback && obs.elements.isEmpty() && obs.windows.any { it.type == WindowType.APPLICATION }) {
             val ending = if (obs.windows.lastOrNull()?.pkg == WeChatConversation.PACKAGE) {
                 MikaHostEnding.WeChatTree
@@ -217,6 +231,11 @@ internal class GateScreenPort(
                 MikaHostEnding.EmptyTree
             }
             throw MikaHalt(ending, "ocr_empty")
+        }
+        if (dismissPopups && !obs.blockedApp && obs.elements.isNotEmpty() && obs.channel != OcrObservation.CHANNEL) {
+            maybeDismissPopups(obs)?.let { refreshed ->
+                obs = refreshed
+            }
         }
         if (obs.channel == OcrObservation.CHANNEL) {
             DisplayPlanningView.logger(
@@ -227,7 +246,81 @@ internal class GateScreenPort(
         }
         val read = issue(obs)
         current = read
+        if (isSafeForRecord(obs)) {
+            runCatching { onSafeFrame?.invoke(obs) }
+        }
         return render(obs, read)
+    }
+
+    private fun isSafeForRecord(obs: Observation): Boolean {
+        if (obs.blockedApp) return false
+        if (media.isProtectedCached(obs)) return false
+        if (obs.elements.any { it.sensitiveField }) return false
+        val pkg = foreground(obs)?.pkg
+        if (pkg != null && dev.pocketagent.engine.AppBlocklist.blocked(pkg)) return false
+        return true
+    }
+
+    private suspend fun maybeDismissPopups(initialObs: Observation): Observation? {
+        var cur = initialObs
+        var closedThisStep = 0
+        var updated = false
+        while (closedThisStep < dev.pocketagent.m0c.display.PopupDismiss.MAX_PER_STEP &&
+            popupsClosedThisRun < dev.pocketagent.m0c.display.PopupDismiss.MAX_PER_RUN
+        ) {
+            if (cur.blockedApp || cur.elements.isEmpty()) break
+            val sig = ObservationFacts.screenSignature(cur)
+            val now = clock()
+            if (sig != lastPopupSignature) {
+                lastPopupSignature = sig
+                lastPopupSinceMs = now
+                break
+            }
+            val stillForMs = (now - lastPopupSinceMs).coerceAtLeast(0L)
+            val outcome = dev.pocketagent.m0c.display.PopupDismiss.decide(
+                controls = cur.elements.map { el ->
+                    dev.pocketagent.m0c.display.PopupDismiss.Control(
+                        label = el.label.orEmpty(),
+                        clickable = el.actionable,
+                        enabled = el.enabled,
+                    )
+                },
+                stillForMillis = stillForMs,
+                closedThisStep = closedThisStep,
+                closedThisRun = popupsClosedThisRun,
+            )
+            if (outcome !is dev.pocketagent.m0c.display.PopupDismiss.Outcome.Close) break
+            val targetEl = cur.elements.firstOrNull { el ->
+                el.actionable && el.enabled && el.label?.trim() == outcome.label.trim()
+            } ?: break
+            val window = foreground(cur) ?: break
+            val request = ActionRequest(
+                actionId = nextActionId("popup"),
+                toolCallId = callId() ?: "popup-dismiss",
+                observationGeneration = cur.generation,
+                target = ActionTarget(
+                    ref = targetEl.ref,
+                    pkg = window.pkg,
+                    windowId = window.windowId,
+                    windowType = window.type,
+                    role = targetEl.role,
+                    label = targetEl.label,
+                    displayId = displayId,
+                ),
+                params = ActionParams.Tap,
+                deadline = clock() + ACTION_DEADLINE_MS,
+            )
+            val flow = runCatching { engine.submit(request) }.getOrNull() ?: break
+            if (flow.action.status != ActionStatus.COMPLETED && flow.action.status != ActionStatus.DISPATCHED) break
+            closedThisStep++
+            popupsClosedThisRun++
+            updated = true
+            val rawNext = observe()
+            cur = SmsEvidence.withEvidence(enrich(rawNext) ?: rawNext, defaultSmsPkg = defaultSmsPackage())
+            lastPopupSignature = ObservationFacts.screenSignature(cur)
+            lastPopupSinceMs = clock()
+        }
+        return cur.takeIf { updated }
     }
 
     /**
@@ -240,7 +333,7 @@ internal class GateScreenPort(
      */
     override suspend fun peek(): ScreenSnapshot {
         val raw = observe()
-        val obs = SmsEvidence.withEvidence(enrich(raw) ?: raw)
+        val obs = SmsEvidence.withEvidence(enrich(raw) ?: raw, defaultSmsPkg = defaultSmsPackage())
         if (ocrFallback && obs.elements.isEmpty() && obs.windows.any { it.type == WindowType.APPLICATION }) {
             val ending = if (obs.windows.lastOrNull()?.pkg == WeChatConversation.PACKAGE) {
                 MikaHostEnding.WeChatTree
@@ -615,6 +708,9 @@ internal class GateScreenPort(
      */
     override suspend fun openApp(packageName: String, cold: Boolean): ActionResult {
         if (packageName.isBlank()) return ActionResult.Failed("invalid_package", GateFailureMessages.hintFor("invalid_package"))
+        if (dev.pocketagent.engine.AppBlocklist.blocked(packageName)) {
+            return ActionResult.Failed("blocked_app", GateFailureMessages.hintFor("blocked_app"))
+        }
         val window = foreground(observe())
         if (!cold && window?.pkg == packageName) return ActionResult.Ok(changed = null)
         return if (launchApp(packageName, cold)) {
@@ -649,7 +745,48 @@ internal class GateScreenPort(
     override val supportsSystemActions: Boolean get() = true // V-28: systemAction below
     override val supportsSetWheel: Boolean get() = false
     override val supportsSystemCommand: Boolean get() = false
-    override val supportsShareText: Boolean get() = false
+    override val supportsShareText: Boolean get() = true
+
+    override suspend fun shareText(packageName: String, text: String): ActionResult {
+        if (packageName.isBlank()) {
+            return ActionResult.Failed("invalid_package", GateFailureMessages.hintFor("invalid_package"))
+        }
+        if (dev.pocketagent.engine.AppBlocklist.blocked(packageName)) {
+            return ActionResult.Failed("blocked_app", GateFailureMessages.hintFor("blocked_app"))
+        }
+        val intent = dev.pocketagent.sysintent.SystemIntent.ShareText(packageName, text)
+        if (dev.pocketagent.sysintent.SystemIntents.targetDisplay(intent, displayId) != displayId) {
+            return ActionResult.Failed(
+                "system_intent_requires_main_display",
+                "Text sharing would open on the owner's screen instead of this task's display.",
+            )
+        }
+        val obs = observe()
+        val window = foreground(obs) ?: return ActionResult.Failed("no_foreground_window")
+        val read = current ?: issue(obs).also { current = it }
+        val request = ActionRequest(
+            actionId = nextActionId("share"),
+            toolCallId = key(),
+            observationGeneration = read.generation,
+            target = ActionTarget(
+                ref = "",
+                pkg = window.pkg,
+                windowId = window.windowId,
+                windowType = window.type,
+                displayId = displayId,
+            ),
+            params = ActionParams.System(intent),
+            deadline = clock() + ACTION_DEADLINE_MS,
+        )
+        val result = runCatching { engine.submit(request) }.getOrElse {
+            return ActionResult.Failed("gate_error")
+        }
+        return when (result.action.status) {
+            ActionStatus.COMPLETED, ActionStatus.DISPATCHED -> ActionResult.Ok(changed = true)
+            ActionStatus.UNKNOWN -> ActionResult.Failed("unknown_outcome")
+            ActionStatus.NOT_DISPATCHED -> ActionResult.Failed(result.action.reason ?: "refused")
+        }
+    }
 
     /**
      * V-28: alarm/timer/calendar intents go through the same gate every action does.
