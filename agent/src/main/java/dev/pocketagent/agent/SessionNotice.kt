@@ -128,7 +128,7 @@ enum class SessionNoticeAction {
     /** Open this phone's app so they can check what happened. */
     OPEN_APP,
 
-    /** Walk the sends that may have gone without proof ("核对未确认发送"); never a resend. */
+    /** Walk the sends that may have gone without proof (the check-unconfirmed-sends flow); never a resend. */
     REVIEW_SENDS,
 
     /** Open the pairing / wireless-debugging page. */

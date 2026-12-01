@@ -3,8 +3,8 @@ package dev.pocketagent.agent.mika
 /**
  * Which plan step a tool call is working on, read from the call's own `reason` (tt 11-30).
  *
- * The planner writes the steps ("打开设置应用", "点顶部搜索框", "输入蓝牙") and the model names the same step in each
- * call's reason ("点顶部搜索框", "输入英文 Bluetooth 搜索"). Counting tool calls ticked steps that never happened; never
+ * The planner writes the steps (open Settings, tap the search box at the top, type Bluetooth) and the model names the
+ * same step in each call's reason (tap the search box, type Bluetooth in English). Counting tool calls ticked steps that never happened; never
  * moving left the card on step 1 for a whole run. This moves forward only, and only on a clear match.
  */
 internal object PlanCursor {

@@ -3142,6 +3142,7 @@ class EngineSession(
                     return@onSuccess
                 }
                 plan = p
+                noticeFlow.update(NoticePanel::afterPlanOk)
                 mutable.update { ui ->
                     ui.copy(
                         thinking = false, mood = Mood.Working,
@@ -3167,7 +3168,9 @@ class EngineSession(
                 if (attachments.any { it.isImage } && (imageRequestRefused(t) || t is ImageAttachmentsUnsupported)) {
                     notice(SessionNoticeKind.PLANNER_PARSE, texts.text(TextKey.AttachmentVision))
                 } else {
-                    notice(plannerNoticeKind(t), line)
+                    // U16: one strip per kind of planner failure; the same "key is invalid" twice says nothing new.
+                    val kind = plannerNoticeKind(t)
+                    notice(kind, line, dedupeKey = kind.name)
                 }
                 finishCheckpoint("failed")
                 // A scheduled run that never got a plan did not happen: the window has to say so, or the plan page
