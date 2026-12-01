@@ -196,6 +196,7 @@ android {
         ndk {
             abiFilters += "arm64-v8a"
         }
+
     }
 
     buildTypes {
@@ -205,6 +206,8 @@ android {
             buildConfigField("String", "SEED_BASE_URL", seedField("baseUrl"))
             buildConfigField("String", "SEED_MODEL", seedField("model"))
             buildConfigField("String", "SEED_KEY", seedField("key"))
+            // The vision role may name a seeing model; empty means "same as main".
+            buildConfigField("String", "SEED_VISION_MODEL", seedField("visionModel"))
             // The DeepSeek key, for speech only (tt 11-20): it lands in the ASR slot, never the planner's.
             buildConfigField("String", "SEED_ASR_KEY", seedField("asrKey"))
         }
@@ -219,6 +222,7 @@ android {
             buildConfigField("String", "SEED_BASE_URL", if (releaseSeedEnabled) seedField("baseUrl") else "\"\"")
             buildConfigField("String", "SEED_MODEL", if (releaseSeedEnabled) seedField("model") else "\"\"")
             buildConfigField("String", "SEED_KEY", if (releaseSeedEnabled) seedField("key") else "\"\"")
+            buildConfigField("String", "SEED_VISION_MODEL", if (releaseSeedEnabled) seedField("visionModel") else "\"\"")
             buildConfigField("String", "SEED_ASR_KEY", if (releaseSeedEnabled) seedField("asrKey") else "\"\"")
         }
     }
