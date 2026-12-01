@@ -15,6 +15,7 @@
 | S6 | LLM 时间占大头：vd5 总 109 s，LLM 87 s；模型在设置页反复 phone_query/extract | vd5 mika-step | 每轮首 token 5–7 s（思考）；工具选择绕路 | todo（先量） |
 | S7 | find_visually 28–65 s | jd2 step 4 | 两次看图调用 + 两次截图（截图已修） | 待 vivo 复测 |
 | S8 | 模型看的图和点击坐标对不上（normalized vs pixel） | jd 运行的思考日志 | — | 待 vivo |
+| S10 | 收尾轮模型调了已关闭的工具（读了 3 次滑块没新数据 → 收尾 → 它还想 run_command），直接判失败"连续 3 次没有读到新数据"，答案明明已在屏上 | mn11：`mika-end ending=failed rule=guard`，trace turn 8 调 run_command | finalTurn 里"有调用、无文字"一次就 closeoutFailed | ✅ 告诉模型"工具已关，用已看到的回答或结束"再问（最多 3 次）；测试 finalTurnToolCallIsToldToolsAreClosedThenAnswers；mn12 同一任务 done、给出了字号答案 |
 | S9 | 点按生效但页面 1 s 后才变 → 被当成"没点上"，补点旧页面的容器，弹"点按前确认 content_parent"等 90 s | vd6：`port-time call=tapRef ms=92096`，录屏 33 s 出现审批卡 | 补点前只等 300 ms；设置打开子页要约 1 s | ✅ 补点前最多再看 1.2 s（每 150 ms 读一次）；vd7 tapRef 1.8 s、无审批。测试 tapRefWaitsForASlowPageChangeBeforeFallingBack（旧逻辑下失败） |
 
 ## P1 界面（任务进行中的动态，模拟器虚拟屏录屏 vd5）
@@ -30,7 +31,7 @@
 | U7 | 提示条堆叠占屏幕 1/3："No screen lock…"、"An earlier message may already have been sent…"、失败时卡片里和下面各说一遍 | vd4/vd5 每帧 | 常驻提示无收起；失败双重显示 | ✅ 聊天里不再常驻"没有锁屏"条（只影响发送确认，届时运行会说；首页清单保留）；未确认发送条缩成一句 + 自带"核对"按钮（原来要用户手打命令）。结束帧提示区占屏高：vd7 17.8% → vd8 6.8%。"失败说两遍"这次没复现（vd9 失败型任务变成了模型提问），留待真机 |
 | U8 | 发送后输入框里还留着刚发的话 | vd3/vd5 每帧 | 只是测试脚手架：autoSend 直接 session.send，没走输入框；手动发送会清（Chat.kt 发送后 draft = ""） | ✅ autoSend 时不再预填输入框；vd8 输入框为空 |
 | U9 | "思考了 653 秒" 标签把整个任务时长算成思考 | vivo | 结束时用 运行开始→结束 | ✅ 计划思考 + 每轮思考的真实时长；vd7 运行 59 s 显示"Thought for 27s"。卡片里不再重复第二个不同的数（原来 21 s） |
-| U10 | 任务结束后悬浮的头像+绿勾一直留在别的 App 上 | bt end.png（设置页右侧） | LiveOverlay 结束后不收 | 待确认是否设计如此 |
+| U10 | 任务结束后悬浮的头像+绿勾一直留在别的 App 上 | bt end.png（设置页右侧）；mn11（主屏，失败）end / +8 s / +15 s 三张都还挂着带红 "!" 的球 | 统一胶囊（CapsuleHost）收到"完成/失败"后没人再收起；旧胶囊的 FINISH_MS 收起在 Host 显示时被跳过 | ✅ publishFinish 后 1.8 s 收起（期间被展开或来了新任务则不收）；mn12 同一任务 end / +8 s / +15 s 三张都没有球 |
 | U11 | 首页自动弹键盘；分享草稿追加到旧草稿；语音键和发送键同位置 | vivo 11-30 | — | todo |
 | U12 | 头像错误角标压住卡片；通话 ASR 垃圾进历史 | vivo 11-30 | — | todo |
 | U13 | 模型边做边说的那句（"I'll open Settings first."）是英文，而且整个运行期都挂在卡片下面 | vd7 | 和 S5 同源：系统提示词英文 | todo（和 S5 一起） |

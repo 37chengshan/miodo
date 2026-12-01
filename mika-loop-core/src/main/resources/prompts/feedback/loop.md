@@ -107,6 +107,9 @@ earlier way of doing this
 ## parallel_call_skipped
 Phone actions run one at a time. Observe the result of the first action, then try again.
 
+## tools_closed
+Tools are closed now; this call was not run. Answer in text from what you have already seen, or end as not done.
+
 ## replay.completed
 All steps of the earlier way of doing this were run ({{total}} steps):
 {{steps}}

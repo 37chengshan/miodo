@@ -116,13 +116,18 @@ internal object CapsuleHostCoordinator {
         if (owner != source && owner != Source.None) return
         owner = Source.None
         val host = M0cService.instance?.capsuleHost ?: return
-        host.publish(
-            CapsuleHostState(
-                phase = if (ok) CapsulePhase.COMPLETED else CapsulePhase.FAILED,
-                statusMessage = text,
-            ),
-        )
+        val phase = if (ok) CapsulePhase.COMPLETED else CapsulePhase.FAILED
+        host.publish(CapsuleHostState(phase = phase, statusMessage = text))
+        // U10 (tt 11-30): the ball said done / failed and then stayed over the owner's other apps for good — the
+        // unified host never got the old capsule's "say it for a moment, then go", and the capsule's own finish is
+        // skipped while the host shows. Same moment as the capsule; an opened card or a new task keeps it.
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            val now = host.state.value
+            if (owner == Source.None && now.phase == phase && now.statusMessage == text && !now.expanded) host.hide()
+        }, FINISH_SHOWN_MS)
     }
+
+    private const val FINISH_SHOWN_MS = 1_800L
 
     fun hide(source: Source) {
         if (owner != source && owner != Source.None) return

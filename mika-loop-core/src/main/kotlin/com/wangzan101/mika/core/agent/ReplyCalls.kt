@@ -29,6 +29,15 @@ internal class ReplyCalls(parts: List<Part>, accept: (CompletionPlanBlock.Extrac
         }.toString(), isError = !ok)
     }
 
+    /** The closeout turn: an action it called is not run; the model is told the tools are closed, not "one at a time". */
+    fun closed(): Message = Message(Role.Tool, calls.map { call ->
+        reports[call.id] ?: Part.ToolResult(call.id, buildJsonObject {
+            put("ok", false)
+            put("error", "tools_closed")
+            put("message", Feedback["tools_closed"])
+        }.toString(), isError = true)
+    }, Author.Mika)
+
     fun results(executed: Part.ToolResult? = null): Message {
         val results = calls.map { call ->
             if (executed != null && call.id == executed.callId) executed
