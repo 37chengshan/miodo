@@ -734,10 +734,12 @@ Additional feature ports and adaptations in `:appui` (F20-F22):
 Adapted for Miodo's `MicOwner` mutual exclusion, `VoiceHoldRecorder`, Android KeyStore re-encryption (strictly
 excluding wireless ADB pairing keys under `noBackupFilesDir/adb/`), and `RunRecordStore` diagnostic timelines.
 
-2. Memory grouping page, learned routine toggles, and system shortcut / share dispatch patterns (MIT):
+2. Memory grouping page, learned routine toggles, and system shortcut / share dispatch patterns (AGPL-3.0-only):
 
-  Project:  Poki — iOS reference implementation (MemoryView, MemoryParts, Routines, SendTaskIntent)
-  Licence:  MIT (see third_party/poki/LICENSE if present; no ThreadsDrawer or brand assets copied)
+  Project:  Poki — https://github.com/JosssphZhou/poki (iOS app: MemoryView, MemoryParts, Routines, SendTaskIntent)
+  Copyright (c) 2026 Joseph Zhou and contributors
+  Licence:  GNU AGPL-3.0-only (third_party/poki/LICENSE). Patterns adapted only; no ThreadsDrawer code and no Poki
+            brand assets (governed by Poki's BRAND.md) are copied.
   Result:   appui/src/main/java/dev/pocketagent/appui/ui/MemoryPage.kt
             appui/src/main/java/dev/pocketagent/appui/ui/RoutinesPage.kt
             appui/src/main/java/dev/pocketagent/appui/SharedIn.kt

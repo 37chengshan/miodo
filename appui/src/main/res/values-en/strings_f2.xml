@@ -80,7 +80,7 @@
     <string name="backup_export_action">Export Backup Archive (ZIP)</string>
     <string name="backup_export_sub">Includes models, memory, routines, and preferences (wireless ADB keys excluded)</string>
     <string name="backup_export_footer">Exported archives may contain API keys in readable form for migration; store safely.</string>
-    <string name="backup_export_ok">Exported %1$d items (%2$d credentials)</string>
+    <string name="backup_export_ok">Exported %1$d items (API keys not included; re-enter them after restoring)</string>
     <string name="backup_export_fail">Backup export failed</string>
     <string name="backup_import_section">Restore Backup</string>
     <string name="backup_import_action">Restore from Archive…</string>

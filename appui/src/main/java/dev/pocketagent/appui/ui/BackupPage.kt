@@ -118,7 +118,7 @@ object BackupEngine {
         return creds.length() > 0
     }
 
-    fun exportToZip(context: Context, out: OutputStream, includeSecrets: Boolean = true): ExportSummary {
+    fun exportToZip(context: Context, out: OutputStream, includeSecrets: Boolean = false): ExportSummary {
         val app = context.applicationContext
         val prefsData = linkedMapOf<String, Map<String, Any?>>()
         PREF_FILES.forEach { name ->
@@ -325,7 +325,8 @@ object BackupPage {
                 val res = withContext(Dispatchers.IO) {
                     runCatching {
                         ctx.contentResolver.openOutputStream(uri)?.use { out ->
-                            BackupEngine.exportToZip(ctx, out, includeSecrets = true)
+                            // tt 11-30: a backup never carries API keys; the owner re-enters them after a restore.
+                            BackupEngine.exportToZip(ctx, out, includeSecrets = false)
                         } ?: error("Cannot open output stream")
                     }
                 }

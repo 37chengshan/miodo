@@ -60,7 +60,10 @@ class AttachmentEngineWiringTest {
                 shadowOf(Looper.getMainLooper()).idle()
                 Thread.yield()
             }
-            assertEquals(listOf(photo), captured.get()?.attachments)
+            // The Mika path (session default) re-decodes the image part, so compare what the planner sees, not identity.
+            val seen = captured.get()?.attachments.orEmpty()
+            assertEquals(listOf(photo.name to photo.mime), seen.map { it.name to it.mime })
+            assertEquals(listOf(photo.bytes.toList()), seen.map { it.bytes.toList() })
             assertEquals(listOf(photo), session.state.value.rows.filterIsInstance<Row.User>().last().photos)
         } finally {
             session.close()

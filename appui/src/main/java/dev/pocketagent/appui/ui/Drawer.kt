@@ -28,6 +28,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
@@ -361,7 +362,7 @@ fun DrawerHost(
             Modifier.fillMaxSize().zIndex(if (panelOnTop) 1f else 0f).then(drag).graphicsLayer {
                 alpha = if (reduce) { if (open) 1f else 0f } else p.value.coerceIn(0f, 1f)
                 translationX = if (reduce) 0f else -(1f - p.value) * 24.dp.toPx()
-            }.then(if (reduce && !open) Modifier.semantics { hideFromAccessibility() } else Modifier),
+            }.then(if (!panelShowing) Modifier.clearAndSetSemantics { } else Modifier),
         ) {
             if (panelOnTop) Box(
                 Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.24f))

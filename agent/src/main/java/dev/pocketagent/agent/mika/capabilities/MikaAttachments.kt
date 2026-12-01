@@ -30,18 +30,25 @@ import java.util.Base64
  */
 data class AttachmentFailure(val name: String, val code: String, val message: String)
 
-data class AttachmentParts(val parts: List<Part>, val failures: List<AttachmentFailure>) {
+data class AttachmentParts(
+    val parts: List<Part>,
+    val failures: List<AttachmentFailure>,
+    /** The owner's file name for each part, index for index, so the planner and the user row keep "example.jpg". */
+    val names: List<String> = emptyList(),
+) {
     /** The entry planner receives the same readable content as the loop, never raw PDF bytes or an unsupported image. */
     fun plannerAttachments(): List<OutgoingAttachment> = parts.mapIndexedNotNull { index, part ->
         when (part) {
-            is Part.Text -> OutgoingAttachment("attachment-$index.txt", "text/plain", part.text.toByteArray(Charsets.UTF_8))
-            is Part.Image -> OutgoingAttachment("attachment-$index", part.mime, Base64.getDecoder().decode(part.pngBase64))
+            is Part.Text -> OutgoingAttachment(textName(names.getOrNull(index) ?: "attachment-$index"), "text/plain", part.text.toByteArray(Charsets.UTF_8))
+            is Part.Image -> OutgoingAttachment(names.getOrNull(index) ?: "attachment-$index", part.mime, Base64.getDecoder().decode(part.pngBase64))
             else -> null
         }
     } + failures.map { failure ->
         OutgoingAttachment("attachment-problem.txt", "text/plain",
             "Attachment ${failure.name} could not be read: ${failure.code}. ${failure.message}".toByteArray(Charsets.UTF_8))
     }
+
+    private fun textName(name: String): String = if (name.endsWith(".txt", ignoreCase = true)) name else "$name.txt"
 }
 
 class MikaAttachments(
@@ -59,15 +66,19 @@ class MikaAttachments(
     suspend fun parts(attachments: List<OutgoingAttachment>): AttachmentParts {
         val parts = mutableListOf<Part>()
         val failures = mutableListOf<AttachmentFailure>()
+        val names = mutableListOf<String>()
         for (attachment in attachments) {
             val hash = hash(attachment.bytes)
             if (!seen.add(hash)) continue
             when {
                 attachment.isImage -> when {
-                    vision -> parts += Part.Image(
-                        pngBase64 = Base64.getEncoder().encodeToString(attachment.bytes),
-                        mime = attachment.mime,
-                    )
+                    vision -> {
+                        parts += Part.Image(
+                            pngBase64 = Base64.getEncoder().encodeToString(attachment.bytes),
+                            mime = attachment.mime,
+                        )
+                        names += attachment.name
+                    }
                     ocr != null -> {
                         val text = runCatching { ocr!!.read(attachment.bytes) }.getOrElse {
                             failures += AttachmentFailure(attachment.name, "ocr_failed", "Local OCR could not read this image.")
@@ -127,8 +138,10 @@ class MikaAttachments(
                     "This attachment format (${attachment.mime}) is not declared readable by this run.",
                 )
             }
+            // addText appends at most one part per attachment; keep the name list index-aligned with parts.
+            while (names.size < parts.size) names += attachment.name
         }
-        return AttachmentParts(parts, failures)
+        return AttachmentParts(parts, failures, names)
     }
 
     private fun addText(

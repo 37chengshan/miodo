@@ -4,6 +4,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import dev.pocketagent.agent.files.FolderGrant
@@ -90,6 +91,9 @@ class FoldersPageGateTest {
         install(grants)
         gate.launch("skipWelcome" to true, "page" to "folders")
         compose.onNode(hasClickAction() and hasText(s(R.string.folders_revoke))).performClick()
+        gate.settle()
+        assertEquals("nothing is revoked before the owner confirms", emptyList<String>(), grants.revoked)
+        compose.onAllNodes(hasClickAction() and hasText(s(R.string.folders_revoke))).onLast().performClick()
         gate.settle()
         assertEquals(listOf("u1"), grants.revoked)
         assertTrue("the row is gone", !shows("Notes"))

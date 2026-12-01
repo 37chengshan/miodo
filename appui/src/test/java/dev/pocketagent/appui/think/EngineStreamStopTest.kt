@@ -145,6 +145,8 @@ class EngineStreamStopTest {
         )
         val session = EngineSession(context, planner(server.baseUrl), clock = { 1_000L },
             foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
+            // These tests are about LlmPlanner's HTTP stream; the session default is Mika since 8a74e696.
+            engineChoice = dev.pocketagent.agent.EngineChoice.Old,
         ).also { probe = it }
         try {
             session.send("给妈妈发消息")
@@ -174,6 +176,8 @@ class EngineStreamStopTest {
         val server = HangingSseServer("data: {\"error\":{\"message\":\"SECRET-REASONING-中\"}}\n\n")
         val session = EngineSession(context, planner(server.baseUrl), clock = { 1_000L },
             foregroundStart = { dev.pocketagent.agent.AgentRunService.ForegroundAwait.Ready },
+            // These tests are about LlmPlanner's HTTP stream; the session default is Mika since 8a74e696.
+            engineChoice = dev.pocketagent.agent.EngineChoice.Old,
         ).also { probe = it }
         try {
             session.send("给妈妈发消息")
