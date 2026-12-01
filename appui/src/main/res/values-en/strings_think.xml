@@ -4,7 +4,6 @@
     <string name="think_secs">%1$ds</string>
     <string name="think_done">Thought for %1$ds</string>
     <string name="think_untimed">Thinking</string>
-    <string name="process_think">Thought %1$ds</string>
     <plurals name="process_steps"><item quantity="one">%1$d step</item><item quantity="other">%1$d steps</item></plurals>
     <string name="process_view">View process</string>
     <string name="process_hide">Hide process</string>

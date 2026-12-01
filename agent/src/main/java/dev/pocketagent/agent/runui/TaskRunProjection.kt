@@ -181,7 +181,8 @@ data class TaskRunCard(
     val active: Boolean get() = phase == TaskRunPhase.Working || phase == TaskRunPhase.Question
 }
 
-data class RunThought(val atMs: Long, val text: String, val done: Boolean)
+/** [endMs]: when the producer closed the thought (its turn's reply), so its length is known; null for an open one. */
+data class RunThought(val atMs: Long, val text: String, val done: Boolean, val endMs: Long? = null)
 
 data class RunTool(
     val callId: String,
@@ -275,8 +276,9 @@ object RunUi {
             // The producer sends the whole thought so far; the list holds one open thought at a time, appended to
             // when a new one starts. A done thought stays readable after the run moves on.
             val open = card.thoughts.lastOrNull()?.takeIf { !it.done }
-            val thoughts = if (open == null) card.thoughts + RunThought(event.atMs, event.text, event.done)
-            else card.thoughts.dropLast(1) + RunThought(open.atMs, event.text, event.done)
+            val end = event.atMs.takeIf { event.done }
+            val thoughts = if (open == null) card.thoughts + RunThought(event.atMs, event.text, event.done, end)
+            else card.thoughts.dropLast(1) + RunThought(open.atMs, event.text, event.done, end)
             card.copy(thoughts = thoughts, seq = event.seq)
         }
         is RunUiEvent.ToolCall -> {

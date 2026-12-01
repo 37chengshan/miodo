@@ -128,7 +128,7 @@ internal fun processOf(card: TaskRunCard): ProcessView {
         val state = card.stepStates.getOrNull(i)?.takeIf { it != StepUiState.Pending }?.toStepState()
         ProcessStep(line, state, claimed = state == StepState.Done && card.result != RunResult.Done)
     }
-    val thoughts = card.thoughts.map { ProcessLog.Thought(it.text, it.atMs, it.atMs.takeIf { _ -> it.done }, timed = false) }
+    val thoughts = card.thoughts.map { ProcessLog.Thought(it.text, it.atMs, it.endMs ?: it.atMs.takeIf { _ -> it.done }, timed = it.endMs != null) }
     val tools = card.tools.map { ProcessLog.Tool(toolLine(it.outcome), listOf(it.name, it.summary), it.atMs, it.outcome == ToolOutcome.Running) }
     return ProcessView(steps, (thoughts + tools).sortedBy { it.at })
 }
@@ -183,13 +183,12 @@ private fun ProcessSummary(view: ProcessView, open: Boolean) {
         if (reduced) snap() else spring(0.8f, 500f),
         label = "processChev",
     )
+    // The thinking time is the status line's above the card ("思考了 Ns"); said here too it was a second, different
+    // number (27 s above, 21 s here: one counts the plan thought) for the same thing (tt 11-30).
     val parts = listOfNotNull(
-        view.thinkMs?.let { stringResource(R.string.process_think, ThinkText.seconds(0, it)) },
         view.stepCount.takeIf { it > 0 }?.let { androidx.compose.ui.res.pluralStringResource(R.plurals.process_steps, it, it) },
     )
     Row(Modifier.fillMaxWidth().heightIn(min = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-        // The same ball as the status line, at rest (UIREVIEW3: the sparkle was a second sign for "thought").
-        if (view.thoughts) ThinkingDots(t.secondaryLabel, Modifier.padding(end = 6.dp), size = IconSize.small, mode = DotMode.Done)
         BasicText(parts.joinToString(" · "), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, fontFeatureSettings = "tnum"))
         BasicText(stringResource(if (open) R.string.process_hide else R.string.process_view),

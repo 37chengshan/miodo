@@ -163,7 +163,9 @@ fun ThoughtRow(
                 .then(if (canOpen) Modifier.clip(shape).clickable(role = Role.Button, onClickLabel = if (panel) hiddenLabel else shownLabel) { userExpansion = !panel } else Modifier)
                 // The state, said as a state (it read "收起思考过程", an action, while the row was folded).
                 .semantics { if (canOpen) stateDescription = if (panel) openState else closedState }
-                .heightIn(min = if (canOpen) 48.dp else 36.dp).padding(horizontal = 4.dp),
+                // U1 (tt 11-30): one height whether or not there is reasoning to open — the first sentence used to grow
+                // the row by 12dp and push the card under it down.
+                .heightIn(min = 48.dp).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val style = TextStyle(color = t.secondaryLabel, fontSize = IosType.subheadline, fontFeatureSettings = "tnum")

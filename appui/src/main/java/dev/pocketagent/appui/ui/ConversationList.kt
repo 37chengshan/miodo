@@ -110,6 +110,8 @@ internal fun Conversation(
     pics: Map<Long, List<ImageBitmap>>,
     topPad: Dp,
     bottomPad: Dp,
+    /** U5 (tt 11-30): the side the open live window stands on (true: right); the rows keep clear of it. */
+    liveSide: Boolean? = null,
     /** Set while the list is away from its end; the button itself stands in the field's own row, over nothing (H13). */
     jump: MutableState<Jump?>,
     onReply: (Long, String) -> Unit = { _, _ -> },
@@ -200,6 +202,9 @@ internal fun Conversation(
         val ownerWait = shown.any { it is Row.Task && projectedState(it, taskRuns[it.id]).let { s ->
             s == dev.pocketagent.agent.TaskState.NeedsYou || s == dev.pocketagent.agent.TaskState.YourTurn } }
         val statusTop = WindowInsets.statusBars.getTop(LocalDensity.current).toFloat()
+        val padSpec = if (reduce) androidx.compose.animation.core.snap<Dp>() else androidx.compose.animation.core.spring(1f, 400f)
+        val startPad by androidx.compose.animation.core.animateDpAsState(if (liveSide == false) LIVE_WINDOW_RESERVE else Space.l, padSpec, label = "liveStart")
+        val endPad by androidx.compose.animation.core.animateDpAsState(if (liveSide == true) LIVE_WINDOW_RESERVE else Space.l, padSpec, label = "liveEnd")
         LazyColumn(
             Modifier.fillMaxSize()
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
@@ -220,7 +225,7 @@ internal fun Conversation(
                     )
                 },
             state = list,
-            contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = Space.l, end = Space.l),
+            contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = startPad, end = endPad),
         ) {
             itemsIndexed(shown, key = { _, it -> it.id }) { i, row ->
                 val side = sides[i]
@@ -364,25 +369,30 @@ private fun TaskStatusLine(
             dev.pocketagent.agent.ResourcesTexts(ctx).text(dev.pocketagent.agent.TextKey.WaitModelSlow, task.app)
         }
     }
-    val hasRunningCardStep = view.steps.any { it.state == dev.pocketagent.agent.StepState.Current }
     val label = when {
         waits -> androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.needs_you)
         stallText != null -> stallText
         thought != null -> null
-        // Avoid duplicating the current step shimmer & elapsed clock that the expanded TaskCard's StepRail already shows.
-        live && hasRunningCardStep -> null
+        // U1 (tt 11-30): the line stays up for the whole run and says the step under way while the model acts.
+        // Returning nothing here took the line away every turn and the card under it jumped a row each time.
+        live -> view.steps.firstOrNull { it.state == dev.pocketagent.agent.StepState.Current }?.text
         else -> null
     }
     val reasoning = (listOfNotNull(lead?.text) + view.log.filterIsInstance<ProcessLog.Thought>().map { it.text })
         .filter { it.isNotBlank() }.joinToString("\n\n")
-    // Suppress duplicate line when TaskCard is running and already displays StepRail without live thought or stall notice.
-    if (live && !waits && stallText == null && thought == null && hasRunningCardStep) return
-    val end = if (live) null else (projected?.endedAtMs ?: task.endedAt ?: start)
     val mode = when {
         waits || stallText != null -> DotMode.Waiting
         label != null -> DotMode.Working
         else -> DotMode.Thinking
     }
-    val timed = !waits && stallText == null
-    ThoughtRow(if (live) thought?.text.orEmpty() else reasoning, start, end, timed = timed, liveLabel = label, liveMode = mode)
+    if (live) {
+        // Live: a thought counts from its own start; a step or a wait says no seconds.
+        ThoughtRow(thought?.text.orEmpty(), thought?.startedAt ?: start, null, timed = label == null, liveLabel = label, liveMode = mode)
+    } else {
+        // U9 (tt 11-30): "thought for" is the time really spent thinking — the plan thought and each turn's — not the
+        // whole run (it said 653 s for a run that thought for a fraction of that). Unknown: the line names no time.
+        val leadMs = lead?.let { l -> l.endedAt?.let { (it - l.startedAt).coerceAtLeast(0) } }
+        val thinkMs = listOfNotNull(leadMs, view.thinkMs).takeIf { it.isNotEmpty() }?.sum()
+        ThoughtRow(reasoning, 0L, thinkMs ?: 0L, timed = thinkMs != null)
+    }
 }

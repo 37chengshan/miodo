@@ -191,6 +191,31 @@ class MikaTapAndBackFallbackTest {
     }
 
     @Test
+    fun tapRefWaitsForASlowPageChangeBeforeFallingBack() = runBlocking {
+        // S9 (tt 11-30): Settings opened its sub-page about 1 s after the click. Judged at 300 ms the click looked
+        // like it had done nothing, and the fallback tapped the old page's container (an approval held for 90 s).
+        val screen = obs(listOf(el("path:370:0.1", "Display", Bounds(0, 400, 1080, 560))))
+        val next = obs(listOf(el("path:370:0.2", "Font size", Bounds(0, 200, 1080, 300))), generation = 9L)
+        var clickedAt = 0L
+        val w = World(screen) { _, _ ->
+            clickedAt = System.nanoTime()
+            ActionResult(ActionStatus.COMPLETED, "accessibility_click")
+        }
+        val p = GateScreenPort(
+            engine = w.engine, displayId = display, packageName = pkg, runId = "run-s9",
+            clock = { w.wall },
+            observe = { if (clickedAt > 0 && System.nanoTime() - clickedAt > 400_000_000L) next else w.current },
+            latestStamp = { null }, toolCallId = { "call_s9" },
+        )
+        val snap = p.snapshot()
+        val alias = snap.elements.first { it.name == "Display" }.ref
+
+        p.tapRef(alias, snap.snapshotId)
+
+        assertEquals("only the click: the page changed on its own, a little late", 1, w.prepared.size)
+    }
+
+    @Test
     fun tapRefSensitiveActionNeverSkipsApprovalOrFallsBackUnapproved() = runBlocking {
         // Gate invariant: a sensitive target ("提交订单") goes through ApprovalEngine. When denied, zero inputs
         // reach the backend and no touch fallback runs. When approved, the sensitive click never emits a second

@@ -438,6 +438,11 @@ internal class MikaRun(
         )
     }
 
+    private fun closeThought(atMs: Long) {
+        val text = synchronized(thoughtBuffer) { thoughtBuffer.toString().also { thoughtBuffer.setLength(0) } }
+        if (text.isNotEmpty()) publish(RunUiEvent.Thought(runId = options.runId, seq = nextSeq(), atMs = atMs, text = text, done = true))
+    }
+
     private fun logTiming(line: String) {
         DisplayPlanningView.logger(line)
         options.onStageTimingLog?.let { cb -> runCatching { cb(line) } }
@@ -717,6 +722,9 @@ internal class MikaRun(
             memory = options.memoryStore,
             verifier = resolvedVerifier,
             streamReplies = true,
+            // tt 11-30: Mika's own product path runs with this off (TaskRun.kt). On, every answer after a tap paid a
+            // second model call (41 s on the emulator) whose JSON verdict streamed into the chat as a bubble.
+            reviewFinalAnswer = false,
             intentJudge = options.intentJudge,
             beforeAccept = { smsDraft?.check() ?: com.wangzan101.mika.core.agent.BeforeAccept.Accept },
             // A step budget is the host's, not the loop's default: a screen loop that never ends is a run the owner
@@ -1034,6 +1042,10 @@ internal class MikaRun(
             evidence.event(e)
             when (e) {
                     is RunEvent.ModelReply -> {
+                        // U1/U9 (tt 11-30): a turn's reasoning ends with its reply. Closing it here gives the card one
+                        // thought per turn with a real end, so the status line can say "acting" between turns and
+                        // "thought for" adds up real thinking instead of the whole run.
+                        closeThought(e.atMs)
                         if (e.step != chargedStep) {
                             chargedStep = e.step
                             options.budgetMeter?.spendTurns()
@@ -1070,11 +1082,19 @@ internal class MikaRun(
                                 ),
                             )
                             // tt 11-30: e.step counts tool calls, not plan steps — reading it as the plan index ticked
-                            // "searched / compared / concluded" while JD still sat on its home page. Without a real
-                            // per-step signal the plan stays on its first step until the run itself ends.
+                            // "searched / compared / concluded" while JD still sat on its home page. The step moves when
+                            // the call's own reason names a later plan step (PlanCursor); otherwise it stays.
                             if (!planShownRunning) {
                                 planShownRunning = true
                                 if (options.plan.isNotEmpty()) publish(RunUiEvent.Step(options.runId, nextSeq(), e.atMs, 0, StepUiState.Current))
+                            }
+                            val reason = runCatching {
+                                org.json.JSONObject(e.argsJson.orEmpty()).optString("reason").takeIf { it.isNotBlank() }
+                            }.getOrNull()
+                            PlanCursor.advance(options.plan, planIndex, reason)?.let { next ->
+                                publish(RunUiEvent.Step(options.runId, nextSeq(), e.atMs, next, StepUiState.Current))
+                                (planIndex until next).forEach { publish(RunUiEvent.Step(options.runId, nextSeq(), e.atMs, it, StepUiState.Done)) }
+                                planIndex = next
                             }
                         }
                         if (e.step > 0) publishThought(e.step)
@@ -1274,6 +1294,7 @@ internal class MikaRun(
     private val seq = AtomicLong(0)
 
     @Volatile private var planShownRunning = false
+    @Volatile private var planIndex = 0
 
     private fun nextSeq(): Long = seq.incrementAndGet()
 

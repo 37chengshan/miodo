@@ -4,7 +4,6 @@
     <string name="think_secs">%1$d 秒</string>
     <string name="think_done">思考了 %1$d 秒</string>
     <string name="think_untimed">思考过程</string>
-    <string name="process_think">思考 %1$d 秒</string>
     <plurals name="process_steps"><item quantity="other">做了 %1$d 步</item></plurals>
     <string name="process_view">查看过程</string>
     <string name="process_hide">收起过程</string>

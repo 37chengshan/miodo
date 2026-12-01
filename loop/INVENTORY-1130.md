@@ -10,28 +10,30 @@
 | S1 | 虚拟屏上每次截图约 8 秒（vivo 每步固定 ~8 s 的来源） | vd4：`port-time call=screenshot ms=7717`，同一行 `waitMs=35 xferMs=26` | 发 frameb64 前清旧回复的循环 `?: return@repeat` 不会停，16 次 × socket 500 ms | ✅ 模拟器 eb4b0a80：截图 0.1–0.3 s；同任务执行等待 100+ s → 7.9 s；**vivo 待复测** |
 | S2 | 主屏读屏在会动的页面上每次等满 8 s | bt：tapRef 30 s；总 133 s | 稳定判定要连续 3 次相同、无上限 | ✅ 模拟器 f0c17f14：133 s → 46 s（600 ms 上限只在 rootOnScreen 时生效）；**vivo 待复测** |
 | S3 | 无文字标签的控件拒绝点（京东搜索框） | jd2：`semantic_target_unlabeled` ×3；6 次 approval-auto | 无标签控件被判 UNKNOWN→要批准→批准后语义点击又因无标签拒绝，永远点不了；也是"已自动批准：发给京东"那句提示的来源 | 改：只有门控判为 UNKNOWN（无标签、周围无敏感词、非发送）时才按中心坐标点，发送/重叠发送词仍拒绝（UnlabeledTapPolicyTest）；**vivo 京东待验** |
-| S4 | 回答核查（verifier）多花 41 s，还多跑一轮 | vd1 trace：turn 7 第二条 durationMs=41235 | 点按后结果里已带新读屏，仍被算作"改了状态没重读"→ 请核查模型；核查模型思考很长 | todo |
+| S4 | 回答核查（verifier）多花 41 s，还多跑一轮 | vd1 trace：turn 7 第二条 durationMs=41235 | 点按后结果里已带新读屏，仍被算作"改了状态没重读"→ 请核查模型；核查模型思考很长 | ✅ 照 Mika 产品路径 reviewFinalAnswer=false。同任务 vd5→vd7：总 109 s → 56 s，LLM 87 → 48 s，8 → 5 步，没有核查轮 |
 | S5 | 模型思考过程是英文，直接显示在"Thinking"行 | 所有 trace 的 reasoning 都是英文 | 系统提示词是英文；principles.md 里加的规则不生效 | todo（要实测） |
 | S6 | LLM 时间占大头：vd5 总 109 s，LLM 87 s；模型在设置页反复 phone_query/extract | vd5 mika-step | 每轮首 token 5–7 s（思考）；工具选择绕路 | todo（先量） |
 | S7 | find_visually 28–65 s | jd2 step 4 | 两次看图调用 + 两次截图（截图已修） | 待 vivo 复测 |
 | S8 | 模型看的图和点击坐标对不上（normalized vs pixel） | jd 运行的思考日志 | — | 待 vivo |
+| S9 | 点按生效但页面 1 s 后才变 → 被当成"没点上"，补点旧页面的容器，弹"点按前确认 content_parent"等 90 s | vd6：`port-time call=tapRef ms=92096`，录屏 33 s 出现审批卡 | 补点前只等 300 ms；设置打开子页要约 1 s | ✅ 补点前最多再看 1.2 s（每 150 ms 读一次）；vd7 tapRef 1.8 s、无审批。测试 tapRefWaitsForASlowPageChangeBeforeFallingBack（旧逻辑下失败） |
 
 ## P1 界面（任务进行中的动态，模拟器虚拟屏录屏 vd5）
 
 | # | 问题 | 证据（vd5 录屏秒数） | 根因猜测 | 状态 |
 |---|---|---|---|---|
-| U1 | **任务卡乱跳**：每轮在卡片上方插入/移除一行 "Thinking · Ns …"，卡片和下面所有内容上下跳一行 | 8→11 s、16→17 s、39 s | 思考行是卡片上方独立的一行，按轮出现消失 | todo |
-| U2 | 计划进度一直停在第 1 步"打开设置"，做完第 2、3 步也不动 | 9–100 s | 11-30 改成"不再按工具次数推进"后没有新的推进依据 | todo：按工具 reason 匹配计划步骤推进 |
-| U3 | **核查模型的 JSON**（`{"checks":[{"criterion"…`）作为聊天气泡显示出来，还有 "Thinking Verdict…" 行 | 约 120 s | verifier 的输出走了主回答的流式通道 | todo |
+| U1 | **任务卡乱跳**：每轮在卡片上方插入/移除一行 "Thinking · Ns …"，卡片和下面所有内容上下跳一行 | 8→11 s、16→17 s、39 s | 状态行在"没在想、有当前步"时整行 return 掉；有字 48dp、没字 36dp | ✅ 状态行整个运行期都在（在想→Thinking，在做→当前步），行高固定 48dp；思考按轮收尾。逐帧量卡片顶边（cardtop.py）：vd5 运行中跳 4 次 → vd7 状态行引起的 0 次；剩 1 次是实时小窗出现时的让位动画（U5），1 次是自动滚动（U4） |
+| U2 | 计划进度一直停在第 1 步"打开设置"，做完第 2、3 步也不动 | 9–100 s | 11-30 改成"不再按工具次数推进"后没有新的推进依据 | ✅ PlanCursor：工具 reason 和后面某步明显对上才前进，只进不退（PlanCursorTest 6 条）；vd7 进行中从"打开设置"走到"找到显示与触控" |
+| U3 | **核查模型的 JSON**（`{"checks":[{"criterion"…`）作为聊天气泡显示出来，还有 "Thinking Verdict…" 行 | 约 120 s | verifier 用同一个模型和流式回调 | ✅ 随 S4 不再跑核查；vd7 结尾直接是回答 |
 | U4 | 回答流式输出时自动滚动，把正文滚到顶栏/头像底下，头像压字；菜单按钮有残影 | 100–125 s、end.png | 去掉遮罩后没有给顶栏留安全区；自动滚动策略 | todo |
-| U5 | 虚拟屏实时预览小窗压住任务卡文字和模型的话 | 11–100 s | 小窗浮在列表上，没给内容让位 | todo |
+| U5 | 虚拟屏实时预览小窗压住任务卡文字和模型的话 | 11–100 s | 小窗浮在列表上，没给内容让位 | ✅ 小窗展开时会话在它那一侧留出 132dp（弹簧过渡），收成胶囊/消失就还回去；vd7 全程不压字 |
 | U6 | "已自动批准：发给 com.jingdong.app.mall" 提示（tt：不该有） | vivo 截图 | sayNotice(agent_auto_approved) | todo：删除 |
 | U7 | 提示条堆叠占屏幕 1/3："No screen lock…"、"An earlier message may already have been sent…"、失败时卡片里和下面各说一遍 | vd4/vd5 每帧 | 常驻提示无收起；失败双重显示 | todo |
 | U8 | 发送后输入框里还留着刚发的话 | vd3/vd5 每帧 | autoSend 路径没清草稿（要查手动发送） | todo |
-| U9 | "思考了 653 秒" 标签把整个任务时长算成思考 | vivo | — | todo |
+| U9 | "思考了 653 秒" 标签把整个任务时长算成思考 | vivo | 结束时用 运行开始→结束 | ✅ 计划思考 + 每轮思考的真实时长；vd7 运行 59 s 显示"Thought for 27s"。卡片里不再重复第二个不同的数（原来 21 s） |
 | U10 | 任务结束后悬浮的头像+绿勾一直留在别的 App 上 | bt end.png（设置页右侧） | LiveOverlay 结束后不收 | 待确认是否设计如此 |
 | U11 | 首页自动弹键盘；分享草稿追加到旧草稿；语音键和发送键同位置 | vivo 11-30 | — | todo |
 | U12 | 头像错误角标压住卡片；通话 ASR 垃圾进历史 | vivo 11-30 | — | todo |
+| U13 | 模型边做边说的那句（"I'll open Settings first."）是英文，而且整个运行期都挂在卡片下面 | vd7 | 和 S5 同源：系统提示词英文 | todo（和 S5 一起） |
 
 ## P2 测试脚手架
 

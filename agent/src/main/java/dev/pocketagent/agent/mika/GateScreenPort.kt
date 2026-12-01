@@ -410,7 +410,15 @@ internal class GateScreenPort(
             !isToggleLike(resolved.element)
         ) {
             waiter.waitStable(TAP_FALLBACK_SETTLE_MS)
-            val afterObs = observe()
+            var afterObs = observe()
+            // S9 (tt 11-30): a click that worked can take a second to show (Settings opening a sub-page on the
+            // emulator: 1.0 s). Judged at 300 ms it looked like no effect; the fallback then tapped the old page's
+            // container and held an owner approval for "content_parent" for 90 s. Look a little longer first.
+            for (i in 0 until TAP_FALLBACK_LOOKS) {
+                if (ObservationFacts.screenSignature(afterObs) != resolved.beforeSig) break
+                kotlinx.coroutines.delay(TAP_FALLBACK_LOOK_MS)
+                afterObs = observe()
+            }
             val afterElements = exposed(afterObs)
             val sameTargetUnchanged = ObservationFacts.screenSignature(afterObs) == resolved.beforeSig &&
                 afterElements.any { sameElementUnchanged(target, it) }
@@ -1443,6 +1451,8 @@ internal class GateScreenPort(
 
         /** Bounded quiet settle budget before deciding ACTION_CLICK had no effect (RFIX P0 #2). */
         const val TAP_FALLBACK_SETTLE_MS = 300L
+        const val TAP_FALLBACK_LOOKS = 8
+        const val TAP_FALLBACK_LOOK_MS = 150L
     }
 }
 

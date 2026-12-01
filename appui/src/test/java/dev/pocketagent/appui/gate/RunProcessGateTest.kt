@@ -108,7 +108,9 @@ class RunProcessGateTest {
 
     @Test fun overIsOneLineThatOpens() {
         show(done, "process-done")
-        compose.onNodeWithText("思考 14 秒 · 做了 5 步", useUnmergedTree = true).assertExists()
+        // tt 11-30: the thinking time is the status line's above the card; the card says only the steps.
+        compose.onNodeWithText("做了 5 步", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("思考 14 秒", substring = true, useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithText("查看过程", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("找到妈妈").assertDoesNotExist()
         compose.onNodeWithText("查天气并发给妈妈").performClick()
@@ -140,6 +142,8 @@ class RunProcessGateTest {
         )
         val v = processOf(card)
         assertNull("first-seen time only: no honest length", v.thinkMs)
+        // A thought its producer closed (Mika closes each turn's at the reply) has a real length.
+        assertEquals(3_000L, processOf(card.copy(thoughts = listOf(RunThought(t0, "x", done = true, endMs = t0 + 3_000)))).thinkMs)
         assertEquals(StepState.Done, v.steps[0].state)
         assertNull("not started is to come, not waiting on the owner", v.steps[1].state)
         assertEquals(1, v.stepCount)
