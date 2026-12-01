@@ -380,10 +380,14 @@ private fun TaskStatusLine(
             dev.pocketagent.agent.ResourcesTexts(ctx).text(dev.pocketagent.agent.TextKey.WaitModelSlow, task.app)
         }
     }
+    // S5 (12-01): the model still reasons in English on some turns (13 of 21 in Chinese after the prompt fix). Live, a
+    // thought not in the app's language says the step under way instead; its text stays under "thought for".
+    val appLanguage = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language
+    val foreign = thought != null && ThinkText.foreign(thought.text, appLanguage)
     val label = when {
         waits -> androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.needs_you)
         stallText != null -> stallText
-        thought != null -> null
+        thought != null && !foreign -> null
         // U1 (tt 11-30): the line stays up for the whole run and says the step under way while the model acts.
         // Returning nothing here took the line away every turn and the card under it jumped a row each time.
         live -> view.steps.firstOrNull { it.state == dev.pocketagent.agent.StepState.Current }?.text
@@ -393,12 +397,13 @@ private fun TaskStatusLine(
         .filter { it.isNotBlank() }.joinToString("\n\n")
     val mode = when {
         waits || stallText != null -> DotMode.Waiting
+        thought != null -> DotMode.Thinking
         label != null -> DotMode.Working
         else -> DotMode.Thinking
     }
     if (live) {
         // Live: a thought counts from its own start; a step or a wait says no seconds.
-        ThoughtRow(thought?.text.orEmpty(), thought?.startedAt ?: start, null, timed = label == null, liveLabel = label, liveMode = mode)
+        ThoughtRow(thought?.text.orEmpty(), thought?.startedAt ?: start, null, timed = thought != null || label == null, liveLabel = label, liveMode = mode)
     } else {
         // U9 (tt 11-30): "thought for" is the time really spent thinking — the plan thought and each turn's — not the
         // whole run (it said 653 s for a run that thought for a fraction of that). Unknown: the line names no time.

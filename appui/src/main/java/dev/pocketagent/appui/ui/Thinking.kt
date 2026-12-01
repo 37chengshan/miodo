@@ -101,6 +101,24 @@ internal object ThinkText {
 
     /** Whole seconds, at least 1: a reply that took 0.4 s did not think for "0 seconds". */
     fun seconds(fromMs: Long, toMs: Long): Int = (((toMs - fromMs).coerceAtLeast(0) + 500) / 1000).toInt().coerceAtLeast(1)
+
+    private val quoted = Regex("\"[^\"]*\"|“[^”]*”|「[^」]*」|『[^』]*』|\\([^)]*\\)|（[^）]*）|`[^`]*`")
+    private val cjk = Regex("[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}\\p{IsHangul}]")
+    private val latinWord = Regex("[A-Za-z]+")
+
+    /**
+     * S5 (12-01): the reasoning is mostly not in [language], the app's ("zh", "en"…): CJK characters against Latin
+     * words, so "点击 Display & touch。" is Chinese; quoted or bracketed names do not count. Too little text is not foreign.
+     */
+    fun foreign(text: String, language: String): Boolean {
+        val s = quoted.replace(text, " ")
+        val c = cjk.findAll(s).count()
+        val w = latinWord.findAll(s).count()
+        if (c + w < 4) return false
+        return if (language in CJK_APP) w > c else c > w
+    }
+
+    private val CJK_APP = setOf("zh", "ja", "ko")
 }
 
 /**
