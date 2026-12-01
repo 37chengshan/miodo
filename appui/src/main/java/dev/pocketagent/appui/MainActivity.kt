@@ -205,12 +205,21 @@ class MainActivity : ComponentActivity() {
         ) {
             secrets.put(dev.pocketagent.secrets.SecretStore.ASR, BuildConfig.SEED_ASR_KEY)
         }
+        // T1 (12-01): the seed only reached the legacy file. On a fresh install the vision line below then saved an empty
+        // account list, which reads as "the owner deleted every account", so no migration ever ran and the planner said
+        // "LLM not configured"; on an older install a new seed key never reached the migrated account. The seeded
+        // account (the id a migration would give it) is made to exist, carry the seed key and be main, every start.
+        val store = dev.pocketagent.model.ProviderSettingsStore.forApp(application)
+        val seeded = store.migrate(prefs.settings).accounts.single()
+        val existing = store.accounts().firstOrNull { it.id == seeded.id }
+        if (existing == null || store.key(existing) != BuildConfig.SEED_KEY) store.saveAccount(existing ?: seeded, BuildConfig.SEED_KEY)
+        val main = dev.pocketagent.model.ModelRef(seeded.id, BuildConfig.SEED_MODEL)
+        if (store.roles().main != main) store.setMain(main.accountId, main.modelId)
         // tt 11-30: the seeded model reads pictures (Open Design's /models lists it as text-only, which left 看图 off and
         // the screen loop blind). Turn vision on to "same as main" once; the owner can still turn it off afterwards.
         val app = getSharedPreferences("app", MODE_PRIVATE)
         if (!app.getBoolean("seed_vision_main", false) &&
-            dev.pocketagent.model.ProviderSettingsStore.forApp(application)
-                .setVision(dev.pocketagent.model.RoleChoice.SameAsMain) == null
+            store.setVision(dev.pocketagent.model.RoleChoice.SameAsMain) == null
         ) {
             app.edit().putBoolean("seed_vision_main", true).apply()
         }
