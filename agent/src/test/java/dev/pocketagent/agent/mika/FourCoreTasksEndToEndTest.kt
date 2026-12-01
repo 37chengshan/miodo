@@ -240,7 +240,7 @@ class FourCoreTasksEndToEndTest {
         }
         val model = ScriptedModel { turn, messages, _ ->
             when (turn) {
-                1 -> ModelReply(listOf(Part.ToolCall("c1", "phone_observe", "{}")), StopReason.ToolUse)
+                1 -> ModelReply(listOf(Part.ToolCall("c1", "phone_observe", "{}")), StopReason.ToolUse, usage = null)
                 2 -> {
                     val snap = lastSnapshotId(messages)
                     ModelReply(
@@ -252,6 +252,7 @@ class FourCoreTasksEndToEndTest {
                             ),
                         ),
                         StopReason.ToolUse,
+                        usage = null,
                     )
                 }
                 3 -> {
@@ -260,9 +261,10 @@ class FourCoreTasksEndToEndTest {
                     ModelReply(
                         listOf(Part.ToolCall("c3", "phone_tap", """{"ref":"$sendRef","snapshotId":"$snap"}""")),
                         StopReason.ToolUse,
+                        usage = null,
                     )
                 }
-                else -> ModelReply(listOf(Part.Text("已向爸发送消息「$messageBody」。")), StopReason.EndTurn)
+                else -> ModelReply(listOf(Part.Text("已向爸发送消息「$messageBody」。")), StopReason.EndTurn, usage = null)
             }
         }
 
@@ -275,8 +277,11 @@ class FourCoreTasksEndToEndTest {
                 mode = "Auto",
                 displayId = 2,
                 approvals = "",
+                taskRowId = 1L,
                 model = model,
+                capabilities = MIKA_CAPABILITIES,
                 observe = { world.current },
+                bindsTo = { it.displayId == 2 },
                 engine = world.engine,
                 settleSend = { _, _, after ->
                     settleCalled = true
@@ -285,6 +290,7 @@ class FourCoreTasksEndToEndTest {
                     LoopResult.Done("sent")
                 },
             ),
+            dev.pocketagent.agent.runui.TaskRunLedger(clock = { world.now }),
         ).runInline()
 
         assertTrue("WeChat send must succeed after approval, got ${finished.status}", finished.status is TaskState.Succeeded)
@@ -318,13 +324,14 @@ class FourCoreTasksEndToEndTest {
         }
         val model = ScriptedModel { turn, messages, _ ->
             when (turn) {
-                1 -> ModelReply(listOf(Part.ToolCall("p1", "phone_observe", "{}")), StopReason.ToolUse)
+                1 -> ModelReply(listOf(Part.ToolCall("p1", "phone_observe", "{}")), StopReason.ToolUse, usage = null)
                 2 -> {
                     val snap = lastSnapshotId(messages)
                     val meRef = aliasFor(messages, "个人中心")
                     ModelReply(
                         listOf(Part.ToolCall("p2", "phone_tap", """{"ref":"$meRef","snapshotId":"$snap"}""")),
                         StopReason.ToolUse,
+                        usage = null,
                     )
                 }
                 else -> ModelReply(
@@ -334,6 +341,7 @@ class FourCoreTasksEndToEndTest {
                         ),
                     ),
                     StopReason.EndTurn,
+                    usage = null,
                 )
             }
         }
@@ -347,10 +355,14 @@ class FourCoreTasksEndToEndTest {
                 mode = "Auto",
                 displayId = 2,
                 approvals = "",
+                taskRowId = 2L,
                 model = model,
+                capabilities = MIKA_CAPABILITIES,
                 observe = { world.current },
+                bindsTo = { it.displayId == 2 },
                 engine = world.engine,
             ),
+            dev.pocketagent.agent.runui.TaskRunLedger(clock = { world.now }),
         ).runInline()
 
         assertTrue(finished.status is TaskState.Succeeded)
@@ -396,7 +408,7 @@ class FourCoreTasksEndToEndTest {
         }
         val model = ScriptedModel { turn, messages, _ ->
             when (turn) {
-                1 -> ModelReply(listOf(Part.ToolCall("j1", "phone_observe", "{}")), StopReason.ToolUse)
+                1 -> ModelReply(listOf(Part.ToolCall("j1", "phone_observe", "{}")), StopReason.ToolUse, usage = null)
                 2 -> {
                     val snap = lastSnapshotId(messages)
                     ModelReply(
@@ -408,6 +420,7 @@ class FourCoreTasksEndToEndTest {
                             ),
                         ),
                         StopReason.ToolUse,
+                        usage = null,
                     )
                 }
                 else -> ModelReply(
@@ -417,6 +430,7 @@ class FourCoreTasksEndToEndTest {
                         ),
                     ),
                     StopReason.EndTurn,
+                    usage = null,
                 )
             }
         }
@@ -430,10 +444,14 @@ class FourCoreTasksEndToEndTest {
                 mode = "Auto",
                 displayId = 2,
                 approvals = "",
+                taskRowId = 3L,
                 model = model,
+                capabilities = MIKA_CAPABILITIES,
                 observe = { world.current },
+                bindsTo = { it.displayId == 2 },
                 engine = world.engine,
             ),
+            dev.pocketagent.agent.runui.TaskRunLedger(clock = { world.now }),
         ).runInline()
 
         assertTrue("JD flow must succeed, got ${finished.status}", finished.status is TaskState.Succeeded)
@@ -504,6 +522,7 @@ class FourCoreTasksEndToEndTest {
                 1 -> ModelReply(
                     listOf(Part.ToolCall("r1", "phone_launch_app", """{"package":"$railPkg"}""")),
                     StopReason.ToolUse,
+                    usage = null,
                 )
                 2 -> {
                     val snap = lastSnapshotId(messages)
@@ -511,6 +530,7 @@ class FourCoreTasksEndToEndTest {
                     ModelReply(
                         listOf(Part.ToolCall("r2", "phone_tap", """{"ref":"$queryRef","snapshotId":"$snap"}""")),
                         StopReason.ToolUse,
+                        usage = null,
                     )
                 }
                 else -> ModelReply(
@@ -520,6 +540,7 @@ class FourCoreTasksEndToEndTest {
                         ),
                     ),
                     StopReason.EndTurn,
+                    usage = null,
                 )
             }
         }
@@ -533,8 +554,11 @@ class FourCoreTasksEndToEndTest {
                 mode = "Auto",
                 displayId = 2,
                 approvals = "",
+                taskRowId = 4L,
                 model = model,
+                capabilities = MIKA_CAPABILITIES,
                 observe = { currentObs },
+                bindsTo = { it.displayId == 2 },
                 engine = initialWorld.engine,
                 installedApps = listOf(railPkg to "铁路12306"),
                 openApp = { pkg, _ ->
@@ -548,6 +572,7 @@ class FourCoreTasksEndToEndTest {
                     reboundWorld.engine
                 },
             ),
+            dev.pocketagent.agent.runui.TaskRunLedger(clock = { initialWorld.now }),
         ).runInline()
 
         assertTrue("12306 lookup must succeed, got ${finished.status}", finished.status is TaskState.Succeeded)

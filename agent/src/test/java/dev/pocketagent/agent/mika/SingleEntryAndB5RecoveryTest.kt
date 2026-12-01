@@ -194,7 +194,7 @@ class SingleEntryAndB5RecoveryTest {
                 if (n <= 2) {
                     throw ModelError.Network(InterruptedIOException("transient drop #$n"))
                 }
-                return ModelReply(listOf(Part.Text("查询完成")), StopReason.EndTurn)
+                return ModelReply(listOf(Part.Text("查询完成")), StopReason.EndTurn, usage = null)
             }
         }
         val obs = Observation(
@@ -220,11 +220,10 @@ class SingleEntryAndB5RecoveryTest {
         val engine = buildEngine("t-b5", "com.MobileTicket", obs)
         val sandboxRoot = File(System.getProperty("java.io.tmpdir"), "mika-b5-${System.nanoTime()}").apply { mkdirs() }
         val dummyFolderFiles = object : com.wangzan101.mika.core.cap.sandbox.FolderFiles {
-            override fun list(folder: String, path: String, maxEntries: Int) =
-                com.wangzan101.mika.core.cap.sandbox.FolderListResult(emptyList(), false)
-            override fun read(folder: String, path: String, maxBytes: Int) =
-                error("unused")
-            override suspend fun write(folder: String, path: String, bytes: ByteArray, expectedSha256: String?) =
+            override fun list(path: String?) =
+                com.wangzan101.mika.core.cap.sandbox.FolderPage(emptyList(), truncated = false)
+            override fun read(path: String): ByteArray = error("unused")
+            override fun write(path: String, content: ByteArray, expectedHash: String?, append: Boolean): ByteArray =
                 error("unused")
         }
         val sandbox = MikaSandboxPortAdapter(folderFiles = dummyFolderFiles, workspaceRoot = sandboxRoot)
@@ -238,13 +237,17 @@ class SingleEntryAndB5RecoveryTest {
                     mode = "Auto",
                     displayId = 2,
                     approvals = "",
+                    taskRowId = 1L,
                     model = flakyModel,
+                    capabilities = MIKA_CAPABILITIES,
                     observe = { obs },
+                    bindsTo = { it.displayId == 2 },
                     engine = engine,
                     sandbox = sandbox,
                     vision = null,
                     visionEnabled = false,
                 ),
+                dev.pocketagent.agent.runui.TaskRunLedger(clock = { 1_000L }),
             ).runInline()
 
             assertTrue("third attempt must recover, got ${finished.status}", finished.status is com.wangzan101.mika.core.agent.TaskState.Succeeded)
@@ -272,7 +275,7 @@ class SingleEntryAndB5RecoveryTest {
             windows = emptyList(),
             elements = emptyList(),
         )
-        val tasks = mutableListOf(TaskMove.RootTask(taskId = 42, displayId = 0, pkg = "com.MobileTicket"))
+        val tasks = mutableListOf(TaskMove.RootTask(id = 42, displayId = 0, pkg = "com.MobileTicket"))
         val moved = mutableListOf<Int>()
         val guard = MikaHostGuard(
             displayId = 2,
@@ -283,8 +286,8 @@ class SingleEntryAndB5RecoveryTest {
             moveTask = { id ->
                 moved += id
                 tasks.clear()
-                tasks += TaskMove.RootTask(taskId = id, displayId = 2, pkg = "com.MobileTicket")
-                TaskMove.MoveOutcome.Moved
+                tasks += TaskMove.RootTask(id = id, displayId = 2, pkg = "com.MobileTicket")
+                TaskMove.MoveOutcome(taskId = id, toDisplayId = 2, refused = false, verified = true, error = null)
             },
             observe = { emptyBeforeLaunch },
             clock = { now },
