@@ -609,7 +609,9 @@ private val vdOnly = setOf(Need.Pairing, Need.Battery, Need.Overlay)
 fun IssueNotice(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = Modifier) {
     val t = tint
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
-    val top = blocking(missing).firstOrNull()
+    // U7 (tt 11-30): no screen lock blocks only the confirmation of a send, and the run says so then; as a standing
+    // amber bar over every chat it took a line of the screen for tasks that never send. Home's checklist keeps it.
+    val top = blocking(missing).firstOrNull { it != Need.Unlock }
     var shown by remember { mutableStateOf(top) }
     var fixed by remember { mutableStateOf(false) }
     LaunchedEffect(top) {

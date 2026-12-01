@@ -712,7 +712,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             if (!readyShown) IssueNotice(missing, fix, Modifier.padding(bottom = Space.s))
             NoticeStrips(notices + listOfNotNull(pageNotice?.let { dev.pocketagent.agent.SessionNotice(PAGE_NOTICE, dev.pocketagent.agent.SessionNoticeKind.COMMAND_NOT_DELIVERED, it) }),
                 onDismiss = { id -> if (id == PAGE_NOTICE) pageNotice = null else session.dismissNotice(id) },
-                onPair = { fix(Need.Pairing) }, onModel = { fix(Need.Model) }, onUndoMemory = undoMemory)
+                onPair = { fix(Need.Pairing) }, onModel = { fix(Need.Model) }, onUndoMemory = undoMemory,
+                onReviewSends = { session.reviewUnconfirmedSends() })
             NameAsk(!names.asked && !ui.started, onTell = { naming = true }, onSkip = names::skip)
             QueueTray(queued, onCancel = { session.cancelQueued(it) }, onClear = session::clearQueue,
                 onEdit = { q -> if (session.cancelQueued(q.id)) { draft = if (draft.isBlank()) q.text else draft + "\n" + q.text; runCatching { focus.requestFocus() } } })

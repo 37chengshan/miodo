@@ -10,7 +10,6 @@ package dev.pocketagent.agent
 object FixedTexts : Texts {
 
     override fun text(key: TextKey, vararg args: Any?): String = when (key) {
-        TextKey.AutoApproved -> "Approved automatically: to ${args.getOrNull(0)}"
         TextKey.LoopNotReady -> "I cannot drive ${args.getOrNull(0)} yet. Nothing was opened."
         TextKey.PlanReadyApp -> "Opening ${args.getOrNull(0)} and working through what is on screen."
         TextKey.LoopDone -> "Done: ${args.getOrNull(0)}"
@@ -174,7 +173,7 @@ object FixedTexts : Texts {
         TextKey.SendUnknown -> "I tapped send but couldn't confirm it arrived — please check."
         TextKey.SendNotSent -> "Not sent — the draft is still there, and I didn't retry."
         TextKey.SendUnconfirmed -> "I didn't see the message go out, so I'm not calling it sent — please check the conversation."
-        TextKey.SendRecoveryPending -> "An earlier message may already have been sent. Check the original conversation, then type “Review unconfirmed sends” to record what you found."
+        TextKey.SendRecoveryPending -> "An earlier message may already have been sent, but it wasn’t confirmed."
         TextKey.SendRecoveryConfirmed -> "When the screen came back I checked: the message did go out."
         TextKey.SendRecoveryNotSent -> "When the screen came back I checked: the message was not sent."
         TextKey.SendRecoveryUnknown -> "The screen came back, but I still cannot tell whether the message went out. Check the conversation."

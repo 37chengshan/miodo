@@ -38,7 +38,6 @@
     <string name="agent_demo_denied">好，这条消息没有发出去。</string>
     <string name="agent_blocked_app">「%1$s」是银行、支付或密码类应用，我不会在里面操作。</string>
     <string name="agent_loop_not_ready">我还不能操作%1$s。这次什么都没打开。</string>
-    <string name="agent_auto_approved">已自动批准：发给 %1$s</string>
     <string name="agent_loop_done">完成了：%1$s</string>
     <string name="agent_loop_ask">我需要你：%1$s</string>
     <string name="agent_loop_handed_back">我停下来了：%1$s</string>
@@ -302,7 +301,7 @@
     <string name="thinking_depth_saved">已更新思考深度。</string>
     <string name="thinking_depth_failed">无法保存思考深度。</string>
     <string name="attachment_resend">排队时添加的附件已不可用，请重新选择后发送。</string>
-    <string name="agent_send_recovery_pending">上一次有一条消息可能已经发出，但没能确认。先查看原对话，再输入“核对未确认发送”记录核对结果。</string>
+    <string name="agent_send_recovery_pending">上一次有一条消息可能已经发出，但没能确认。</string>
     <string name="agent_send_recovery_confirmed">画面回来后我看过了：那条消息确实已经发出。</string>
     <string name="agent_send_recovery_not_sent">画面回来后我看过了：那条消息没有发出去。</string>
     <string name="agent_send_recovery_unknown">画面回来了，但我还是无法确认那条消息有没有发出去。请先看对话。</string>

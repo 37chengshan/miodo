@@ -6379,7 +6379,8 @@ class EngineSession(
         notice(
             SessionNoticeKind.RESULT_UNKNOWN,
             texts.text(TextKey.SendRecoveryPending),
-            action = SessionNoticeAction.OPEN_APP,
+            // U7 (tt 11-30): the strip's own button starts the review; it used to ask the owner to type a command.
+            action = SessionNoticeAction.REVIEW_SENDS,
             dedupeKey = "recovery",
         )
     }
@@ -7703,9 +7704,9 @@ class EngineSession(
             // 完全放手: the engine approved the step itself. It is not "waiting" — nobody is being asked —
             // but the owner still reads what happened, and the step stays attributed to them.
             "agent-approval-auto" -> {
-                val to = payload.optString("to", plan?.to ?: "")
+                // U6 (tt 11-30): nobody was asked, so nothing is said. The line ("已自动批准：发给 com.jingdong…") came
+                // in a failure's strip and named a package for a tap that sent nothing.
                 mutable.update { it.copy(waiting = null, mood = Mood.Working) }
-                notice(SessionNoticeKind.TERMINAL_FAILED, texts.text(TextKey.AutoApproved, to), dedupeKey = "auto:${activeRunId ?: to}")
             }
             "agent-approval" -> {
                 // The engine names the package; the card names the app — the plan's, a stage's, or the launcher's

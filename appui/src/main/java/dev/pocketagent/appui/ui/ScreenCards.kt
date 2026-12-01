@@ -199,7 +199,7 @@ internal fun noticesToShow(all: List<SessionNotice>): List<SessionNotice> =
     all.sortedWith(compareByDescending<SessionNotice> { it.kind == SessionNoticeKind.RESULT_UNKNOWN }.thenByDescending { it.id }).take(2)
 
 @Composable
-fun NoticeStrips(notices: List<SessionNotice>, onDismiss: (Long) -> Unit, onPair: () -> Unit, onModel: () -> Unit, onUndoMemory: (() -> Unit)? = null) {
+fun NoticeStrips(notices: List<SessionNotice>, onDismiss: (Long) -> Unit, onPair: () -> Unit, onModel: () -> Unit, onUndoMemory: (() -> Unit)? = null, onReviewSends: () -> Unit = {}) {
     val t = tint
     val close = stringResource(R.string.notice_close)
     noticesToShow(notices).forEach { n ->
@@ -218,6 +218,7 @@ fun NoticeStrips(notices: List<SessionNotice>, onDismiss: (Long) -> Unit, onPair
                         val go = if (undo != null) R.string.memory_undo_action to undo else when (n.action) {
                             SessionNoticeAction.OPEN_PAIRING -> R.string.mode_pair to onPair
                             SessionNoticeAction.OPEN_MODEL_SETTINGS -> R.string.notice_model to onModel
+                            SessionNoticeAction.REVIEW_SENDS -> R.string.notice_review_sends to onReviewSends
                             else -> null
                         }
                         if (go != null) BasicText(stringResource(go.first), Modifier.heightIn(min = 48.dp).clickable(enabled = !leaving, role = Role.Button, onClick = go.second).padding(horizontal = 8.dp, vertical = 14.dp),

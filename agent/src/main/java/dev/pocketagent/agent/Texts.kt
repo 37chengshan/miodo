@@ -35,7 +35,6 @@ enum class TextKey {
      */
     PlanReadyApp,
     /** "Approved automatically: to %1$s" — hands-off approved a step nobody was asked about. */
-    AutoApproved,
     /**
      * "I don't work inside %1$s: banking, payment and password apps are off limits."
      *

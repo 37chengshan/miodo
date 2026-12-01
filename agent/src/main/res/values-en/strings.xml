@@ -38,7 +38,6 @@
     <string name="agent_demo_denied">OK, that message was not sent.</string>
     <string name="agent_blocked_app">“%1$s” is a banking, payment or password app — I don’t work inside it.</string>
     <string name="agent_loop_not_ready">I cannot drive %1$s yet. Nothing was opened.</string>
-    <string name="agent_auto_approved">Approved automatically: to %1$s</string>
     <string name="agent_loop_done">Done: %1$s</string>
     <string name="agent_loop_ask">I need you: %1$s</string>
     <string name="agent_loop_handed_back">I stopped: %1$s</string>
@@ -301,7 +300,7 @@
     <string name="thinking_depth_saved">Thinking depth updated.</string>
     <string name="thinking_depth_failed">Could not save thinking depth.</string>
     <string name="attachment_resend">The queued attachments are no longer available. Select them again and resend.</string>
-    <string name="agent_send_recovery_pending">An earlier message may already have been sent. Check the original conversation, then type “Review unconfirmed sends” to record what you found.</string>
+    <string name="agent_send_recovery_pending">An earlier message may already have been sent, but it wasn’t confirmed.</string>
     <string name="agent_send_recovery_confirmed">When the screen came back I checked: the message did go out.</string>
     <string name="agent_send_recovery_not_sent">When the screen came back I checked: the message was not sent.</string>
     <string name="agent_send_recovery_unknown">The screen came back, but I still cannot tell whether the message went out. Check the conversation.</string>

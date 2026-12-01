@@ -135,7 +135,6 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.RefusalNotInstalled -> R.string.agent_refusal_not_installed
         TextKey.RefusalNoLauncher -> R.string.agent_refusal_no_launcher
         TextKey.RefusalBlocked -> R.string.agent_refusal_blocked
-        TextKey.AutoApproved -> R.string.agent_auto_approved
         TextKey.Busy -> R.string.agent_busy
         TextKey.RetryWhileBusy -> R.string.agent_retry_while_busy
         TextKey.RetryNotYours -> R.string.agent_retry_not_yours

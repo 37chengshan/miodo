@@ -69,7 +69,7 @@ class SendRecoveryCardTest {
             val notice = session.notices.value.single()
             assertEquals(SessionNoticeKind.RESULT_UNKNOWN, notice.kind)
             assertEquals(FixedTexts.text(TextKey.SendRecoveryPending), notice.text)
-            assertEquals("the only action is looking at the app", SessionNoticeAction.OPEN_APP, notice.action)
+            assertEquals("the only action is the review", SessionNoticeAction.REVIEW_SENDS, notice.action)
             assertEquals("one card for all unknown sends", "recovery", notice.dedupeKey)
             assertFalse(
                 "a send that may have gone is never re-asked",

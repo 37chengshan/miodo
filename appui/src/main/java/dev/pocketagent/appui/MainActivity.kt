@@ -582,7 +582,7 @@ class MainActivity : ComponentActivity() {
                             onSettings = { settingsAtModel = false; settingsAtPairing = false; settings = true },
                             onSchedules = { drawer = false; schedules = true }) },
                     ) {
-                        CompositionLocalProvider(LocalCovered provides covered) { ChatPage(session, lang, onGalleryNext = if (gallery) ({ (session as FakeSession).next() }) else null, initialDraft = draft,
+                        CompositionLocalProvider(LocalCovered provides covered) { ChatPage(session, lang, onGalleryNext = if (gallery) ({ (session as FakeSession).next() }) else null, initialDraft = if (autoSend) "" else draft,
                             runProjection = runLedger,
                             onMenu = { chats.keep(session); drawer = true }, onNew = { if (session.started) requestNew() else hint = needsInput },
                             missing = missing, fix = fix) }
