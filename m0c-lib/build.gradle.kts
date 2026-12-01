@@ -77,7 +77,7 @@ val buildHelperDex by tasks.registering {
         val javac = File(System.getProperty("java.home"), "bin/javac")
         providers.exec {
             commandLine(
-                javac.absolutePath, "--release", "8", "-nowarn",
+                javac.absolutePath, "--release", "8", "-nowarn", "-encoding", "UTF-8",
                 "-classpath", androidJar.absolutePath,
                 "-d", classes.absolutePath,
             )
