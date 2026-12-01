@@ -32,14 +32,18 @@ class VisionAccess(
     private val planner: () -> ModelPair?,
     /** The seam a test replaces to see the credential, or to use a recording client. Production is [ProviderClients]. */
     private val create: (ModelSettings, PlannerCredential) -> ChatClient = { settings, credential ->
-        ProviderClients.create(settings, credential, VisionAsk.MAX_TOKENS)
+        ProviderClients.createForVision(settings, credential, VisionAsk.MAX_TOKENS)
     },
     private val timeoutMs: Long = VisionAsk.DEFAULT_TIMEOUT_MS,
 ) {
 
     sealed interface Resolution {
         /** A provider that can see, built into a callable ask. [label] is "provider/model", never a credential. */
-        class Ready(val label: String, val ask: (String, ByteArray) -> String) : Resolution {
+        class Ready(
+            val label: String,
+            val ask: (String, ByteArray) -> String,
+            val askWithSystem: ((system: String, prompt: String, image: ByteArray) -> String)? = null,
+        ) : Resolution {
             override fun toString(): String = "Ready($label)"
         }
 
@@ -70,9 +74,16 @@ class VisionAccess(
         }
         val client = runCatching { create(pair.settings, pair.key) }.getOrNull()
             ?: return Resolution.None(Reason.NO_KEY)
+        val visionAsk = VisionAsk(
+            client = client,
+            model = pair.settings.model,
+            timeoutMs = timeoutMs,
+            stream = ProviderClients.supportsStreaming(pair.settings),
+        )
         return Resolution.Ready(
             label = "${pair.settings.provider}/${pair.settings.model}",
-            ask = VisionAsk(client, pair.settings.model, timeoutMs)::ask,
+            ask = visionAsk::ask,
+            askWithSystem = visionAsk::ask,
         )
     }
 }
@@ -88,11 +99,15 @@ class VisionAsk(
     private val client: ChatClient,
     private val model: String,
     private val timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+    private val stream: Boolean = false,
 ) {
 
     /** An empty answer is [LlmError.Empty]: a model that said nothing did not answer "not found". */
-    fun ask(prompt: String, image: ByteArray): String {
-        val turn = client.start(request(prompt, image, model, timeoutMs)).await()
+    fun ask(prompt: String, image: ByteArray): String = ask(system = "", prompt = prompt, image = image)
+
+    /** Splits [system] into its own system message when non-blank so providers can reuse prompt cache. */
+    fun ask(system: String, prompt: String, image: ByteArray): String {
+        val turn = client.start(request(prompt, image, model, timeoutMs, stream = stream, system = system)).await()
         return turn.text?.trim()?.takeIf { it.isNotEmpty() } ?: throw LlmError.Empty()
     }
 
@@ -100,22 +115,39 @@ class VisionAsk(
         /** Plenty for one box or one yes/no. */
         const val MAX_TOKENS = 512
 
-        /** Per call; a locate makes two, so a slow provider can spend most of a step's allowance. */
-        const val DEFAULT_TIMEOUT_MS = 20_000L
+        /** Per call ceiling; streaming + `reasoning_effort: "none"` normally answers in 4-6 s, 35 s covers spikes. */
+        const val DEFAULT_TIMEOUT_MS = 35_000L
 
-        fun request(prompt: String, image: ByteArray, model: String, timeoutMs: Long): ChatRequest = ChatRequest(
+        fun request(
+            prompt: String,
+            image: ByteArray,
+            model: String,
+            timeoutMs: Long,
+            stream: Boolean = false,
+            system: String = "",
+        ): ChatRequest = ChatRequest(
             model = model,
-            messages = listOf(
-                Message.User(
-                    listOf(
-                        Part.Text(prompt),
-                        // Sent as captured (no second lossy step); the helper sends JPEG since 11-30, so name the bytes.
-                        Part.Image(image, mime = if (image.size >= 3 && image[0] == 0xFF.toByte() && image[1] == 0xD8.toByte()) "image/jpeg" else "image/png"),
+            messages = buildList {
+                if (system.isNotBlank()) add(Message.System(system.trim()))
+                add(
+                    Message.User(
+                        listOf(
+                            Part.Text(prompt),
+                            // Sent as captured (no second lossy step); the helper sends JPEG since 11-30, so name the bytes.
+                            Part.Image(
+                                image,
+                                mime = if (image.size >= 3 && image[0] == 0xFF.toByte() && image[1] == 0xD8.toByte()) {
+                                    "image/jpeg"
+                                } else {
+                                    "image/png"
+                                },
+                            ),
+                        ),
                     ),
-                ),
-            ),
+                )
+            },
             tools = emptyList(),
-            stream = false,
+            stream = stream,
             timeoutMs = timeoutMs,
         )
     }
@@ -140,7 +172,12 @@ internal fun visionAccessFor(
     return VisionAccess(
         planner = { binding?.let { resolved -> runCatching { snapshots.pairOf(resolved) }.getOrNull() } },
         create = create ?: { settings, credential ->
-            ProviderClients.create(settings, credential, VisionAsk.MAX_TOKENS)
+            ProviderClients.createForVision(
+                settings = settings,
+                apiKey = credential,
+                maxTokens = VisionAsk.MAX_TOKENS,
+                respectExplicitLevel = !snapshot.visionIsMain,
+            )
         },
     )
 }
