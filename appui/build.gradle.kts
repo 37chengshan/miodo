@@ -62,7 +62,10 @@ val verifyReleaseHasNoSeedKey by tasks.registering {
     val apkDir = layout.buildDirectory.dir("outputs/apk/release")
     val seedFile = layout.projectDirectory.file("seed-model.properties").asFile
     inputs.dir(apkDir).optional()
-    inputs.file(seedFile).optional()
+    // A missing seed file is the normal CI case. A file input would fail task validation before the task could
+    // log that it has nothing to check, so track presence and fingerprint as plain properties instead.
+    inputs.property("seedFile", seedFile.isFile)
+    inputs.property("seedFingerprint", if (seedFile.isFile) "${seedFile.length()}:${seedFile.lastModified()}" else "absent")
     // The guard's behaviour changes with the personal-package switch, so it must not be considered up-to-date
     // when the switch flips between two runs over the same APK directory.
     inputs.property("releaseSeedEnabled", releaseSeedEnabled)
