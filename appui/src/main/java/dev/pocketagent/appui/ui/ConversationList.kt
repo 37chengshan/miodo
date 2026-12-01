@@ -351,7 +351,7 @@ internal fun Conversation(
  * a wait said as a wait — then "思考了 Ns ›" over everything it reasoned, plan thought included.
  */
 @Composable
-private fun TaskStatusLine(
+internal fun TaskStatusLine(
     task: Row.Task,
     projected: TaskRunCard?,
     lead: Row.Thought?,

@@ -11,7 +11,7 @@
 | S2 | 主屏读屏在会动的页面上每次等满 8 s | bt：tapRef 30 s；总 133 s | 稳定判定要连续 3 次相同、无上限 | ✅ 模拟器 f0c17f14：133 s → 46 s（600 ms 上限只在 rootOnScreen 时生效）；**vivo 待复测** |
 | S3 | 无文字标签的控件拒绝点（京东搜索框） | jd2：`semantic_target_unlabeled` ×3；6 次 approval-auto | 无标签控件被判 UNKNOWN→要批准→批准后语义点击又因无标签拒绝，永远点不了；也是"已自动批准：发给京东"那句提示的来源 | 改：只有门控判为 UNKNOWN（无标签、周围无敏感词、非发送）时才按中心坐标点，发送/重叠发送词仍拒绝（UnlabeledTapPolicyTest）；**vivo 京东待验** |
 | S4 | 回答核查（verifier）多花 41 s，还多跑一轮 | vd1 trace：turn 7 第二条 durationMs=41235 | 点按后结果里已带新读屏，仍被算作"改了状态没重读"→ 请核查模型；核查模型思考很长 | ✅ 照 Mika 产品路径 reviewFinalAnswer=false。同任务 vd5→vd7：总 109 s → 56 s，LLM 87 → 48 s，8 → 5 步，没有核查轮 |
-| S5 | 模型思考过程是英文，直接显示在"Thinking"行 | 所有 trace 的 reasoning 都是英文 | 系统提示词是英文；principles.md 里加的规则不生效 | todo（要实测） |
+| S5 | 模型思考过程是英文，直接显示在"Thinking"行 | 所有 trace 的 reasoning 都是英文 | 系统提示词是英文；principles.md 里加的规则不生效 | ✅ 模型侧+UI 兜底（76386bd9 + 本次）。同一任务（查看字体大小，zh 语言）中文思考轮数：修前 lz0 0/12、lz1 0/9（只加英文语言行）→ 修后 lz2 9/15、lz3 4/6（runtime_state 末尾加一行用户语言写的"请用中文思考"）。模型仍会偶尔回到英文，所以实时行加兜底：思考文字不是 app 语言时改显示当前步骤，完整思考仍在"思考了 Ns"里。Compose 测试 LiveLineLanguageTest（zh）：修前实时行显示 "The seekbar has no value info." → 修后显示"查看 · 字体大小"，中文思考照常显示。虚拟屏真机画面待 T4 |
 | S6 | LLM 时间占大头：vd5 总 109 s，LLM 87 s；模型在设置页反复 phone_query/extract | vd5 mika-step | 每轮首 token 5–7 s（思考）；工具选择绕路 | todo（先量） |
 | S7 | find_visually 28–65 s | jd2 step 4 | 两次看图调用 + 两次截图（截图已修） | 待 vivo 复测 |
 | S8 | 模型看的图和点击坐标对不上（normalized vs pixel） | jd 运行的思考日志 | — | 待 vivo |
@@ -34,7 +34,7 @@
 | U10 | 任务结束后悬浮的头像+绿勾一直留在别的 App 上 | bt end.png（设置页右侧）；mn11（主屏，失败）end / +8 s / +15 s 三张都还挂着带红 "!" 的球 | 统一胶囊（CapsuleHost）收到"完成/失败"后没人再收起；旧胶囊的 FINISH_MS 收起在 Host 显示时被跳过 | ✅ publishFinish 后 1.8 s 收起（期间被展开或来了新任务则不收）；mn12 同一任务 end / +8 s / +15 s 三张都没有球 |
 | U11 | 首页自动弹键盘；分享草稿追加到旧草稿；语音键和发送键同位置 | vivo 11-30 | — | todo |
 | U12 | 头像错误角标压住卡片；通话 ASR 垃圾进历史 | vivo 11-30 | — | todo |
-| U13 | 模型边做边说的那句（"I'll open Settings first."）是英文，而且整个运行期都挂在卡片下面 | vd7 | 和 S5 同源：系统提示词英文 | todo（和 S5 一起） |
+| U13 | 模型边做边说的那句（"I'll open Settings first."）是英文，而且整个运行期都挂在卡片下面 | vd7 | 和 S5 同源：系统提示词英文 | 语言 ✅：lz2/lz3 旁白都是中文（"我先打开系统设置。"，各 1/1）；"一直挂着"要虚拟屏复看，待 T4 |
 | U14 | 未确认发送没有可读记录时，"核对"是死路：问答卡说"没有可读的核对记录"，点跳过又多一条提示，原提示永远消不掉 | 模拟器 11-30 23:32 截图 | 无记录的未确认发送只能跳过，不能标记"我看过了" | todo（要设计：保留防重发，但允许主人确认后收起） |
 | U15 | 回答的排版"看起来不行"（tt 12-01，拿 ChatGPT 在同一台 vivo 上的截图对比） | font0：同一段内容、模拟器调成 vivo 同样的 358dp 宽；haiku 对比 + 像素测量 | 字体本身一样（笔画中位宽都是 5px）；差在层级和表格：H2 18sp≈正文、表格有底色/外框/竖线、列表点是浅灰小点 | 模拟器 ✅ / vivo 待 tt 看（模拟器的拉丁字体和 vivo Sans 不同）。正文 16/25→17/26，段距 14→18dp；H1/H2/H3 20/18/17→24/22/18sp；表格去底色/外框/竖线，首列贴正文左缘（原来缩进 12dp）、列间距 20dp；列表 6dp 正文色实心点、文字缩进 26→32dp。font1 同内容实测：正文行距 26.1dp（ChatGPT 25.9）、H2 字形高 21dp（ChatGPT 20）、列表缩进 32.4dp（ChatGPT 32）；font1v：编号/嵌套圆环/复选框/引用内列表对齐正常 |
 
@@ -42,7 +42,8 @@
 
 | # | 问题 | 状态 |
 |---|---|---|
-| T1 | 改了 seed-model.properties 的 key 不会写进已有服务商，每次要手动粘贴 | todo |
+| T1 | 改了 seed-model.properties 的 key 不会写进已有服务商，每次要手动粘贴 | ✅ 8e4e3a5c：seedModel 每次启动都保证种子账户存在、带种子 key、是 main。新 AVD 新装：修前 plan-failed UNCONFIGURED（accounts=[]）→ 修后 accounts=1、main=种子模型，lz2/lz3 正常规划并跑完 |
+| T4 | 新 AVD（win-gpu miodo_pixel7，API 36）配不上对：无线调试已开（已允许此网络），点"使用配对码配对设备"后系统在 33027 起了配对服务，但 app 的 PairingPortFinder（NSD）一直没找到，通知停在"正在找手机的配对服务…"。在这之前，虚拟屏相关项（S5/U13 画面、U11/U12/U14）在新 AVD 上只能用前台模式或 Compose 测试 | todo |
 | T2 | 装包后无障碍被系统关掉，`settings put` 同值不会重绑 | ✅ 脚本改为先写 null 再写服务名 |
 | T3 | 模拟器虚拟屏：adb root 会让 transport-arm 拒绝（not_shell），要 unroot；模拟器 run_mode 曾是 Foreground | ✅ 已配对、Auto |
 
