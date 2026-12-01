@@ -323,7 +323,7 @@
     <string name="call_settings_appearance">Appearance</string>
     <string name="look_mode">Theme</string>
     <string name="look_mode_footer">Follow the system switches with the phone.</string>
-    <string name="look_follow_system">Follow the system</string>
+    <string name="look_follow_system">System</string>
     <string name="look_light">Light</string>
     <string name="look_dark">Dark</string>
     <string name="look_accent">Accent</string>

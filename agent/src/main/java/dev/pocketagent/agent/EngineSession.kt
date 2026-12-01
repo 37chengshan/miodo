@@ -6372,24 +6372,23 @@ class EngineSession(
 
     /** B4: the session-start card for sends that may have reached the screen without proof. */
     private fun publishPendingSendRecovery() {
-        sendRecovery.pending().forEach { key ->
-            // RESULT_UNKNOWN is the panel's own "must not be lost" kind and survives a conversation change; the
-            // action is "look at the app", never a retry, because the tap may already have happened.
-            notice(
-                SessionNoticeKind.RESULT_UNKNOWN,
-                texts.text(TextKey.SendRecoveryPending),
-                action = SessionNoticeAction.OPEN_APP,
-                dedupeKey = "recovery:$key",
-            )
-        }
-        sendRecovery.unrecoverablePending().forEach { bad ->
-            notice(
-                SessionNoticeKind.RESULT_UNKNOWN,
-                texts.text(TextKey.SendRecoveryPending),
-                action = SessionNoticeAction.OPEN_APP,
-                dedupeKey = "recovery:${bad.key}",
-            )
-        }
+        // tt 11-30: one card, not one identical card per unknown send — "Review unconfirmed sends" walks all of them.
+        if (sendRecovery.pending().isEmpty() && sendRecovery.unrecoverablePending().isEmpty()) return
+        // RESULT_UNKNOWN is the panel's own "must not be lost" kind and survives a conversation change; the
+        // action is "look at the app", never a retry, because the tap may already have happened.
+        notice(
+            SessionNoticeKind.RESULT_UNKNOWN,
+            texts.text(TextKey.SendRecoveryPending),
+            action = SessionNoticeAction.OPEN_APP,
+            dedupeKey = "recovery",
+        )
+    }
+
+    /** The single recovery card goes once no unknown send is left (each one is settled by the review). */
+    private fun clearRecoveryNoticeIfDone() {
+        val left = runCatching { sendRecovery.pending().isNotEmpty() || sendRecovery.unrecoverablePending().isNotEmpty() }
+            .getOrDefault(true)
+        if (!left) noticeFlow.update { list -> list.filterNot { it.dedupeKey == "recovery" } }
     }
 
     override fun reviewUnconfirmedSends() {
@@ -6416,7 +6415,7 @@ class EngineSession(
                 }
                 if (saved) {
                     pendingSendRescue.settled(bad.key)
-                    noticeFlow.update { list -> list.filterNot { it.dedupeKey == "recovery:${bad.key}" } }
+                    clearRecoveryNoticeIfDone()
                 }
                 notice(
                     SessionNoticeKind.SEND_RECOVERED,
@@ -6438,7 +6437,7 @@ class EngineSession(
             }
             if (saved) {
                 pendingSendRescue.settled(proof.draft.ledgerKey)
-                noticeFlow.update { list -> list.filterNot { it.dedupeKey == "recovery:${proof.draft.ledgerKey}" } }
+                clearRecoveryNoticeIfDone()
             }
             notice(SessionNoticeKind.SEND_RECOVERED, texts.text(
                 if (saved) TextKey.SendReviewSaved else TextKey.SendReviewKept,
@@ -6475,7 +6474,7 @@ class EngineSession(
                 DeliveryResult.Unknown -> TextKey.SendRecoveryUnknown
             }
             if (result != DeliveryResult.Unknown) {
-                noticeFlow.update { list -> list.filterNot { it.dedupeKey == "recovery:$key" } }
+                clearRecoveryNoticeIfDone()
             }
             notice(
                 SessionNoticeKind.SEND_RECOVERED, texts.text(text),

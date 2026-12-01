@@ -113,17 +113,21 @@ object Chrome {
      */
     private val isDark: Boolean @Composable get() = glassPalette.isDark || dev.pocketagent.appui.ui.LocalTint.current.dark
     // tt 11-23: the chrome over the chat is xiaopiao's tuned glass, unchanged (messages now scroll under it).
-    val film: Color @Composable get() = if (isDark) Color(0xFF2C2C2E).copy(alpha = 0.58f) else Color.White.copy(alpha = 0.82f)
+    // tt 11-30: 0.82 (prod-1130) turned the pill into a white card and hid the glass. Back to a tint: contrast on an
+    // empty page comes from the backdrop grade (light brightness 0 lifts the #EDEFF3 page under the pane to white),
+    // so text scrolling underneath still shows through and bends at the lens.
+    val film: Color @Composable get() = if (isDark) Color(0xFF2C2C2E).copy(alpha = 0.36f) else Color.White.copy(alpha = 0.30f)
     /** The lit inner edge every chrome capsule had before (invisible on white, reads as glass over content). */
-    val innerRim: Color @Composable get() = Color.White.copy(alpha = if (isDark) 0.22f else 0.70f)
+    val innerRim: Color @Composable get() = Color.White.copy(alpha = if (isDark) 0.22f else 0.55f)
     /** Ambient halo colour ([liquidGlass]'s rim) — light only; dark separates by its hairline instead. */
-    val halo: Color @Composable get() = Color.Black.copy(alpha = if (isDark) 0f else 0.07f)
-    val haloRadius: Dp @Composable get() = if (isDark) 0.dp else 12.dp
+    // tt 11-30: no halo — it read as a grey ring around the composer and the bar buttons. The hairline is the edge.
+    val halo: Color @Composable get() = Color.Transparent
+    val haloRadius: Dp @Composable get() = 0.dp
     /** Hairline micro-border on both light and dark glass surfaces for clear separation. */
     @Composable
     fun Modifier.chromeEdge(shape: Shape): Modifier =
         if (isDark) this.border(0.5.dp, Color.White.copy(alpha = 0.14f), shape)
-        else this.border(0.5.dp, Color.Black.copy(alpha = 0.08f), shape)
+        else this.border(0.5.dp, Color.Black.copy(alpha = 0.06f), shape)
 }
 
 @Composable

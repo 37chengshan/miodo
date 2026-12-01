@@ -12,3 +12,6 @@ m0/t9a/.venv/
 art/ref/
 art/mascot/
 appui/seed-model.properties
+# tt 11-30: capture suite recordings hold chats/orders
+loop/evidence/capture-*/
+loop/evidence/vivo-1130/

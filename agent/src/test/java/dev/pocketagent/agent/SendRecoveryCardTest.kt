@@ -70,7 +70,7 @@ class SendRecoveryCardTest {
             assertEquals(SessionNoticeKind.RESULT_UNKNOWN, notice.kind)
             assertEquals(FixedTexts.text(TextKey.SendRecoveryPending), notice.text)
             assertEquals("the only action is looking at the app", SessionNoticeAction.OPEN_APP, notice.action)
-            assertEquals("recovery:${send.ledgerKey}", notice.dedupeKey)
+            assertEquals("one card for all unknown sends", "recovery", notice.dedupeKey)
             assertFalse(
                 "a send that may have gone is never re-asked",
                 session.notices.value.any { it.action == SessionNoticeAction.RETRY_COMMAND },
