@@ -207,6 +207,13 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
 
         Section(stringResource(R.string.settings_section_model)) {
             val mainAccount = models.account(models.roles.main?.accountId)
+            val searchBackend = remember(models) {
+                runCatching {
+                    dev.pocketagent.agent.mika.capabilities.MikaWebSearch.activeBackend(
+                        dev.pocketagent.model.ModelStorage.secrets(ctx),
+                    )
+                }.getOrDefault(dev.pocketagent.agent.mika.capabilities.SearchBackend.Free)
+            }
             SettingRow(
                 stringResource(R.string.ma_role_main),
                 value = models.roles.main?.modelId?.takeIf { modelReady } ?: stringResource(R.string.settings_no_key),
@@ -222,9 +229,9 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
                     models.roles.mainFallbacks.size.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.ma_fallback_count, it, it) },
                 ).joinToString(" · "),
                 leading = { ProviderTile(mainAccount?.providerId, mainAccount?.name, dim = !modelReady) },
-                last = true,
                 onClick = { go(SettingsPage.Model) },
             )
+            WebSearchStatusRow(backend = searchBackend, last = true)
         }
 
         Section(stringResource(R.string.ma_section_phone)) {
@@ -312,6 +319,24 @@ internal fun compactCount(n: Int): String = when {
 }
 
 /** The settings page's first card (Figma A): the mascot, whether it can work, and today's three numbers. */
+@Composable
+internal fun WebSearchStatusRow(
+    backend: dev.pocketagent.agent.mika.capabilities.SearchBackend,
+    last: Boolean = true,
+) {
+    val isDeepSeek = backend == dev.pocketagent.agent.mika.capabilities.SearchBackend.DeepSeek
+    SettingRow(
+        title = stringResource(R.string.settings_web_search),
+        value = stringResource(if (isDeepSeek) R.string.settings_web_search_deepseek else R.string.settings_web_search_free),
+        sub = stringResource(if (isDeepSeek) R.string.settings_web_search_deepseek_sub else R.string.settings_web_search_free_sub),
+        icon = Glyph.Search,
+        iconTone = IconTone.Gray,
+        chevron = false,
+        last = last,
+        onClick = null,
+    )
+}
+
 @Composable
 private fun StatusCard(title: String, sub: String, ready: Boolean, tiles: List<Pair<String, String>>, onProfile: () -> Unit, onClick: () -> Unit) {
     val t = tint

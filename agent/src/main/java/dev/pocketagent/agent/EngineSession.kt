@@ -4267,7 +4267,9 @@ class EngineSession(
                     memory = mikaMemoryText,
                     memoryStore = mikaMemoryStore,
                     runRecords = mikaRunRecords,
-                    webSearch = dev.pocketagent.agent.mika.capabilities.MikaWebSearch.default(),
+                    webSearch = dev.pocketagent.agent.mika.capabilities.MikaWebSearch.forSecrets(
+                        dev.pocketagent.model.ModelStorage.secrets(context),
+                    ),
                     defaultSmsPackage = { currentDefaultSmsPkg() },
                     androidContext = context.applicationContext,
                     onStageTimingLog = onStageTimingLog,

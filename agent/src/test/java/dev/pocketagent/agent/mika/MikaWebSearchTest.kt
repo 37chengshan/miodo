@@ -13,6 +13,10 @@ import com.wangzan101.mika.core.model.ToolSpec
 import com.wangzan101.mika.core.search.WebSearchResult
 import dev.pocketagent.agent.mika.capabilities.MikaCapabilityRegistry
 import dev.pocketagent.agent.mika.capabilities.MikaWebSearch
+import dev.pocketagent.agent.mika.capabilities.SearchBackend
+import dev.pocketagent.secrets.AesGcmCrypto
+import dev.pocketagent.secrets.MemoryKeyValueStore
+import dev.pocketagent.secrets.SecretStore
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
@@ -272,8 +276,112 @@ class MikaWebSearchTest {
 
         val engineSession = File("src/main/java/dev/pocketagent/agent/EngineSession.kt").readText()
         assertTrue(
-            "production EngineSession wires MikaWebSearch.default() into MikaRun.Options",
-            engineSession.contains("webSearch = dev.pocketagent.agent.mika.capabilities.MikaWebSearch.default()"),
+            "production EngineSession wires MikaWebSearch.forSecrets(...) into MikaRun.Options",
+            engineSession.contains("webSearch = dev.pocketagent.agent.mika.capabilities.MikaWebSearch.forSecrets("),
         )
+    }
+
+    @Test
+    fun deepSeekSearchIsPrimaryWhenKeyPresentAndFallsBackToYouThenWikipedia() = runBlocking {
+        val dsCalls = AtomicInteger(0)
+        val youCalls = AtomicInteger(0)
+        var lastAuth: String? = null
+        var lastBody: String? = null
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/ds") -> {
+                        val n = dsCalls.incrementAndGet()
+                        lastAuth = request.getHeader("Authorization")
+                        lastBody = request.body.readUtf8()
+                        if (n == 1) {
+                            MockResponse()
+                                .setResponseCode(200)
+                                .addHeader("Content-Type", "application/json")
+                                .setBody(
+                                    """
+                                    {
+                                      "results": [
+                                        {
+                                          "title": "苹果 M6 Mac mini 跑分曝光",
+                                          "url": "https://www.ithome.com/1/002/849.htm",
+                                          "summary": "单核较 M4 高 24%、多核高 48%"
+                                        }
+                                      ]
+                                    }
+                                    """.trimIndent(),
+                                )
+                        } else {
+                            MockResponse().setResponseCode(503).setBody("down")
+                        }
+                    }
+                    path.startsWith("/you") -> {
+                        youCalls.incrementAndGet()
+                        MockResponse()
+                            .setResponseCode(200)
+                            .addHeader("Content-Type", "application/json")
+                            .setBody(
+                                """
+                                {
+                                  "results": {
+                                    "web": [
+                                      {
+                                        "title": "You fallback result",
+                                        "url": "https://example.com/you-fallback",
+                                        "description": "fallback snippet"
+                                      }
+                                    ]
+                                  }
+                                }
+                                """.trimIndent(),
+                            )
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val search = MikaWebSearch.createDefault(
+            client = OkHttpClient(),
+            searchKey = "sk-ds-test-key",
+            deepSeekUrl = server.url("/ds"),
+            youUrl = server.url("/you"),
+            zhWikiApi = server.url("/zh-wiki"),
+            enWikiApi = server.url("/en-wiki"),
+            sleepMs = {},
+        )
+
+        // 1. DeepSeek succeeds as primary without touching You.com.
+        val first = search.search("Mac mini M4/M6 性能评测", 5) as WebSearchResult.Success
+        assertEquals("苹果 M6 Mac mini 跑分曝光", first.hits.single().title)
+        assertEquals("Bearer sk-ds-test-key", lastAuth)
+        assertTrue(lastBody.orEmpty().contains("\"need_content\":false"))
+        assertEquals(1, dsCalls.get())
+        assertEquals(0, youCalls.get())
+
+        // 2. When DeepSeek fails (after retry), seamlessly falls back to You.com.
+        val second = search.search("另一个查询触发降级", 3) as WebSearchResult.Success
+        assertEquals("You fallback result", second.hits.single().title)
+        assertEquals(3, dsCalls.get()) // 1 initial success + 2 attempts (1 + 1 retry) for second query
+        assertEquals(1, youCalls.get())
+    }
+
+    @Test
+    fun searchKeyResolutionPrefersDedicatedSearchSlotThenFallsBackToAsrSlot() {
+        val secrets = SecretStore(MemoryKeyValueStore(), AesGcmCrypto())
+        assertEquals(null, MikaWebSearch.resolveSearchKey(secrets))
+        assertEquals(SearchBackend.Free, MikaWebSearch.activeBackend(secrets))
+
+        // Only ASR DeepSeek key present -> reused for search (tt 12-01).
+        secrets.put(SecretStore.ASR, "sk-asr-deepseek")
+        assertEquals("sk-asr-deepseek", MikaWebSearch.resolveSearchKey(secrets))
+        assertEquals(SearchBackend.DeepSeek, MikaWebSearch.activeBackend(secrets))
+
+        // Dedicated SEARCH key takes precedence over ASR key.
+        secrets.put(SecretStore.SEARCH, "sk-dedicated-search")
+        assertEquals("sk-dedicated-search", MikaWebSearch.resolveSearchKey(secrets))
+        assertEquals(SearchBackend.DeepSeek, MikaWebSearch.activeBackend(secrets))
     }
 }
