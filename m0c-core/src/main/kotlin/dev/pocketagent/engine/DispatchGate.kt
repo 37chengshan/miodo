@@ -273,11 +273,18 @@ internal class DispatchGate(
             isPixelTargetUnoccluded(request, fallbackObservation)
         val approvedPixelSend = isWeChatOcrPixel &&
             (request.target.displayId > MAIN_DISPLAY_ID || mainDisplayAuthorized)
+        val unlabeledTapAllowed = approval != null &&
+            approval.contract is dev.pocketagent.contracts.ApprovalContract.GenericSensitiveAction &&
+            !approval.isSend &&
+            !approval.requiresHumanConfirmation &&
+            request.params is dev.pocketagent.contracts.ActionParams.Tap &&
+            SensitivityRules.classify(request, fallbackObservation) == SensitivityReason.UNKNOWN
         val policy = InputPolicy(
             allowReinjectOnMissingAck = mutations.allowReinjectOnMissingAck,
             // Proven WeChat OCR send: allowed on bound virtual display, or on main display only when
             // strong owner confirmation and unoccluded foreground window both hold.
             approvedPixelSend = approvedPixelSend,
+            unlabeledTapAllowed = unlabeledTapAllowed,
         )
         try {
             journal.record(

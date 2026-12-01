@@ -129,6 +129,13 @@ data class InputPolicy(
     val allowReinjectOnMissingAck: Boolean = false,
     /** Set only by DispatchGate from a fresh OCR send target and successful owner approval. */
     val approvedPixelSend: Boolean = false,
+    /**
+     * Set only by DispatchGate: the approval was needed solely because the target is unlabeled and nothing sensitive
+     * is on or around it (`SensitivityReason.UNKNOWN`, generic contract, not a send). Such a target has no label for
+     * a semantic click to bind, so without this it could never be tapped at all (JD's search box, tt 11-30). Sends,
+     * submit words and anything overlapping them keep the semantic-click-only rule.
+     */
+    val unlabeledTapAllowed: Boolean = false,
 )
 
 /**
