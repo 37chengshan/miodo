@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -71,16 +72,17 @@ internal fun MarkdownReply(raw: String, streaming: Boolean, modifier: Modifier =
 
 @Composable
 private fun MdBlocks(blocks: List<MdBlock>, modifier: Modifier = Modifier, depth: Int = 0, containerGround: Color = tint.page) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(if (depth == 0) 14.dp else 8.dp)) {
+    // ChatGPT reference on the vivo (tt 12-01): about one line between paragraphs, more above a heading.
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(if (depth == 0) 18.dp else 8.dp)) {
         blocks.forEachIndexed { index, b ->
-            val topHeadingGap = if (depth == 0 && index > 0 && b is MdBlock.Heading) Modifier.padding(top = 4.dp) else Modifier
+            val topHeadingGap = if (depth == 0 && index > 0 && b is MdBlock.Heading) Modifier.padding(top = 8.dp) else Modifier
             Box(topHeadingGap) { MdBlockView(b, depth, containerGround) }
         }
     }
 }
 
-// Reading type: 16sp on a 25sp line (ratio 1.56x >= 1.4x) in a soft near-black, so a long reply reads cleanly.
-private val bodyStyle @Composable get() = TextStyle(color = tint.greetingInk, fontSize = 16.sp, lineHeight = 25.sp)
+// Reading type: 17sp on a 26sp line (1.53x) in a soft near-black, as ChatGPT sets it on the same vivo (tt 12-01).
+private val bodyStyle @Composable get() = TextStyle(color = tint.greetingInk, fontSize = 17.sp, lineHeight = 26.sp)
 
 @Composable
 private fun MdBlockView(b: MdBlock, depth: Int, containerGround: Color) {
@@ -88,8 +90,9 @@ private fun MdBlockView(b: MdBlock, depth: Int, containerGround: Color) {
     when (b) {
         is MdBlock.Para -> BasicText(spans(b.spans), style = bodyStyle)
         is MdBlock.Heading -> BasicText(spans(b.spans), style = bodyStyle.copy(
-            fontSize = when (b.level) { 1 -> 20.sp; 2 -> 18.sp; 3 -> 17.sp; else -> 16.sp },
-            lineHeight = when (b.level) { 1 -> 28.sp; 2 -> 26.sp; 3 -> 25.sp; else -> 24.sp },
+            // A level-2 heading at 1.3x body, as the reference: at 18sp it read as bold body text (tt 12-01).
+            fontSize = when (b.level) { 1 -> 24.sp; 2 -> 22.sp; 3 -> 18.sp; else -> 17.sp },
+            lineHeight = when (b.level) { 1 -> 32.sp; 2 -> 30.sp; 3 -> 26.sp; else -> 26.sp },
             fontWeight = FontWeight.Bold,
         ))
         is MdBlock.Code -> {
@@ -118,13 +121,16 @@ private fun MdBlockView(b: MdBlock, depth: Int, containerGround: Color) {
                 MdBlocks(b.blocks, Modifier.padding(start = 12.dp), depth, containerGround)
             }
         }
-        is MdBlock.ListBlock -> Column(
-            Modifier.padding(start = if (depth == 0) 4.dp else 2.dp),
-            verticalArrangement = Arrangement.spacedBy(if (b.tight) 6.dp else 10.dp),
-        ) {
+        is MdBlock.ListBlock -> {
+          // Bullets: a 6dp disc in the text's ink 12dp in, text at 32dp — the old grey "•" was too faint to read as a list (tt 12-01).
+          val bullets = b.start == null
+          Column(
+            Modifier.padding(start = if (depth > 0) 2.dp else if (bullets) 12.dp else 4.dp),
+            verticalArrangement = Arrangement.spacedBy(if (b.tight) 4.dp else 10.dp),
+          ) {
             b.items.forEachIndexed { i, item ->
                 val taskChecked = b.checked.getOrNull(i)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                Row(horizontalArrangement = Arrangement.spacedBy(if (bullets && taskChecked == null) 14.dp else 8.dp), verticalAlignment = Alignment.Top) {
                     if (taskChecked != null) {
                         val boxShape = RoundedCornerShape(4.dp)
                         Box(
@@ -137,14 +143,17 @@ private fun MdBlockView(b: MdBlock, depth: Int, containerGround: Color) {
                         ) {
                             if (taskChecked) GlyphIcon(Glyph.Check, Color.White, size = 10.dp, weight = IconStroke.bold)
                         }
+                    } else if (b.start != null) {
+                        BasicText("${b.start + i}.", Modifier.widthIn(min = 24.dp), style = bodyStyle.copy(color = t.label, fontFeatureSettings = "tnum"))
                     } else {
-                        val mark = b.start?.let { "${it + i}." } ?: if (depth == 0) "•" else "◦"
-                        BasicText(mark, Modifier.widthIn(min = if (b.start != null) 24.dp else 14.dp),
-                            style = bodyStyle.copy(color = t.secondaryLabel, fontFeatureSettings = "tnum"))
+                        // Centred on the first 26dp line; a nested list gets a ring.
+                        Box(Modifier.padding(top = 10.dp).size(6.dp).clip(CircleShape)
+                            .then(if (depth == 0) Modifier.background(t.label) else Modifier.border(1.dp, t.label, CircleShape)))
                     }
                     MdBlocks(item, Modifier.weight(1f, fill = false), depth + 1, containerGround)
                 }
             }
+          }
         }
         is MdBlock.Table -> MdTable(b, containerGround)
         MdBlock.Rule -> Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(0.5.dp).background(t.line))
@@ -152,7 +161,8 @@ private fun MdBlockView(b: MdBlock, depth: Int, containerGround: Color) {
 }
 
 /**
- * A GFM table: header on a tinted row, hairlines between rows, columns as wide as their widest cell (measured, not
+ * A GFM table, open as in the ChatGPT reference (tt 12-01): no frame, fill or column rules — a semibold header and
+ * hairlines between rows on the page itself, the first column on the text's edge; columns as wide as their widest cell (measured, not
  * guessed from character counts, so Chinese and Latin both fit) up to a cap; a wide table scrolls sideways.
  */
 @Composable
@@ -162,13 +172,12 @@ private fun MdTable(b: MdBlock.Table, containerGround: Color = tint.page) {
     val density = LocalDensity.current
     val style = bodyStyle.copy(fontSize = IosType.subheadline, lineHeight = 21.sp)
     val head = style.copy(fontWeight = FontWeight.SemiBold, color = t.label)
-    val pad = 12.dp
     val widths: List<Dp> = remember(b, style) {
         (0 until b.columns).map { c ->
             val cells = listOf(spansPlain(b.header[c]) to head) + b.rows.map { spansPlain(it[c]) to style }
             val px = cells.maxOf { (s, st) -> measurer.measure(s, st, softWrap = false).size.width }
-            // +2dp: the column hairline (0.5dp) and px→dp rounding no longer push the last glyph ("°") onto a new line (UIREVIEW3).
-            with(density) { px.toDp() + pad * 2 + 2.dp }.coerceIn(56.dp, 240.dp)
+            // +2dp: px→dp rounding no longer pushes the last glyph ("°") onto a new line (UIREVIEW3).
+            with(density) { px.toDp() + cellPads(c, b.columns) + 2.dp }.coerceIn(56.dp, 240.dp)
         }
     }
     // A column never narrows below its longest unbreakable word (device walk 11-28: "Temperamen / t"); CJK breaks per character.
@@ -177,13 +186,10 @@ private fun MdTable(b: MdBlock.Table, containerGround: Color = tint.page) {
             val cells = listOf(spansPlain(b.header[c]) to head) + b.rows.map { spansPlain(it[c]) to style }
             val px = cells.maxOf { (s, st) -> unbreakable(s).maxOfOrNull { measurer.measure(it, st, softWrap = false).size.width } ?: 0 }
             // Capped: a run longer than this (a URL, a long identifier) may still break rather than push the table off-screen.
-            with(density) { px.toDp() + pad * 2 }.coerceAtMost(140.dp)
+            with(density) { px.toDp() + cellPads(c, b.columns) }.coerceAtMost(140.dp)
         }
     }
-    val shape = RoundedCornerShape(Radius.image)
-    val tableHeadBg = if (t.dark) Color(0xFF232730) else Color(0xFFE5E8EE)
-    val tableRowBg = if (t.dark) Color(0xFF161920) else Color.White.copy(alpha = 0.72f)
-    val tableBorder = if (t.dark) Color.White.copy(alpha = 0.14f) else t.line
+    val rule = if (t.dark) Color.White.copy(alpha = 0.14f) else t.line
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
     // Fit the bubble first (device walk 11-28: a third column sat off-screen with nothing saying it was there): cap
     // the widest columns, which then wrap, so the whole table shows; only a table that cannot fit even at a readable
@@ -193,10 +199,10 @@ private fun MdTable(b: MdBlock.Table, containerGround: Color = tint.page) {
     val sc = rememberScrollState()
     Box(Modifier.fadeEnd(sc, containerGround)) {
     Box(Modifier.horizontalScroll(sc)) {
-        Column(Modifier.clip(shape).background(tableRowBg).border(0.5.dp, tableBorder, shape)) {
-            TableRow(b.header, widths, b.align, head, Modifier.background(tableHeadBg))
+        Column {
+            TableRow(b.header, widths, b.align, head)
             b.rows.forEach { r ->
-                Box(Modifier.width(widths.fold(0.dp) { a, w -> a + w }).height(0.5.dp).background(tableBorder))
+                Box(Modifier.width(widths.fold(0.dp) { a, w -> a + w }).height(0.5.dp).background(rule))
                 TableRow(r, widths, b.align, style)
             }
         }
@@ -257,13 +263,18 @@ private val unbreakableRun = Regex("[$CJK]|[^\\s$CJK/-]*[/-]|[^\\s$CJK/-]+")
 /** The runs a line break should not split: a Latin word whole (a break may follow "/" or "-"), a CJK character or mark alone. */
 internal fun unbreakable(s: String): List<String> = unbreakableRun.findAll(s).map { it.value }.toList()
 
+/** Half the gutter between columns; the first column starts on the text's edge and the last ends on it. */
+private val HALF_GUTTER = 10.dp
+private fun cellPads(c: Int, columns: Int): Dp = (if (c > 0) HALF_GUTTER else 0.dp) + (if (c < columns - 1) HALF_GUTTER else 0.dp)
+
 @Composable
-private fun TableRow(cells: List<List<MdSpan>>, widths: List<Dp>, align: List<MdAlign>, style: TextStyle, modifier: Modifier = Modifier) {
-    Row(modifier.height(IntrinsicSize.Min)) {
+private fun TableRow(cells: List<List<MdSpan>>, widths: List<Dp>, align: List<MdAlign>, style: TextStyle) {
+    Row {
         cells.forEachIndexed { c, s ->
-            // A hairline between columns: wrapped cells no longer run into the next column's words (Gemini UI P1-7).
-            if (c > 0) Box(Modifier.width(0.5.dp).fillMaxHeight().background(tint.line))
-            BasicText(spans(s), Modifier.width(widths[c] - if (c > 0) 0.5.dp else 0.dp).padding(horizontal = 12.dp, vertical = 9.dp), style = style.copy(
+            // A 20dp gutter keeps wrapped cells off the next column's words without a rule between them (Gemini UI P1-7).
+            BasicText(spans(s), Modifier.width(widths[c]).padding(
+                start = if (c > 0) HALF_GUTTER else 0.dp, end = if (c < cells.size - 1) HALF_GUTTER else 0.dp, top = 11.dp, bottom = 11.dp,
+            ), style = style.copy(
                 textAlign = when (align.getOrNull(c)) { MdAlign.Center -> TextAlign.Center; MdAlign.Right -> TextAlign.End; else -> TextAlign.Start },
             ))
         }

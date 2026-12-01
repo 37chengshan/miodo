@@ -282,7 +282,7 @@ internal fun Bubble(
                             .padding(horizontal = if (outgoing) 14.dp else 4.dp, vertical = if (outgoing) 10.dp else 2.dp)
                         // Figma A (tt 11-28): the agent's reply is Markdown — lists, tables, code, links; yours stays plain.
                         if (outgoing) BasicText(AnnotatedString(text), chrome,
-                            style = TextStyle(color = t.greetingInk, fontSize = 16.sp, lineHeight = 25.sp))
+                            style = TextStyle(color = t.greetingInk, fontSize = 17.sp, lineHeight = 26.sp))
                         else MarkdownReply(text, streaming, chrome, containerGround = t.page)
                     }
                 }
