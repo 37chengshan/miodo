@@ -35,16 +35,16 @@ class F2SettingsAndMascotTest {
     }
 
     @Test
-    fun mascotAssetsSlimmedToMiodoWithSafeFallback() {
+    fun allFourMascotCharactersStayBundled() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         assertEquals(MascotCharacter.Maple, MascotCharacter.of("kitsu"))
         assertEquals(MascotCharacter.Momo, MascotCharacter.of("unknown-id"))
 
         val available = MascotLook.available(ctx)
         assertTrue("Primary miodo character must remain bundled", MascotCharacter.Momo in available)
-        assertFalse("Redundant kitsu assets must be removed", MascotCharacter.Maple in available)
-        assertFalse("Redundant kuma assets must be removed", MascotCharacter.Cocoa in available)
-        assertFalse("Redundant usagi assets must be removed", MascotCharacter.Berry in available)
+        assertTrue("Maple (kitsu) is selectable", MascotCharacter.Maple in available)
+        assertTrue("Cocoa (kuma) is selectable", MascotCharacter.Cocoa in available)
+        assertTrue("Berry (usagi) is selectable", MascotCharacter.Berry in available)
 
         assertTrue(MascotClip.usesHardwareSurface())
         // Verify miodo asset files remain loadable on every state via fallback chain

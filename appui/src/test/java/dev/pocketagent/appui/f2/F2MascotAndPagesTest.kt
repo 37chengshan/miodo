@@ -41,11 +41,11 @@ class F2MascotAndPagesTest {
     }
 
     @Test
-    fun slimmedMascotAssetsKeepOnlyMiodoAndFallbackSafely() {
+    fun allFourCharactersShipAndMissingAssetsFallBackToMiodo() {
         val assetRoot = File("src/main/assets/mascot")
         if (assetRoot.isDirectory) {
             val dirs = assetRoot.listFiles()?.filter { it.isDirectory }?.map { it.name }.orEmpty()
-            assertEquals(listOf("miodo"), dirs)
+            assertEquals(listOf("kitsu", "kuma", "miodo", "usagi"), dirs.sorted())
         }
 
         val miodoOnly = setOf("mascot/miodo/idle.mp4", "mascot/miodo/wave.mp4")
@@ -54,11 +54,8 @@ class F2MascotAndPagesTest {
         assertEquals("mascot/miodo/idle.mp4", mascotDir(MascotCharacter.Berry, MascotState.Waiting) { it in miodoOnly })
         assertEquals(MascotCharacter.Momo, MascotCharacter.of("kitsu_removed"))
 
-        // Even if legacy prefs stored "kitsu", MascotLook.available only lists Miodo when assets are slimmed.
-        ctx.getSharedPreferences("pocket_agent_look", Context.MODE_PRIVATE)
-            .edit().putString("character", "kitsu").commit()
-        val avail = MascotLook.available(ctx)
-        assertTrue(avail.all { it == MascotCharacter.Momo })
+        // Momo/Berry/Maple/Cocoa are all bundled and selectable (tt 11-23).
+        assertEquals(MascotCharacter.entries.toSet(), MascotLook.available(ctx).toSet())
     }
 
     @Test
