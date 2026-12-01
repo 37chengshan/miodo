@@ -82,7 +82,9 @@ val buildHelperDex by tasks.registering {
             ?: error("javac not found in ${System.getProperty("java.home")}")
         providers.exec {
             commandLine(
-                javac.absolutePath, "--release", "8", "-nowarn",
+                // UTF-8 explicitly: the helper comments are UTF-8, but a Windows javac defaults to the system
+                // charset (GBK here) and then refuses the source as unmappable.
+                javac.absolutePath, "--release", "8", "-encoding", "UTF-8", "-nowarn",
                 "-classpath", androidJar.absolutePath,
                 "-d", classes.absolutePath,
             )
