@@ -31,6 +31,7 @@ class MikaCapabilityRegistry(private val capabilities: List<MikaCapability>) {
         )
         val FOLDERS = MikaCapability("folders", setOf("list_folder_files", "read_file", "write_file"))
         val BROWSER = MikaCapability("browser", setOf("phone_open_link", "phone_share_text"))
+        val WEB_SEARCH = MikaCapability("web_search", setOf("web_search"))
         val ATTACHMENTS = MikaCapability("attachments", emptySet(), promptOnly = true)
         val ROUTINES = MikaCapability("routines", emptySet(), promptOnly = true)
 
