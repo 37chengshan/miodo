@@ -1,7 +1,7 @@
 // Standalone M0-D spike build: hand-written OkHttp ChatClient against the shared conformance oracle.
 // Run from the repo root:  ./gradlew -p m0/llm/jvm/okhttp test
 plugins {
-    kotlin("jvm") version "2.3.0"
+    kotlin("jvm") version "2.4.21"
 }
 
 kotlin {
@@ -19,6 +19,9 @@ sourceSets {
     }
 }
 
+// Deliberately kept on 4.x: the OkHttp 5 compatibility MockWebServer fails the oracle's `tls-self-signed`
+// case (the client resolves localhost to IPv6 and the server does not listen there). Revisit when that
+// conformance case is ported to mockwebserver3.
 val okhttpVersion = "4.12.1"
 val jsonVersion = "20250517"
 val junitVersion = "5.11.4"
