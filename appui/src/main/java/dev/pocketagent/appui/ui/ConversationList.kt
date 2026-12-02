@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,6 +31,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -175,8 +177,10 @@ internal fun Conversation(
     val dragged by list.interactionSource.collectIsDraggedAsState()
     LaunchedEffect(atBottom, dragged) {
         when {
-            atBottom -> { unseen = false; wasAtBottom = true }
+            // Check dragged first so the very first frame of dragging upward from the bottom marks
+            // wasAtBottom = false instead of hitting `atBottom` and fighting the user's scroll.
             dragged -> wasAtBottom = false
+            atBottom -> { unseen = false; wasAtBottom = true }
             wasAtBottom && shown.isNotEmpty() && !list.isScrollInProgress -> list.animateScrollToItem(followTarget())
         }
     }
@@ -212,9 +216,11 @@ internal fun Conversation(
         // U3: a run waiting on the owner (a question, a takeover, an approval) — nothing is thinking meanwhile.
         val ownerWait = shown.any { it is Row.Task && projectedState(it, taskRuns[it.id]).let { s ->
             s == dev.pocketagent.agent.TaskState.NeedsYou || s == dev.pocketagent.agent.TaskState.YourTurn } }
-        val statusTop = WindowInsets.statusBars.getTop(LocalDensity.current).toFloat()
-        LazyColumn(
-            Modifier.fillMaxSize()
+        val t = tint
+        val density = LocalDensity.current
+        val statusTop = WindowInsets.statusBars.getTop(density).toFloat()
+        val fadeStripModifier = if (t.dark) {
+            Modifier
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
@@ -231,7 +237,14 @@ internal fun Conversation(
                         ),
                         blendMode = BlendMode.DstIn,
                     )
-                },
+                }
+        } else {
+            // Light mode sits on a solid `t.page` backdrop, so a thin top strip gradient gives the exact
+            // same status-bar fade without allocating a full-screen offscreen FBO on every scroll frame.
+            Modifier
+        }
+        LazyColumn(
+            Modifier.fillMaxSize().then(fadeStripModifier),
             state = list,
             contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = Space.l, end = Space.l),
         ) {
@@ -250,7 +263,9 @@ internal fun Conversation(
                         .animateItem(
                             fadeInSpec = null,
                             fadeOutSpec = null,
-                            placementSpec = if (reduce) null else spring(0.86f, THREAD_STIFFNESS, IntOffset.VisibilityThreshold),
+                            // Critically damped (ζ = 1) so expanding/collapsing a task card glides
+                            // subsequent rows into place without overshoot bounce.
+                            placementSpec = if (reduce) null else spring(1f, THREAD_STIFFNESS, IntOffset.VisibilityThreshold),
                         )
                         .padding(top = gap),
                 ) {
@@ -335,6 +350,29 @@ internal fun Conversation(
                     Box(Modifier.padding(top = BETWEEN_GROUPS)) { ThoughtRow("", since, null) }
                 }
             }
+        }
+        if (!t.dark) {
+            val stripDp = with(density) { statusTop.toDp() } + Space.l
+            val pageBg = t.page
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(stripDp)
+                    .drawBehind {
+                        val bar = size.height.coerceAtLeast(1f)
+                        val stop = (statusTop / bar).coerceIn(0f, 0.95f)
+                        drawRect(
+                            Brush.verticalGradient(
+                                0f to pageBg,
+                                stop to pageBg,
+                                1f to Color.Transparent,
+                                startY = 0f,
+                                endY = bar,
+                            ),
+                        )
+                    },
+            )
         }
         val away = !atBottom && shown.isNotEmpty()
         LaunchedEffect(away, unseen) {

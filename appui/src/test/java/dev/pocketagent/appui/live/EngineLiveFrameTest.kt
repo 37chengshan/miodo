@@ -127,7 +127,7 @@ class EngineLiveFrameTest {
         val publisher = LiveFramePublisher(
             publish = { frames += it },
             isLive = { it == "run-1" },
-            decode = { _, _ -> if (blank) Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888) else bitmap(4, 4) },
+            decode = { _, _ -> if (blank) Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888) else bitmap(64, 64) },
         )
         publisher.begin("run-1", virtual = true, displayWidth = 1080, displayHeight = 2400)
         assertTrue(publisher.publishStep("run-1", byteArrayOf(1), shareable = true, displayId = 7))
@@ -221,5 +221,62 @@ class EngineLiveFrameTest {
         assertTrue("take-over clears it", "liveFrames.clear(" in session)
         assertTrue("the protection hook clears it", "progress.reason == WaitReason.ProtectedWindow" in session)
         assertTrue("Stop/close/reset end it", "liveFrames.end(runId)" in session)
+    }
+
+    /** U18: solid/blank virtual-display launcher screens (even with a thin status bar) are rejected. */
+    @Test
+    fun blankSolidScreenIsRejectedByDecoderAndPublisher() {
+        val blank = bitmap(360, 800)
+        val pixels = IntArray(360 * 800) { 0xFFEAEBF2.toInt() }
+        // Add a dark status-bar sliver at the top edge: the body is still completely blank.
+        for (i in 0 until 360 * 24) pixels[i] = 0xFF1F2229.toInt()
+        blank.setPixels(pixels, 0, 360, 0, 0, 360, 800)
+        assertTrue("blank pale launcher frame must be detected", LiveFrameDecoder.isBlankScreen(blank))
+
+        val out = ByteArrayOutputStream()
+        blank.compress(Bitmap.CompressFormat.PNG, 100, out)
+        blank.recycle()
+
+        val frames = collector()
+        val publisher = LiveFramePublisher(publish = { frames += it }, isLive = { it == "run-1" })
+        publisher.begin("run-1", virtual = true, displayWidth = 1080, displayHeight = 2400)
+        assertFalse("blank screen must not be published to the live window", publisher.publishStep("run-1", out.toByteArray(), shareable = true, displayId = 7))
+        assertTrue("UI received no blank frame", frames.isEmpty())
+        assertNull(publisher.current)
+    }
+
+    /** U18: real app screens publish normally, and a later blank transition never overwrites a good frame. */
+    @Test
+    fun realAppScreenPublishesAndBlankTransitionDoesNotOverwriteIt() {
+        val real = bitmap(360, 800)
+        val pixels = IntArray(360 * 800) { idx ->
+            val y = idx / 360
+            val x = idx % 360
+            when {
+                y in 120..220 && x in 32..328 -> 0xFF1A1D24.toInt()
+                y in 260..340 && x in 32..240 -> 0xFF07C160.toInt()
+                else -> 0xFFF7F8FA.toInt()
+            }
+        }
+        real.setPixels(pixels, 0, 360, 0, 0, 360, 800)
+        assertFalse("real UI content must not be flagged blank", LiveFrameDecoder.isBlankScreen(real))
+        val realOut = ByteArrayOutputStream()
+        real.compress(Bitmap.CompressFormat.PNG, 100, realOut)
+        real.recycle()
+
+        val blank = bitmap(360, 800)
+        blank.eraseColor(0xFFEAEBF2.toInt())
+        val blankOut = ByteArrayOutputStream()
+        blank.compress(Bitmap.CompressFormat.PNG, 100, blankOut)
+        blank.recycle()
+
+        val frames = collector()
+        val publisher = LiveFramePublisher(publish = { frames += it }, isLive = { it == "run-1" })
+        publisher.begin("run-1", virtual = true, displayWidth = 1080, displayHeight = 2400)
+        assertTrue(publisher.publishStep("run-1", realOut.toByteArray(), shareable = true, displayId = 7))
+        val good = publisher.current
+        assertNotNull(good)
+        assertFalse(publisher.publishStep("run-1", blankOut.toByteArray(), shareable = true, displayId = 7))
+        assertEquals("the last real frame stays intact", good!!.seq, publisher.current!!.seq)
     }
 }

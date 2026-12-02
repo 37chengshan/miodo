@@ -30,7 +30,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.pocketagent.appui.R
 import dev.pocketagent.appui.mascot.MascotState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /*
  * Settings (merged spec #14, #16, #18; M1 keeps the minimum): who it is, what the phone allows,
@@ -160,7 +162,10 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
     LaunchedEffect(Unit) { LiveFpsPref.load(ctx) }
     val fps by LiveFpsPref.current.collectAsState()
     val folders = remember { dev.pocketagent.appui.folders.FolderHolder.grants }
-    val folderCount = remember(folders) { runCatching { folders?.grants()?.size ?: 0 }.getOrDefault(0) }
+    var folderCount by remember(folders) { mutableIntStateOf(0) }
+    LaunchedEffect(folders) {
+        folderCount = withContext(Dispatchers.IO) { runCatching { folders?.grants()?.size ?: 0 }.getOrDefault(0) }
+    }
 
     GroupedPage(stringResource(R.string.settings), onClose) {
         // Figma A (tt 11-28): one status card — who it is, whether it can work, and today's numbers — then the groups.
@@ -173,18 +178,27 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
             }
         }
         val paired = link is dev.pocketagent.m0c.display.DebugConnectionState.Ready
-        // Re-read whenever the page comes back (a run finished meanwhile, or the day turned): a remember with no key
-        // held the first numbers for as long as the page lived (closeout review).
-        var today by remember { mutableStateOf(todayNumbers(ctx)) }
+        // Motion fix: load usage file & secret-backed search status off the main thread so the first frame of
+        // RisingSheet never stalls on disk/Keystore I/O.
+        val ioScope = rememberCoroutineScope()
+        var today by remember { mutableStateOf(0 to 0) }
+        LaunchedEffect(Unit) {
+            today = withContext(Dispatchers.IO) { todayNumbers(ctx) }
+            while (true) {
+                kotlinx.coroutines.delay(60_000) // clock: refresh cadence
+                today = withContext(Dispatchers.IO) { todayNumbers(ctx) }
+            }
+        }
         val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
         androidx.compose.runtime.DisposableEffect(owner) {
-            val watch = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) today = todayNumbers(ctx) }
+            val watch = androidx.lifecycle.LifecycleEventObserver { _, e ->
+                if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                    ioScope.launch { today = withContext(Dispatchers.IO) { todayNumbers(ctx) } }
+                }
+            }
             owner.lifecycle.addObserver(watch)
             onDispose { owner.lifecycle.removeObserver(watch) }
         }
-        // Left open in the foreground: a run that finishes meanwhile, or local midnight, still shows (closeout R2).
-        // The book is in memory, so a minute's re-read is cheap.
-        LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(60_000); today = todayNumbers(ctx) } } // clock: refresh cadence
         Spacer(Modifier.height(Space.m))
         StatusCard(
             title = if (requiredMissing.isEmpty()) stringResource(R.string.ma_ready_title, agentName()) else pluralStringResource(R.plurals.ma_missing_title, requiredMissing.size, agentName(), requiredMissing.size),
@@ -209,12 +223,15 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
 
         Section(stringResource(R.string.settings_section_model)) {
             val mainAccount = models.account(models.roles.main?.accountId)
-            val searchBackend = remember(models) {
-                runCatching {
-                    dev.pocketagent.agent.mika.capabilities.MikaWebSearch.activeBackend(
-                        dev.pocketagent.model.ModelStorage.secrets(ctx),
-                    )
-                }.getOrDefault(dev.pocketagent.agent.mika.capabilities.SearchBackend.Free)
+            var searchBackend by remember { mutableStateOf(dev.pocketagent.agent.mika.capabilities.SearchBackend.Free) }
+            LaunchedEffect(models) {
+                searchBackend = withContext(Dispatchers.IO) {
+                    runCatching {
+                        dev.pocketagent.agent.mika.capabilities.MikaWebSearch.activeBackend(
+                            dev.pocketagent.model.ModelStorage.secrets(ctx),
+                        )
+                    }.getOrDefault(dev.pocketagent.agent.mika.capabilities.SearchBackend.Free)
+                }
             }
             SettingRow(
                 stringResource(R.string.ma_role_main),

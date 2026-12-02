@@ -32,6 +32,8 @@ class LiveFramePublisher(
     /** The PNG decoder; injectable so the rules are testable without the Android codec. */
     private val decode: (png: ByteArray, maxSide: Int) -> Bitmap? = LiveFrameDecoder::decode,
     private val maxSidePx: Int = LiveFrameDecoder.MAX_SIDE,
+    /** U18: skips blank/solid virtual-display frames so an empty launcher frame never overlays the task card. */
+    private val isBlank: (Bitmap) -> Boolean = LiveFrameDecoder::isBlankScreen,
 ) {
     private val lock = Any()
     private var runId: String? = null
@@ -94,10 +96,9 @@ class LiveFramePublisher(
         }
         // Decode outside the state lock: it is the only slow part, and a stop/clear must not wait for it.
         val bitmap = decode(png, maxSidePx) ?: return false
-        // U19 (12-02): the moment an app moves between displays is a black frame. It put a grey block in the failed
-        // card's "last frame". The card and the window only ever get a frame with something on it; the previous good
-        // one stays.
-        if (FrameFacts.sample(bitmap.width, bitmap.height) { x, y -> bitmap.getPixel(x, y) }.blank) return false
+        // U18/U19 (12-02): a blank or solid virtual-display frame (the empty launcher background, a black frame
+        // between displays) is never published; the previous real frame stays, and the card's "last frame" is real.
+        if (isBlank(bitmap)) return false
         synchronized(lock) {
             // The run may have ended while the decode ran; never publish a picture it no longer owns.
             if (!owns(runId) || !virtual) return false

@@ -84,4 +84,29 @@ class ComposerGateTest {
         assertTrue("two rows: the text starts where the plus used to be, not after it", field.left < plus.right)
         assertTrue("two rows: the plus is under the text too", plus2.top >= field.bottom - 2 * dp)
     }
+
+    /** U11: launching home must never auto-focus the composer or pop the soft keyboard. */
+    @Test fun homeStartsUnfocusedAndManifestHidesKeyboard() {
+        gate.launch("skipWelcome" to true)
+        assertEquals("home must not auto-focus the input field on entry", false, focused())
+        val manifest = java.io.File("src/main/AndroidManifest.xml").readText()
+        assertTrue(
+            "MainActivity must hide the soft keyboard by default",
+            manifest.contains("android:windowSoftInputMode=\"stateAlwaysHidden|adjustResize\""),
+        )
+    }
+
+    /** U11: the voice-call button and the send button occupy distinct slots so tapping send never starts a call. */
+    @Test fun voiceCallAndSendNeverShareTheSameSpot() {
+        gate.launch("skipWelcome" to true)
+        gate.dropFocus()
+        val voice = compose.onNode(hasContentDescription(gate.context.getString(R.string.cd_voice_call))).fetchSemanticsNode().boundsInRoot
+        val sendEmpty = compose.onNode(hasContentDescription(gate.context.getString(R.string.cd_send))).fetchSemanticsNode().boundsInRoot
+        assertTrue("voice call (${voice.right}) must sit to the left of send (${sendEmpty.left})", voice.right <= sendEmpty.left + 1f)
+        compose.onNode(hasSetTextAction()).performTextInput("查订单")
+        gate.settle(500)
+        val sendFilled = compose.onNode(hasContentDescription(gate.context.getString(R.string.cd_send))).fetchSemanticsNode().boundsInRoot
+        assertEquals("send keeps the exact same horizontal slot when typing", sendEmpty.left, sendFilled.left, 2f)
+        assertTrue("voice call never overlaps send", voice.right <= sendFilled.left + 1f)
+    }
 }

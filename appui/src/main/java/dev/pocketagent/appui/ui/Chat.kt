@@ -198,7 +198,15 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     var renameAsk by remember { mutableIntStateOf(0) }
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val renamePrefix = stringResource(R.string.rename_prefix)
+    // U11: opening home must not auto-focus the composer or pop the soft keyboard on ROMs that focus the first field.
+    LaunchedEffect(Unit) {
+        if (home && draft.isBlank() && shared == null) {
+            runCatching { focusManager.clearFocus(force = true) }
+            keyboard?.hide()
+        }
+    }
     LaunchedEffect(renameAsk) { if (renameAsk > 0) { draft = renamePrefix; kotlinx.coroutines.delay(60); runCatching { focus.requestFocus() } } } // clock: focus after the field exists
     // Walkthrough 11-21: after a task the owner comes back to read its result, and the field still focused from the
     // send brought the keyboard up over it. Leaving with nothing typed lets the field go; a half-typed line keeps it.
