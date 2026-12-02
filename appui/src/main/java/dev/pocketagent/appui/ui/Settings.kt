@@ -501,7 +501,7 @@ private fun AboutPage(onBack: () -> Unit) {
             SettingRow("wangzan101/Mika", value = "Apache-2.0", chevron = false)
             SettingRow("HKUDS/PhoneGo", value = "MIT", chevron = false)
             SettingRow("Poki iOS", value = "MIT", chevron = false)
-            SettingRow("kubai087/kubai-icons", value = "MIT", chevron = false)
+            SettingRow("lucide-icons/lucide", value = "ISC", chevron = false)
             SettingRow("AndroidX CameraX", value = "Apache-2.0", chevron = false)
             SettingRow("Jetpack Compose", value = "Apache-2.0", chevron = false, last = true)
         }
