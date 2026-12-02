@@ -146,11 +146,9 @@ internal class RetryingWebSearch(
                 return result
             }
             attempt++
-            val waitMs = result.retryAfterSeconds
-                ?.takeIf { it > 0L }
-                ?.let { it.coerceAtMost(maxDelayMs / 1_000L + 1L) * 1_000L }
-                ?.coerceAtMost(maxDelayMs)
-                ?: defaultDelayMs
+            val retryAfter = result.retryAfterSeconds?.takeIf { it > 0L }
+            if (retryAfter != null && retryAfter > maxDelayMs / 1_000L) return result
+            val waitMs = retryAfter?.times(1_000L) ?: defaultDelayMs
             sleepMs(waitMs)
         }
     }
@@ -188,8 +186,8 @@ internal class FallbackWebSearch(
                 }
             }
         }
-        return if (sawEmptySuccess) WebSearchResult.Success(emptyList())
-        else firstFailure ?: WebSearchResult.Failure("unavailable", "No web search provider is configured.")
+        return firstFailure ?: if (sawEmptySuccess) WebSearchResult.Success(emptyList())
+        else WebSearchResult.Failure("unavailable", "No web search provider is configured.")
     }
 
     private fun timedOut() = WebSearchResult.Failure(

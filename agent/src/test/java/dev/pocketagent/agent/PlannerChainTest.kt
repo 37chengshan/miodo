@@ -128,6 +128,43 @@ class PlannerChainTest {
     )
 
     @Test
+    fun malformedPlanDoesNotVerifyTheModelAndRateLimitedRepairUsesTheBackup() {
+        MockWebServer().use { main ->
+            MockWebServer().use { backup ->
+                account(main, "acc-main")
+                account(backup, "acc-backup")
+                roles("acc-main:m-main")
+                store.setFallback(0, ModelRef("acc-backup", "m-backup"))
+                val requests = mutableListOf<String>()
+                var mainCalls = 0
+                val plan = planner(create = { settings, _ ->
+                    object : ChatClient {
+                        override fun start(request: dev.pocketagent.llm.ChatRequest): dev.pocketagent.llm.PendingTurn {
+                            requests += request.model
+                            return object : dev.pocketagent.llm.PendingTurn {
+                                override fun await(): dev.pocketagent.llm.Turn {
+                                    val text = if (settings.model == "m-main") {
+                                        if (++mainCalls == 2) {
+                                            assertTrue(store.read().accounts.first { it.id == "acc-main" }.verifiedModels.isEmpty())
+                                            throw dev.pocketagent.llm.LlmError.Http(429, "", 1)
+                                        }
+                                        "not json"
+                                    } else """{"reply":"Recovered"}"""
+                                    return dev.pocketagent.llm.Turn(text, null, emptyList(), dev.pocketagent.llm.StopReason.EndTurn, null, 1)
+                                }
+                                override fun cancel() = Unit
+                            }
+                        }
+                    }
+                }).plan("hi", PlanContext())
+                assertEquals("Recovered", plan.reply)
+                assertEquals(listOf("m-main", "m-main", "m-backup"), requests)
+                assertTrue("m-backup" in store.read().accounts.first { it.id == "acc-backup" }.verifiedModels)
+            }
+        }
+    }
+
+    @Test
     fun theMainRequestCarriesTheMainLevelAndTheMainOrigin() {
         // Entry one is the main account; its own chip has to be the one on the wire. Before the fix every derived entry
         // read the Fallback level, so a normal run silently dropped the main level.

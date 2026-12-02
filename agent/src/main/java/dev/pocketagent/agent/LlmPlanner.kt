@@ -425,18 +425,20 @@ class LlmPlanner(
                 dispatchOnce(request)
             } else {
                 val adjusted = checkNotNull(repairRequest)
-                source.copy(turn = startOn(source.client, adjusted, listener, trace, source.who, usageBase, remainingMs))
+                try {
+                    source.copy(turn = startOn(source.client, adjusted, listener, trace, source.who, usageBase, remainingMs))
+                } catch (failure: LlmError) {
+                    if ((chain == null && providerList == null) || remainingMs() <= 0 ||
+                        dev.pocketagent.model.ProviderFailover.decideForFailure(failure) !=
+                        dev.pocketagent.model.FailoverDecision.NEXT_PROVIDER
+                    ) throw failure
+                    planWithFailover(
+                        chain, providerList, snapshots, main, usageBase, client,
+                        request.copy(messages = adjusted.messages), listener, trace, remainingMs, source.who,
+                    )
+                }
             }
             val turn = outcome.turn
-            // P1-3: a model that answered *is* a working model — **the one that answered**, which after a failover is the
-            // backup. Marking the snapshot's main here made a 429 on main look like "main is proven" while the entry that
-            // actually returned the plan stayed untested (and, in the old code, could also mark a model the owner had
-            // switched to mid-flight). Cheap by construction: at most once per (account, model) per process.
-            runCatching {
-                // P1: the mark names the binding that answered, so it can carry the origin/epoch it was measured on and
-                // the recorder can refuse a configuration that moved while the answer was in flight.
-                outcome.who.binding?.let { binding -> snapshots.verified.note(binding) }
-            }
             val parsed = try {
                 PlannerJson.parse(turn.text, turn.stop, context)
             } catch (e: PlannerUnavailable) {
@@ -455,7 +457,7 @@ class LlmPlanner(
                     append("). Output ONLY one valid JSON object matching the required schema, with no markdown code fences and no extra text.")
                 }
                 val repairMessages = buildList {
-                    addAll(request.messages)
+                    addAll(outcome.request.messages)
                     if (badExcerpt.isNotEmpty()) {
                         add(Message.Assistant(text = badExcerpt, toolCalls = emptyList()))
                     }
@@ -464,6 +466,9 @@ class LlmPlanner(
                 repairRequest = outcome.request.copy(messages = repairMessages)
                 repairSource = outcome
                 continue
+            }
+            runCatching {
+                outcome.who.binding?.let { binding -> snapshots.verified.note(binding) }
             }
             val repairTag = if (repairAttempt > 0) " repair=$repairAttempt" else ""
             dev.pocketagent.agent.display.DisplayPlanningView.logger("plan-ok ${pace.line()}$repairTag")
@@ -507,6 +512,7 @@ class LlmPlanner(
         listener: TurnListener,
         trace: ModelTrace?,
         remainingMs: () -> Long,
+        failedRepair: AttemptWho? = null,
     ): AttemptedTurn {
         val carriesImages = request.messages.filterIsInstance<dev.pocketagent.llm.Message.User>().any { message ->
             message.parts.any { it is dev.pocketagent.llm.Part.Image }
@@ -521,9 +527,10 @@ class LlmPlanner(
         if (chain != null) {
             return planWithSnapshotChain(
                 chain, snapshots, mainAttempt, usageBase, firstClient, request, listener, trace, carriesImages, remainingMs,
+                failedRepair,
             )
         }
-        return planWithProviderList(providerList!!, mainAttempt, usageBase, firstClient, request, listener, trace, remainingMs)
+        return planWithProviderList(providerList!!, mainAttempt, usageBase, firstClient, request, listener, trace, remainingMs, failedRepair)
     }
 
     /**
@@ -548,6 +555,7 @@ class LlmPlanner(
         /** True when the request carries a picture; a text-only chain member must be skipped, never sent one. */
         carriesImages: Boolean,
         remainingMs: () -> Long,
+        failedRepair: AttemptWho?,
     ): AttemptedTurn {
         // Start where the task already is: a task that failed over to slot 1 must not re-fail on main next step.
         val start = chain.indexOfFirst { it.fingerprint() == preferredBinding }.let { if (it < 0) 0 else it }
@@ -559,6 +567,7 @@ class LlmPlanner(
         var skippedForImages = false
         for (index in start until chain.size) {
             val binding = chain[index]
+            if (failedRepair?.binding?.fingerprint() == binding.fingerprint()) continue
             // A picture is data, not a hint: sending it to a model the catalogue says is text-only is the silent
             // fallback defect. Skip it and try the next slot; if none can see, the check above already refused.
             if (carriesImages && binding.vision != true) {
@@ -627,11 +636,19 @@ class LlmPlanner(
         listener: TurnListener,
         trace: ModelTrace?,
         remainingMs: () -> Long,
+        failedRepair: AttemptWho?,
     ): AttemptedTurn {
         val attempted = mutableSetOf<String>()
         // Start where the task already is, not at the top of the list: a provider that just failed must not be
         // charged a second failing request on the next step.
         var profile: dev.pocketagent.model.ProviderProfile? = list.from(preferred?.id).firstOrNull()
+        if (failedRepair != null) {
+            attempted += failedRepair.accountId
+            if (profile == null || profile.id in attempted) {
+                profile = dev.pocketagent.model.Failover.next(list.profiles, attempted)
+                    ?: throw PlannerUnavailable("no provider available to finish JSON repair")
+            }
+        }
         var request = request
         while (true) {
             val current = profile
