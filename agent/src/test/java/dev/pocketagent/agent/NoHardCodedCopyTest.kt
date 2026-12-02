@@ -47,6 +47,10 @@ class NoHardCodedCopyTest {
         // typed, so translating them would stop the recogniser working in the language it was written for —
         // the same rule as MemoryWords. The logic that uses them (EngineSession) is still scanned.
         "ConfirmWords.kt",
+        // The structured-summary template and its cue words are *arguments to the model* and matching vocabulary,
+        // exactly like ModelPrompts/MemoryWords: the sentences tell the model how to format a comparison and never
+        // appear on screen; the cue tables decide which tasks are summaries by comparing them to the owner's words.
+        "StructuredSummaryPrompt.kt",
     )
 
     /** A single line may be waived inline, with the reason written next to it. */

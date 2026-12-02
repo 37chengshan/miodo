@@ -1643,9 +1643,11 @@ internal class MikaRun(
             "history_read",
         )
 
-        private val ALARM_GOAL_CUES = listOf("闹钟", "定时", "计时", "倒计时", "alarm", "timer")
-        private val CALENDAR_GOAL_CUES = listOf("日历", "日程", "会议提醒", "calendar", "event", "schedule")
-        private val SKILL_GOAL_CUES = listOf("技能", "教我", "保存技能", "学一下", "skill")
+        // Goal cue words are matched against what the owner typed, like MemoryWords: translating them would change
+        // which tasks the fast path recognises, not which language the app speaks.
+        private val ALARM_GOAL_CUES = listOf("闹钟", "定时", "计时", "倒计时", "alarm", "timer") // i18n-allow: goal cue keyword, never shown
+        private val CALENDAR_GOAL_CUES = listOf("日历", "日程", "会议提醒", "calendar", "event", "schedule") // i18n-allow: goal cue keyword, never shown
+        private val SKILL_GOAL_CUES = listOf("技能", "教我", "保存技能", "学一下", "skill") // i18n-allow: goal cue keyword, never shown
         private const val COMPACT_MAX_INSTALLED_APPS = 40
 
         /** 紧凑模式下若手机已装 App 超过 40 个，优先保留目标包、句中提及的 App 及核心系统/常用包，避免百余行清单吃掉 ~2k token。 */
