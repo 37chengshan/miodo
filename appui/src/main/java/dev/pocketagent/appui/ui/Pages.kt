@@ -271,7 +271,7 @@ private fun TitleValue(modifier: Modifier, title: @Composable () -> Unit, value:
 
 /** A filled capsule for the one main action of a page. */
 @Composable
-fun MainButton(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+fun MainButton(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, icon: Glyph = Glyph.Check, onClick: () -> Unit) {
     val t = tint
     val src = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
@@ -280,7 +280,14 @@ fun MainButton(label: String, modifier: Modifier = Modifier, enabled: Boolean = 
             .background(if (enabled) t.solid else t.tertiaryFill)
             .clickable(src, null, enabled = enabled, role = Role.Button) { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm); onClick() },
         contentAlignment = Alignment.Center,
-    ) { BasicText(label, style = TextStyle(color = if (enabled) t.onSolid else t.secondaryLabel, fontSize = IosType.body, fontWeight = FontWeight.SemiBold)) }
+    ) {
+        val ink = if (enabled) t.onSolid else t.secondaryLabel
+        // No text-only buttons: every main action carries its Lucide mark beside the word.
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+            GlyphIcon(icon, ink, size = IconSize.small, weight = IconStroke.bold)
+            BasicText(label, style = TextStyle(color = ink, fontSize = IosType.body, fontWeight = FontWeight.SemiBold))
+        }
+    }
 }
 
 /**
@@ -308,11 +315,12 @@ fun ConfirmCard(
             BasicText(body, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.subheadline, lineHeight = 20.sp,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center))
             Spacer(Modifier.height(18.dp))
-            MainButton(cancel, onClick = onCancel)
+            MainButton(cancel, icon = Glyph.Cross, onClick = onCancel)
             Spacer(Modifier.height(8.dp))
             dev.pocketagent.appui.ui.kit.MiodoButton(
                 text = confirm,
                 onClick = onConfirm,
+                leadingIcon = Glyph.Check,
                 modifier = Modifier.fillMaxWidth(),
                 style = dev.pocketagent.appui.ui.kit.MiodoButtonStyle.Destructive,
                 shape = CircleShape,

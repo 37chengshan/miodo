@@ -471,8 +471,8 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
                     SoftField(draftTitle, { draftTitle = it }, Modifier.fillMaxWidth(), hint = target.title, hintColor = t.homePlaceholder, singleLine = true, textStyle = TextStyle(color = t.label, fontSize = IosType.body))
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                    dev.pocketagent.appui.ui.kit.MiodoButton(stringResource(R.string.shortcut_fill_cancel), { renamingChat = null }, Modifier.weight(1f), groundOverride = t.tertiaryFill, inkOverride = t.label)
-                    dev.pocketagent.appui.ui.kit.MiodoButton(stringResource(R.string.drawer_rename), { chats.rename(target, draftTitle); renamingChat = null }, Modifier.weight(1f), enabled = draftTitle.isNotBlank())
+                    dev.pocketagent.appui.ui.kit.MiodoButton(stringResource(R.string.shortcut_fill_cancel), { renamingChat = null }, Modifier.weight(1f), groundOverride = t.tertiaryFill, inkOverride = t.label, leadingIcon = Glyph.Cross)
+                    dev.pocketagent.appui.ui.kit.MiodoButton(stringResource(R.string.drawer_rename), { chats.rename(target, draftTitle); renamingChat = null }, Modifier.weight(1f), enabled = draftTitle.isNotBlank(), leadingIcon = Glyph.Pencil)
                 }
             }
         }

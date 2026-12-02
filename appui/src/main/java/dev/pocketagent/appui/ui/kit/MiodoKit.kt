@@ -199,6 +199,7 @@ fun MiodoPill(
     ink: Color = tint.secondaryLabel,
     ground: Color = tint.tertiaryFill,
     dotColor: Color? = null,
+    leadingIcon: Glyph? = null,
 ) {
     Row(
         modifier
@@ -212,6 +213,7 @@ fun MiodoPill(
         if (dotColor != null) {
             Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
         }
+        if (leadingIcon != null) GlyphIcon(leadingIcon, ink, size = IconSize.small, weight = IconStroke.bold)
         BasicText(
             text = text,
             maxLines = 1,
@@ -276,6 +278,7 @@ fun MiodoEmptyState(
     leading: (@Composable () -> Unit)? = null,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
+    actionIcon: Glyph = Glyph.Plus,
 ) {
     val t = tint
     Column(
@@ -315,6 +318,7 @@ fun MiodoEmptyState(
             MiodoButton(
                 text = actionLabel,
                 onClick = onAction,
+                leadingIcon = actionIcon,
                 style = MiodoButtonStyle.Prominent, // D1: an empty screen's one action is the primary action
             )
         }

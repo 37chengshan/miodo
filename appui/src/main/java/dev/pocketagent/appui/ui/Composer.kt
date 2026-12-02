@@ -814,7 +814,7 @@ private fun <T> PlusSegments(values: List<T>, selected: T, label: @Composable (T
                 .background(if (active) t.blue.copy(alpha = .14f) else Color.Transparent)
                 .selectable(selected = active, role = Role.RadioButton, onClick = { onSelect(item) }),
                 contentAlignment = Alignment.Center) {
-                BasicText(label(item), style = TextStyle(color = if (active) t.blueText else t.label, fontSize = IosType.footnote))
+                SegmentLabel(label(item), active, if (active) t.blueText else t.label, IosType.footnote)
             }
         }
     }

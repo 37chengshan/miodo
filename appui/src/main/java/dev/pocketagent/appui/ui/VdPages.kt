@@ -131,9 +131,7 @@ fun ReadyCard(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = Mod
                     StatusMark(false)
                     BasicText(needTitle(n, link), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.subheadline))
                     // F4 (11-29): one filled button for the next thing to do; the rest are rows that open the same fix.
-                    if (i == 0) BasicText(stringResource(needFix(n, link)), Modifier.heightIn(min = 32.dp).clip(CircleShape).background(t.solid)
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                        style = TextStyle(color = t.onSolid, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
+                    if (i == 0) GoChip(stringResource(needFix(n, link)))
                     else GlyphIcon(Glyph.Chevron, t.tertiaryLabel, size = IconSize.small, weight = IconStroke.regular)
                 }
             }
@@ -337,7 +335,7 @@ fun PairingPage(onBack: () -> Unit) {
                 !devOn -> R.string.pair_enable_dev
                 waiting -> R.string.pair_open_dev
                 else -> R.string.pair_start
-            }), enabled = port != null) {
+            }), enabled = port != null, icon = Glyph.Link) {
                 if (notifyOff) { fix(Need.Notifications); return@MainButton }
                 if (!devOn) {
                     runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_DEVICE_INFO_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -348,6 +346,7 @@ fun PairingPage(onBack: () -> Unit) {
             }
             if (waiting) dev.pocketagent.appui.ui.kit.MiodoButton(
                 text = stringResource(R.string.pair_cancel),
+                leadingIcon = dev.pocketagent.appui.ui.Glyph.Cross,
                 onClick = { port?.cancelPairing() },
                 modifier = Modifier.fillMaxWidth(),
                 style = dev.pocketagent.appui.ui.kit.MiodoButtonStyle.Gray,

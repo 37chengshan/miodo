@@ -318,7 +318,7 @@ private fun FramePreviewDialog(frame: dev.pocketagent.agent.LiveFrame, onDismiss
                 Modifier.fillMaxWidth().aspectRatio(frameAspect(frame)).clip(RoundedCornerShape(Radius.image)),
                 showTap = true,
             )
-            CardButton(closeCd, t.tertiaryFill, t.label, Modifier.fillMaxWidth(), onDismiss)
+            CardButton(closeCd, t.tertiaryFill, t.label, Modifier.fillMaxWidth(), Glyph.Cross, onDismiss)
         }
     }
 }
@@ -400,7 +400,7 @@ fun ApprovalCard(a: Waiting.Approve, deny: () -> Unit, allow: () -> Unit, enable
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-            CardButton(stringResource(R.string.deny), t.tertiaryFill, t.label, Modifier.weight(1f), deny, enabled)
+            CardButton(stringResource(R.string.deny), t.tertiaryFill, t.label, Modifier.weight(1f), Glyph.Cross, deny, enabled)
             // Poki: Allow takes a 0.7 s hold, so a stray tap never lets a step through.
             HoldToAllowButton(stringResource(R.string.allow_hold), stringResource(R.string.allow), t.solid, t.onSolid,
                 Modifier.weight(1.35f), enabled, a.requestId, allow)
@@ -426,7 +426,7 @@ fun HandoffCard(done: () -> Unit) {
                 BasicText(stringResource(R.string.handoff_reason), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
             }
         }
-        CardButton(stringResource(R.string.handoff_done), t.solid, t.onSolid, Modifier.fillMaxWidth(), done)
+        CardButton(stringResource(R.string.handoff_done), t.solid, t.onSolid, Modifier.fillMaxWidth(), Glyph.Check, done)
     }
 }
 
@@ -440,8 +440,8 @@ private fun Fact(label: String, value: String) {
 }
 
 @Composable
-private fun CardButton(text: String, ground: Color, ink: Color, modifier: Modifier, onClick: () -> Unit, enabled: Boolean = true) {
-    MiodoButton(text = text, onClick = onClick, modifier = modifier, enabled = enabled, groundOverride = ground, inkOverride = ink)
+private fun CardButton(text: String, ground: Color, ink: Color, modifier: Modifier, icon: Glyph, onClick: () -> Unit, enabled: Boolean = true) {
+    MiodoButton(text = text, onClick = onClick, modifier = modifier, enabled = enabled, groundOverride = ground, inkOverride = ink, leadingIcon = icon)
 }
 
 /**

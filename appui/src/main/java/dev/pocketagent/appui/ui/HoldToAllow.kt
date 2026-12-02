@@ -131,12 +131,14 @@ private fun HoldBody(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        BasicText(
-            text,
-            style = TextStyle(
-                color = if (enabled) ink else ink.copy(alpha = .6f),
-                fontSize = IosType.body, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
-            ),
-        )
+        val fg = if (enabled) ink else ink.copy(alpha = .6f)
+        androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(Space.xs)) {
+            GlyphIcon(Glyph.Check, fg, size = IconSize.small, weight = IconStroke.bold)
+            BasicText(
+                text,
+                style = TextStyle(color = fg, fontSize = IosType.body, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center),
+            )
+        }
     }
 }

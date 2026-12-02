@@ -299,6 +299,7 @@ fun MemoryPage(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                     dev.pocketagent.appui.ui.kit.MiodoButton(
                         text = stringResource(R.string.cancel),
+                        leadingIcon = dev.pocketagent.appui.ui.Glyph.Cross,
                         onClick = { editingItem = null },
                         modifier = Modifier.weight(1f),
                         style = dev.pocketagent.appui.ui.kit.MiodoButtonStyle.Gray,
@@ -306,6 +307,7 @@ fun MemoryPage(
                     )
                     dev.pocketagent.appui.ui.kit.MiodoButton(
                         text = stringResource(R.string.save),
+                        leadingIcon = dev.pocketagent.appui.ui.Glyph.Check,
                         onClick = {
                             val nextText = editBuffer.trim()
                             editingItem = null

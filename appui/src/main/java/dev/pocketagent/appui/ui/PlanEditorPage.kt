@@ -176,7 +176,9 @@ private fun RepeatBar(value: PlanRepeat, onPick: (PlanRepeat) -> Unit) {
         }
         Row(Modifier.fillMaxWidth()) {
             order.forEach { (r, label) ->
-                Box(Modifier.weight(1f).heightIn(min = 42.dp).semantics { selected = r == value }.clickable(role = Role.Tab) { onPick(r) }, contentAlignment = Alignment.Center) {
+                Row(Modifier.weight(1f).heightIn(min = 42.dp).semantics { selected = r == value }.clickable(role = Role.Tab) { onPick(r) },
+                    horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    if (r == value) GlyphIcon(Glyph.Check, t.label, size = IconSize.micro, weight = IconStroke.bold)
                     BasicText(stringResource(label), Modifier.padding(horizontal = 3.dp), maxLines = 1, softWrap = false,
                         autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(androidx.compose.ui.unit.TextUnit(9f, androidx.compose.ui.unit.TextUnitType.Sp), IosType.subheadline, androidx.compose.ui.unit.TextUnit(0.5f, androidx.compose.ui.unit.TextUnitType.Sp)),
                         style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = if (r == value) FontWeight.SemiBold else FontWeight.Normal))

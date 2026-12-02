@@ -272,6 +272,7 @@ internal fun RunTimelineSheetContent(
                 }
                 MiodoButton(
                     text = stringResource(R.string.task_shot_close),
+                    leadingIcon = dev.pocketagent.appui.ui.Glyph.Cross,
                     onClick = { zoomedImage = null },
                     modifier = Modifier.fillMaxWidth(),
                     style = MiodoButtonStyle.Gray,

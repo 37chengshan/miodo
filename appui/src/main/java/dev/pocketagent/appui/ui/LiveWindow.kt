@@ -514,6 +514,7 @@ fun LiveViewer(
             Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                 dev.pocketagent.appui.ui.kit.MiodoButton(
                     text = stringResource(R.string.cd_stop),
+                    leadingIcon = dev.pocketagent.appui.ui.Glyph.Stop,
                     onClick = onStop,
                     modifier = Modifier.weight(1f).height(50.dp),
                     shape = CircleShape,
@@ -522,6 +523,7 @@ fun LiveViewer(
                 )
                 if (onTakeOver != null) dev.pocketagent.appui.ui.kit.MiodoButton(
                     text = stringResource(R.string.live_takeover),
+                    leadingIcon = dev.pocketagent.appui.ui.Glyph.Hand,
                     onClick = onTakeOver,
                     modifier = Modifier.weight(1f).height(50.dp),
                     shape = CircleShape,

@@ -713,7 +713,7 @@ private fun AddFormPage(c: ModelSettingsController, providerId: String, pastedKe
         if (draft.dropped(target)) ProblemLine(stringResource(R.string.ma_key_for_other_target))
         problem?.let { ProblemLine(it) }
         Spacer(Modifier.height(Space.l))
-        MainButton(stringResource(if (saving) R.string.ma_saving else R.string.ma_save_fetch), Modifier.fillMaxWidth(), enabled = !saving && address.isNotBlank() && (!entry.needsKey || key.isNotBlank())) {
+        MainButton(stringResource(if (saving) R.string.ma_saving else R.string.ma_save_fetch), Modifier.fillMaxWidth(), icon = Glyph.Check, enabled = !saving && address.isNotBlank() && (!entry.needsKey || key.isNotBlank())) {
             saving = true
             scope.launch {
                 val r = c.addAccount(providerId, baseUrl = address, key = key.takeIf { it.isNotBlank() })
@@ -1033,6 +1033,16 @@ private fun SearchBox(value: String, onChange: (String) -> Unit, hint: String) {
 
 /** A two- or three-way switch: the chosen one a white pill on a grey track. */
 @Composable
+/** A segment's word; the chosen one carries a Lucide check so no option is a bare word. */
+@Composable
+internal fun SegmentLabel(text: String, on: Boolean, ink: Color, fontSize: androidx.compose.ui.unit.TextUnit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        if (on) GlyphIcon(Glyph.Check, ink, size = IconSize.micro, weight = IconStroke.bold)
+        BasicText(text, maxLines = 1, style = TextStyle(color = ink, fontSize = fontSize, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal))
+    }
+}
+
+@Composable
 internal fun Tabs(labels: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit) {
     val t = tint
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.image)).background(t.tertiaryFill).padding(2.dp)) {
@@ -1040,8 +1050,7 @@ internal fun Tabs(labels: List<String>, selectedIndex: Int, onSelect: (Int) -> U
             val on = i == selectedIndex
             Box(Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(Radius.icon)).background(if (on) t.card else Color.Transparent)
                 .clickable(role = Role.Tab) { onSelect(i) }.semantics { selected = on }, contentAlignment = Alignment.Center) {
-                BasicText(l, maxLines = 1, style = TextStyle(color = if (on) t.label else t.secondaryLabel, fontSize = IosType.subheadline,
-                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal))
+                SegmentLabel(l, on, if (on) t.label else t.secondaryLabel, IosType.subheadline)
             }
         }
     }
