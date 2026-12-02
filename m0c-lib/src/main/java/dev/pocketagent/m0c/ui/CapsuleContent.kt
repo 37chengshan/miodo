@@ -311,18 +311,19 @@ private fun HostCompactPill(
             modifier = Modifier.widthIn(max = 175.dp),
         )
         if (host.canHandBack) {
-            PlainButton(
+            SecondaryButton(
                 label = host.handBackLabel.ifBlank { stringResource(R.string.capsule_hand_back) },
                 ink = c.primary,
                 onClick = onHandBack,
                 modifier = Modifier,
             )
         } else {
-            PlainButton(
+            SecondaryButton(
                 label = stringResource(R.string.capsule_stop),
                 ink = c.danger,
                 onClick = onStop,
                 modifier = Modifier,
+                showStop = true,
             )
         }
     }
@@ -384,8 +385,8 @@ private fun HostExpandedCard(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
-                PlainButton(stringResource(R.string.capsule_open), c.primary, onOpen, Modifier)
-                PlainButton(stringResource(R.string.capsule_collapse), c.sub, onCollapse, Modifier)
+                SecondaryButton(stringResource(R.string.capsule_open), c.primary, onOpen, Modifier)
+                SecondaryButton(stringResource(R.string.capsule_collapse), c.sub, onCollapse, Modifier)
             }
         }
 
@@ -493,7 +494,7 @@ private fun HostExpandedCard(
                 onClick = { onFollowUpModeChange(CapsuleFollowUpMode.QUEUE) },
             )
             Spacer(Modifier.weight(1f))
-            PlainButton(stringResource(R.string.capsule_screenshot), c.primary, onScreenshot, Modifier)
+            SecondaryButton(stringResource(R.string.capsule_screenshot), c.primary, onScreenshot, Modifier)
         }
 
         Row(
@@ -523,7 +524,7 @@ private fun HostExpandedCard(
                         .onFocusChanged { onFocusInput(it.isFocused) },
                 )
             }
-            PlainButton(
+            SecondaryButton(
                 label = stringResource(R.string.capsule_send),
                 ink = if (draft.isNotBlank()) c.primary else c.sub,
                 onClick = {
@@ -619,9 +620,9 @@ private fun StepBubble(state: CapsuleState.Working, onStop: () -> Unit, onOpen: 
                 modifier = Modifier.widthIn(max = 190.dp),
             )
         }
-        if (state.needsYou) PlainButton(stringResource(R.string.capsule_open), c.ink, onOpen, Modifier)
-        else PlainButton(stringResource(R.string.capsule_stop), c.danger, onStop,
-            Modifier.onGloballyPositioned { onPlaced(CapsuleButton.STOP, it) })
+        if (state.needsYou) SecondaryButton(stringResource(R.string.capsule_open), c.ink, onOpen, Modifier)
+        else SecondaryButton(stringResource(R.string.capsule_stop), c.danger, onStop,
+            Modifier.onGloballyPositioned { onPlaced(CapsuleButton.STOP, it) }, showStop = true)
     }
 }
 
@@ -688,8 +689,8 @@ private fun ReviewCard(
                 style = TextStyle(color = c.ink, fontSize = Type.title, fontWeight = FontWeight.SemiBold),
                 modifier = Modifier.weight(1f),
             )
-            PlainButton(stringResource(R.string.capsule_stop), c.danger, onStop,
-                Modifier.onGloballyPositioned { onPlaced(CapsuleButton.STOP, it) })
+            SecondaryButton(stringResource(R.string.capsule_stop), c.danger, onStop,
+                Modifier.onGloballyPositioned { onPlaced(CapsuleButton.STOP, it) }, showStop = true)
         }
         Column(
             verticalArrangement = Arrangement.spacedBy(Space.m),
@@ -941,17 +942,27 @@ private fun PillButton(label: String, fill: Color, ink: Color, onClick: () -> Un
 }
 
 @Composable
-private fun PlainButton(label: String, ink: Color, onClick: () -> Unit, modifier: Modifier) {
+private fun SecondaryButton(
+    label: String,
+    ink: Color,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    showStop: Boolean = false,
+) {
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
-    Box(
-        contentAlignment = Alignment.Center,
+    val colors = LocalCapsuleColors.current
+    val fill = if (showStop) colors.dangerFill else colors.neutralFill
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.xs, Alignment.CenterHorizontally),
         modifier = modifier
             .sizeIn(minWidth = Size.touch, minHeight = Size.touch)
-            .graphicsLayer { alpha = if (pressed) 0.6f else 1f }
+            .background(if (pressed) lerpDark(fill) else fill, CircleShape)
             .clickable(interactionSource = src, indication = null, role = Role.Button, onClick = onClick)
             .padding(horizontal = Space.m),
     ) {
+        if (showStop) Spacer(Modifier.size(10.dp).background(ink, RoundedCornerShape(2.dp)))
         BasicText(label, maxLines = 1, style = TextStyle(color = ink, fontSize = Type.body, fontWeight = FontWeight.Medium))
     }
 }
