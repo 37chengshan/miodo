@@ -1440,33 +1440,43 @@ internal class GateScreenPort(
      * `phone_extract`/`phone_dialog` still answer empty until a later task builds it; the port can only say that
      * much.
      */
-    private fun toElement(e: Element, alias: String, width: Int, height: Int): UiElement = UiElement(
-        ref = alias,
-        role = roleOf(e),
-        name = e.label ?: e.value.orEmpty(),
-        centerX = centreX(e),
-        centerY = centreY(e),
-        bounds = listOf(
-            normalize(e.bounds.left, width), normalize(e.bounds.top, height),
-            normalize(e.bounds.right, width), normalize(e.bounds.bottom, height),
-        ),
-        resourceId = readableResourceId(e.ref),
-        clickable = e.actionable,
-        editable = e.role == ElementRole.EDIT_TEXT,
-        scrollable = e.scrollable,
-        // The words on an empty field are its placeholder, not content: `hint` marks the row, `placeholder` is the
-        // text. Both come from the collector's own `hint` (ElementCollect.kt), never from the label.
-        hint = e.role == ElementRole.EDIT_TEXT && e.value.isNullOrEmpty() && !e.hint.isNullOrEmpty(),
-        focused = e.focused,
-        secret = e.sensitiveField,
-        placeholder = e.hint?.takeIf { e.role == ElementRole.EDIT_TEXT },
-        searchField = e.searchField,
-        states = buildSet {
-            if (e.checked == true) add(UiStates.CHECKED)
-            if (e.selected) add(UiStates.SELECTED)
-            if (!e.enabled) add(UiStates.DISABLED)
-        },
-    )
+    private fun toElement(e: Element, alias: String, width: Int, height: Int): UiElement {
+        val baseName = e.label ?: e.value.orEmpty()
+        val stateDesc = e.stateDescription?.trim()?.takeIf { it.isNotEmpty() }
+        val displayName = when {
+            stateDesc == null || e.role == ElementRole.EDIT_TEXT -> baseName
+            baseName.isBlank() -> stateDesc
+            baseName.contains(stateDesc, ignoreCase = true) -> baseName
+            else -> "$baseName [$stateDesc]"
+        }
+        return UiElement(
+            ref = alias,
+            role = roleOf(e),
+            name = displayName,
+            centerX = centreX(e),
+            centerY = centreY(e),
+            bounds = listOf(
+                normalize(e.bounds.left, width), normalize(e.bounds.top, height),
+                normalize(e.bounds.right, width), normalize(e.bounds.bottom, height),
+            ),
+            resourceId = readableResourceId(e.ref),
+            clickable = e.actionable,
+            editable = e.role == ElementRole.EDIT_TEXT,
+            scrollable = e.scrollable,
+            // The words on an empty field are its placeholder, not content: `hint` marks the row, `placeholder` is the
+            // text. Both come from the collector's own `hint` (ElementCollect.kt), never from the label.
+            hint = e.role == ElementRole.EDIT_TEXT && e.value.isNullOrEmpty() && !e.hint.isNullOrEmpty(),
+            focused = e.focused,
+            secret = e.sensitiveField,
+            placeholder = e.hint?.takeIf { e.role == ElementRole.EDIT_TEXT },
+            searchField = e.searchField,
+            states = buildSet {
+                if (e.checked == true) add(UiStates.CHECKED)
+                if (e.selected) add(UiStates.SELECTED)
+                if (!e.enabled) add(UiStates.DISABLED)
+            },
+        )
+    }
 
     /**
      * Mika's `readableResourceId` (`ScreenReader.kt:310`): the short id after the last `/`, only when it is a word

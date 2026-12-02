@@ -223,6 +223,9 @@ private object AppKnowledge {
                 .also { store = it }
         }
 
+    fun storeOrNull(context: android.content.Context): dev.pocketagent.agent.knowledge.KnowledgeStore? =
+        runCatching { loaded(context) }.getOrNull()
+
     fun forText(context: android.content.Context, text: String, language: String): String? {
         if (text.isBlank()) return null
         val loaded = loaded(context)
@@ -2935,7 +2938,13 @@ class EngineSession(
                     ).also { preparedAttachmentsByRun[runId] = it }
                 }
                 onStageTimingLog?.invoke("mika-single-entry run=$runId plannerBypassed=true")
-                runCatching { buildSingleEntryMikaPlan(prompt, text) }
+                val pinnedPkg = activePlanPkg
+                val held = lingering.state.value
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        buildSingleEntryMikaPlan(prompt, text, pinnedPkg, held?.pkg, held?.label)
+                    }
+                }
             } else {
                 // Knowledge and memory are file work — 65 bundled guides read out of the assets, the encrypted
                 // memory file — and this coroutine starts on Main, so doing it here would put that read in front of
@@ -3186,7 +3195,13 @@ class EngineSession(
      * in-process without a blocking `LlmPlanner.plan` round-trip so `AgentLoop` + `IntentGate`
      * handle both pure discussion and phone tasks in one model entry.
      */
-    private fun buildSingleEntryMikaPlan(prompt: String, userText: String): AgentPlan {
+    private fun buildSingleEntryMikaPlan(
+        prompt: String,
+        userText: String,
+        pinnedPkg: String? = activePlanPkg,
+        lingeringPkg: String? = lingering.state.value?.pkg,
+        lingeringLabel: String? = lingering.state.value?.label,
+    ): AgentPlan {
         if (mikaChatClientFactory == null) {
             val snap = runCatching { snapshotsFactory(context).snapshot() }.getOrNull()
             if (snap == null || snap.main !is dev.pocketagent.model.RoleBinding.Ready) {
@@ -3194,15 +3209,16 @@ class EngineSession(
             }
         }
         val query = userText.ifBlank { prompt }.trim()
-        val named = activePlanPkg?.let { null }
-            ?: runCatching { appsForNaming?.resolveFromSentence(query) }.getOrNull()
-            ?: runCatching { appsForNaming?.resolveNamed(query) }.getOrNull()
-        val resolvedPkg = activePlanPkg
+        val knowledge = AppKnowledge.storeOrNull(context)
+        val named = pinnedPkg?.let { null }
+            ?: runCatching { appsForNaming?.resolveFromSentence(query, knowledge) }.getOrNull()
+            ?: runCatching { appsForNaming?.resolveNamed(query, knowledge) }.getOrNull()
+        val resolvedPkg = pinnedPkg
             ?: (named as? dev.pocketagent.agent.knowledge.AppNameResolver.Result.Resolved)?.pkg
-            ?: lingering.state.value?.pkg
+            ?: lingeringPkg
             ?: ""
         val resolvedApp = (named as? dev.pocketagent.agent.knowledge.AppNameResolver.Result.Resolved)?.label
-            ?: lingering.state.value?.label
+            ?: lingeringLabel
             ?: resolvedPkg
         val title = query.lineSequence().firstOrNull()?.take(40)?.ifBlank { "Mika" } ?: "Mika"
         val step = query.take(80).ifBlank { title }
@@ -5837,12 +5853,22 @@ class EngineSession(
      * ("open WeChat") while the plan carries a package.
      */
     private fun openAppAllowed(pkg: String, plan: AgentPlan): Boolean {
+        if (pkg.isNotBlank() && dev.pocketagent.engine.AppBlocklist.blocked(pkg)) {
+            Log.w("EngineSession", "open_app refused pkg=$pkg reason=blocked")
+            return false
+        }
+        val allowDynamic = activeEngine == EngineChoice.Mika &&
+            plan.pkg.isBlank() &&
+            plan.subtasks.isEmpty() &&
+            pkg != context.packageName &&
+            pkg !in neverAdopted
         val decision = OpenAppPolicy.decide(
             pkg = pkg,
             planPkg = plan.pkg,
             subtaskPkgs = plan.subtasks.map { it.pkg }.toSet(),
             approved = approvedPackagesForThisRun,
             ownerNamed = ownerNamedApp(pkg),
+            singleEntryDynamic = allowDynamic,
         )
         if (decision is OpenAppPolicy.Decision.Refuse) {
             Log.w("EngineSession", "open_app refused pkg=$pkg reason=${decision.reason}")
@@ -5851,16 +5877,18 @@ class EngineSession(
         return true
     }
 
-    /** Whether the current sentence names [pkg] by its package or by the launcher label the owner sees. */
+    /** Whether the current sentence names [pkg] by package id, launcher label, KnownApps alias, or knowledge alias. */
     private fun ownerNamedApp(pkg: String): Boolean {
         val text = ownerTextForRun ?: return false
-        if (text.contains(pkg, ignoreCase = true)) return true
-        val labels = runCatching {
-            InstalledApps(context.applicationContext).installed()
-                .filter { it.pkg == pkg }
-                .map { it.label }
+        val installed = runCatching {
+            (appsForNaming ?: InstalledApps(context.applicationContext)).installed()
         }.getOrDefault(emptyList())
-        return labels.any { it.isNotBlank() && text.contains(it, ignoreCase = true) }
+        return dev.pocketagent.agent.knowledge.AppNameResolver.sentenceNamesPackage(
+            sentence = text,
+            pkg = pkg,
+            installed = installed,
+            knowledge = AppKnowledge.storeOrNull(context),
+        )
     }
 
     /**

@@ -879,7 +879,7 @@ internal class MikaRun(
             append("\n\n")
             append(summaryGuidance)
             if (apps.isNotEmpty()) {
-                append("\n\nApps installed on this phone (label = package); choose a package only from this list:\n")
+                append("\n\nApps installed on this phone (complete list, label = package); call phone_launch_app directly with a package from this list without calling phone_list_apps first:\n")
                 apps.forEach { (pkg, label) -> append("- ").append(label).append(" = ").append(pkg).append('\n') }
             }
         }.trimEnd()

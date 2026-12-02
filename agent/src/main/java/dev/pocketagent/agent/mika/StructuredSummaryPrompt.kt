@@ -37,11 +37,20 @@ internal object StructuredSummaryPrompt {
   4. ### 信息来源
      按表内出现的脚注编号 [1]、[2] 逐条列出并明确区分出处：App 内数据标明「京东 App 内 / 12306 App 内（具体页面或店铺）」；联网数据标明网页来源标题与链接（如 `- [2] [标题](URL)`），同型号其他来源的参考数值或版本差异可简附在对应编号后。即使基础规则提示不必单写来源行，在涉及多来源汇总或对比报告时也必须保留本节。"""
 
+    const val SCALE_AND_POSITION_GUIDANCE: String = """
+刻度、档位与位置描述规范（严禁前后矛盾）：
+- 滑块、进度条、档位刻度（如字体大小、显示大小、亮度/音量分档）与列表项序号一律使用 1-based 人类计数：最左侧或第一项为第 1 档，最左侧右侧紧邻一格为第 2 档，共 N 档范围为第 1 档到第 N 档。
+- 严禁把系统 0-based 索引（如 0、1）直接写成第 1 档或与视觉位置混用；若控件状态已标注如 (2/7, 1-based)，直接以该 1-based 档位为准。
+- 若无障碍树未给出滑块/开关当前数值且 phone_describe 可用，必须先调用 phone_describe 核实画面，不要盲猜。
+- 最终回复前自检：数字档位与相对位置必须严格一致（例如共 7 档时，第 1 档=最左侧，第 2 档=最左侧右侧一格，第 7 档=最右侧）。"""
+
     fun forRun(hasWebSearch: Boolean): String = buildString {
         if (hasWebSearch) {
             append(WEB_SEARCH_GUIDANCE.trim())
             append("\n\n")
         }
         append(SUMMARY_TEMPLATE_GUIDANCE.trim())
+        append("\n\n")
+        append(SCALE_AND_POSITION_GUIDANCE.trim())
     }
 }

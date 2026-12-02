@@ -32,11 +32,21 @@ data class KnownApp(
 object KnownApps {
 
     val all: List<KnownApp> = listOf(
+        KnownApp(
+            "com.android.settings",
+            listOf("设置", "設定", "系统设置", "系統設定", "手机设置", "手機設定", "Settings", "Android Settings"),
+        ),
+        KnownApp("com.tencent.mm", listOf("微信", "WeChat")),
+        KnownApp("com.xunmeng.pinduoduo", listOf("拼多多", "Pinduoduo", "PDD")),
+        KnownApp("com.jingdong.app.mall", listOf("京东", "京東", "京东商城", "京東商城", "JD", "JD.com")),
         KnownApp("me.ele", listOf("饿了么", "餓了麼", "Ele.me", "Eleme", "淘宝闪购", "淘寶閃購")),
         KnownApp("com.autonavi.minimap", listOf("高德地图", "高德地圖", "高德", "Amap", "Amap Maps")),
         KnownApp("com.baidu.BaiduMap", listOf("百度地图", "百度地圖", "Baidu Maps")),
         KnownApp("com.sdu.didi.psnger", listOf("滴滴出行", "滴滴", "DiDi", "Didi")),
-        KnownApp("com.MobileTicket", listOf("铁路12306", "鐵路12306", "12306", "Railway 12306", "Railway12306")),
+        KnownApp(
+            "com.MobileTicket",
+            listOf("铁路12306", "鐵路12306", "中国铁路12306", "中國鐵路12306", "12306", "Railway 12306", "Railway12306"),
+        ),
         KnownApp("ctrip.android.view", listOf("携程旅行", "攜程旅行", "携程", "攜程", "Trip.com", "Ctrip")),
         KnownApp("com.netease.cloudmusic", listOf("网易云音乐", "網易雲音樂", "网易云", "網易雲",
             "NetEase Cloud Music")),

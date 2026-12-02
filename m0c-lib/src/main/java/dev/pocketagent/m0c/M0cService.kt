@@ -1202,7 +1202,22 @@ class M0cService : AccessibilityService() {
             @Suppress("DEPRECATION") node.isChecked
         }
         override val selected get() = node.isSelected
-        override val description get() = node.stateDescription?.toString()
+        override val description: String?
+            get() {
+                val stateDesc = runCatching { node.stateDescription?.toString() }.getOrNull()
+                val range = runCatching { node.rangeInfo }.getOrNull()
+                return if (range != null) {
+                    RangeStateFormatter.format(
+                        rangeType = range.type,
+                        min = range.min,
+                        max = range.max,
+                        current = range.current,
+                        existingStateDescription = stateDesc,
+                    )
+                } else {
+                    stateDesc
+                }
+            }
         override val actionable get() = node.isClickable || node.isEditable
         override val credential get() = isCredentialNode(node)
         override fun children() = (0 until node.childCount).asSequence().mapNotNull { node.getChild(it) }.map(::LiveState)

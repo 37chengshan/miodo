@@ -132,4 +132,70 @@ class AppNameResolverTest {
         val clashes = byName.filterValues { it.toSet().size > 1 }
         assertTrue("a name points at more than one package: $clashes", clashes.isEmpty())
     }
+
+    @Test
+    fun englishLocaleEmulatorResolvesSettingsAndAllFourCoreAppsInOneStep() {
+        val englishPhone = listOf(
+            AppNameResolver.InstalledApp("com.android.settings", "Settings"),
+            AppNameResolver.InstalledApp("com.tencent.mm", "WeChat"),
+            AppNameResolver.InstalledApp("com.xunmeng.pinduoduo", "Pinduoduo"),
+            AppNameResolver.InstalledApp("com.jingdong.app.mall", "JD"),
+            AppNameResolver.InstalledApp("com.MobileTicket", "Railway 12306"),
+        )
+        assertEquals(
+            "com.android.settings",
+            (AppNameResolver.resolveFromSentence("打开设置，进入 Display & touch 页面，查看当前字体大小", englishPhone)
+                as AppNameResolver.Result.Resolved).pkg,
+        )
+        assertEquals(
+            "com.android.settings",
+            (AppNameResolver.resolveFromSentence("打开 Settings 进入 Display & touch", englishPhone)
+                as AppNameResolver.Result.Resolved).pkg,
+        )
+        assertEquals(
+            "com.tencent.mm",
+            (AppNameResolver.resolveFromSentence("打开微信给爸爸发消息说今晚回家吃饭", englishPhone)
+                as AppNameResolver.Result.Resolved).pkg,
+        )
+        assertEquals(
+            "com.xunmeng.pinduoduo",
+            (AppNameResolver.resolveFromSentence("去拼多多查我最近一笔订单", englishPhone)
+                as AppNameResolver.Result.Resolved).pkg,
+        )
+        assertEquals(
+            "com.jingdong.app.mall",
+            (AppNameResolver.resolveFromSentence("在京东查一下 Mac mini M4 16G 的价格", englishPhone)
+                as AppNameResolver.Result.Resolved).pkg,
+        )
+        assertEquals(
+            "com.MobileTicket",
+            (AppNameResolver.resolveFromSentence("用12306查明天上海到沈阳的高铁", englishPhone)
+                as AppNameResolver.Result.Resolved).pkg,
+        )
+        // Generic-word guard: "设置" as a verb must not open Settings, and in-app setting must stay in WeChat.
+        assertTrue(
+            AppNameResolver.resolveFromSentence("帮我重新设置一下明天的安排", englishPhone)
+                is AppNameResolver.Result.Unresolved,
+        )
+        assertEquals(
+            "com.tencent.mm",
+            (AppNameResolver.resolveFromSentence("把微信的字体设置成大号", englishPhone)
+                as AppNameResolver.Result.Resolved).pkg,
+        )
+        // Cross-locale ownerNamedApp helper matches Chinese sentence against English launcher label.
+        assertTrue(
+            AppNameResolver.sentenceNamesPackage(
+                sentence = "打开设置，查看字体大小",
+                pkg = "com.android.settings",
+                installed = englishPhone,
+            ),
+        )
+        assertTrue(
+            !AppNameResolver.sentenceNamesPackage(
+                sentence = "帮我重新设置一下提醒",
+                pkg = "com.android.settings",
+                installed = englishPhone,
+            ),
+        )
+    }
 }
