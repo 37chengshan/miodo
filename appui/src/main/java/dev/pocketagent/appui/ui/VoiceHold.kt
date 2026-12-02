@@ -453,7 +453,6 @@ object VoiceHoldOverlay {
                     waveTintOverride = waveInk,
                     minHeight = 118.dp,
                     variant = variant,
-                    useCharcoalSurface = false,
                     compact = true,
                 )
                 Row(
