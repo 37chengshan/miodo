@@ -211,10 +211,10 @@ class ModelSettingsGateTest {
         compose.onNodeWithText("DeepSeek").performClick()
         compose.waitForIdle()
 
-        compose.onNodeWithText("Key").performClick()
+        compose.onNodeWithText("密钥").performClick()
         compose.waitForIdle()
-        field("Key").performTextClearance()
-        field("Key").performTextInput("sk-replaced-not-real")
+        field("密钥").performTextClearance()
+        field("密钥").performTextInput("sk-replaced-not-real")
         compose.onAllNodesWithText("保存")[0].performClick()
         compose.waitUntil(5_000) { c.state.value.accounts.single().configEpoch >= 1 }
 
@@ -237,7 +237,7 @@ class ModelSettingsGateTest {
         field.performTextClearance()
         field.performTextInput("https://other.example.com/v1")
         compose.waitForIdle()
-        compose.onNodeWithText("换到别的地址要重新填 Key，旧 Key 不会发过去").assertExists()
+        compose.onNodeWithText("地址改了，上面的密钥是给原地址的，请为新地址重新填写").assertExists()
         compose.onAllNodesWithText("保存")[0].assertIsNotEnabled()
         compose.onAllNodes(androidx.compose.ui.test.hasSetTextAction())[1].performTextInput("sk-other-not-real")
         compose.waitForIdle()
@@ -364,7 +364,7 @@ class ModelSettingsGateTest {
         compose.onNodeWithText("添加服务商").performClick()
         compose.onNodeWithText("DeepSeek").performClick()
         compose.waitForIdle()
-        field("Key").performTextInput("sk-has a space")
+        field("密钥").performTextInput("sk-has a space")
         compose.onNodeWithText("保存并拉取模型").performClick()
         compose.waitUntil(5_000) { shows("不该有的字符") }
         assertEquals(0, c.state.value.accounts.size)
@@ -378,10 +378,10 @@ class ModelSettingsGateTest {
         compose.onNodeWithText("服务商").performClick()
         compose.onNodeWithText("DeepSeek").performClick()
         compose.waitForIdle()
-        assertTrue(shows("缺 key"))
+        assertTrue(shows("缺密钥"))
         compose.onNodeWithText("测试").performClick()
         compose.waitForIdle()
-        field("Key").assertExists()
+        field("密钥").assertExists()
     }
 
     @Test fun darkRoles() {

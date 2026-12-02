@@ -17,7 +17,7 @@
     <string name="voice_call_busy">录音条正拿着麦克风</string>
     <string name="voice_bar_busy">语音对话正拿着麦克风</string>
     <string name="voice_bar_no_engine">还没有配置语音识别</string>
-    <string name="voice_bar_bad_key">语音识别的 key 被拒绝了</string>
+    <string name="voice_bar_bad_key">语音识别的密钥被拒绝了</string>
     <string name="voice_bar_network">网络不通</string>
     <string name="voice_bar_timeout">识别超时</string>
     <string name="voice_bar_too_long">录音太长了</string>

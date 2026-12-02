@@ -80,7 +80,7 @@
     <string name="backup_export_action">导出全量备份压缩包</string>
     <string name="backup_export_sub">包含模型配置、记忆、路线与偏好（已自动排除无线调试私钥）</string>
     <string name="backup_export_footer">备份不含模型密钥，恢复后需要重新填写。备份包含对话和记忆，请妥善保管。</string>
-    <string name="backup_export_ok">已导出 %1$d 项数据（不含 API key，恢复后需重新填写）</string>
+    <string name="backup_export_ok">已导出 %1$d 项数据（不含 API 密钥，恢复后需重新填写）</string>
     <string name="backup_export_fail">导出失败，请检查存储空间或文件权限</string>
     <string name="backup_import_section">导入恢复</string>
     <string name="backup_import_action">从备份文件恢复…</string>

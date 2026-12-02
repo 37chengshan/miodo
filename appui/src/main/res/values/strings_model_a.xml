@@ -13,7 +13,7 @@
     <string name="ma_fallback_none">未设置</string>
     <string name="ma_roles_footer">主模型出错时按顺序换到备用 1、备用 2。</string>
     <string name="ma_providers">服务商</string>
-    <string name="ma_status_no_key">缺 key</string>
+    <string name="ma_status_no_key">缺密钥</string>
     <string name="ma_status_verified">工具调用已测通</string>
     <string name="ma_status_untested">还没测过</string>
     <string name="ma_refresh">刷新</string>
@@ -31,7 +31,7 @@
     <string name="ma_tab_pick">选服务商</string>
     <string name="ma_tab_custom">完全自定义</string>
     <string name="ma_search_providers">搜索服务商</string>
-    <string name="ma_paste_key">粘贴 key，自动认出是哪家</string>
+    <string name="ma_paste_key">粘贴密钥，自动认出是哪家</string>
     <string name="ma_paste_empty">剪贴板里没有密钥</string>
     <string name="ma_paste_unknown">无法识别这个密钥，请手动选服务商</string>
     <string name="ma_cat_subscription">订阅</string>
@@ -55,7 +55,7 @@
     <string name="ma_first_model_hint">保存后自动拉取；拉不到可以手填</string>
     <string name="ma_key_stored">已保存</string>
     <string name="ma_key_optional">本地服务可以留空</string>
-    <string name="ma_key_hint">粘贴 key</string>
+    <string name="ma_key_hint">粘贴密钥</string>
     <string name="ma_key_not_needed">不需要</string>
     <string name="ma_paste">粘贴</string>
     <string name="ma_test_ok">能用 · %1$d ms</string>
@@ -151,5 +151,5 @@
     <string name="settings_web_search_free">免费源</string>
     <string name="settings_web_search_deepseek_sub">DeepSeek 搜索主源 · 免费源兜底</string>
     <string name="settings_web_search_free_sub">You.com · 维基百科兜底</string>
-    <string name="ma_key_for_other_target">地址改了，上面的 key 是给原地址的，请为新地址重新填写</string>
+    <string name="ma_key_for_other_target">地址改了，上面的密钥是给原地址的，请为新地址重新填写</string>
 </resources>

@@ -149,7 +149,7 @@
     <string name="model_name">模型</string>
     <string name="model_key">密钥</string>
     <string name="model_key_saved">已保存，输入新的可替换</string>
-    <string name="model_key_hint">粘贴你的 API key</string>
+    <string name="model_key_hint">粘贴你的 API 密钥</string>
     <string name="model_forget">删除已保存的密钥</string>
     <string name="model_saved">已保存</string>
     <string name="approval_every_sub">发消息前都会给你看内容，用指纹或锁屏密码确认后才发</string>
