@@ -131,14 +131,14 @@ class ThinkingGateTest {
 
         // Transition to Scanning tool label ("搜索中 m6mini") -> verb and target both render cleanly
         label = "搜索中 m6mini"
-        mode = dev.pocketagent.appui.ui.DotMode.Scanning
+        mode = dev.pocketagent.appui.ui.DotMode.Searching
         compose.mainClock.advanceTimeBy(450)
         compose.onNodeWithText("搜索中", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("m6mini", useUnmergedTree = true).assertExists()
 
         // Transition to Summarizing -> uniform description renders cleanly
         label = "Summarizing the Mac mini M6 details"
-        mode = dev.pocketagent.appui.ui.DotMode.Summarizing
+        mode = dev.pocketagent.appui.ui.DotMode.Thinking
         compose.mainClock.advanceTimeBy(450)
         compose.onNodeWithText("Summarizing the Mac mini M6 details", useUnmergedTree = true).assertExists()
     }
