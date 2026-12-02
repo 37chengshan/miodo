@@ -313,6 +313,83 @@ class SingleEntryAndB5RecoveryTest {
         assertTrue(text.contains("endpoint"))
     }
 
+    @Test
+    fun agentLoopDefaultsToExplicitNoneAndHonoursExplicitLevels() {
+        OkHttpChatClient.forgetRefusedEffortsForTests()
+        val server = MockWebServer()
+        server.start()
+        try {
+            val req = ChatRequest(
+                model = "deepseek-v4.1-flash-eco",
+                messages = listOf(dev.pocketagent.llm.Message.User(listOf(dev.pocketagent.llm.Part.Text("hi")))),
+                tools = emptyList(),
+                stream = false,
+                timeoutMs = 5_000L,
+            )
+            val ok = MockResponse().setResponseCode(200)
+                .setBody("""{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}""")
+            val base = server.url("/v1").toString()
+            val cred = dev.pocketagent.secrets.PlannerCredential("sk-test")
+
+            // 1. Unset reasoningLevel (default / seed) sends explicit "none" so eco does not burn 10-40s on deep reasoning.
+            server.enqueue(ok)
+            dev.pocketagent.llm.ProviderClients.createForAgentLoop(
+                dev.pocketagent.model.ModelSettings(dev.pocketagent.model.Providers.CUSTOM, base, "deepseek-v4.1-flash-eco"),
+                cred,
+            ).start(req).await()
+            val defaultBody = org.json.JSONObject(server.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS)!!.body.readUtf8())
+            assertEquals("none", defaultBody.getString("reasoning_effort"))
+
+            // 2. Explicit "none" (owner picked off) also sends explicit "none" rather than omitting the field.
+            server.enqueue(ok)
+            dev.pocketagent.llm.ProviderClients.createForAgentLoop(
+                dev.pocketagent.model.ModelSettings(
+                    dev.pocketagent.model.Providers.CUSTOM,
+                    base,
+                    "deepseek-v4.1-flash-eco",
+                    reasoningLevel = dev.pocketagent.model.ReasoningOptions.OFF,
+                ),
+                cred,
+            ).start(req).await()
+            val offBody = org.json.JSONObject(server.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS)!!.body.readUtf8())
+            assertEquals("none", offBody.getString("reasoning_effort"))
+
+            // 3. Explicit non-off level (e.g. "high" or "low") is respected verbatim.
+            server.enqueue(ok)
+            dev.pocketagent.llm.ProviderClients.createForAgentLoop(
+                dev.pocketagent.model.ModelSettings(
+                    dev.pocketagent.model.Providers.CUSTOM,
+                    base,
+                    "deepseek-v4.1-flash-eco",
+                    reasoningLevel = "high",
+                ),
+                cred,
+            ).start(req).await()
+            val highBody = org.json.JSONObject(server.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS)!!.body.readUtf8())
+            assertEquals("high", highBody.getString("reasoning_effort"))
+
+            // 4. Gateway rejecting "none" with HTTP 400 automatically steps down "none" -> "low" -> omitted.
+            val fallbackBase = server.url("/fallback/v1").toString()
+            server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"message":"invalid reasoning_effort: none"}}"""))
+            server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"message":"invalid reasoning_effort: low"}}"""))
+            server.enqueue(ok)
+            val turn = dev.pocketagent.llm.ProviderClients.createForAgentLoop(
+                dev.pocketagent.model.ModelSettings(dev.pocketagent.model.Providers.CUSTOM, fallbackBase, "custom-model"),
+                cred,
+            ).start(req).await()
+            assertEquals(3, turn.attempts)
+            val first = org.json.JSONObject(server.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS)!!.body.readUtf8())
+            val second = org.json.JSONObject(server.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS)!!.body.readUtf8())
+            val third = org.json.JSONObject(server.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS)!!.body.readUtf8())
+            assertEquals("none", first.getString("reasoning_effort"))
+            assertEquals("low", second.getString("reasoning_effort"))
+            assertFalse("after none and low are refused, reasoning_effort is omitted", third.has("reasoning_effort"))
+        } finally {
+            OkHttpChatClient.forgetRefusedEffortsForTests()
+            server.shutdown()
+        }
+    }
+
     private fun buildEngine(taskId: String, pkg: String, obs: Observation): ApprovalEngine = ApprovalEngine(
         config = EngineConfig(
             taskId = taskId,
