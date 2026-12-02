@@ -9,49 +9,64 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.pocketagent.appui.glass.LocalCovered
 import dev.pocketagent.appui.glass.rememberReducedMotion
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** What the sphere is doing; each state moves differently (Grok reference, tt 11-29: "grok 是一个球体，然后有几种状态"). */
+/** What the dot-matrix cube is doing; each state moves with its own cadence (Grok reference). */
 enum class DotMode {
-    /** The model is thinking: the sphere turns briskly and many dots flare dark. */
+    /** The model is thinking: brisk variable-speed Rubik-like multi-axis slice twists. */
     Thinking,
-    /** A step is under way (opening an app, searching): the sphere turns, a few dots flare. */
+    /** A step is under way (or waiting on a slow model): steadier variable-speed cube turns. */
     Working,
-    /** Waiting for the owner: the sphere stops turning and breathes slowly. */
+    /** Waiting for the owner's explicit decision: stops turning and breathes gently. */
     Waiting,
-    /** Finished: the sphere at rest, no motion. */
+    /** Finished: the 3D dot matrix at rest, no motion. */
     Done,
 }
 
 /**
- * "Working" as Grok shows it: a small sphere of dots turning in 3D. Dots facing you are bigger and darker, the ones on
- * the rim small and faint, and a few at a time flare black and swell. One ink colour; depth and brightness do the
- * work. Pure draw phase (the clock is read inside the Canvas), so it never recomposes; reduced motion, [DotMode.Done]
- * and [DotMode.Waiting] at rest draw the still sphere.
+ * Grok-inspired 3D dot-matrix indicator: keeps the clean monochrome dot-matrix silhouette while
+ * driving the dots as a 3×3×3 Rubik-like cube with variable-speed slice twists (brief wind-up,
+ * brisk mid-twist acceleration, soft critically-damped snap into alignment) rather than random
+ * blinking.
+ *
+ * Pure draw-phase animation (clock read only inside Canvas, pre-allocated scratch buffer for
+ * zero per-frame allocations/recompositions). Stops completely when [LocalCovered], reduced motion,
+ * or [DotMode.Done] is active.
  */
 @Composable
 internal fun ThinkingDots(color: Color, modifier: Modifier = Modifier, size: Dp = 18.dp, mode: DotMode = DotMode.Thinking) {
     val reduced = rememberReducedMotion()
-    val clock = if (reduced || mode == DotMode.Done) null else rememberInfiniteTransition(label = "sphere").animateFloat(0f, 1f,
-        infiniteRepeatable(tween(DotSphere.LOOP_MS, easing = LinearEasing), RepeatMode.Restart), label = "t") // ambient: a clock, not a response
+    val covered = LocalCovered.current
+    val animate = !reduced && !covered && mode != DotMode.Done
+    val clock = if (!animate) null else rememberInfiniteTransition(label = "cube").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(DotSphere.LOOP_MS, easing = LinearEasing), RepeatMode.Restart),
+        label = "t", // ambient: continuous phase clock read only inside Canvas
+    )
+    val scratch = remember { DotSphere.allocateScratch() }
     Canvas(modifier.size(size)) {
         val half = this.size.minDimension / 2f
-        val dot = half * 0.12f // small dots with air between them, as in the reference
+        val dot = half * 0.118f // crisp monochrome dots with breathing room between lattice points
         val reach = half - dot
         val t = clock?.value
         val m = if (t == null) DotMode.Done else mode
-        DotSphere.frame(m, t ?: 0f).forEach { d ->
+        DotSphere.fillFrame(m, t ?: 0f, scratch)
+        for (i in scratch.indices) {
+            val d = scratch[i]
             drawCircle(
-                color.copy(alpha = d.alpha * color.alpha),
+                color = color.copy(alpha = (d.alpha * color.alpha).coerceIn(0f, 1f)),
                 radius = dot * d.scale,
                 center = Offset(center.x + d.x * reach, center.y + d.y * reach),
             )
@@ -59,55 +74,216 @@ internal fun ThinkingDots(color: Color, modifier: Modifier = Modifier, size: Dp 
     }
 }
 
-/** The sphere, kept out of Compose so a test can check it. */
+/**
+ * Pure 3D dot-matrix Rubik-like rotation model kept out of Compose so unit tests can verify
+ * bounds, variable-speed acceleration/deceleration, slice stagger, and seamless looping.
+ */
 internal object DotSphere {
-    const val N = 22
-    /** Every turn and every flare repeats a whole number of times per loop, so the loop has no seam. */
-    const val LOOP_MS = 12_000
-    private const val GOLDEN = 2.3999632f
-    private const val TILT = 0.38f // the axis leans toward you, so the top of the ball shows
+    /** Outer shell of a 3×3×3 cube lattice (27 - 1 core = 26 dots). */
+    const val N = 26
 
-    class Dot(val x: Float, val y: Float, val depth: Float, val alpha: Float, val scale: Float)
+    /** Full 4-beat seamless cycle (1.2 s per beat in Thinking, 2.4 s per beat in Working). */
+    const val LOOP_MS = 4_800
 
-    /** A Fibonacci sphere: N points spread evenly over the surface. */
-    private val points: List<Triple<Float, Float, Float>> = (0 until N).map { i ->
-        val y = 1f - 2f * (i + 0.5f) / N
-        val r = sqrt(1f - y * y)
-        val a = i * GOLDEN
-        Triple(r * cos(a), y, r * sin(a))
+    private const val HALF_PI = (PI / 2.0).toFloat()
+    private val NORM = 1f / sqrt(3f) // corner (±1, ±1, ±1) sits on unit sphere radius 1.0
+    private const val VIEW_RX = 0.44f // ~25° pitch so top + front + side faces read clearly
+    private const val VIEW_RY = 0.38f // ~22° yaw for classic isometric cube silhouette
+    private val COS_VRX = cos(VIEW_RX)
+    private val SIN_VRX = sin(VIEW_RX)
+    private val COS_VRY = cos(VIEW_RY)
+    private val SIN_VRY = sin(VIEW_RY)
+    private const val PERSP_STRENGTH = 0.18f // mild perspective; max factor = 1.0 at z = +1
+
+    class Dot(var x: Float, var y: Float, var depth: Float, var alpha: Float, var scale: Float)
+
+    private data class LatticePoint(
+        val ix: Int,
+        val iy: Int,
+        val iz: Int,
+        val x: Float,
+        val y: Float,
+        val z: Float,
+    )
+
+    private val points: Array<LatticePoint> = buildList(N) {
+        for (ix in -1..1) {
+            for (iy in -1..1) {
+                for (iz in -1..1) {
+                    if (ix != 0 || iy != 0 || iz != 0) {
+                        add(LatticePoint(ix, iy, iz, ix * NORM, iy * NORM, iz * NORM))
+                    }
+                }
+            }
+        }
+    }.toTypedArray()
+
+    /** Axis enum values: 0 = Y (horizontal twist), 1 = X (vertical flip), 2 = Z (face roll). */
+    private data class Beat(val axis: Int, val dir: Float)
+
+    private val thinkingBeats = arrayOf(
+        Beat(axis = 0, dir = 1f),
+        Beat(axis = 1, dir = 1f),
+        Beat(axis = 2, dir = 1f),
+        Beat(axis = 0, dir = -1f),
+    )
+
+    private val workingBeats = arrayOf(
+        Beat(axis = 0, dir = 1f),
+        Beat(axis = 1, dir = 1f),
+    )
+
+    fun allocateScratch(): Array<Dot> = Array(N) { Dot(0f, 0f, 0f, 0f, 0f) }
+
+    /**
+     * Variable-speed Rubik twist curve on [0, 1]:
+     *  - 0.00..0.08: brief wind-up hold
+     *  - 0.08..0.88: steep quintic S-curve (slow launch -> brisk mid-twist -> smooth snap-in)
+     *  - 0.88..1.00: crisp settle at 90° lattice alignment with zero overshoot
+     */
+    internal fun rubikEase(u: Float): Float {
+        val c = u.coerceIn(0f, 1f)
+        if (c <= 0.08f) return 0f
+        if (c >= 0.88f) return 1f
+        val s = (c - 0.08f) / 0.80f
+        return if (s < 0.5f) {
+            16f * s * s * s * s * s
+        } else {
+            val inv = -2f * s + 2f
+            1f - (inv * inv * inv * inv * inv) / 2f
+        }
     }
 
-    private fun turns(mode: DotMode) = when (mode) { DotMode.Thinking -> 3; DotMode.Working -> 2; else -> 0 }
-
-    /** 0..1: how hard dot [i] flares at loop time [t]. */
-    fun flare(mode: DotMode, i: Int, t: Float): Float {
-        if (mode == DotMode.Done || mode == DotMode.Waiting) return 0f
-        val phase = (i * 0.618034f) % 1f
-        val beats = (if (mode == DotMode.Thinking) 9 else 6) + (i * 3) % 4
-        val s = 0.5f + 0.5f * sin(2 * PI * (t * beats + phase)).toFloat()
-        // Thinking: a softer power, so more dots flare at once; working: a sharp one, a few sparks.
-        return if (mode == DotMode.Thinking) s * s * s * s else s * s * s * s * s * s * s * s
+    /** Normalized instantaneous speed (0..1) of [rubikEase], peaking smoothly at mid-twist. */
+    private fun rubikVelocity(u: Float): Float {
+        val c = u.coerceIn(0f, 1f)
+        if (c <= 0.08f || c >= 0.88f) return 0f
+        val s = (c - 0.08f) / 0.80f
+        val d = if (s < 0.5f) 2f * s else 2f * (1f - s)
+        return d * d * d * d
     }
 
-    /** The dots at loop time [t] in 0..1, back to front, positions in -1..1. */
+    /** Computes one frame into [out] (zero allocations), sorted back-to-front by depth. */
+    fun fillFrame(mode: DotMode, t: Float, out: Array<Dot>) {
+        val wrappedT = ((t % 1f) + 1f) % 1f
+        val beats = when (mode) {
+            DotMode.Thinking -> thinkingBeats
+            DotMode.Working -> workingBeats
+            else -> null
+        }
+        val beatIndex: Int
+        val localBeatT: Float
+        if (beats != null) {
+            val scaled = wrappedT * beats.size
+            beatIndex = scaled.toInt().coerceIn(0, beats.lastIndex)
+            localBeatT = scaled - beatIndex
+        } else {
+            beatIndex = 0
+            localBeatT = 0f
+        }
+        val beat = beats?.get(beatIndex)
+        val breathe = if (mode == DotMode.Waiting) 0.76f + 0.24f * sin(2.0 * PI * 2.0 * wrappedT).toFloat() else 1f
+        val staggerStep = if (mode == DotMode.Thinking) 0.09f else 0.07f
+        val layerSpan = 1f - 2f * staggerStep // 0.82 for Thinking, 0.86 for Working
+        val velGlow = when (mode) {
+            DotMode.Thinking -> 0.10f
+            DotMode.Working -> 0.05f
+            else -> 0f
+        }
+
+        for (i in 0 until N) {
+            val p = points[i]
+            var rx = p.x
+            var ry = p.y
+            var rz = p.z
+            var vel = 0f
+
+            if (beat != null) {
+                val layer = when (beat.axis) {
+                    0 -> p.iy
+                    1 -> p.ix
+                    else -> p.iz
+                }
+                // Leading layer initiates the 90° twist; middle and trailing slices follow and click into place together.
+                val lag = (1 - layer) * staggerStep
+                val layerU = ((localBeatT - lag) / layerSpan).coerceIn(0f, 1f)
+                val angle = rubikEase(layerU) * HALF_PI * beat.dir
+                vel = rubikVelocity(layerU)
+                val ca = cos(angle)
+                val sa = sin(angle)
+                when (beat.axis) {
+                    0 -> { // Y-axis twist
+                        val nx = rx * ca + rz * sa
+                        val nz = -rx * sa + rz * ca
+                        rx = nx; rz = nz
+                    }
+                    1 -> { // X-axis flip
+                        val ny = ry * ca - rz * sa
+                        val nz = ry * sa + rz * ca
+                        ry = ny; rz = nz
+                    }
+                    else -> { // Z-axis roll
+                        val nx = rx * ca - ry * sa
+                        val ny = rx * sa + ry * ca
+                        rx = nx; ry = ny
+                    }
+                }
+            }
+
+            // Fixed isometric viewing angle: yaw (Y) then pitch (X).
+            val yx = rx * COS_VRY + rz * SIN_VRY
+            val yz = -rx * SIN_VRY + rz * COS_VRY
+            val vy = ry * COS_VRX - yz * SIN_VRX
+            val vz = ry * SIN_VRX + yz * COS_VRX
+
+            // Subtle perspective projection scaled so max radius remains <= 1.0.
+            val persp = (1f - PERSP_STRENGTH) / (1f - PERSP_STRENGTH * vz)
+            val px = yx * persp
+            val py = vy * persp
+
+            val near = ((vz + 1f) * 0.5f).coerceIn(0f, 1f)
+            val alpha = ((0.18f + 0.68f * near) + velGlow * vel * near).coerceIn(0f, 0.96f) * breathe
+            val scale = (0.50f + 0.52f * near) * (1f + 0.08f * vel * near)
+
+            val slot = out[i]
+            slot.x = px
+            slot.y = py
+            slot.depth = vz
+            slot.alpha = alpha
+            slot.scale = scale
+        }
+
+        // Insertion sort back-to-front by depth (with deterministic x/y tie-breaker so t=0 and t=1 match identically).
+        for (i in 1 until N) {
+            val key = out[i]
+            var j = i - 1
+            while (j >= 0 && compareDot(out[j], key) > 0) {
+                out[j + 1] = out[j]
+                j--
+            }
+            out[j + 1] = key
+        }
+    }
+
+    private fun compareDot(a: Dot, b: Dot): Int {
+        val dz = a.depth - b.depth
+        if (dz < -1e-5f) return -1
+        if (dz > 1e-5f) return 1
+        val dx = a.x - b.x
+        if (dx < -1e-5f) return -1
+        if (dx > 1e-5f) return 1
+        val dy = a.y - b.y
+        return when {
+            dy < -1e-5f -> -1
+            dy > 1e-5f -> 1
+            else -> 0
+        }
+    }
+
+    /** Convenience allocation wrapper for unit tests. */
     fun frame(mode: DotMode, t: Float): List<Dot> {
-        val spin = 2 * PI.toFloat() * turns(mode) * t
-        val cs = cos(spin); val sn = sin(spin)
-        val ct = cos(TILT); val st = sin(TILT)
-        val breathe = if (mode == DotMode.Waiting) 0.72f + 0.28f * sin(2 * PI * 6 * t).toFloat() else 1f
-        return points.mapIndexed { i, (x0, y0, z0) ->
-            // Turn about the vertical axis, then lean the axis toward the viewer.
-            val x1 = x0 * cs + z0 * sn
-            val z1 = -x0 * sn + z0 * cs
-            val y2 = y0 * ct - z1 * st
-            val z2 = y0 * st + z1 * ct
-            val near = (z2 + 1f) / 2f // 0 at the back, 1 facing you
-            val f = flare(mode, i, t) * near // a flare on the far side stays hidden behind the ball
-            Dot(
-                x = x1, y = y2, depth = z2,
-                alpha = ((0.14f + 0.42f * near) * (1f - f) + f) * breathe,
-                scale = (0.45f + 0.55f * near) * (1f + 0.4f * f),
-            )
-        }.sortedBy { it.depth }
+        val buf = allocateScratch()
+        fillFrame(mode, t, buf)
+        return buf.toList()
     }
 }
