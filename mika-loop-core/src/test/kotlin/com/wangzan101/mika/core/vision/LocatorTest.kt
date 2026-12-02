@@ -3,6 +3,10 @@ package com.wangzan101.mika.core.vision
 import com.wangzan101.mika.core.uistate.ScreenFamily
 import com.wangzan101.mika.core.agent.FakeModel
 import com.wangzan101.mika.core.model.ModelError
+import com.wangzan101.mika.core.model.Capabilities
+import com.wangzan101.mika.core.model.ChatModel
+import com.wangzan101.mika.core.model.Message
+import com.wangzan101.mika.core.model.ToolSpec
 import com.wangzan101.mika.core.model.ModelReply
 import com.wangzan101.mika.core.model.Part
 import com.wangzan101.mika.core.model.StopReason
@@ -11,6 +15,7 @@ import com.wangzan101.mika.core.uistate.ScreenPort
 import com.wangzan101.mika.core.uistate.ScreenSnapshot
 import com.wangzan101.mika.core.uistate.UiElement
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.delay
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -257,6 +262,29 @@ class LocatorTest {
         assertEquals("vision_unavailable", notFound(locator(LocScreen(), says(ModelError.Network())).locate("WLAN", null)).reason)
         val box = """{"bbox_2d":[0,100,1000,161],"seen":"WLAN"}"""
         assertEquals("vision_unavailable", notFound(locator(LocScreen(), says(box, ModelError.Server(500))).locate("WLAN", null)).reason)
+    }
+
+    @Test fun confirmationSharesTheInitialLocationDeadline() = runTest {
+        var calls = 0
+        var confirmationFinished = false
+        val slow = object : ChatModel {
+            override val capabilities = Capabilities(toolCalls = false, vision = true, contextTokens = 8_000, reasoning = false)
+            override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
+                val call = ++calls
+                delay(80)
+                val answer = if (call == 1) """{"bbox_2d":[0,100,1000,161],"seen":"WLAN"}""" else {
+                    confirmationFinished = true
+                    "yes"
+                }
+                return ModelReply(listOf(Part.Text(answer)), StopReason.EndTurn, null)
+            }
+        }
+        val service = VisionService(slow, JvmTestImageOps)
+        val result = Locator(LocScreen(), service, LocateRegistry(), ScreenFamily("phone", "p"), timeoutMs = 100)
+            .locate("WLAN", null)
+        assertEquals("vision_timeout", notFound(result).reason)
+        assertEquals(2, calls)
+        assertFalse(confirmationFinished)
     }
 
     @Test fun describeSendsTaskAndScreenshot() = runTest {

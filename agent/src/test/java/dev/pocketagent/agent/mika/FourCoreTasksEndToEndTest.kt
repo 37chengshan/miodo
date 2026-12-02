@@ -401,6 +401,9 @@ class FourCoreTasksEndToEndTest {
             pkg,
             listOf(
                 el(pkg, "path:100:0.1", null, Bounds(80, 120, 960, 220), role = ElementRole.OTHER, actionable = true),
+                // One real label, as JD's home has: keeps the tree from being OCR-only while the search bar itself
+                // stays unlabeled, so the tap the test exists for is still the unlabeled one.
+                el(pkg, "$pkg:id/tab_home", "首页", Bounds(40, 2090, 260, 2190), role = ElementRole.TEXT, actionable = false),
             ),
             gen = 1L,
         )

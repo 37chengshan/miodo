@@ -200,13 +200,17 @@ class LlmPlannerTest {
                 """{"title":"给爸发微信","app":"微信","pkg":"com.tencent.mm","to":"爸","body":"我是37","steps":["打开微信","找到爸","发送消息"]}""",
             ),
         )
-        val planner = LlmPlanner(config, secrets) { _, _ ->
+        var elapsedMs = 0L
+        val planner = LlmPlanner(config, secrets, monotonicMs = { elapsedMs }) { _, _ ->
             object : ChatClient {
                 override fun start(request: ChatRequest): PendingTurn {
                     requests.add(request)
                     val text = replies.removeFirst()
                     return object : PendingTurn {
-                        override fun await(): Turn = Turn(text, null, emptyList(), StopReason.EndTurn, Usage(1, 1, 0, 0), 1)
+                        override fun await(): Turn {
+                            elapsedMs = 35_000L
+                            return Turn(text, null, emptyList(), StopReason.EndTurn, Usage(1, 1, 0, 0), 1)
+                        }
                         override fun cancel() {}
                     }
                 }
@@ -217,6 +221,7 @@ class LlmPlannerTest {
         assertEquals("com.tencent.mm", plan.pkg)
         assertEquals("爸", plan.to)
         assertEquals("first failed parse + 1 repair retry", 2, requests.size)
+        assertEquals(requests.first().timeoutMs - 35_000L, requests.last().timeoutMs)
         val repairMsg = (requests.last().messages.last() as Message.User).parts.single() as Part.Text
         assertTrue("repair prompt should ask for valid JSON", repairMsg.text.contains("valid JSON"))
     }

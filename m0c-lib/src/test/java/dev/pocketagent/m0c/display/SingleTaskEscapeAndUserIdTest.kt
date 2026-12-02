@@ -103,7 +103,7 @@ class SingleTaskEscapeAndUserIdTest {
     }
 
     @Test
-    fun `captureBestStillPng accepts inline JPEG and skips stat fallback on below_floor`() = runBlocking {
+    fun `captureInlinePng accepts inline JPEG and skips stat fallback on below_floor`() = runBlocking {
         val jpeg = ByteArray(10_000) { 0x33 }.apply {
             this[0] = 0xFF.toByte()
             this[1] = 0xD8.toByte()
@@ -176,13 +176,13 @@ class SingleTaskEscapeAndUserIdTest {
         )
         val lease = (device.create(DebugConnectionId("c-jpeg"), DisplaySpec(1080, 2400, 420)) as DisplayCreation.Created).lease
 
-        val jpegResult = device.captureBestStillPng(lease, timeoutMs = 2_000L)
+        val jpegResult = device.captureInlinePng(lease, timeoutMs = 2_000L)
         assertNotNull(jpegResult)
         assertArrayEquals(jpeg, jpegResult)
         assertEquals(0, fileStatCalls)
 
         queuePayload = tinyPng
-        val belowFloorResult = device.captureBestStillPng(lease, timeoutMs = 2_000L)
+        val belowFloorResult = device.captureInlinePng(lease, timeoutMs = 2_000L)
         assertNull(belowFloorResult)
         assertTrue(device.lastCaptureRefusal.startsWith("below_floor"))
         assertEquals(0, fileStatCalls)

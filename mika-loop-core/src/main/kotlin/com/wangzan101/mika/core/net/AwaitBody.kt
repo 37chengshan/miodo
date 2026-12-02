@@ -10,7 +10,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** 正文在 OkHttp 回调线程内读完再交回，等待响应和读取正文期间都能取消。 */
-internal suspend fun <T> Call.awaitBody(timeoutSec: Int? = null, read: (Response) -> T): T =
+suspend fun <T> Call.awaitBody(timeoutSec: Int? = null, read: (Response) -> T): T =
     suspendCancellableCoroutine { continuation ->
         if (timeoutSec != null) timeout().timeout(timeoutSec.toLong(), TimeUnit.SECONDS)
         continuation.invokeOnCancellation { cancel() }

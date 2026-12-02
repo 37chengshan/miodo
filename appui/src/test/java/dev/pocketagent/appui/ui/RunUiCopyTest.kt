@@ -79,15 +79,18 @@ class RunUiCopyTest {
         }
     }
 
-    // ---- a tool call's line says which of the three things happened ---------------------------
+    // ---- a tool call's line describes its outcome --------------------------------------------
 
     @Test
-    fun theThreeOutcomesAreThreeDifferentSentences() {
+    fun eachOutcomeHasItsOwnSentence() {
         val lines = ToolOutcome.entries.map { toolLine(it) }.toSet()
-        assertEquals("every outcome needs its own line, or uncertainty reads as success", 4, lines.size)
+        assertEquals("every outcome needs its own line", ToolOutcome.entries.size, lines.size)
         assertTrue(lines.contains(R.string.run_ui_tool_committed))
         assertTrue(lines.contains(R.string.run_ui_tool_uncertain))
         assertTrue(lines.contains(R.string.run_ui_tool_refused))
+        assertEquals(R.string.run_ui_tool_refresh_screen, toolLine(ToolOutcome.RefreshScreen))
+        assertEquals(R.string.run_ui_tool_target_missing, toolLine(ToolOutcome.TargetMissing))
+        assertEquals(R.string.run_ui_tool_failed, toolLine(ToolOutcome.Failed))
     }
 
     // ---- the plan is drawn from the projection, in order -------------------------------------

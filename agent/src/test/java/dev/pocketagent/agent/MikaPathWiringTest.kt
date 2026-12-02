@@ -140,8 +140,17 @@ class MikaPathWiringTest {
         // block would end every app-closed task with no way to carry on.
         val block = source.substringAfter("val screenLost = result is", "").substringBefore("val helperLine")
         assertTrue("the app-closed reason is recognised", "LoopHandback.APP_CLOSED" in block)
-        assertTrue("and goes through the same resolution", "if (escaped || screenLost || appClosed)" in block)
+        assertTrue("and goes through the same resolution", "if (escaped || screenLost || appClosed || noFreshFrame)" in block)
         assertTrue("with its own degrade cause", "DegradeCause.APP_CLOSED_BY_SYSTEM" in block)
+    }
+
+    @Test
+    fun aStaleVirtualDisplayUsesTheSameOwnerConfirmation() {
+        val block = source.substringAfter("val noFreshFrame = ", "").substringBefore("val helperLine")
+        assertTrue("only the freshness handback qualifies", "result.detail == \"vd_frame_stale\"" in block)
+        assertTrue("asks via the existing owner gate", "resolveEscape(" in block)
+        assertTrue("names the capture failure", "noFreshFrame -> DegradeCause.NO_PICTURE" in block)
+        assertTrue("opens the main display after consent", "EscapeOutcome.ContinueOnMain" in block && "continueOnMain(" in block)
     }
 
     @Test

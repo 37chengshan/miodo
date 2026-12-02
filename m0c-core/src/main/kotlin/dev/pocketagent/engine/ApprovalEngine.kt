@@ -450,6 +450,11 @@ class ApprovalEngine(
                 observedIncarnation = observation.incarnation,
             )
             if (problem != null) {
+                if (problem == "vd_frame_stale") {
+                    return EnqueueRevalidation.Cancel(
+                        ActionResult(ActionStatus.NOT_DISPATCHED, problem), Stage.REJECTED,
+                    )
+                }
                 return EnqueueRevalidation.Cancel(
                     ActionResult(ActionStatus.UNKNOWN, problem),
                     Stage.NEEDS_RECONCILE,
@@ -739,6 +744,11 @@ class ApprovalEngine(
                 observedIncarnation = approval.observedIncarnation,
             )
             if (problem != null) {
+                if (problem == "vd_frame_stale") {
+                    return EnqueueRevalidation.Cancel(
+                        ActionResult(ActionStatus.NOT_DISPATCHED, problem), Stage.REJECTED,
+                    )
+                }
                 return EnqueueRevalidation.Cancel(
                     ActionResult(ActionStatus.UNKNOWN, problem),
                     Stage.NEEDS_RECONCILE,
@@ -1197,6 +1207,9 @@ class ApprovalEngine(
         }
         // A tap needs an element to land on. A system intent does not: it names an alarm, an event or a page, and
         // requiring a target here refused every intent before the code that knows what to do with them could run.
+        if (requireTarget && request?.target?.ref?.startsWith("ocr:") == true &&
+            observation.channel == "ocr" && observation.treeProblem == "vd_frame_stale"
+        ) return "vd_frame_stale"
         if (requireTarget && request != null && request.params !is ActionParams.TapAt &&
             !ObservationFacts.actsOnTheWindow(request.params) &&
             ObservationFacts.observedTarget(request, observation) == null

@@ -11,6 +11,10 @@ import com.wangzan101.mika.core.model.Part
 import com.wangzan101.mika.core.model.StopReason
 import com.wangzan101.mika.core.model.ToolSpec
 import com.wangzan101.mika.core.search.WebSearchResult
+import com.wangzan101.mika.core.search.WebSearch
+import com.wangzan101.mika.core.search.WebSearchHit
+import dev.pocketagent.agent.mika.capabilities.FallbackWebSearch
+import dev.pocketagent.agent.mika.capabilities.RetryingWebSearch
 import dev.pocketagent.agent.mika.capabilities.MikaCapabilityRegistry
 import dev.pocketagent.agent.mika.capabilities.MikaWebSearch
 import dev.pocketagent.agent.mika.capabilities.SearchBackend
@@ -18,6 +22,7 @@ import dev.pocketagent.secrets.AesGcmCrypto
 import dev.pocketagent.secrets.MemoryKeyValueStore
 import dev.pocketagent.secrets.SecretStore
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.awaitCancellation
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -33,6 +38,50 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 
 class MikaWebSearchTest {
+
+    @Test
+    fun rateLimitAndTimeoutRemainVisibleWhenEncyclopediaHasNoHits() = runBlocking {
+        var primaryCalls = 0
+        val limited = WebSearchResult.Failure("rate_limited", "busy", retryAfterSeconds = 60)
+        val primary = object : WebSearch {
+            override suspend fun search(query: String, count: Int): WebSearchResult {
+                primaryCalls++
+                return limited
+            }
+        }
+        val slow = object : WebSearch {
+            override suspend fun search(query: String, count: Int): WebSearchResult = awaitCancellation()
+        }
+        val empty = object : WebSearch {
+            override suspend fun search(query: String, count: Int): WebSearchResult = WebSearchResult.Success(emptyList())
+        }
+        val result = FallbackWebSearch(
+            listOf(RetryingWebSearch(primary, sleepMs = { error("long Retry-After must go to the next provider") }), slow, empty),
+            totalTimeoutMs = 2_000, providerTimeoutMs = 40,
+        ).search("train fare", 1)
+        assertEquals(limited, result)
+        assertEquals(1, primaryCalls)
+    }
+
+    @Test
+    fun aSlowProviderIsCancelledBeforeTheNextProviderIsTried() = runBlocking {
+        var cancelled = false
+        val slow = object : WebSearch {
+            override suspend fun search(query: String, count: Int): WebSearchResult =
+                try { awaitCancellation() } finally { cancelled = true }
+        }
+        val hits = WebSearchResult.Success(listOf(WebSearchHit("Result", "https://example.com", "")))
+        val fast = object : WebSearch {
+            override suspend fun search(query: String, count: Int): WebSearchResult = hits
+        }
+        val result = FallbackWebSearch(listOf(slow, fast), totalTimeoutMs = 2_000, providerTimeoutMs = 40)
+            .search("fixture", 1)
+        assertEquals(hits, result)
+        assertTrue(cancelled)
+        val timeout = FallbackWebSearch(listOf(slow), totalTimeoutMs = 40, providerTimeoutMs = 2_000)
+            .search("fixture", 1) as WebSearchResult.Failure
+        assertEquals("timeout", timeout.code)
+    }
 
     private lateinit var server: MockWebServer
 

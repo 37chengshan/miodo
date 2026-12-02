@@ -45,6 +45,10 @@ import dev.pocketagent.agent.files.FolderSandboxHost
 import dev.pocketagent.agent.memory.MemoryPort
 import dev.pocketagent.agent.vision.VisionAccess
 import dev.pocketagent.memory.MemoryKind as AgentMemoryKind
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
@@ -557,15 +561,18 @@ internal object MikaVisionFactory {
                 }
                 val startedNs = System.nanoTime()
                 val answer = try {
-                    ready.askWithSystem?.invoke(system, userPrompt, image)
-                        ?: ready.ask(
-                            buildString {
-                                if (system.isNotBlank()) append(system).append("\n\n")
-                                append(userPrompt)
-                            }.trim(),
-                            image,
-                        )
+                    runInterruptible(Dispatchers.IO) {
+                        ready.askWithSystem?.invoke(system, userPrompt, image)
+                            ?: ready.ask(
+                                buildString {
+                                    if (system.isNotBlank()) append(system).append("\n\n")
+                                    append(userPrompt)
+                                }.trim(),
+                                image,
+                            )
+                    }
                 } catch (e: Throwable) {
+                    currentCoroutineContext().ensureActive()
                     val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000L
                     onLog?.invoke(
                         "vision-call model=$name ok=false ms=$elapsedMs bytes=${image.size} err=${visionErrorTag(e)}",

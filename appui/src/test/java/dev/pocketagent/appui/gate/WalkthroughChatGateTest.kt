@@ -120,6 +120,28 @@ class WalkthroughChatGateTest {
         compose.onNodeWithText("不继续").assertDoesNotExist()
     }
 
+    @Test fun anUnrefreshableScreenWaitsForTheOwnersMainScreenAnswer() {
+        val answers = mutableListOf<Boolean>()
+        val asking = MutableStateFlow<dev.pocketagent.agent.DegradeNotice?>(
+            dev.pocketagent.agent.DegradeNotice("r1", dev.pocketagent.agent.DegradeCause.NO_PICTURE, "微信", asksMain = true),
+        )
+        val session = object : AgentSession by Rec(listOf(Row.User(1, "查看消息"))) {
+            override val degrade: StateFlow<dev.pocketagent.agent.DegradeNotice?> = asking
+            override fun answerDegrade(allowMain: Boolean) { answers += allowMain; asking.value = null }
+        }
+        compose.mainClock.autoAdvance = false
+        show(session)
+        compose.mainClock.advanceTimeBy(800)
+
+        compose.onNodeWithText("虚拟屏画面无法刷新").assertExists()
+        compose.onNodeWithText("微信 会打开到前面", substring = true).assertExists()
+        assertTrue(answers.isEmpty())
+        compose.onNodeWithText("用我的屏幕").performClick()
+        compose.mainClock.advanceTimeBy(800)
+        assertEquals(listOf(true), answers)
+        compose.onNodeWithText("用我的屏幕").assertDoesNotExist()
+    }
+
     @Test fun stoppingDuringTransitionKeepsStopActionReachable() {
         val task = Row.Task(2, "检查连接", "设置", "com.android.settings", emptyList(), emptyList(),
             TaskState.Running, System.currentTimeMillis())

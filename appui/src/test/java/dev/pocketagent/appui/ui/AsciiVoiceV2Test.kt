@@ -80,6 +80,33 @@ class AsciiVoiceV2Test {
     }
 
     @Test
+    fun listeningStageSamplesTheUpdatedLevelWithoutRestarting() {
+        var amplitude by mutableStateOf(0.08f)
+        var sampled = -1f
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            val frameLevel = amplitude
+            CompositionLocalProvider(LocalTint provides Tint(true)) {
+                AsciiVoiceStage(
+                    mode = AsciiStageMode.Listening,
+                    level = { frameLevel.also { sampled = it } },
+                    text = "",
+                    placeholder = "",
+                    statusBadge = {},
+                    trailingAction = {},
+                )
+            }
+        }
+        compose.mainClock.advanceTimeBy(160)
+        compose.runOnIdle {
+            assertEquals(0.08f, sampled, 0.001f)
+            amplitude = 0.76f
+        }
+        compose.mainClock.advanceTimeBy(160)
+        compose.runOnIdle { assertEquals(0.76f, sampled, 0.001f) }
+    }
+
+    @Test
     fun asciiRecordingCardTransitionsFromListeningToThinkingAndMeetsTouchTargetRule() {
         var phase by mutableStateOf<BarPhase>(BarPhase.Recording(elapsedMs = 4_000L, level = 0.65f))
         var stopped = 0

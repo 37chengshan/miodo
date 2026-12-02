@@ -292,6 +292,7 @@
     <string name="agent_reason_empty_tree">%1$s draws its own screen and has no readable controls, so the task cannot go on</string>
     <string name="agent_reason_we_chat_tree">I cannot read the %1$s screen: this page has no readable controls and its picture had no recognized text. Wait for it to settle, or open it in the floating window first.</string>
     <string name="agent_reason_virtual_frame_stale">The virtual screen stopped updating. Retry in foreground mode.</string>
+    <string name="agent_launch_landing_unverified">Could not confirm the app opened on the virtual screen. Check the system prompt and retry in foreground mode.</string>
     <string name="agent_reason_owner_skipped">you skipped the question, so I stopped here</string>
     <string name="agent_reason_owner_timeout">you did not answer in time, so I stopped here</string>
     <string name="agent_confirm_ask">Allow spending %3$s on “%2$s” (%1$s)?</string>

@@ -44,6 +44,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.pocketagent.agent.display.RunRecordStore
 import dev.pocketagent.agent.runui.TaskRunCard
+import dev.pocketagent.agent.runui.ToolOutcome
 import dev.pocketagent.appui.R
 import dev.pocketagent.appui.ui.kit.ActionPillTone
 import dev.pocketagent.appui.ui.kit.MiodoActionPill
@@ -356,15 +357,16 @@ private fun TimelineStepRow(
             Spacer(Modifier.width(Space.m))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 val actionLabel = if (step.action == "answer") step.action else toolName(step.action)
+                val outcome = ToolOutcome.entries.firstOrNull { it.name.equals(step.effect, ignoreCase = true) }
                 BasicText(
-                    actionLabel,
+                    if (outcome == null) actionLabel else stringResource(toolLine(outcome), actionLabel),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     style = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = FontWeight.Medium),
                 )
                 val detail = listOfNotNull(
                     sanitizeToolDetail(step.target),
-                    sanitizeToolDetail(step.effect),
+                    if (outcome == null) sanitizeToolDetail(step.effect) else null,
                     "${step.durationMs}ms",
                 ).joinToString(" · ")
                 BasicText(

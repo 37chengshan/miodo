@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -84,6 +85,7 @@ import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -514,12 +516,12 @@ private class AsciiWaveSimulation {
         textRevision++
     }
 
-    fun spawnBurst(count: Int) {
+    fun spawnBurst(count: Int, speed: Float = 1f) {
         repeat(count) {
             val slot = particles.firstOrNull { !it.active } ?: return
             slot.active = true
             slot.ageSec = 0f
-            slot.lifeSec = 0.36f + nextRand() * 0.28f
+            slot.lifeSec = (0.36f + nextRand() * 0.28f) / speed
             slot.startXFrac = 0.50f + (nextRand() - 0.5f) * 0.22f
             slot.startYOffsetPx = (nextRand() - 0.5f) * 12f
             slot.arcLiftPx = 28f + nextRand() * 54f
@@ -641,9 +643,10 @@ private class AsciiWaveSimulation {
         }
 
         val clampedRaw = rawLevel.coerceIn(0f, 1f)
+        val speechDrive = clampedRaw.pow(0.7f)
         val targetLvl = when (mode) {
             AsciiStageMode.Idle -> 0f
-            AsciiStageMode.Listening -> (0.24f + clampedRaw * 0.76f + burstBoost * 0.24f).coerceIn(0.20f, 1f)
+            AsciiStageMode.Listening -> (0.10f + speechDrive * 0.90f + burstBoost * 0.18f).coerceAtMost(1f)
             AsciiStageMode.Speaking -> (0.28f + clampedRaw * 0.72f).coerceIn(0.24f, 1f)
             AsciiStageMode.Thinking -> 0.34f + 0.08f * sin(phaseRad * 1.1f)
             AsciiStageMode.Muted -> 0.12f
@@ -655,7 +658,7 @@ private class AsciiWaveSimulation {
         val emitRate = when (mode) {
             AsciiStageMode.Listening -> {
                 val activeBoost = if (activeSpans.isNotEmpty() || pendingChunks.isNotEmpty()) 26f else 0f
-                val voiceDrive = ((clampedRaw - 0.08f).coerceAtLeast(0f) * 24f) + burstBoost * 24f
+                val voiceDrive = ((speechDrive - 0.08f).coerceAtLeast(0f) * 30f) + burstBoost * 24f
                 val ambientWisp = if (clampedRaw > 0.03f) 5f else 0f
                 (activeBoost + voiceDrive + ambientWisp).coerceAtMost(48f)
             }
@@ -664,7 +667,7 @@ private class AsciiWaveSimulation {
         spawnAccumulator += emitRate * dtSec
         while (spawnAccumulator >= 1f) {
             spawnAccumulator -= 1f
-            spawnBurst(1)
+            spawnBurst(1, speed = 1f + speechDrive * 0.6f)
         }
 
         for (p in particles) {
@@ -715,6 +718,9 @@ fun AsciiVoiceStage(
     val density = LocalDensity.current
 
     val sim = remember { AsciiWaveSimulation() }
+    // A hold capture supplies a new lambda when its amplitude changes. Keep the current sampler
+    // without restarting the simulation on every recording frame.
+    val latestLevel by rememberUpdatedState(level)
     LaunchedEffect(text, mode, holdMotion) {
         sim.syncIncomingText(text, mode, holdMotion)
     }
@@ -734,7 +740,7 @@ fun AsciiVoiceStage(
             withFrameNanos { now -> // ambient: 60/120Hz voice wave & comet particle simulation
                 val dtSec = if (lastNanos == 0L) 0.016f else ((now - lastNanos) / 1e9f).coerceIn(0.001f, 0.05f)
                 lastNanos = now
-                val rawLvl = runCatching { level() }.getOrDefault(0f)
+                val rawLvl = runCatching { latestLevel() }.getOrDefault(0f)
                 sim.step(dtSec, mode, rawLvl)
             }
         }
@@ -775,7 +781,7 @@ fun AsciiVoiceStage(
     val glyphBuf = remember { CharArray(1) }
 
     val cardShape = RoundedCornerShape(VoiceStagePalette.CardCorner)
-    val surfaceModifier = if (useCharcoalSurface) {
+    val surfaceModifier = if (useCharcoalSurface && !compact) {
         Modifier
             .clip(cardShape)
             .background(VoiceStagePalette.CardBackground)
@@ -897,7 +903,7 @@ fun AsciiVoiceStage(
                                     gChan,
                                     bChan,
                                 )
-                                glyphBuf[0] = if (compact && rowsToDraw <= 2) {
+                                glyphBuf[0] = if (compact && (curEnergy <= 0.30f || thinkingEmberMode)) {
                                     '·'
                                 } else {
                                     AsciiScrambleDecoder.glyphForIntensity(baseIntensity, c, r, curTick)
@@ -1149,8 +1155,8 @@ private fun StageLiveTextLeaf(
             },
             style = TextStyle(
                 color = primaryTextColor,
-                fontSize = 19.sp,
-                lineHeight = 26.sp,
+                fontSize = 16.sp,
+                lineHeight = 22.sp,
                 fontWeight = FontWeight.Normal,
             ),
         )

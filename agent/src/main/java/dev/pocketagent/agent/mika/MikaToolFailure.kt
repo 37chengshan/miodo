@@ -23,7 +23,7 @@ internal object MikaToolFailure {
     private val otherStaticCodes = setOf(
         "ref_expired", "invalid_arguments", "unknown_tool", "app_not_allowed", "permission_denied",
         "tool_error", "execution_failed", "stopped", "ocr_empty", "not_found", "deadline_exceeded",
-        "app_access_unavailable", "app_access_unknown",
+        "app_access_unavailable", "app_access_unknown", "vision_timeout",
     )
 
     fun outcome(code: String, cause: String = ""): ToolOutcome = when {

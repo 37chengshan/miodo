@@ -31,6 +31,8 @@ class LeaseVirtualDisplayDevice(
      * test of the *behaviour* fails. The device passes [AndroidsLog]; tests keep the default.
      */
     private val log: (String) -> Unit = {},
+    private val captureClock: () -> Long = clock,
+    private val taggedCaptureReplies: Boolean = false,
 ) : VirtualDisplayDevice {
 
     /** Whether this device has ever made a display; the second one is a reconnect for the diagnostics page. */
@@ -72,6 +74,7 @@ class LeaseVirtualDisplayDevice(
      * stream and a line it reads is gone, so it only looks when nobody is waiting for one.
      */
     private val replyLock = java.util.concurrent.locks.ReentrantLock()
+    private var nextFrameRequestId = 0L
 
     /** Ids are generated from the clock so two tasks cannot collide inside one process. */
     private var leaseCounter = 0
@@ -114,7 +117,7 @@ class LeaseVirtualDisplayDevice(
     var lastCaptureAgeMs: Long? = null
         private set
 
-    /** The helper's wall-clock capture timestamp from the last successful inline capture, when reported. */
+    /** The helper's uptime timestamp from the last successful inline capture, when reported. */
     @Volatile
     var lastCaptureCapturedAtMs: Long? = null
         private set
@@ -322,113 +325,6 @@ class LeaseVirtualDisplayDevice(
     ): ByteArray? = captureThrough(lease, timeoutMs = timeoutMs, minBytes = MIN_FRAME_BYTES, tag = "ocr")
 
     /**
-     * The newest picture this display has already produced, as PNG; null when it has produced none.
-     *
-     * H3: on vivo a still never appeared while the H.264 stream was perfect — the helper's frame writer shared a
-     * thread with the encoder's upload, and a blocked upload kept every capture from running. The helper keeps its
-     * last still now and answers `recapture` from memory (no display work, nothing queued behind the encoder); this
-     * is that path, and it never waits on the display.
-     */
-    suspend fun recapturePreviewPng(lease: VirtualDisplayLease, timeoutMs: Long = 3_000): ByteArray? {
-        val current = liveLease(lease)
-        if (current == null) {
-            log("frame-refused why=no_live_lease asked=${lease.leaseId} tag=recapture")
-            lastCaptureRefusal = "no_live_lease"
-            return null
-        }
-        if (!current.usable) {
-            log("frame-refused why=not_usable lease=${current.leaseId} tag=recapture")
-            lastCaptureRefusal = "not_usable"
-            return null
-        }
-        val active = session
-        if (active == null) {
-            log("frame-refused why=no_session lease=${current.leaseId} tag=recapture")
-            lastCaptureRefusal = "no_session"
-            return null
-        }
-        val path = "/data/local/tmp/pa-frame-${current.leaseId}.png"
-        runCatching { transport.exec("rm -f $path", 3_000) }
-        dropStaleReplies(active)
-        val sent = runCatching {
-            sessionLock.lock()
-            try { active.sendLine(HelperProtocol.recaptureCommand(path)) } finally { sessionLock.unlock() }
-        }
-        if (sent.isFailure) {
-            lastCaptureRefusal = "recapture_send_refused"
-            return null
-        }
-        // Same early exit: `recapture` answers `NOFRAME` when the helper holds no picture at all.
-        return awaitFrameFile(path, timeoutMs = timeoutMs, minBytes = MIN_FRAME_BYTES, active = active)
-    }
-
-    /**
-     * M01c: a still with a short deadline and no minimum size.
-     *
-     * The live window's first picture is the display right after it was made — usually before the target has drawn
-     * anything. The OCR path's 8 KiB floor would treat that as "no picture yet" and wait for content that may be
-     * seconds away (or never come), so this accepts any whole PNG and leaves the showing decision to the caller.
-     * It shares the one capture channel with [capturePreviewPng]; the caller must not run both at once.
-     */
-    /**
-     * Remembered per device once the `/data/local/tmp` file path fails while inline capture succeeds.
-     *
-     * On devices like vivo Android 17 where the static file never appears (`file_never_appeared`), promoting inline
-     * capture avoids paying a 5 s file-poll timeout on every subsequent screenshot, OCR pass, or `checkScreen`.
-     */
-    // vivo 11-28: inline answered 146 KB in one call while the file path spent its whole 10 s budget on `stat`
-    // replies adbd never delivered (service_to_fd errors). Inline first everywhere; the file path is the fallback.
-    @Volatile
-    var preferInlineCapture: Boolean = true
-        private set
-
-    /**
-     * Best available still of [lease]: tries the file path first unless inline capture was already promoted, and
-     * falls back to the file-free `frameb64` channel (without opening any extra H.264 stream) whenever the file path
-     * fails for a reason other than `helper_noframe`.
-     */
-    suspend fun captureBestStillPng(
-        lease: VirtualDisplayLease,
-        timeoutMs: Long = OCR_CAPTURE_TIMEOUT_MS,
-        minCapturedAtMs: Long = 0L,
-    ): ByteArray? {
-        if (preferInlineCapture) {
-            var inline = captureInlinePng(lease, timeoutMs = timeoutMs, minBytes = MIN_FRAME_BYTES)
-            if (inline != null && minCapturedAtMs > 0L) {
-                var attempts = 0
-                while (attempts < FRESH_FRAME_RETRIES) {
-                    val capturedAt = lastCaptureCapturedAtMs
-                    if (capturedAt == null || capturedAt >= minCapturedAtMs) break
-                    kotlinx.coroutines.delay(FRESH_FRAME_RETRY_DELAY_MS)
-                    val refreshed = captureInlinePng(lease, timeoutMs = timeoutMs, minBytes = MIN_FRAME_BYTES)
-                    if (refreshed != null) inline = refreshed
-                    attempts++
-                }
-            }
-            if (inline != null) return inline
-            // Only fall back to `/data/local/tmp` file polling when an older helper dex rejected `frameb64` itself
-            // (`helper_error:...`). For `helper_noframe`, `below_floor`, or `inline_timeout`, stat polling wastes
-            // several seconds on the same empty/stale frame.
-            if (lastCaptureRefusal.startsWith("helper_error:")) {
-                return capturePreviewPng(lease, timeoutMs = timeoutMs)
-            }
-            return null
-        }
-        val viaFile = capturePreviewPng(lease, timeoutMs = timeoutMs)
-        if (viaFile != null) return viaFile
-        val fileRefusal = lastCaptureRefusal
-        if (fileRefusal == "helper_noframe") return null
-        val inline = captureInlinePng(lease, timeoutMs = timeoutMs, minBytes = MIN_FRAME_BYTES)
-        if (inline != null) {
-            preferInlineCapture = true
-            log("frame-inline-promoted why=$fileRefusal bytes=${inline.size}")
-            return inline
-        }
-        // Older helper binary without `frameb64`: fall back to `recapture` on the file path.
-        return recapturePreviewPng(lease)
-    }
-
-    /**
      * File-free still capture over the helper's existing shell channel (`frameb64`).
      *
      * Reuses the helper's in-memory `latest[0]` bitmap (the same frame feeding the H.264 stream), requires no
@@ -465,12 +361,13 @@ class LeaseVirtualDisplayDevice(
                 val stale = runCatching { active.readLine(NOFRAME_PROBE_MS) }.getOrNull() ?: break
                 (HelperProtocol.parse(stale) as? HelperProtocol.Reply.Heartbeat)?.let { VdDiagnostics.beat(it.displayId, clock()) }
             }
-            val minCapturedAt = if (requireFresh) clock() - MAX_ACTION_FRAME_AGE_MS else null
+            val minCapturedAt = if (requireFresh) (captureClock() - MAX_ACTION_FRAME_AGE_MS).coerceAtLeast(0) else null
+            val frameRequestId = if (requireFresh || taggedCaptureReplies) ++nextFrameRequestId else null
             val sent = runCatching {
                 sessionLock.lock()
                 try {
                     active.sendLine(
-                        minCapturedAt?.let(HelperProtocol::freshFrameCommand)
+                        frameRequestId?.let { HelperProtocol.freshFrameCommand(minCapturedAt ?: 0L, it) }
                             ?: HelperProtocol.FRAME_B64_COMMAND,
                     )
                 } finally { sessionLock.unlock() }
@@ -479,10 +376,10 @@ class LeaseVirtualDisplayDevice(
                 log("frame-inline-refused why=send_refused err=${sent.exceptionOrNull()?.message?.take(60)}")
                 return refuseCapture("inline_send_refused", "inline")
             }
-            val deadline = clock() + timeoutMs
+            val deadline = captureClock() + timeoutMs
             // tt 11-30: one still cost 7.6 s on the emulator's virtual display. Which half — the helper answering,
             // or the lines arriving — goes in the ok line.
-            val sentAt = clock()
+            val sentAt = captureClock()
             var beginAt = 0L
             var dataLines = 0
             var expectedBytes = -1
@@ -492,9 +389,22 @@ class LeaseVirtualDisplayDevice(
             var seq: Int? = null
             var b64: StringBuilder? = null
             val maxB64Chars = (HelperProtocol.MAX_INLINE_PNG_BYTES * 4) / 3 + 64
-            while (clock() < deadline) {
+            var acceptsPayload = frameRequestId == null
+            while (captureClock() < deadline) {
                 val line = runCatching { active.readLine(200) }.getOrNull() ?: continue
-                when (val reply = HelperProtocol.parse(line)) {
+                val reply = HelperProtocol.parse(line)
+                if (reply is HelperProtocol.Reply.Note && reply.text.startsWith("frame-reply=")) {
+                    acceptsPayload = reply.text == "frame-reply=$frameRequestId"
+                    continue
+                }
+                if (!acceptsPayload && reply !is HelperProtocol.Reply.Heartbeat) {
+                    if (frameRequestId == null &&
+                        (reply is HelperProtocol.Reply.FrameB64End || reply is HelperProtocol.Reply.NoFrame ||
+                            reply is HelperProtocol.Reply.Failed)
+                    ) acceptsPayload = true
+                    continue
+                }
+                when (reply) {
                     is HelperProtocol.Reply.Heartbeat -> VdDiagnostics.beat(reply.displayId, clock())
                     is HelperProtocol.Reply.Note -> Unit
                     is HelperProtocol.Reply.Frame -> Unit
@@ -510,7 +420,7 @@ class LeaseVirtualDisplayDevice(
                         return refuseCapture("helper_error:${reply.detail.take(64)}", "inline")
                     }
                     is HelperProtocol.Reply.FrameB64Begin -> {
-                        beginAt = clock()
+                        beginAt = captureClock()
                         expectedBytes = reply.byteCount
                         width = reply.width
                         height = reply.height
@@ -540,9 +450,11 @@ class LeaseVirtualDisplayDevice(
                             log("frame-inline-refused why=not_a_whole_png size=${decoded.size}")
                             return refuseCapture("not_a_whole_png", "inline")
                         }
-                        val ageMs = HelperProtocol.frameAgeMs(capturedAtMs, clock())
+                        if (decoded.size != expectedBytes) return refuseCapture("inline_size_mismatch", "inline")
+                        val receivedAt = captureClock()
+                        val ageMs = HelperProtocol.frameAgeMs(capturedAtMs, receivedAt)
                         if (minCapturedAt != null &&
-                            (capturedAtMs == null || capturedAtMs < minCapturedAt || seq == null || seq <= 0 ||
+                            (capturedAtMs == null || capturedAtMs !in minCapturedAt..receivedAt || seq == null || seq <= 0 ||
                                 ageMs == null || ageMs > MAX_ACTION_FRAME_AGE_MS)
                         ) {
                             log("frame-inline-refused why=vd_frame_stale ageMs=$ageMs seq=$seq")
@@ -554,7 +466,7 @@ class LeaseVirtualDisplayDevice(
                         lastCaptureSeq = seq
                         log("frame-inline-ok bytes=${decoded.size} expected=$expectedBytes dims=${width}x${height} " +
                             "at=${capturedAtMs ?: "unknown"} ageMs=${ageMs ?: "unknown"} seq=${seq ?: "unknown"} " +
-                            "waitMs=${beginAt - sentAt} xferMs=${clock() - beginAt} lines=$dataLines")
+                            "waitMs=${beginAt - sentAt} xferMs=${receivedAt - beginAt} lines=$dataLines")
                         if (ageMs != null && ageMs >= STALE_FRAME_LOG_MS) {
                             // A diagnostic, not a refusal: the newest accepted frame is old. If the page is moving,
                             // this plus an unchanged sequence is the capture-stall signal; a static page is not a bug.
@@ -573,27 +485,9 @@ class LeaseVirtualDisplayDevice(
     }
 
     suspend fun captureAnyPng(lease: VirtualDisplayLease, timeoutMs: Long = 2_000): ByteArray? {
-        // vivo 11-28: the helper writes the file and replies FRAME, yet the app's `stat` over the paired shell reads
-        // nothing (file_never_appeared). The inline channel needs no file, so it answers whenever the file path fails.
-        val fileFirst = !preferInlineCapture
-        if (fileFirst) {
-            captureThrough(lease, timeoutMs = timeoutMs, minBytes = 64, tag = "live-frame")?.let { return it }
-            // A helper with no picture at all will not grow one by switching channels.
-            if (lastCaptureRefusal == "helper_noframe") return null
-        }
         val inline = captureInlinePng(lease, timeoutMs = maxOf(timeoutMs, 3_000), minBytes = 64)
-        if (inline != null) {
-            if (!preferInlineCapture) {
-                preferInlineCapture = true
-                log("frame-inline-promoted why=live-frame bytes=${inline.size}")
-            }
-            return inline
-        }
-        if (lastCaptureRefusal == "helper_noframe") return null
-        // Inline-first must not turn an unsupported/slow `frameb64` into "the display never drew": a helper
-        // that rejected or timed out on the inline command may still have written the file. This was M01c's
-        // first small blank PNG; the file-first branch already paid for that attempt, so do not repeat it.
-        if (fileFirst) return null
+        if (inline != null || lastCaptureRefusal == "helper_noframe") return inline
+        // Preview frames can use the file path on older or stalled inline transports.
         return captureThrough(lease, timeoutMs = timeoutMs, minBytes = 64, tag = "live-frame")
     }
 
@@ -768,9 +662,7 @@ class LeaseVirtualDisplayDevice(
         /** The vivo stays-alive probe's 15 s: a successful frame this old gets a `frame-inline-stale` line. */
         const val STALE_FRAME_LOG_MS = 15_000L
 
-        /** Bounded retries to wait for a post-action frame when `minCapturedAtMs` is requested. */
-        const val FRESH_FRAME_RETRIES = 3
-        const val FRESH_FRAME_RETRY_DELAY_MS = 100L
+
 
         /** 45 s of real waiting, at ~150 ms a poll. The backstop for a clock that does not advance. */
         const val MAX_FRAME_POLLS = 320
@@ -783,7 +675,6 @@ class LeaseVirtualDisplayDevice(
          * on a screen nobody can see (measured on vivo: two 45 s waits were the whole run).
          */
         const val OCR_CAPTURE_TIMEOUT_MS = 5_000L
-        private const val MAX_ACTION_FRAME_AGE_MS = 2_000L
 
         /** How long the "did the helper say there is no picture" probe waits: enough to drain a buffer, not a wait. */
         const val NOFRAME_PROBE_MS = 30
