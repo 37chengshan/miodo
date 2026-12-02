@@ -227,15 +227,17 @@ internal class GateScreenPort(
 
     private var popupsClosedThisRun: Int = 0
 
-    /** Package rejected as not installed via `openApp` and not yet superseded by a real app interaction. */
-    @Volatile
-    internal var lastUnresolvedNotInstalledPkg: String? = null
-        private set
+    private val unresolvedNotInstalledPkgs = linkedSetOf<String>()
+    private val interactedPkgs = mutableSetOf<String>()
 
-    /** True once this run has successfully opened or interacted with a target app screen. */
-    @Volatile
-    internal var anyAppInteractionSucceeded: Boolean = false
-        private set
+    internal fun unresolvedNotInstalledPkg(): String? = unresolvedNotInstalledPkgs.lastOrNull()
+
+    internal fun interactedWith(pkg: String): Boolean = pkg in interactedPkgs
+
+    private fun recordAppInteraction(pkg: String) {
+        unresolvedNotInstalledPkgs.remove(pkg)
+        interactedPkgs.add(pkg)
+    }
 
     private val launchFailuresByPkg = java.util.concurrent.ConcurrentHashMap<String, Int>()
     @Volatile private var lastLaunchedPkgPendingVerify: String? = null
@@ -269,8 +271,7 @@ internal class GateScreenPort(
             if (fg == pending && readable) {
                 lastLaunchedPkgPendingVerify = null
                 launchFailuresByPkg.remove(pending)
-                lastUnresolvedNotInstalledPkg = null
-                anyAppInteractionSucceeded = true
+                recordAppInteraction(pending)
                 offTargetSnapshotsAfterLaunchFailure = 0
             } else if (countOffTarget && fg != pending) {
                 lastLaunchedPkgPendingVerify = null
@@ -955,19 +956,18 @@ internal class GateScreenPort(
         }
         val installed = installedApps()
         if (installed.isNotEmpty() && installed.none { it.first == packageName }) {
-            lastUnresolvedNotInstalledPkg = packageName
+            unresolvedNotInstalledPkgs.add(packageName)
+            interactedPkgs.remove(packageName)
             return ActionResult.Failed("app_not_installed", GateFailureMessages.hintFor("app_not_installed"))
         }
         val window = foreground(observe())
         if (!cold && window?.pkg == packageName) {
             launchFailuresByPkg.remove(packageName)
-            lastUnresolvedNotInstalledPkg = null
-            anyAppInteractionSucceeded = true
+            recordAppInteraction(packageName)
             return ActionResult.Ok(changed = null)
         }
         return if (launchApp(packageName, cold)) {
             media.invalidateFrameCache()
-            lastUnresolvedNotInstalledPkg = null
             lastLaunchedPkgPendingVerify = packageName
             ActionResult.Ok(changed = null)
         } else {
@@ -1232,9 +1232,7 @@ internal class GateScreenPort(
             // diff before/after and classify Done / SmallChange / NoEffect honestly; claiming true here made a tap
             // that did nothing look like `small_change`, so the model never retried (set01 20261129-120337).
             ActionStatus.COMPLETED -> {
-                if (lastUnresolvedNotInstalledPkg == null && (packageName.isBlank() || target.pkg == packageName)) {
-                    anyAppInteractionSucceeded = true
-                }
+                recordAppInteraction(target.pkg)
                 ActionResult.Ok(changed = null)
             }
             ActionStatus.DISPATCHED -> ActionResult.Ok(changed = null)

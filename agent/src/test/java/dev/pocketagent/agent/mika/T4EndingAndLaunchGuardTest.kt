@@ -209,6 +209,111 @@ class T4EndingAndLaunchGuardTest {
     }
 
     @Test
+    fun successfulAppThenMissingAppAndPlainTextStillEndsFailed() = runBlocking {
+        val settingsPkg = "com.android.settings"
+        val pddPkg = "com.xunmeng.pinduoduo"
+        val answer = "已打开设置，但这台手机未安装拼多多，无法查看订单。"
+        val finished = runCrossAppLaunches(
+            goal = "打开设置，再打开拼多多查看订单",
+            packages = listOf(settingsPkg, pddPkg),
+            answer = answer,
+            expectedLaunchResults = listOf(true, false),
+        )
+        assertEquals(TaskState.Failed(answer, FailKind.GaveUp), finished.first.status)
+        assertEquals(RunResult.Failed, finished.second.result)
+        assertEquals(answer, finished.second.reason)
+    }
+
+    @Test
+    fun retryingTheSamePackageOnlyClearsItsOwnMissingLaunch() = runBlocking {
+        val settingsPkg = "com.android.settings"
+        val pddPkg = "com.xunmeng.pinduoduo"
+        val jdPkg = "com.jingdong.app.mall"
+        val answer = "已打开设置和京东，但这台手机未安装拼多多。"
+        val (finished, card) = runCrossAppLaunches(
+            goal = "打开设置、拼多多和京东",
+            packages = listOf(settingsPkg, pddPkg, jdPkg, jdPkg),
+            answer = answer,
+            expectedLaunchResults = listOf(true, false, false, true),
+            installedOnRetry = jdPkg,
+        )
+        assertEquals(TaskState.Failed(answer, FailKind.GaveUp), finished.status)
+        assertEquals(RunResult.Failed, card.result)
+    }
+
+    private suspend fun runCrossAppLaunches(
+        goal: String,
+        packages: List<String>,
+        answer: String,
+        expectedLaunchResults: List<Boolean>,
+        installedOnRetry: String? = null,
+    ): Pair<MikaRun.Finished, dev.pocketagent.agent.runui.TaskRunCard> {
+        val settingsPkg = "com.android.settings"
+        var screen = launcherScreen()
+        var turn = 0
+        val model = object : ChatModel {
+            override val name = "deepseek-v4.1-flash-eco"
+            override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 64_000, reasoning = false)
+            override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
+                if (turn in 1..packages.size) {
+                    val previous = packages[turn - 1]
+                    val result = messages.flatMap { it.parts }.filterIsInstance<Part.ToolResult>().last()
+                    assertEquals("call$turn", result.callId)
+                    if (expectedLaunchResults[turn - 1]) {
+                        assertTrue("Expected successful launch of $previous: ${result.content}", !result.isError)
+                    } else {
+                        assertTrue("Expected missing launch of $previous: ${result.content}", result.content.contains("app_not_installed"))
+                    }
+                }
+                val pkg = packages.getOrNull(turn++)
+                return if (pkg == null) ModelReply(listOf(Part.Text(answer)), StopReason.EndTurn, null)
+                else ModelReply(
+                    listOf(Part.ToolCall("call$turn", "phone_launch_app", """{"package":"$pkg"}""")),
+                    StopReason.ToolUse,
+                    null,
+                )
+            }
+        }
+        val ledger = TaskRunLedger(clock = { 5_000L })
+        val installed = listOf(settingsPkg to "设置")
+        val finished = MikaRun(
+            MikaRun.Options(
+                runId = "run-cross-app-missing",
+                goal = goal,
+                app = "",
+                pkg = "",
+                mode = "Auto",
+                displayId = 14,
+                approvals = "",
+                taskRowId = 6L,
+                model = model,
+                capabilities = model.capabilities,
+                observe = { screen },
+                bindsTo = { true },
+                clock = { 5_000L },
+                engine = buildEngine("") { screen },
+                installedApps = installed,
+                listApps = {
+                    if (installedOnRetry != null && turn >= packages.size) {
+                        installed + (installedOnRetry to "京东")
+                    } else installed
+                },
+                launchApp = { pkg, _ ->
+                    val layout = ticketScreen(screen.generation + 1)
+                    screen = layout.copy(
+                        windows = layout.windows.map { it.copy(pkg = pkg) },
+                        elements = layout.elements.map { it.copy(pkg = pkg, ref = "$pkg:id/title") },
+                    )
+                    true
+                },
+            ),
+            ledger,
+        ).runInline()
+        assertTrue("Expected all scripted launches to produce a result", turn > packages.size)
+        return finished to requireNotNull(ledger.card(6L))
+    }
+
+    @Test
     fun endNotDoneChineseReasonPropagatesToProjectionAndLoopOutcome() = runBlocking {
         val wechatReason = "无法打开微信：这台手机未安装微信（com.tencent.mm），未发送任何消息。"
         val model = object : ChatModel {

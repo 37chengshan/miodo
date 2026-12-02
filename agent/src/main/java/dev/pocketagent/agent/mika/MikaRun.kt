@@ -878,15 +878,12 @@ internal class MikaRun(
                     ),
                     inbox,
                 )
-                // Unify missing-app endings: if the task targeted an app that is not installed and never interacted
-                // with any installed app, a plain-text reply (forgetting to call end_not_done) still ends as Failed
-                // with the model's clear explanation rather than falsely succeeding as Done.
-                val normalized = if (result is MikaTaskState.Succeeded &&
-                    (port.lastUnresolvedNotInstalledPkg != null || missingTarget != null) &&
-                    !port.anyAppInteractionSucceeded
-                ) {
-                    val fallbackReason = missingTarget?.let { "${it.second} (${it.first}) is not installed on this phone" }
-                        ?: "Target app (${port.lastUnresolvedNotInstalledPkg}) is not installed on this phone"
+                // Opening or operating a different app cannot resolve a required package's failed launch.
+                val unresolvedPkg = port.unresolvedNotInstalledPkg()
+                    ?: missingTarget?.first?.takeUnless(port::interactedWith)
+                val normalized = if (result is MikaTaskState.Succeeded && unresolvedPkg != null) {
+                    val label = missingTarget?.takeIf { it.first == unresolvedPkg }?.second ?: "Target app"
+                    val fallbackReason = "$label ($unresolvedPkg) is not installed on this phone"
                     MikaTaskState.Failed(result.answer.trim().ifBlank { fallbackReason }, FailKind.GaveUp)
                 } else {
                     result
