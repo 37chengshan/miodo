@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import dev.pocketagent.appui.R
+import dev.pocketagent.appui.glass.LocalCovered
 import dev.pocketagent.appui.glass.Shaders
 import dev.pocketagent.appui.voice.CallAudioRoute
 import dev.pocketagent.appui.voice.MicOwner
@@ -84,7 +85,9 @@ class AsciiVoiceV2Test {
         var stopped = 0
         var deleted = 0
         compose.setContent {
-            CompositionLocalProvider(LocalTint provides Tint(true)) {
+            // The ASCII stage runs a 120 Hz ambient loop unless motion is reduced; Robolectric's Compose
+            // idling strategy would wait forever for it. `LocalCovered` is the product's own hold signal.
+            CompositionLocalProvider(LocalTint provides Tint(true), LocalCovered provides true) {
                 AsciiRecordingCard(
                     phase = phase,
                     partialText = "Remind me to call Maya",
@@ -127,6 +130,7 @@ class AsciiVoiceV2Test {
             CompositionLocalProvider(
                 LocalTint provides Tint(true),
                 LocalNames provides rememberNames(),
+                LocalCovered provides true, // the stage's ambient loop never idles Robolectric otherwise
             ) {
                 val binding = callState?.let { st ->
                     InlineVoiceCallBinding(
