@@ -15,6 +15,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -108,6 +109,7 @@ class InlineVoiceCallBinding(
 fun InlineVoiceCallCard(
     binding: InlineVoiceCallBinding,
     modifier: Modifier = Modifier,
+    variant: VoiceWaveVariant = VoiceWaveVariant.Ascii,
 ) {
     val t = tint
     val state = binding.state
@@ -144,12 +146,12 @@ fun InlineVoiceCallCard(
     }
 
     val badgeDotColor = when {
-        state is CallUi.Problem -> t.red
-        muted -> t.amber
-        state is CallUi.Speaking -> t.blueText
-        state is CallUi.Confirm -> t.amber
-        state is CallUi.Listening -> t.green
-        else -> t.secondaryLabel
+        state is CallUi.Problem -> Color(0xFFFF6961)
+        muted -> Color(0xFFFFD60A)
+        state is CallUi.Speaking -> Color(0xFF64D2FF)
+        state is CallUi.Confirm -> Color(0xFFFFD60A)
+        state is CallUi.Listening -> Color(0xFF30D158)
+        else -> VoiceStagePalette.BadgeDotThinking
     }
 
     val mainText = when (state) {
@@ -172,10 +174,10 @@ fun InlineVoiceCallCard(
         (state is CallUi.Thinking || state is CallUi.Speaking || state is CallUi.Confirm)
 
     val waveTint = when {
-        state is CallUi.Problem -> t.redInk
-        state is CallUi.Speaking -> t.blueText
-        muted -> t.secondaryLabel
-        else -> t.label
+        state is CallUi.Problem -> Color(0xFFFF6961)
+        state is CallUi.Speaking -> Color(0xFF70D7FF)
+        muted -> Color(0xFF8E8E93)
+        else -> VoiceStagePalette.WaveInk
     }
 
     AsciiVoiceStage(
@@ -197,7 +199,7 @@ fun InlineVoiceCallCard(
                 ElapsedClock(
                     sinceMs = binding.startedAtMs,
                     style = TextStyle(
-                        color = t.tertiaryLabel,
+                        color = VoiceStagePalette.BadgeText,
                         fontSize = IosType.caption,
                         fontFeatureSettings = "tnum",
                     ),
@@ -212,28 +214,32 @@ fun InlineVoiceCallCard(
                     stringResource(R.string.call_you_said, lastSaid),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote),
+                    style = TextStyle(color = Color(0xFF9A9AA0), fontSize = IosType.footnote),
                 )
             }
         } else null,
         leadingAction = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 val muteLabel = stringResource(R.string.call_mute)
                 BarAction(
                     glyph = if (muted) Glyph.MicOff else Glyph.Mic,
                     label = muteLabel,
-                    ground = if (muted) t.solid else t.tertiaryFill,
-                    ink = if (muted) t.onSolid else t.label,
+                    ground = if (muted) VoiceStagePalette.TextPrimary else VoiceStagePalette.SubButtonFill,
+                    ink = if (muted) VoiceStagePalette.CardBackground else VoiceStagePalette.ButtonIcon,
                     size = 36.dp,
+                    borderColor = VoiceStagePalette.SubButtonBorder,
                     onClick = binding.onToggleMute,
                 )
                 CallAudioRouteChip(
                     route = binding.audioRoute,
                     availableRoutes = binding.availableRoutes,
                     onSelect = binding.onSelectAudioRoute,
+                    groundColor = VoiceStagePalette.SubButtonFill,
+                    inkColor = VoiceStagePalette.ButtonIcon,
+                    borderColor = VoiceStagePalette.SubButtonBorder,
                     modifier = Modifier.heightIn(min = 48.dp),
                 )
             }
@@ -241,16 +247,17 @@ fun InlineVoiceCallCard(
         trailingAction = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 when {
                     state is CallUi.Speaking -> {
                         BarAction(
                             glyph = Glyph.Stop,
                             label = stringResource(R.string.call_barge_in),
-                            ground = t.tertiaryFill,
-                            ink = t.label,
-                            size = 36.dp,
+                            ground = VoiceStagePalette.ButtonFill,
+                            ink = VoiceStagePalette.ButtonIcon,
+                            size = 38.dp,
+                            borderColor = VoiceStagePalette.ButtonBorder,
                             onClick = binding.onBargeIn,
                         )
                     }
@@ -259,15 +266,16 @@ fun InlineVoiceCallCard(
                         BarAction(
                             glyph = Glyph.Retry,
                             label = resumeLabel,
-                            ground = t.tertiaryFill,
-                            ink = t.label,
-                            size = 36.dp,
+                            ground = VoiceStagePalette.ButtonFill,
+                            ink = VoiceStagePalette.ButtonIcon,
+                            size = 38.dp,
+                            borderColor = VoiceStagePalette.ButtonBorder,
                             onClick = binding.onRetryOrResume,
                         )
                     }
                     state is CallUi.Thinking || state is CallUi.Verifying -> {
                         VoiceStageMorphButton(
-                            thinking = true,
+                            buttonMode = VoiceMorphButtonMode.Thinking,
                             label = statusWord,
                             onClick = {},
                             enabled = false,
@@ -279,14 +287,16 @@ fun InlineVoiceCallCard(
                     label = stringResource(R.string.call_end),
                     ground = t.red,
                     ink = Color.White,
-                    size = 40.dp,
+                    size = 42.dp,
                     onClick = binding.onEnd,
                 )
             }
         },
         waveTintOverride = waveTint,
         modifier = modifier.testTag("inline_voice_call_card"),
-        minHeight = 144.dp,
+        minHeight = 186.dp,
+        variant = variant,
+        useCharcoalSurface = true,
     )
 }
 
@@ -562,8 +572,13 @@ fun CallAudioRouteChip(
     onSelect: (CallAudioRoute) -> Unit,
     modifier: Modifier = Modifier,
     availableRoutes: Set<CallAudioRoute> = CallAudioRoute.entries.toSet(),
+    groundColor: Color? = null,
+    inkColor: Color? = null,
+    borderColor: Color? = null,
 ) {
     val t = tint
+    val bg = groundColor ?: t.tertiaryFill
+    val fg = inkColor ?: t.label
     val label = stringResource(
         when (route) {
             CallAudioRoute.Earpiece -> R.string.call_route_earpiece
@@ -588,13 +603,14 @@ fun CallAudioRouteChip(
         Row(
             Modifier
                 .clip(CircleShape)
-                .background(t.tertiaryFill)
+                .background(bg)
+                .then(if (borderColor != null) Modifier.border(0.5.dp, borderColor, CircleShape) else Modifier)
                 .padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            GlyphIcon(Glyph.Speaker, t.label, size = IconSize.small, weight = IconStroke.bold)
-            BasicText(label, style = TextStyle(color = t.label, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
+            GlyphIcon(Glyph.Speaker, fg, size = IconSize.small, weight = IconStroke.bold)
+            BasicText(label, style = TextStyle(color = fg, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
         }
     }
 }

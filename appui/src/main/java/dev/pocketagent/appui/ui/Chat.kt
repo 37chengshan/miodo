@@ -456,11 +456,15 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     // AUDIT-H #5: where the audio goes, asked once.
     val voiceSettings = remember { dev.pocketagent.voice.VoiceSettings(dev.pocketagent.secrets.PrefsKeyValueStore(ctx.applicationContext.getSharedPreferences(dev.pocketagent.voice.VoiceSettings.PREFS, android.content.Context.MODE_PRIVATE))) }
     var asciiVoiceUi by remember(ctx) { mutableStateOf(VoiceUiStylePref.isAsciiInlineEnabled(ctx)) }
+    var voiceWaveVariant by remember(ctx) { mutableStateOf(VoiceUiStylePref.waveVariant(ctx)) }
     DisposableEffect(ctx) {
         val vPrefs = ctx.applicationContext.getSharedPreferences(dev.pocketagent.voice.VoiceSettings.PREFS, android.content.Context.MODE_PRIVATE)
         val vListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == null || key == VoiceUiStylePref.KEY_ASCII_INLINE) {
                 asciiVoiceUi = VoiceUiStylePref.isAsciiInlineEnabled(ctx)
+            }
+            if (key == null || key == VoiceUiStylePref.KEY_WAVE_VARIANT) {
+                voiceWaveVariant = VoiceUiStylePref.waveVariant(ctx)
             }
         }
         vPrefs.registerOnSharedPreferenceChangeListener(vListener)
@@ -851,6 +855,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                     },
                     voiceCallBusy = if (dev.pocketagent.appui.voice.MicOwner.shared.current == dev.pocketagent.appui.voice.MicOwner.Feature.Bar) stringResource(R.string.voice_call_busy) else null,
                     useAsciiVoiceCard = asciiVoiceUi,
+                    voiceWaveVariant = voiceWaveVariant,
                     inlineCall = inlineCallBinding,
                 )
             }
@@ -865,6 +870,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                     runCatching { focus.requestFocus() }
                 },
                 onError = { msg -> if (msg.isNotBlank()) pageNotice = msg },
+                variant = voiceWaveVariant,
             )
             if (onGalleryNext != null) {
                 dev.pocketagent.appui.ui.kit.MiodoActionPill(
