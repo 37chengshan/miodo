@@ -203,8 +203,10 @@ fun TaskCard(
                 )
                 val phase = task.state to waitReason
                 val caption = Triple(phase, line, waitLine)
-                // D2 (UIREVIEW3): the running line is read too — 13sp, like the finished one.
-                val style = TextStyle(color = soft, fontSize = IosType.footnote)
+                // D2 (UIREVIEW3): the running line is read too — 13sp, like the finished one. U25 (tt 12-02): the
+                // reason is body copy, 15sp; only duration/steps stay auxiliary at 13sp.
+                val style = if (reasonText != null && state != TaskState.Done) TextStyle(color = soft, fontSize = IosType.subheadline, lineHeight = 21.sp)
+                    else TextStyle(color = soft, fontSize = IosType.footnote)
                 Box(Modifier.heightIn(min = IosType.footnote.value.dp)) {
                     AnimatedContent(caption, contentKey = { it.first }, transitionSpec = {
                         if (reduce) EnterTransition.None togetherWith ExitTransition.None

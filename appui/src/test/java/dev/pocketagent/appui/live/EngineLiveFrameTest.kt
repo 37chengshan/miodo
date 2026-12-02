@@ -26,7 +26,10 @@ import java.io.ByteArrayOutputStream
 @Config(sdk = [34])
 class EngineLiveFrameTest {
 
-    private fun bitmap(w: Int, h: Int): Bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    /** A frame with two shades, as a real screen has: a flat capture is refused as blank by the publisher (U19). */
+    private fun bitmap(w: Int, h: Int): Bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+        setPixels(IntArray(w * h) { if ((it / w) % 2 == 0) 0xFF202020.toInt() else 0xFFE0E0E0.toInt() }, 0, w, 0, 0, w, h)
+    }
 
     /** A PNG of [w]×[h] with two shades, so the codec has real content to sample. */
     private fun png(w: Int, h: Int): ByteArray {
@@ -89,7 +92,7 @@ class EngineLiveFrameTest {
     }
 
     @Test
-    fun runEndAndStopClearFrame() {
+    fun runEndKeepsTheLastFrameForTheCardAndTheNextRunClearsIt() {
         val frames = collector()
         val publisher = LiveFramePublisher(
             publish = { frames += it },
@@ -100,16 +103,38 @@ class EngineLiveFrameTest {
         publisher.publishStep("run-1", byteArrayOf(1), shareable = true, displayId = 7)
         assertNotNull(frames.last())
 
+        // U19 (12-02): the ended card shows the last frame the run saw, so ending keeps it; the next run clears it.
         publisher.end("run-1")
-        assertEquals("the run ending clears the window", null, frames.last())
+        assertNotNull("the ended card keeps the last frame", publisher.current)
+        assertNotNull("and the UI is not told to drop it", frames.last())
+        publisher.begin("run-2", virtual = true, displayWidth = 1080, displayHeight = 2400)
+        assertNull("a new run takes the old picture off the screen", frames.last())
         assertNull(publisher.current)
 
         // Source: both the loop's finally and the owner's Stop end the still, not just the stream.
         val session = java.io.File("../agent/src/main/java/dev/pocketagent/agent/EngineSession.kt").readText()
         val finallyAt = session.indexOf("} finally {", session.indexOf("loopJob = scope.launch(loopDispatcher)"))
-        assertTrue("the finally clears the still", "liveFrames.end(runId)" in session.substring(finallyAt, finallyAt + 1_200))
+        assertTrue("the finally ends the still", "liveFrames.end(runId)" in session.substring(finallyAt, finallyAt + 1_200))
         val stop = session.substringAfter("override fun stop()").take(2_500)
-        assertTrue("Stop clears the still immediately", "liveFrames.end(runId)" in stop)
+        assertTrue("Stop ends the still immediately", "liveFrames.end(runId)" in stop)
+    }
+
+    /** U19 (12-02): the black frame of a display in transition must not become the card's picture. */
+    @Test
+    fun aBlankCaptureNeverReplacesTheFrame() {
+        val frames = collector()
+        var blank = false
+        val publisher = LiveFramePublisher(
+            publish = { frames += it },
+            isLive = { it == "run-1" },
+            decode = { _, _ -> if (blank) Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888) else bitmap(4, 4) },
+        )
+        publisher.begin("run-1", virtual = true, displayWidth = 1080, displayHeight = 2400)
+        assertTrue(publisher.publishStep("run-1", byteArrayOf(1), shareable = true, displayId = 7))
+        assertNotNull(frames.singleOrNull { it != null })
+        blank = true
+        assertFalse("a display drawing nothing is not published", publisher.publishStep("run-1", byteArrayOf(2), shareable = true, displayId = 7))
+        assertNotNull("the last real frame stays", publisher.current)
     }
 
     @Test
