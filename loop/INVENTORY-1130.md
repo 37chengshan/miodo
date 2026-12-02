@@ -39,6 +39,7 @@
 | U21 | 卡片写"1 step"，实际 13 次工具调用 | lz7 end.png | — | todo |
 | U22 | 失败卡片"All right: I did not open it."，停止键和 Thinking 行仍在 | 12-02 02:49 截图（虚拟屏未连） | — | todo |
 | U23 | 宽表格右列被截断看不全（5 列，来源列） | search1 end.png/end2.png | — | todo |
+| U24 | 模型用 end_not_done 结束时，它写的中文原因不显示在聊天里；卡片只显示通用英文 "I stopped on my own: nothing more could be done on this screen"，end_not_done 本身还被列成 "A step · refused"。同样是没装 App，微信/京东是 failed，拼多多是 done | 12-02 t4-wechat-v2 / t4-jd-v2 / t4-pdd-v2 | — | todo |
 | U14 | 未确认发送没有可读记录时，"核对"是死路：问答卡说"没有可读的核对记录"，点跳过又多一条提示，原提示永远消不掉 | 模拟器 11-30 23:32 截图 | 无记录的未确认发送只能跳过，不能标记"我看过了" | todo（要设计：保留防重发，但允许主人确认后收起） |
 | U15 | 回答的排版"看起来不行"（tt 12-01，拿 ChatGPT 在同一台 vivo 上的截图对比） | font0：同一段内容、模拟器调成 vivo 同样的 358dp 宽；haiku 对比 + 像素测量 | 字体本身一样（笔画中位宽都是 5px）；差在层级和表格：H2 18sp≈正文、表格有底色/外框/竖线、列表点是浅灰小点 | 模拟器 ✅ / vivo 待 tt 看（模拟器的拉丁字体和 vivo Sans 不同）。正文 16/25→17/26，段距 14→18dp；H1/H2/H3 20/18/17→24/22/18sp；表格去底色/外框/竖线，首列贴正文左缘（原来缩进 12dp）、列间距 20dp；列表 6dp 正文色实心点、文字缩进 26→32dp。font1 同内容实测：正文行距 26.1dp（ChatGPT 25.9）、H2 字形高 21dp（ChatGPT 20）、列表缩进 32.4dp（ChatGPT 32）；font1v：编号/嵌套圆环/复选框/引用内列表对齐正常 |
 
