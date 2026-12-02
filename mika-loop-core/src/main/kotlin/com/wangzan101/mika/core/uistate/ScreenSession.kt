@@ -69,6 +69,7 @@ internal class ScreenSession(
     val shots: Shots,
     vision: VisionService? = null,
     private val adaptiveVision: Boolean = false,
+    private val compactContext: Boolean = false,
 ) {
     /** 手机模型结果不按元素数量截断;网页仍沿用自己的输出预算。 */
     private val modelElementsLimit get() = if (surface.id == "phone") Int.MAX_VALUE else MAX_ELEMENTS
@@ -194,9 +195,16 @@ internal class ScreenSession(
             else treeHint(tree, ocrStatus)?.let { put("hint", it) }
             put("viewport", buildJsonObject { put("width", s.width); put("height", s.height) })
             put("elements", elements)
-            if (surface.id == "phone" && s.windows.isNotEmpty()) put("tree", UiTreeJson.windows(s))
-            ocr?.let { put("visibleText", VisibleText.json(it)) }
-            if (surface.id == "phone") ScreenMap.json(s, ocr.orEmpty())?.let { put("screenMap", it) }
+            // 紧凑模式下元素表已完整包含 ref/role/name/xy/wh/id/hint，省略重复的窗口树可再省 ~700-1000 token。
+            if (surface.id == "phone" && s.windows.isNotEmpty() && (!compactContext || elements.isEmpty())) {
+                val treeJson = if (compactContext) UiTreeJson.compactWindows(s) else UiTreeJson.windows(s)
+                if (treeJson.isNotEmpty()) put("tree", treeJson)
+            }
+            val redundantOcr = compactContext && ocr != null && ocrAlreadyInElements(s, ocr)
+            if (!redundantOcr) {
+                ocr?.let { put("visibleText", VisibleText.json(it)) }
+                if (surface.id == "phone") ScreenMap.json(s, ocr.orEmpty())?.let { put("screenMap", it) }
+            }
             val omitted = s.web?.omitted ?: 0
             put("truncated", hidden > 0 || omitted > 0)
             if (omitted > 0) put("omitted", hidden + omitted)
@@ -242,21 +250,25 @@ internal class ScreenSession(
      */
     suspend fun currentView(): ToolDispatcher.Glance? {
         if (!visionEnabled && !adaptiveVision) return null
-        val peeked = screenAttempt { screen.peek() } ?: return null
-        if (peeked.packageName == null && peeked.elements.isEmpty() && !peeked.hasWindow) return null
+        // 避免先 peek() 再 observe() 触发两次底层读屏/OCR：直接单次 observe 并在空屏时返回 null。
         if (textOnlyDepth > 0) {
             val obs = screenAttempt { observe(withImage = false, recordFrame = false) } ?: return null
+            val s = lastSnapshot
+            if (s != null && s.packageName == null && s.elements.isEmpty() && !s.hasWindow) return null
             val shotId = (obs.content["screenshotId"] as? JsonPrimitive)?.content?.toIntOrNull() ?: return null
             return ToolDispatcher.Glance(JsonObject(obs.content - "ok"), null, shotId, obs.observations)
         }
         if (adaptiveVision) {
             val obs = screenAttempt { observe(withImage = false, adaptiveImage = visionEnabled) } ?: return null
+            val s = lastSnapshot
+            if (s != null && s.packageName == null && s.elements.isEmpty() && !s.hasWindow) return null
             val shotId = (obs.content["screenshotId"] as? JsonPrimitive)?.content?.toIntOrNull() ?: return null
             return ToolDispatcher.Glance(JsonObject(obs.content - "ok"), obs.image, shotId, obs.observations)
         }
         // 先读元素表(登记 snapshotId),再按这一屏判能不能截:受保护页面不截
         val obs = screenAttempt { observe(withImage = false) } ?: return null
         val s = lastSnapshot ?: return null
+        if (s.packageName == null && s.elements.isEmpty() && !s.hasWindow) return null
         val shotId = (obs.content["screenshotId"] as? JsonPrimitive)?.content?.toIntOrNull() ?: return null
         val png = if (s.protected || s.captureError != null) null else screenAttempt { obs.frame ?: if (screen.isProtected()) null else screen.screenshotPng() }
         // 回看里这一张补上画面
@@ -306,13 +318,14 @@ internal class ScreenSession(
                 put("screenshotId", shotId)
             }
         } else {
-            val d = InterfaceUpdate.between(shown, cur, seen, modelElementsLimit)
+            val d = InterfaceUpdate.between(shown, cur, seen, modelElementsLimit, compactTree = compactContext)
             shown = cur
             if (d["full"] == JsonPrimitive(true)) chain.clear()
             chain += cur.snapshotId
+            val redundantOcr = compactContext && ocr != null && ocrAlreadyInElements(s, ocr)
             JsonObject(d + ("screenshotId" to JsonPrimitive(shotId)) +
-                (ocr?.let { mapOf("visibleText" to VisibleText.json(it)) } ?: emptyMap()) +
-                (if (surface.id == "phone") ScreenMap.json(s, ocr.orEmpty())?.let { mapOf("screenMap" to it) } ?: emptyMap() else emptyMap()) +
+                (if (!redundantOcr) ocr?.let { mapOf("visibleText" to VisibleText.json(it)) } ?: emptyMap() else emptyMap()) +
+                (if (!redundantOcr && surface.id == "phone") ScreenMap.json(s, ocr.orEmpty())?.let { mapOf("screenMap" to it) } ?: emptyMap() else emptyMap()) +
                 (if (s.changedDuringRead) mapOf("note" to JsonPrimitive(NOTE_CHANGED_DURING_READ)) else emptyMap()) +
                 (s.opened?.let { mapOf("opened" to openedJson(it)) } ?: emptyMap()) +
                 (s.web?.dialog?.let { mapOf("dialog" to dialogJson(it)) } ?: emptyMap()) +
@@ -607,6 +620,18 @@ private fun observationText(s: ScreenSnapshot, ocr: List<VisibleTextLine>): Stri
 }
 
 internal fun toPx(n: Int, size: Int) = (n * (size - 1) / 999.0).roundToInt()
+
+/** 当宿主已把 OCR 行写进 elements（或全部可见文字已被 elements 覆盖）时，避免在 visibleText 重复发送一份。 */
+private fun ocrAlreadyInElements(s: ScreenSnapshot, ocr: List<VisibleTextLine>): Boolean {
+    if (ocr.isEmpty() || s.elements.isEmpty()) return false
+    val elemTexts = s.elements.mapNotNull { it.name.trim().takeIf(String::isNotEmpty) }.toSet()
+    if (elemTexts.isEmpty()) return false
+    val covered = ocr.count { line ->
+        val t = line.text.trim()
+        t.isEmpty() || t in elemTexts || elemTexts.any { it.contains(t) }
+    }
+    return covered * 5 >= ocr.size * 4
+}
 
 /** 读屏结果里的页面弹框:模型要先用 web_interact 的 dialog 回话,页面才会接着跑。 */
 internal fun dialogJson(d: PageDialog): JsonObject = buildJsonObject {

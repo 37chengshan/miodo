@@ -30,11 +30,28 @@ object SystemPrompt {
  * 动作结果自带屏幕时怎么读它(inline-screen);一次多步(batch)。
  */
 internal object CoreSections : PromptSections {
-    override fun sections(env: PromptEnv): List<String> = listOfNotNull(
+    override fun sections(env: PromptEnv): List<String> = if (env.compact) compactSections(env) else listOfNotNull(
         env.gate(SystemPrompt.read("groups")).takeIf { it.lines().size > 1 },
         SystemPrompt.read("channels").takeIf { env.screens >= 2 },
         SystemPrompt.read("handover").takeIf { env.openScreens >= 1 },
         SystemPrompt.read("inline-screen").takeIf { env.inlineScreen && env.openScreens >= 1 },
         SystemPrompt.read("batch").takeIf { DO_STEPS_TOOL in env.offered },
     ).map(env::gate)
+
+    private fun compactSections(env: PromptEnv): List<String> = listOfNotNull(
+        env.gate(SystemPrompt.read("groups")).takeIf { it.lines().size > 1 },
+        SystemPrompt.read("channels").takeIf { env.screens >= 2 },
+        COMPACT_HANDOVER.takeIf { env.openScreens >= 1 },
+        COMPACT_INLINE_SCREEN.takeIf { env.inlineScreen && env.openScreens >= 1 },
+        SystemPrompt.read("batch").takeIf { DO_STEPS_TOOL in env.offered },
+    ).map(env::gate)
+
+    private const val COMPACT_HANDOVER =
+        "## Handover & Confirmation\n" +
+            "- Before final payment, order placement, or irreversible external submission, call request_confirmation (or follow the host approval prompt).\n" +
+            "- On a blocking login wall or graphical CAPTCHA, call handle_obstacle / hand_to_user."
+
+    private const val COMPACT_INLINE_SCREEN =
+        "## Inline Screen\n" +
+            "- Write actions already include the updated `screen` in their tool result (with `snapshotId` and `elementTables`/`elements`); act directly on it without calling phone_observe again unless stale or unclear."
 }

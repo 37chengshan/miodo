@@ -29,6 +29,8 @@ class PromptEnv(
     val open: Set<String>? = null,
     /** [screens] 里已展开的那几块屏。 */
     val openScreens: Int = screens,
+    /** 紧凑上下文模式：各能力段落返回精简版本以压低每步输入 token。 */
+    val compact: Boolean = false,
 ) {
     /** 能力 [id] 已展开(或不收)。 */
     fun isOpen(id: String): Boolean = open == null || id in open

@@ -22,6 +22,33 @@ object UiTreeJson {
         })
     }
 
+    /** 紧凑窗口树：剔除无 ref 且无交互状态的空容器外壳，单子节点包装壳直接穿透，显著压低 token。 */
+    fun compactWindows(s: ScreenSnapshot): JsonArray = buildJsonArray {
+        for (w in s.windows) {
+            val pruned = w.nodes.flatMap(::pruneNode)
+            if (pruned.isEmpty()) continue
+            add(buildJsonObject {
+                put("id", w.id)
+                w.packageName?.let { put("pkg", it) }
+                if (w.active) put("active", true)
+                put("nodes", JsonArray(pruned.map(::node)))
+            })
+        }
+    }
+
+    private fun isMeaningfulNode(n: UiTreeNode): Boolean =
+        n.ref != null || n.clickable || n.editable || n.scrollable || n.checkable || n.selected || n.focused || n.secret || n.wheel || !n.enabled
+
+    private fun pruneNode(n: UiTreeNode): List<UiTreeNode> {
+        val keptChildren = n.children.flatMap(::pruneNode)
+        if (isMeaningfulNode(n)) return listOf(n.copy(children = keptChildren))
+        return when (keptChildren.size) {
+            0 -> emptyList()
+            1 -> keptChildren
+            else -> listOf(n.copy(children = keptChildren))
+        }
+    }
+
     private fun node(n: UiTreeNode): JsonObject = JsonObject(shallow(n) +
         (if (n.children.isEmpty()) emptyMap() else mapOf("children" to JsonArray(n.children.map(::node)))))
 

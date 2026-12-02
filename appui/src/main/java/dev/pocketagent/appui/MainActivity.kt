@@ -265,6 +265,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * One-time migration independent of BuildConfig.SEED_KEY: if the active main model is an `eco` model
+     * and still carries legacy `high`/`medium`/unset reasoning effort, reset it once to `none` so per-step
+     * LLM latency drops from 8-15s to 2-4s. Any subsequent explicit user choice is preserved.
+     */
+    private fun ensureEcoDefaultReasoningOff() {
+        if (android.os.Build.FINGERPRINT == "robolectric") return
+        val app = getSharedPreferences("app", MODE_PRIVATE)
+        if (app.getBoolean("eco_reasoning_default_off_v1", false)) return
+        runCatching {
+            val store = dev.pocketagent.model.ProviderSettingsStore.forApp(application)
+            val main = store.roles().main
+            if (main != null && main.modelId.contains("eco", ignoreCase = true)) {
+                val reasoning = dev.pocketagent.model.ModelStorage.config(applicationContext).reasoning
+                val current = reasoning.level(main, dev.pocketagent.model.ReasoningRole.Main)?.trim()?.lowercase()
+                if (current == null || current == "high" || current == "medium") {
+                    reasoning.setLevel(main, dev.pocketagent.model.ReasoningRole.Main, dev.pocketagent.model.ReasoningOptions.OFF)
+                }
+            }
+        }
+        app.edit().putBoolean("eco_reasoning_default_off_v1", true).apply()
+    }
+
     /** M12a: under memory pressure the mascot's decoded frames are the first thing to give back. */
     override fun onTrimMemory(level: Int) {
         dev.pocketagent.appui.mascot.MascotClips.trim(level)
@@ -298,6 +321,7 @@ class MainActivity : ComponentActivity() {
             else dev.pocketagent.m0c.display.VdPairing.install(applicationContext)
         // Old builds kept the key in plaintext prefs (`llm`); move it into the keystore-backed store.
         dev.pocketagent.model.LegacyModelMigration.migrateFrom(applicationContext)
+        ensureEcoDefaultReasoningOff()
         // Debug only: --es voiceWav <path> feeds a WAV file through the real recognition chain.
         // The emulator runs with -no-audio, so this replaces the microphone (see VoiceSelfTest).
         val wav = intent.getStringExtra("voiceWav")

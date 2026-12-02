@@ -229,7 +229,8 @@ internal class ModelCaller(
         var retries = 0
         lastRetryWaitMs = 0
         val began = now()
-        val overhead = TokenEstimate.of(systemPrompt) + specs.sumOf { TokenEstimate.of(it.name + it.description + it.parametersJsonSchema) }
+        val effectiveSpecs = if (flags.compactContext) compactToolSpecs(specs) else specs
+        val overhead = TokenEstimate.of(systemPrompt) + effectiveSpecs.sumOf { TokenEstimate.of(it.name + it.description + it.parametersJsonSchema) }
         val contextTokens = using.capabilities.contextTokens
         val compressor = compressorFor(using)
         var compaction = compactions[using] ?: CompactionState()
@@ -241,7 +242,8 @@ internal class ModelCaller(
             val raw = compressor.compress(history, contextTokens, currentTokens, compaction.aggressive, overhead, using.capabilities.maxImages)
             if (raw.rewritten) anchors.clear()
             val restored = ContextRecovery.ensure(history, raw.messages)
-            val sent = if (restored === raw.messages) raw else raw.copy(messages = restored, estimate = TokenEstimate.of(restored))
+            val pruned = if (flags.compactContext) HistoryPruner.pruneScreens(restored, tools.index, keepRecent = COMPACT_KEEP_SCREENS) else restored
+            val sent = if (pruned === raw.messages) raw else raw.copy(messages = pruned, estimate = TokenEstimate.of(pruned))
             val (next, report) = CompactionPolicy.sent(compaction, sent.foldedSteps)
             if (report) emit(RunEvent.Compressed(now(), sent.foldedSteps))
             compaction = next
@@ -255,9 +257,9 @@ internal class ModelCaller(
                 lastRetryWaitMs = now() - began
                 suspend fun invokeModel(): ModelReply {
                     val prompt = promptTransform?.invoke(systemPrompt) ?: systemPrompt
-                    return if (onText == null) using.complete(prompt, sent.messages, specs)
-                    else if (using is StreamingChatModel) using.completeStreaming(prompt, sent.messages, specs, onText)
-                    else using.complete(prompt, sent.messages, specs).also { result ->
+                    return if (onText == null) using.complete(prompt, sent.messages, effectiveSpecs)
+                    else if (using is StreamingChatModel) using.completeStreaming(prompt, sent.messages, effectiveSpecs, onText)
+                    else using.complete(prompt, sent.messages, effectiveSpecs).also { result ->
                         result.parts.filterIsInstance<Part.Text>().joinToString("") { it.text }
                             .takeIf(String::isNotEmpty)?.let(onText)
                     }
@@ -325,6 +327,41 @@ internal class ModelCaller(
         private const val RATE_LIMIT_FAILOVER_RETRIES = 1
         /** 有备援时，超过这段 Retry-After 就直接切换备援。 */
         private const val RATE_LIMIT_FAILOVER_WAIT_BUDGET_MS = 5_000L
+        /** 紧凑模式下只保留最新 1 轮带屏幕的工具结果，彻底消除多屏叠加使峰值稳压在 8k 以内。 */
+        private const val COMPACT_KEEP_SCREENS = 1
+        private const val COMPACT_TOOL_DESC_MAX = 150
+        private const val COMPACT_PROP_DESC_MAX = 64
+
+        /** 紧凑模式下裁剪冗长工具描述与 schema 属性说明（完整保留全部字段名、类型与 required）。 */
+        internal fun compactToolSpecs(specs: List<ToolSpec>): List<ToolSpec> = specs.map { s ->
+            val shortDesc = shortenText(s.description, COMPACT_TOOL_DESC_MAX)
+            val shortSchema = compactSchema(s.parametersJsonSchema)
+            if (shortDesc == s.description && shortSchema == s.parametersJsonSchema) s
+            else s.copy(description = shortDesc, parametersJsonSchema = shortSchema)
+        }
+
+        private fun shortenText(raw: String, maxChars: Int): String {
+            val clean = raw.replace(Regex("\\s+"), " ").trim()
+            if (clean.length <= maxChars) return clean
+            val dot = clean.indexOf(". ").takeIf { it in 28..maxChars }
+            return if (dot != null) clean.substring(0, dot + 1) else clean.take(maxChars - 1).trimEnd() + "…"
+        }
+
+        private fun compactSchema(schemaJson: String): String {
+            val root = try { Json.parseToJsonElement(schemaJson) as? JsonObject } catch (_: SerializationException) { null } ?: return schemaJson
+            val props = root["properties"] as? JsonObject ?: return schemaJson
+            var changed = false
+            val slimProps = JsonObject(props.mapValues { (_, v) ->
+                val propObj = v as? JsonObject ?: return@mapValues v
+                val d = (propObj["description"] as? JsonPrimitive)?.contentOrNull ?: return@mapValues v
+                val sd = shortenText(d, COMPACT_PROP_DESC_MAX)
+                if (sd == d) propObj else {
+                    changed = true
+                    JsonObject(propObj + ("description" to JsonPrimitive(sd)))
+                }
+            })
+            return if (!changed) schemaJson else JsonObject(root + ("properties" to slimProps)).toString()
+        }
     }
 }
 

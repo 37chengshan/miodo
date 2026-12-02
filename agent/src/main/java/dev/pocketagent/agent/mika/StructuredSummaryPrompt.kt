@@ -48,6 +48,46 @@ internal object StructuredSummaryPrompt {
 目标应用不可用时的统一收尾规范：
 - 如果任务必需的目标 App 未安装在本机，或连续 2 次尝试打开均失败/闪退导致无法进入应用完成任务，必须调用 end_not_done 工具并在 message 中用用户语言写清原因（如「这台手机未安装拼多多，无法查看订单」或「铁路12306多次启动失败/闪退，无法查询车次」），严禁直接输出普通文本回复当作任务已完成，也不要反复重启同一崩溃应用或绕去桌面盲目重试。"""
 
+    const val COMPACT_CORE_GUIDANCE: String = """
+回复与执行规范：
+- 只用用户语言陈述结果与可见事实，严禁出现工具名、节点编号、思考过程或「步骤已结束/工具调用已完成」等内部话术。
+- 若目标 App 未安装或连续 2 次启动失败/闪退，直接调用 end_not_done 用用户语言说明原因，切勿盲目重试或当成已完成。"""
+
+    const val COMPACT_WEB_SEARCH_GUIDANCE: String = """
+联网搜索高效规范：
+- 需要外部资料/跑分/评测时直接调用 web_search（勿绕路打开浏览器）；把相关问题合并成 1–2 次精准搜索即可汇总，切勿连续拆开多次重复搜索；区分「App 内实查」与「网页来源」。"""
+
+    private val STRUCTURED_TABLE_CUES = listOf(
+        "对比", "比价", "比较", "跑分", "评测", "价格", "车次", "高铁", "火车", "动车",
+        "航班", "机票", "汇总", "总结", "表格", "排行", "推荐", "哪款", "哪个好", "区别",
+        "compare", "benchmark", "geekbench", "price", "train", "vs",
+    )
+
+    private val SCALE_POSITION_CUES = listOf(
+        "字体", "字号", "显示大小", "滑块", "档位", "第几档", "刻度", "亮度", "音量", "缩放",
+        "font", "display size", "slider", "seekbar", "brightness", "volume",
+    )
+
+    private val WEB_SEARCH_CUES = listOf(
+        "网上", "联网", "搜索", "查一下", "评测", "跑分", "对比", "比价", "新闻", "天气", "股价", "攻略",
+        "search", "web", "benchmark", "geekbench", "review", "compare",
+    )
+
+    internal fun needsStructuredTable(goal: String): Boolean {
+        val g = goal.lowercase()
+        return STRUCTURED_TABLE_CUES.any { it in g }
+    }
+
+    internal fun needsScaleGuidance(goal: String): Boolean {
+        val g = goal.lowercase()
+        return SCALE_POSITION_CUES.any { it in g }
+    }
+
+    internal fun needsWebSearchGuidance(goal: String): Boolean {
+        val g = goal.lowercase()
+        return WEB_SEARCH_CUES.any { it in g }
+    }
+
     fun forRun(hasWebSearch: Boolean): String = buildString {
         if (hasWebSearch) {
             append(WEB_SEARCH_GUIDANCE.trim())
@@ -56,5 +96,28 @@ internal object StructuredSummaryPrompt {
         append(SUMMARY_TEMPLATE_GUIDANCE.trim())
         append("\n\n")
         append(SCALE_AND_POSITION_GUIDANCE.trim())
+    }
+
+    /**
+     * 按任务意图按需组装规范：开启 [compact] 时普通操作任务仅注入极简底线（~140 tok），
+     * 仅在比价/对比/跑分/车次任务注入表格规范、滑块/字体/音量类任务注入 1-based 刻度规范。
+     */
+    fun forRun(hasWebSearch: Boolean, goal: String, compact: Boolean): String {
+        if (!compact) return forRun(hasWebSearch)
+        return buildString {
+            append(COMPACT_CORE_GUIDANCE.trim())
+            if (hasWebSearch && needsWebSearchGuidance(goal)) {
+                append("\n\n")
+                append(COMPACT_WEB_SEARCH_GUIDANCE.trim())
+            }
+            if (needsStructuredTable(goal)) {
+                append("\n\n")
+                append(SUMMARY_TEMPLATE_GUIDANCE.trim())
+            }
+            if (needsScaleGuidance(goal)) {
+                append("\n\n")
+                append(SCALE_AND_POSITION_GUIDANCE.trim())
+            }
+        }
     }
 }
