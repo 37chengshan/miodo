@@ -540,6 +540,8 @@ internal fun mikaEndingOf(ending: dev.pocketagent.agent.mika.MikaRun.Finished): 
                 LoopResult.HandedBack(dev.pocketagent.agent.display.LoopHandback.WECHAT_TREE, detail)
             dev.pocketagent.agent.mika.MikaHostEnding.VirtualFrameStale ->
                 LoopResult.HandedBack(dev.pocketagent.agent.display.LoopHandback.NO_VIEW, detail)
+            dev.pocketagent.agent.mika.MikaHostEnding.MainLandingUnverified ->
+                LoopResult.HandedBack(dev.pocketagent.agent.display.LoopHandback.APP_LAUNCH_FAILED, detail)
             dev.pocketagent.agent.mika.MikaHostEnding.OwnerHandledUnchanged ->
                 LoopResult.HandedBack(dev.pocketagent.agent.display.LoopHandback.STUCK_MECHANICAL, detail)
             dev.pocketagent.agent.mika.MikaHostEnding.OwnerSkipped ->

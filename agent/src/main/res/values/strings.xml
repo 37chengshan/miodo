@@ -293,6 +293,7 @@
     <string name="agent_reason_empty_tree">%1$s 自己画界面，屏幕上没有任何可读的控件，任务没法继续</string>
     <string name="agent_reason_we_chat_tree">%1$s 画面读不到：这一页没有可读的控件，画面里也没认出文字。等画面稳定后再试，或先把微信开在悬浮窗里</string>
     <string name="agent_reason_virtual_frame_stale">虚拟屏画面未刷新，请切换到主屏模式重试。</string>
+    <string name="agent_launch_landing_unverified">无法确认应用已在虚拟屏打开。请在主屏处理系统跳转提示，然后用主屏模式重试。</string>
     <string name="agent_reason_owner_skipped">你跳过了这个问题，我就停在这里</string>
     <string name="agent_reason_owner_timeout">你没有回答，我就停在这里；要我继续，再发一次</string>
     <string name="agent_confirm_ask">确认要花 %3$s，买「%2$s」（%1$s）吗？</string>

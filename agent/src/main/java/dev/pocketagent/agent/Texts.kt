@@ -202,6 +202,7 @@ enum class TextKey {
      */
     ReasonWeChatTree,
     ReasonVirtualFrameStale,
+    LaunchLandingUnverified,
 
     /** The owner skipped the model's question; nothing was answered, so the run ended cleanly. */
     ReasonOwnerSkipped,

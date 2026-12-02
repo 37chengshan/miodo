@@ -4293,6 +4293,8 @@ class EngineSession(
                                 texts.text(TextKey.ReasonWeChatTree, appLabel)
                             dev.pocketagent.agent.mika.MikaHostEnding.VirtualFrameStale ->
                                 texts.text(TextKey.ReasonVirtualFrameStale)
+                            dev.pocketagent.agent.mika.MikaHostEnding.MainLandingUnverified ->
+                                texts.text(TextKey.LaunchLandingUnverified)
                             dev.pocketagent.agent.mika.MikaHostEnding.OwnerHandledUnchanged ->
                                 texts.text(TextKey.ReasonStuckMechanical)
                             dev.pocketagent.agent.mika.MikaHostEnding.OwnerSkipped ->
@@ -4643,11 +4645,15 @@ class EngineSession(
                     val launchAttempt = launchTargetFromForeground(p, confirm = confirmTargetLaunch)
                     if (activeEngine == EngineChoice.Mika &&
                         launchAttempt is dev.pocketagent.agent.LaunchAttempt.Refused &&
-                        launchAttempt.reason == dev.pocketagent.agent.LaunchAttempt.Cause.LAUNCH_BLOCKED_BY_SYSTEM
+                        launchAttempt.reason in setOf(
+                            LaunchAttempt.Cause.LAUNCH_BLOCKED_BY_SYSTEM, LaunchAttempt.Cause.MAIN_LANDING_UNVERIFIED,
+                        )
                     ) {
                         // V-04/H17: the system refused both ways. Do not start reading the wrong screen: say the specific
                         // ending on the card and stop this run.
-                        val line = texts.text(TextKey.LaunchBlockedBySystem, appLabelOf(p))
+                        val line = if (launchAttempt.reason == LaunchAttempt.Cause.MAIN_LANDING_UNVERIFIED) {
+                            texts.text(TextKey.LaunchLandingUnverified)
+                        } else texts.text(TextKey.LaunchBlockedBySystem, appLabelOf(p))
                         Log.w("MiodoLaunch", "run-ending=launch_blocked_by_system pkg=${p.pkg} detail=${launchAttempt.detail}")
                         scope.launch {
                             if (activeRunId == runId) {
@@ -6049,6 +6055,11 @@ class EngineSession(
         if (attempt is dev.pocketagent.agent.LaunchAttempt.Launched) openAppLaunchedThisRun = true
         if (attempt is dev.pocketagent.agent.LaunchAttempt.Refused) {
             Log.w("EngineSession", "open_app refused pkg=$pkg cause=${attempt.reason} detail=${attempt.detail}")
+            if (attempt.reason == LaunchAttempt.Cause.MAIN_LANDING_UNVERIFIED) {
+                throw dev.pocketagent.agent.mika.MikaHalt(
+                    dev.pocketagent.agent.mika.MikaHostEnding.MainLandingUnverified, "main_landing_unverified",
+                )
+            }
             return false
         }
         val deadline = clock() + OPEN_APP_WAIT_MS
@@ -6691,6 +6702,7 @@ class EngineSession(
         "approval_expired" -> TextKey.ApprovalTimedOut
         SendSettled.UNCONFIRMED -> TextKey.SendUnconfirmed
         "vd_frame_stale" -> TextKey.ReasonVirtualFrameStale
+        "main_landing_unverified" -> TextKey.LaunchLandingUnverified
         else -> LoopOutcome.intentRefusalKey(detail) ?: dev.pocketagent.agent.crossapp.SendProblemCopy.refusalKey(detail)
     }
 
@@ -7800,6 +7812,9 @@ class EngineSession(
                                 )
                                 LaunchAttempt.Refused(p.pkg, LaunchAttempt.Cause.IN_USE_ON_MAIN, refusal)
                             }
+                            activeEngine == EngineChoice.Mika && refusal in setOf(
+                                "main_landing_unverified", "oem_prompt_unresolved", "main_foreground_changed",
+                            ) -> LaunchAttempt.Refused(p.pkg, LaunchAttempt.Cause.MAIN_LANDING_UNVERIFIED, refusal)
                             refusal == "landed_on_main" &&
                                 activeEngine == EngineChoice.Mika &&
                                 expectedDisplay == null &&

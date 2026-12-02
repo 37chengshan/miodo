@@ -39,6 +39,9 @@ sealed interface LaunchAttempt {
         /** The app itself is in front on the owner's screen: the platform will not move it to a hidden display. */
         IN_USE_ON_MAIN,
 
+        /** The app may be on the owner's display, but there is no proof that moving it is safe. */
+        MAIN_LANDING_UNVERIFIED,
+
         /** Our own launch mechanism threw. */
         LAUNCH_FAILED,
     }

@@ -42,6 +42,7 @@ internal enum class MikaHostEnding {
 
     /** A virtual display has a foreground window but cannot supply a current frame. */
     VirtualFrameStale,
+    MainLandingUnverified,
 
     /**
      * The owner pressed "handled it" on the same screen again and again; no reading will change, so no step can.

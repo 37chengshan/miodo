@@ -9,6 +9,8 @@ internal class OemLaunchLanding(
     initialFront: String?,
     initialRoots: List<TaskMove.RootTask>?,
 ) {
+    enum class MainLanding { Movable, Unverified, ForegroundChanged }
+
     private val priorTaskIds = initialRoots?.mapTo(HashSet()) { it.id }
     private var uninterrupted = initialFront == ownPackage
     private var sawPrompt = false
@@ -30,6 +32,12 @@ internal class OemLaunchLanding(
         return roots?.singleOrNull {
             it.displayId == MAIN_DISPLAY_ID && it.pkg == targetPackage && it.id !in priorTaskIds
         }
+    }
+
+    fun mainLanding(front: String?, roots: List<TaskMove.RootTask>?): MainLanding = when {
+        front != targetPackage -> MainLanding.ForegroundChanged
+        escapedTask(front, roots) != null -> MainLanding.Movable
+        else -> MainLanding.Unverified
     }
 
     private companion object {

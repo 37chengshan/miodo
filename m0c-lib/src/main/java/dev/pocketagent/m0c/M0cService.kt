@@ -3055,16 +3055,23 @@ class M0cService : AccessibilityService() {
                 launchForegroundPackage(display) == pkg
             ) return true
 
-            if (pkg != packageName && mainFront == pkg && roots != null) {
+            if (pkg != packageName && mainFront == pkg) {
                 // Recheck current foreground after the task listing. An owner switch must win over a pending move.
                 val currentFront = launchForegroundPackage(MAIN_DISPLAY_ID)
                 landing.observe(currentFront)
-                val escaped = landing.escapedTask(currentFront, roots)
-                if (escaped == null) {
-                    lastLaunchRefusal = if (currentFront == pkg) LAUNCH_IN_USE_ON_MAIN else "main_foreground_changed"
-                    return false
+                when (landing.mainLanding(currentFront, roots)) {
+                    OemLaunchLanding.MainLanding.ForegroundChanged -> {
+                        lastLaunchRefusal = "main_foreground_changed"
+                        return false
+                    }
+                    OemLaunchLanding.MainLanding.Unverified -> {
+                        lastLaunchRefusal = "main_landing_unverified"
+                        return false
+                    }
+                    OemLaunchLanding.MainLanding.Movable -> Unit
                 }
                 if (pullBackIfLandedOnMain) {
+                    val escaped = checkNotNull(landing.escapedTask(currentFront, roots))
                     val move = moveTask(escaped.id, display) { currentRoots ->
                         val front = launchForegroundPackage(MAIN_DISPLAY_ID)
                         landing.observe(front)
@@ -3090,7 +3097,7 @@ class M0cService : AccessibilityService() {
 
     fun mayRetryTaskDisplayLaunch(): Boolean =
         lastLaunchRefusal !in setOf(
-            LAUNCH_IN_USE_ON_MAIN, "landed_on_main", "oem_prompt_unresolved", "main_foreground_changed",
+            LAUNCH_IN_USE_ON_MAIN, "landed_on_main", "main_landing_unverified", "oem_prompt_unresolved", "main_foreground_changed",
         )
 
     /** The lease shell's `am start --display <id> -n <component>`, without the atms helper ahead of it. */

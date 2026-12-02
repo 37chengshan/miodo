@@ -50,10 +50,14 @@ class OemLaunchLandingTest {
         val noPrompt = OemLaunchLanding(own, target, own, emptyList())
         noPrompt.observe(target)
         assertNull(noPrompt.escapedTask(target, listOf(escaped)))
+        assertEquals(OemLaunchLanding.MainLanding.Unverified, noPrompt.mainLanding(target, listOf(escaped)))
+        assertEquals(OemLaunchLanding.MainLanding.Unverified, existing.mainLanding(target, listOf(escaped)))
+        assertEquals(OemLaunchLanding.MainLanding.ForegroundChanged, noPrompt.mainLanding(own, listOf(escaped)))
 
         val unknownRoots = OemLaunchLanding(own, target, own, null)
         unknownRoots.observe(prompt)
         unknownRoots.observe(target)
         assertNull(unknownRoots.escapedTask(target, listOf(escaped)))
+        assertEquals(OemLaunchLanding.MainLanding.Unverified, unknownRoots.mainLanding(target, null))
     }
 }
