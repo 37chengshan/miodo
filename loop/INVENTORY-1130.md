@@ -35,7 +35,7 @@
 | U11 | 首页自动弹键盘；分享草稿追加到旧草稿；语音键和发送键同位置 | vivo 11-30 | — | todo |
 | U12 | 头像错误角标压住卡片；通话 ASR 垃圾进历史 | vivo 11-30；vivo 12-01 t10 pdd/jd 全程挂着红 "!" 球（capture-vivo-tasks） | 球：t10 早于 U10 的 1.8 s 收起；且结束后 MainScreenBall(up=false)/LiveOverlay 都不再碰 host，被展开过的结束球回到 App 也没人收。通话：每句识别结果都直接 session.send，噪声/语气词/猫自己的声音都成了任务（pdd 通话没人说话却规划了 3 次） | 390e5fdc：回到 App 时收起无主的完成/失败球（只收 COMPLETED/FAILED）；通话新一轮先过 isCallNoise（<2 个字母数字、纯语气词、最近 3 条回复里 ≥6 字的片段），确认词不受影响。单测 appui 815→820/0（CallNoiseTest 4、MainScreenBallTest +1）。**真机待 vivo 复看**（模拟器无障碍未接，主屏任务跑不了） |
 | U13 | 模型边做边说的那句（"I'll open Settings first."）是英文，而且整个运行期都挂在卡片下面 | vd7 | 和 S5 同源：系统提示词英文 | 语言 ✅：lz2/lz3 旁白都是中文（"我先打开系统设置。"，各 1/1）；"一直挂着"要虚拟屏复看，待 T4 |
-| U20 | 任务结束后卡片上方"Thinking"行一直挂着 | lz7/search1 end.png（12-02） | — | todo |
+| U20 | 任务结束后卡片上方"Thinking"行一直挂着，看起来像思考球不动了（tt 12-02） | lz7/search1 end.png（12-02） | 不是动画坏了：结束态的球本来就是静止的（DotMode.Done）。agy① 改成 reasoning_effort=none 以后，整次运行没有思考内容也没有思考时长，结束行就退回 think_untimed，而英文版这个词就是 "Thinking"，和运行中一模一样，再配上静止的球，看着像冻住了 | ✅ ae3ef28e：没有思考也没有时长时不显示这一行；英文 think_untimed 改为 "Reasoning"。EndedStatusLineTest 2 条，appui 826/0。模拟器 u20 录屏：运行中 15–17 s 每帧球的点都在变（emu-1130/u20/ball.png），结束后卡片上方不再有这一行（sheet.png） |
 | U21 | 卡片写"1 step"，实际 13 次工具调用 | lz7 end.png | — | todo |
 | U22 | 失败卡片"All right: I did not open it."，停止键和 Thinking 行仍在 | 12-02 02:49 截图（虚拟屏未连） | — | todo |
 | U23 | 宽表格右列被截断看不全（5 列，来源列） | search1 end.png/end2.png | — | todo |
