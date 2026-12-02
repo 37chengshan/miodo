@@ -1031,8 +1031,6 @@ private fun SearchBox(value: String, onChange: (String) -> Unit, hint: String) {
     }
 }
 
-/** A two- or three-way switch: the chosen one a white pill on a grey track. */
-@Composable
 /** A segment's word; the chosen one carries a Lucide check so no option is a bare word. */
 @Composable
 internal fun SegmentLabel(text: String, on: Boolean, ink: Color, fontSize: androidx.compose.ui.unit.TextUnit) {
@@ -1042,6 +1040,7 @@ internal fun SegmentLabel(text: String, on: Boolean, ink: Color, fontSize: andro
     }
 }
 
+/** A two- or three-way switch: the chosen one a white pill on a grey track. */
 @Composable
 internal fun Tabs(labels: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit) {
     val t = tint
