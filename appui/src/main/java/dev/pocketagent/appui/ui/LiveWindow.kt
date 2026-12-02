@@ -212,13 +212,34 @@ fun FloatingLive(
                 },
         ) {
             val anchor = if (rightSide) Alignment.CenterEnd else Alignment.CenterStart
-            AnimatedContent(collapsed || compact, contentAlignment = anchor,
-                transitionSpec = { liveFormMotion(reduce, rightSide) }, label = "liveForm") { small ->
-                val active = size.width > 0 && small == (collapsed || compact)
-                // In the app the task card says the step; the words here only covered it (5560, 11-24).
-                if (small) LiveCapsule(status.copy(step = null), onExpand = { if (compact) onOpen() else collapsed = false }, enabled = active)
-                else LiveMiniWindow(frame, status, onOpen = onOpen, onCollapse = { collapsed = true },
-                    stream = if (active) stream else null, caption = false, enabled = active)
+            // U18: keep the floating preview as a compact capsule until a real non-blank frame or video
+            // frame has rendered, so an empty pale virtual-display frame never covers the task card.
+            var streamReady by remember(stream) { mutableStateOf(false) }
+            val hasPicture = frame != null || streamReady
+            val smallForm = collapsed || compact || !hasPicture
+            Box(contentAlignment = anchor) {
+                if (smallForm && !collapsed && !compact && stream != null && !streamReady) {
+                    // Attach a tiny invisible probe view so the decoder receives a surface and can signal
+                    // the moment the first non-blank app frame arrives.
+                    key(stream) {
+                        StreamView(
+                            stream = stream,
+                            modifier = Modifier.size(24.dp, 48.dp).graphicsLayer { alpha = 0f },
+                            skipBlankFrames = true,
+                            onPainted = { if (!streamReady) streamReady = true },
+                        )
+                    }
+                }
+                AnimatedContent(smallForm, contentAlignment = anchor,
+                    transitionSpec = { liveFormMotion(reduce, rightSide) }, label = "liveForm") { small ->
+                    val active = size.width > 0 && small == smallForm
+                    // In the app the task card says the step; the words here only covered it (5560, 11-24).
+                    if (small) LiveCapsule(status.copy(step = null), onExpand = {
+                        if (compact || !hasPicture) onOpen() else collapsed = false
+                    }, enabled = active)
+                    else LiveMiniWindow(frame, status, onOpen = onOpen, onCollapse = { collapsed = true },
+                        stream = if (active) stream else null, caption = false, enabled = active)
+                }
             }
         }
     }
@@ -338,7 +359,7 @@ fun frameAspect(frame: LiveFrame?, stream: LiveStream? = null): Float =
 
 /** The video: a TextureView (it clips and scales with Compose, unlike a SurfaceView) whose Surface the stream draws on. */
 @Composable
-private fun StreamView(stream: LiveStream, modifier: Modifier, onPainted: () -> Unit = {}) {
+private fun StreamView(stream: LiveStream, modifier: Modifier, skipBlankFrames: Boolean = false, onPainted: () -> Unit = {}) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val fps by dev.pocketagent.appui.ui.LiveFpsPref.current.collectAsState()
     LaunchedEffect(Unit) { dev.pocketagent.appui.ui.LiveFpsPref.load(ctx) }
@@ -346,6 +367,8 @@ private fun StreamView(stream: LiveStream, modifier: Modifier, onPainted: () -> 
     var surface by remember { mutableStateOf<android.view.Surface?>(null) }
     // The listener is made once with the view; a new stream (and its own "painted" flag) must still be reached.
     val paintedNow by androidx.compose.runtime.rememberUpdatedState(onPainted)
+    val filterBlank by androidx.compose.runtime.rememberUpdatedState(skipBlankFrames)
+    var reportedPainted by remember(stream) { mutableStateOf(false) }
     DisposableEffect(stream, surface) {
         val s = surface
         if (s != null) stream.attach(s)
@@ -354,11 +377,30 @@ private fun StreamView(stream: LiveStream, modifier: Modifier, onPainted: () -> 
     androidx.compose.ui.viewinterop.AndroidView(factory = { c ->
         android.view.TextureView(c).apply {
             isOpaque = false
+            val tv = this
             surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
                 override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, w: Int, h: Int) { surface = android.view.Surface(st) }
                 override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, w: Int, h: Int) {}
                 override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean { surface?.let { stream.detach(it); it.release() }; surface = null; return true }
-                override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) { paintedNow() }
+                override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {
+                    if (reportedPainted) {
+                        paintedNow()
+                        return
+                    }
+                    if (filterBlank) {
+                        val blank = runCatching {
+                            val sample = tv.getBitmap(24, 48) ?: return@runCatching false
+                            try {
+                                dev.pocketagent.agent.display.LiveFrameDecoder.isBlankScreen(sample)
+                            } finally {
+                                sample.recycle()
+                            }
+                        }.getOrDefault(false)
+                        if (blank) return
+                    }
+                    reportedPainted = true
+                    paintedNow()
+                }
             }
         }
     }, modifier)
@@ -376,7 +418,7 @@ fun FramePicture(frame: LiveFrame?, modifier: Modifier = Modifier, showTap: Bool
         // The surface stays attached while only the placeholder fades after a decoded frame reaches the view.
         var painted by remember(stream) { mutableStateOf(false) }
         if (stream != null) key(stream) {
-            StreamView(stream, Modifier.fillMaxSize(), onPainted = { if (!painted) painted = true })
+            StreamView(stream, Modifier.fillMaxSize(), skipBlankFrames = true, onPainted = { if (!painted) painted = true })
         }
         val placeholder by animateFloatAsState(if (painted) 0f else 1f,
             if (reduce || !painted) snap() else Physics.quick(), label = "livePlaceholder")

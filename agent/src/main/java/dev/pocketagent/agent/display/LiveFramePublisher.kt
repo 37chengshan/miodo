@@ -32,6 +32,8 @@ class LiveFramePublisher(
     /** The PNG decoder; injectable so the rules are testable without the Android codec. */
     private val decode: (png: ByteArray, maxSide: Int) -> Bitmap? = LiveFrameDecoder::decode,
     private val maxSidePx: Int = LiveFrameDecoder.MAX_SIDE,
+    /** U18: skips blank/solid virtual-display frames so an empty launcher frame never overlays the task card. */
+    private val isBlank: (Bitmap) -> Boolean = LiveFrameDecoder::isBlankScreen,
 ) {
     private val lock = Any()
     private var runId: String? = null
@@ -93,6 +95,7 @@ class LiveFramePublisher(
         }
         // Decode outside the state lock: it is the only slow part, and a stop/clear must not wait for it.
         val bitmap = decode(png, maxSidePx) ?: return false
+        if (isBlank(bitmap)) return false
         synchronized(lock) {
             // The run may have ended while the decode ran; never publish a picture it no longer owns.
             if (!owns(runId) || !virtual) return false
