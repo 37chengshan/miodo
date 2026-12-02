@@ -371,7 +371,7 @@ class ModelSettingsGateTest {
         compose.mainClock.advanceTimeBy(500)
         compose.onNodeWithText("保存并拉取模型").performClick()
         compose.mainClock.advanceTimeBy(1_000)
-        assertTrue(shows("不该有的字符"))
+        assertTrue(shows("密钥不能包含空格或换行"))
         assertEquals(0, c.state.value.accounts.size)
     }
 
