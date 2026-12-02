@@ -507,6 +507,12 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     // FIX1 #2/#5: leaving, rotating or going to the background ends capture and the call, and releases the lease
     // directly and idempotently — never through a collector that is cancelled with the page.
     val voiceHold = remember(ctx, voiceScope) { VoiceHoldController(ctx.applicationContext, voiceScope) }
+    LaunchedEffect(voiceHold.active) {
+        if (voiceHold.active) {
+            focusManager.clearFocus(force = true)
+            keyboard?.hide()
+        }
+    }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, voiceHold) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -704,7 +710,12 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         }
 
         // AUDIT C2 + IME union: sits FIELD_LIFT above the gesture bar at rest, and flush above the keyboard when IME opens (no double gap).
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(bottomStackInsets).onGloballyPositioned { composerH = it.size.height }) {
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(bottomStackInsets)
+                .onGloballyPositioned { composerH = it.size.height }
+                // The mic must keep receiving the drag until release, even while the panel covers the composer.
+                .graphicsLayer { alpha = if (voiceHold.active) 0f else 1f },
+        ) {
             // The card keeps what it showed while it leaves (ui.waiting is already null by then).
             val inlineConfirmWaiting = (activeCallState as? CallUi.Confirm)?.approve?.takeIf { asciiVoiceUi && liveCall != null }
             val effectiveWaiting: Waiting? = ui.waiting ?: inlineConfirmWaiting
