@@ -184,7 +184,12 @@ fun TaskCard(
                         dev.pocketagent.agent.ResourcesTexts(ctx).text(r.textKey, progress.app ?: task.app)
                     }
                 }
-                val stepsDone = remember(task, projected) { (if (projected != null) processOf(projected) else processOf(task)).stepCount }
+                // U21 (12-02): a Mika run counts the tool calls it really made, not the plan's few steps (it said
+                // "1 step" beside 13 calls). The old loop keeps counting the steps it marked done.
+                val stepsDone = remember(task, projected) {
+                    val p = if (projected != null) processOf(projected) else processOf(task)
+                    if (projected != null) p.actionCount else p.stepCount
+                }
                 val stepsText = stepsDone.takeIf { it > 0 }?.let { androidx.compose.ui.res.pluralStringResource(R.plurals.process_steps, it, it) }
                 val line: String = taskCardSubtitle(
                     state = state,

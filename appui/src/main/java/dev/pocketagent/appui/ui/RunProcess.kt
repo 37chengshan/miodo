@@ -95,6 +95,12 @@ internal data class ProcessView(val steps: List<ProcessStep>, val log: List<Proc
     /** Steps that really happened: done or failed. Not the plan's length, not the tool calls. */
     val stepCount: Int get() = steps.count { it.state == StepState.Done || it.state == StepState.Failed }
 
+    /**
+     * U21 (12-02): a projected run's concrete actions are its tool calls — the rows its process view lists. The plan's
+     * coarse steps said "1 step" on a run that called 13 tools. Fall back to [stepCount] when a run recorded none.
+     */
+    val actionCount: Int get() = log.count { it is ProcessLog.Tool && !it.running }.takeIf { it > 0 } ?: stepCount
+
     /** Total thinking time, only from thoughts whose end is known; null when none is. */
     val thinkMs: Long? get() = log.filterIsInstance<ProcessLog.Thought>().filter { it.timed && it.endedAt != null }
         .takeIf { it.isNotEmpty() }?.sumOf { (it.endedAt!! - it.startedAt).coerceAtLeast(0) }

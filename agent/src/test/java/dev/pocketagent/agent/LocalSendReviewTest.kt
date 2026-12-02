@@ -85,4 +85,20 @@ class LocalSendReviewTest {
             assertEquals(0, calls)
         } finally { session.close() }
     }
+
+    /**
+     * U14 (12-02): 核对 used to answer "no record" with a second unknown-result warning and leave the first strip up,
+     * so the button led nowhere the owner could clear. With nothing left in the ledger the review now closes that strip
+     * and states the outcome once; the anti-replay ledger is untouched.
+     */
+    @Test fun aReviewWithNothingToReadClosesTheCheckStripAndSaysSoOnce() {
+        val session = session()
+        try {
+            context.getSharedPreferences(EngineSession.SEND_LEDGER_PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+            session.reviewUnconfirmedSends()
+            await { session.notices.value.any { it.kind == SessionNoticeKind.SEND_RECOVERED } }
+            assertTrue(session.notices.value.none { it.kind == SessionNoticeKind.RESULT_UNKNOWN })
+            assertEquals(0, calls)
+        } finally { session.close() }
+    }
 }

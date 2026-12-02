@@ -6461,7 +6461,11 @@ class EngineSession(
                     runCatching { sendRecovery.unrecoverablePending().firstOrNull() }.getOrNull()
                 }
                 if (bad == null) {
-                    notice(SessionNoticeKind.RESULT_UNKNOWN, texts.text(TextKey.SendReviewUnavailable))
+                    // U14 (12-02): there is no record to show. The old code posted a second warning and left the
+                    // "check me" strip up forever — 核对 was a dead end whose button could never clear. The ledger is
+                    // untouched (a replay is still refused); the strip that sent them here is closed.
+                    noticeFlow.update { list -> list.filterNot { it.dedupeKey == "recovery" } }
+                    notice(SessionNoticeKind.SEND_RECOVERED, texts.text(TextKey.SendReviewUnavailable))
                     return@launch
                 }
                 val prompt = texts.text(TextKey.SendReviewUnavailable)

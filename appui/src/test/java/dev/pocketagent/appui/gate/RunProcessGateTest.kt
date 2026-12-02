@@ -20,10 +20,13 @@ import dev.pocketagent.agent.StepState
 import dev.pocketagent.agent.TaskActivity
 import dev.pocketagent.agent.TaskState
 import dev.pocketagent.agent.ToolActivityState
+import dev.pocketagent.agent.runui.RunResult
 import dev.pocketagent.agent.runui.RunThought
+import dev.pocketagent.agent.runui.RunTool
 import dev.pocketagent.agent.runui.StepUiState
 import dev.pocketagent.agent.runui.TaskRunCard
 import dev.pocketagent.agent.runui.TaskRunPhase
+import dev.pocketagent.agent.runui.ToolOutcome
 import dev.pocketagent.appui.glass.Shaders
 import dev.pocketagent.appui.ui.LocalTint
 import dev.pocketagent.appui.ui.TaskCard
@@ -148,5 +151,44 @@ class RunProcessGateTest {
         assertEquals(StepState.Done, v.steps[0].state)
         assertNull("not started is to come, not waiting on the owner", v.steps[1].state)
         assertEquals(1, v.stepCount)
+    }
+
+    /** U21 (12-02): a Mika run that called 13 tools with one plan step done says 13, not "1 step". */
+    @Test fun aProjectedRunCountsItsToolCalls() {
+        val tools = (0 until 13).map { i ->
+            RunTool("c$i", "tool$i", "did something", ToolOutcome.Committed, t0 + i * 100)
+        }
+        val card = TaskRunCard(
+            runId = "r", taskRowId = 1, title = "t", app = "a", plan = listOf("字体大小"),
+            stepStates = listOf(StepUiState.Done),
+            thoughts = emptyList(), tools = tools,
+            phase = TaskRunPhase.Result, startedAtMs = t0, seq = 1, result = RunResult.Done,
+        )
+        val v = processOf(card)
+        assertEquals(1, v.stepCount)
+        assertEquals(13, v.actionCount)
+        // A run that recorded no tool call still says how many plan steps it finished.
+        assertEquals(1, processOf(card.copy(tools = emptyList())).actionCount)
+    }
+
+    @Test fun theCardsSubtitleSaysTheToolCount() {
+        val tools = (0 until 13).map { i ->
+            RunTool("c$i", "tool$i", "did something", ToolOutcome.Committed, t0 + i * 100)
+        }
+        val row = Row.Task(3, "查看字体大小", "设置", "com.android.settings", emptyList(), emptyList(),
+            TaskState.Running, t0, null)
+        val card = TaskRunCard(
+            runId = "r", taskRowId = 3, title = "查看字体大小", app = "设置", plan = listOf("字体大小"),
+            stepStates = listOf(StepUiState.Done), thoughts = emptyList(), tools = tools,
+            phase = TaskRunPhase.Result, startedAtMs = t0, endedAtMs = t0 + 72_000, seq = 1, result = RunResult.Done,
+        )
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                Box(Modifier.background(Color(0xFFF2F2F7)).padding(16.dp)) { TaskCard(row, projected = card) }
+            }
+        }
+        compose.waitForIdle()
+        save("u21-card-steps")
+        compose.onNodeWithText("做了 13 步", substring = true, useUnmergedTree = true).assertExists()
     }
 }

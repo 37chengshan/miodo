@@ -61,7 +61,8 @@ class LiveFramePublisher(
      */
     fun begin(runId: String, virtual: Boolean, displayWidth: Int, displayHeight: Int) {
         synchronized(lock) {
-            if (this.runId != null && this.runId != runId && shown) publish(null)
+            // The previous run's picture was kept for its ended card ([end]); the next run takes it off the screen.
+            if ((this.runId != null && this.runId != runId && shown) || current != null) publish(null)
             this.runId = runId
             this.virtual = virtual
             this.displayWidth = displayWidth
@@ -93,6 +94,10 @@ class LiveFramePublisher(
         }
         // Decode outside the state lock: it is the only slow part, and a stop/clear must not wait for it.
         val bitmap = decode(png, maxSidePx) ?: return false
+        // U19 (12-02): the moment an app moves between displays is a black frame. It put a grey block in the failed
+        // card's "last frame". The card and the window only ever get a frame with something on it; the previous good
+        // one stays.
+        if (FrameFacts.sample(bitmap.width, bitmap.height) { x, y -> bitmap.getPixel(x, y) }.blank) return false
         synchronized(lock) {
             // The run may have ended while the decode ran; never publish a picture it no longer owns.
             if (!owns(runId) || !virtual) return false
@@ -126,14 +131,18 @@ class LiveFramePublisher(
         synchronized(lock) { if (owns(runId)) clearLocked() }
     }
 
-    /** The run ended. Clears the picture and releases ownership; a newer run's picture is left alone. */
+    /**
+     * The run ended, so it no longer owns its picture. The last shareable frame is kept for the ended card ("the last
+     * frame the agent saw", U19): the live window itself is only drawn while a task runs, and the next run's [begin]
+     * clears it. A cleared picture (a protected screen, a take-over) is never resurrected here.
+     */
     fun end(runId: String) {
         synchronized(lock) {
             if (!owns(runId)) return
-            clearLocked()
             this.runId = null
             virtual = false
             lastTap = null
+            shown = current != null
         }
     }
 
