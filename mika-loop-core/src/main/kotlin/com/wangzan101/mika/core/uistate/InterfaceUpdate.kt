@@ -29,7 +29,7 @@ object InterfaceUpdate {
             flags(current)
             put("elements", JsonArray(all.take(maxElements)))
             put("truncated", all.size > maxElements)
-            if (current.screen.windows.isNotEmpty()) {
+            if (current.screen.windows.isNotEmpty() && (!compactTree || all.isEmpty())) {
                 val treeJson = if (compactTree) UiTreeJson.compactWindows(current.screen) else UiTreeJson.windows(current.screen)
                 if (treeJson.isNotEmpty()) put("tree", treeJson)
             }
@@ -51,7 +51,7 @@ object InterfaceUpdate {
         }
         val diffChars = JsonArray(added).toString().length + JsonArray(removed).toString().length + JsonArray(changed).toString().length
         if (diffChars > all.toString().length * MAX_DIFF_RATIO) return full()
-        val treeChanges = if (current.screen.windows.isEmpty()) null else UiTreeJson.changes(base.screen, current.screen)
+        val treeChanges = if (current.screen.windows.isEmpty() || (compactTree && all.isNotEmpty())) null else UiTreeJson.changes(base.screen, current.screen)
         if (treeChanges != null && treeChanges.toString().length > UiTreeJson.windows(current.screen).toString().length * MAX_DIFF_RATIO) return full()
         val shownAdded = added.take(maxElements)
         val shownChanged = changed.take((maxElements - shownAdded.size).coerceAtLeast(0))

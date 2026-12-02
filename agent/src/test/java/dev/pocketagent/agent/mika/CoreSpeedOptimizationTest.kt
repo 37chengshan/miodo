@@ -144,11 +144,13 @@ class CoreSpeedOptimizationTest {
 
         val toolNames = expandedTools.map { it.name }.toSet()
         assertFalse("compact mode must hide skill_read on non-skill task", "skill_read" in toolNames)
+        assertFalse("compact mode must hide wait to avoid idle step-1 stalls", "wait" in toolNames)
         assertFalse("compact mode must hide phone_query", "phone_query" in toolNames)
         assertFalse("compact mode must hide phone_extract", "phone_extract" in toolNames)
         assertFalse("compact mode must hide phone_set_alarm on chat task", "phone_set_alarm" in toolNames)
         assertTrue("compact mode keeps core phone_tap", "phone_tap" in toolNames)
         assertTrue("compact mode keeps core phone_type_text", "phone_type_text" in toolNames)
+        assertTrue("direct target hint names resolved package", "Direct launch hint: Target app is 微聊 ($pkg)" in expandedSystem)
 
         val estSystem = TokenEstimate.of(expandedSystem)
         val estTools = expandedTools.sumOf { TokenEstimate.of(it.name + it.description + it.parametersJsonSchema) }

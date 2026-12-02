@@ -969,6 +969,18 @@ internal class MikaRun(
             }
             else -> ""
         }
+        val directTargetHint = if (compact && options.pkg.isBlank() && missingTarget == null && options.installedApps.isNotEmpty()) {
+            val resolved = dev.pocketagent.agent.knowledge.AppNameResolver.resolveFromSentence(
+                sentence = options.goal,
+                installed = options.installedApps.map { (p, l) ->
+                    dev.pocketagent.agent.knowledge.AppNameResolver.InstalledApp(p, l)
+                },
+            ) as? dev.pocketagent.agent.knowledge.AppNameResolver.Result.Resolved
+            resolved?.let { r ->
+                val lbl = r.label?.ifBlank { r.pkg } ?: r.pkg
+                "\n\nDirect launch hint: Target app is $lbl (${r.pkg}). Call phone_launch_app(package=\"${r.pkg}\") directly (or phone_open_link for Android Settings); do NOT call phone_list_apps first."
+            }.orEmpty()
+        } else ""
         val alarmHint = if (compact && ALARM_GOAL_CUES.any { it in options.goal.lowercase() }) {
             "\n\nAlarm shortcut: Call phone_set_alarm once with the exact 24h hour/minute and label. If it returns ok=true and handledBy is set, report the result directly unless the user explicitly asked to verify the alarm list; do not manually tap through the Clock UI."
         } else ""
@@ -980,6 +992,7 @@ internal class MikaRun(
         return buildString {
             append(MIKA_BASE_PROMPT)
             append(launchHint)
+            append(directTargetHint)
             append(alarmHint)
             append("\n\n")
             append(summaryGuidance)
@@ -1570,8 +1583,9 @@ internal class MikaRun(
             "spawn_agent",
         )
 
-        /** 紧凑上下文模式下隐藏的冗余/低频/易绕路工具，把工具定义从 45+ 个压到 ~16 个核心工具。 */
+        /** 紧凑上下文模式下隐藏的冗余/低频/易绕路工具，把工具定义从 45+ 个压到 ~15 个核心工具。 */
         internal val COMPACT_DISABLED_TOOLS: Set<String> = setOf(
+            "wait",
             "phone_query",
             "phone_find",
             "phone_extract",

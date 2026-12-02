@@ -172,8 +172,8 @@ class CompactContextSpeedTest {
         val lastCompactMsgs = compactModel.requests.last()
         val omittedCount = lastCompactMsgs.flatMap { it.parts }.filterIsInstance<Part.ToolResult>().count { HistoryPruner.OMITTED in it.content }
         val fullTablesCount = lastCompactMsgs.flatMap { it.parts }.filterIsInstance<Part.ToolResult>().count { "\"elementTables\"" in it.content || "\"elements\":[" in it.content }
-        assertTrue("older screens must be pruned in compactContext (omitted=$omittedCount)", omittedCount >= 2)
-        assertTrue("only the most recent 2 screen rounds stay expanded (fullTables=$fullTablesCount)", fullTablesCount <= 2)
+        assertTrue("older screens must be pruned in compactContext (omitted=$omittedCount)", omittedCount >= 3)
+        assertTrue("only the most recent screen round stays expanded (fullTables=$fullTablesCount)", fullTablesCount <= 1)
 
         val normalHistTokens = TokenEstimate.of(normalModel.requests.last())
         val compactHistTokens = TokenEstimate.of(lastCompactMsgs)

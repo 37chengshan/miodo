@@ -327,19 +327,40 @@ internal class ModelCaller(
         private const val RATE_LIMIT_FAILOVER_RETRIES = 1
         /** 有备援时，超过这段 Retry-After 就直接切换备援。 */
         private const val RATE_LIMIT_FAILOVER_WAIT_BUDGET_MS = 5_000L
-        /** 紧凑模式下保留最近几轮带屏幕的工具结果。 */
-        private const val COMPACT_KEEP_SCREENS = 2
-        private const val COMPACT_TOOL_DESC_MAX = 200
+        /** 紧凑模式下只保留最新 1 轮带屏幕的工具结果，彻底消除多屏叠加使峰值稳压在 8k 以内。 */
+        private const val COMPACT_KEEP_SCREENS = 1
+        private const val COMPACT_TOOL_DESC_MAX = 150
+        private const val COMPACT_PROP_DESC_MAX = 64
 
-        /** 紧凑模式下裁剪冗长工具描述（完整保留所有参数 schema），避免工具定义吃掉上万 token。 */
+        /** 紧凑模式下裁剪冗长工具描述与 schema 属性说明（完整保留全部字段名、类型与 required）。 */
         internal fun compactToolSpecs(specs: List<ToolSpec>): List<ToolSpec> = specs.map { s ->
-            val clean = s.description.replace(Regex("\\s+"), " ").trim()
-            if (clean.length <= COMPACT_TOOL_DESC_MAX) s
-            else {
-                val firstSentence = clean.indexOf(". ").takeIf { it in 40..COMPACT_TOOL_DESC_MAX }?.let { clean.substring(0, it + 1) }
-                    ?: (clean.take(COMPACT_TOOL_DESC_MAX - 1).trimEnd() + "…")
-                s.copy(description = firstSentence)
-            }
+            val shortDesc = shortenText(s.description, COMPACT_TOOL_DESC_MAX)
+            val shortSchema = compactSchema(s.parametersJsonSchema)
+            if (shortDesc == s.description && shortSchema == s.parametersJsonSchema) s
+            else s.copy(description = shortDesc, parametersJsonSchema = shortSchema)
+        }
+
+        private fun shortenText(raw: String, maxChars: Int): String {
+            val clean = raw.replace(Regex("\\s+"), " ").trim()
+            if (clean.length <= maxChars) return clean
+            val dot = clean.indexOf(". ").takeIf { it in 28..maxChars }
+            return if (dot != null) clean.substring(0, dot + 1) else clean.take(maxChars - 1).trimEnd() + "…"
+        }
+
+        private fun compactSchema(schemaJson: String): String {
+            val root = try { Json.parseToJsonElement(schemaJson) as? JsonObject } catch (_: SerializationException) { null } ?: return schemaJson
+            val props = root["properties"] as? JsonObject ?: return schemaJson
+            var changed = false
+            val slimProps = JsonObject(props.mapValues { (_, v) ->
+                val propObj = v as? JsonObject ?: return@mapValues v
+                val d = (propObj["description"] as? JsonPrimitive)?.contentOrNull ?: return@mapValues v
+                val sd = shortenText(d, COMPACT_PROP_DESC_MAX)
+                if (sd == d) propObj else {
+                    changed = true
+                    JsonObject(propObj + ("description" to JsonPrimitive(sd)))
+                }
+            })
+            return if (!changed) schemaJson else JsonObject(root + ("properties" to slimProps)).toString()
         }
     }
 }

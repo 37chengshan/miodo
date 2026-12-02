@@ -142,9 +142,9 @@ internal class PhoneCapability(
                 "- Act with current element `ref` + `snapshotId` (from `elementTables`/`elements` or inline `screen`). Coordinates `xy`/`x`/`y` use a 0-999 grid.\n" +
                 "- If `treeQuality` is partial/unusable, use `visibleText` centers or `phone_find_visually` (1 target/call) instead of re-observing; use `phone_describe` only when layout is completely unclear.\n" +
                 "- To type: enter the full string in one `phone_type_text` call. On OCR-only screens pass the box point directly to `phone_type_text` (no pre-tap needed). Search box placeholder/hot-search text (`hint:true`) is NOT your query — always type your own term.\n" +
-                "- Never repeat an unchanged tap/back: inspect the screen and try a clearer target or page back control. For an unreadable/splash screen, wait once then back before `hand_to_user`.\n" +
+                "- Never repeat an unchanged tap/back: inspect the screen and try a clearer target or page back control. For an unreadable/splash screen, back once before `hand_to_user`.\n" +
                 "- Know the package? Call `phone_launch_app` directly (skip `phone_list_apps`).\n" +
-                "<!-- needs: phone_open_link --> - For standard Android settings pages, `phone_open_link` can jump directly; fall back to tapping if `link_unresolved`.\n" +
+                "<!-- needs: phone_open_link --> - For standard Android settings pages, jump directly with `phone_open_link(action=...)` instead of scrolling Settings menus: `android.settings.DISPLAY_SETTINGS` (font/display/auto-rotate), `android.settings.DEVICE_INFO_SETTINGS` (Android version/model), `android.settings.WIFI_SETTINGS`; fall back to tapping only if `link_unresolved`.\n" +
                 "<!-- needs: phone_set_alarm --> - For alarms/timers/calendar, prefer `phone_set_alarm`/`phone_set_timer`/`phone_add_calendar_event` over manual UI tapping.\n" +
                 "- Close dismissible popups/ads (`×`/`跳过`); hand over blocking login walls or CAPTCHAs via `handle_obstacle`/`hand_to_user`. Read-only lookup tasks must not modify settings or copy to clipboard."
 

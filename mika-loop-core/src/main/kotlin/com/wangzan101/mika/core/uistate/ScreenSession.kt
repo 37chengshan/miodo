@@ -195,7 +195,8 @@ internal class ScreenSession(
             else treeHint(tree, ocrStatus)?.let { put("hint", it) }
             put("viewport", buildJsonObject { put("width", s.width); put("height", s.height) })
             put("elements", elements)
-            if (surface.id == "phone" && s.windows.isNotEmpty()) {
+            // 紧凑模式下元素表已完整包含 ref/role/name/xy/wh/id/hint，省略重复的窗口树可再省 ~700-1000 token。
+            if (surface.id == "phone" && s.windows.isNotEmpty() && (!compactContext || elements.isEmpty())) {
                 val treeJson = if (compactContext) UiTreeJson.compactWindows(s) else UiTreeJson.windows(s)
                 if (treeJson.isNotEmpty()) put("tree", treeJson)
             }

@@ -377,6 +377,13 @@ def run_single_task(wb: WinBridgeClient, task: Dict[str, Any], run_mode: str = "
                 approval_clicked = True
                 terminal_probe_hits = 0
                 continue
+            # 主屏模式下确认卡在 miodo 自身窗口里，将其切回前台再点击确认按钮
+            wb.adb_shell(f"am start -n {MIODO_PKG}/{MIODO_ACT} --ez skipWelcome true", check=False)
+            time.sleep(1.5)
+            if try_approve_send_dialog(wb):
+                approval_clicked = True
+                terminal_probe_hits = 0
+                continue
         if any(s in probe for s in ("STATE=Stopped", "STATE=Failed", "STATE=Done")) and "WAITING=none" in probe:
             terminal_probe_hits += 1
             if terminal_probe_hits >= 2 and (time.time() - start_ts) >= 8:
