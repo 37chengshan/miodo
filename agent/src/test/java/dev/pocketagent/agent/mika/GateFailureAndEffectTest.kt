@@ -395,7 +395,16 @@ class GateFailureAndEffectTest {
         )
         val snap = clearPort.snapshot()
         enrichStale = true
-        val clearHalt = runCatching { clearPort.clearText("@e1", snap.snapshotId) }.exceptionOrNull() as MikaHalt
-        assertEquals(MikaHostEnding.VirtualFrameStale, clearHalt.ending)
+        val clearOutcome = runCatching { clearPort.clearText("@e1", snap.snapshotId) }
+        val clearHalt = clearOutcome.exceptionOrNull() as? MikaHalt
+        if (clearHalt != null) {
+            // The port itself noticed the wiped frame while verifying the clear.
+            assertEquals(MikaHostEnding.VirtualFrameStale, clearHalt.ending)
+        } else {
+            // The engine's own pre-dispatch guard refused first; that is equally safe and must never be a success.
+            val failed = clearOutcome.getOrNull() as? MikaActionResult.Failed
+                ?: throw AssertionError("clear must not succeed on a stale frame: ${clearOutcome.getOrNull()}")
+            assertEquals("vd_frame_stale", failed.reason)
+        }
     }
 }
