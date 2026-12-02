@@ -303,8 +303,8 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
         }
 
         Section(stringResource(R.string.ma_section_data)) {
-            SettingRow(stringResource(R.string.settings_memory), icon = Glyph.Sparkle, iconTone = IconTone.Blue, onClick = { go(SettingsPage.Memory) })
-            SettingRow(stringResource(R.string.settings_routines), icon = Glyph.Repeat, iconTone = IconTone.Blue, onClick = { go(SettingsPage.Routines) })
+            SettingRow(stringResource(R.string.settings_memory), icon = Glyph.Sparkle, iconTone = IconTone.Gray, onClick = { go(SettingsPage.Memory) })
+            SettingRow(stringResource(R.string.settings_routines), icon = Glyph.Repeat, iconTone = IconTone.Gray, onClick = { go(SettingsPage.Routines) })
             SettingRow(
                 stringResource(R.string.settings_folders),
                 icon = Glyph.Folder,
@@ -373,7 +373,7 @@ private fun StatusCard(title: String, sub: String, ready: Boolean, tiles: List<P
                 BasicText(sub, Modifier.padding(top = 2.dp), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
             }
             if (ready) StatusMark(ok = true)
-            else dev.pocketagent.appui.ui.kit.MiodoPill(text = stringResource(R.string.settings_status_fix), ink = t.amberInk, ground = t.amberSoft)
+            else dev.pocketagent.appui.ui.kit.MiodoPill(text = stringResource(R.string.settings_status_fix), ink = t.amberInk, ground = t.amberSoft, leadingIcon = Glyph.Wrench)
         }
         if (tiles.isEmpty()) return@Column
         Spacer(Modifier.height(14.dp))
