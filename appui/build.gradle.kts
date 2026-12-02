@@ -213,6 +213,8 @@ android {
             buildConfigField("String", "SEED_VISION_MODEL", seedField("visionModel"))
             // The DeepSeek key, for speech only (tt 11-20): it lands in the ASR slot, never the planner's.
             buildConfigField("String", "SEED_ASR_KEY", seedField("asrKey"))
+            // Optional dedicated web-search key; DeepSeekSearch falls back to SEED_ASR_KEY (tt 12-01).
+            buildConfigField("String", "SEED_SEARCH_KEY", seedField("searchKey"))
         }
         // For trying on a phone: not debuggable, so Compose runs at full speed; signed with the debug key.
         release {
@@ -227,6 +229,7 @@ android {
             buildConfigField("String", "SEED_KEY", if (releaseSeedEnabled) seedField("key") else "\"\"")
             buildConfigField("String", "SEED_VISION_MODEL", if (releaseSeedEnabled) seedField("visionModel") else "\"\"")
             buildConfigField("String", "SEED_ASR_KEY", if (releaseSeedEnabled) seedField("asrKey") else "\"\"")
+            buildConfigField("String", "SEED_SEARCH_KEY", if (releaseSeedEnabled) seedField("searchKey") else "\"\"")
         }
     }
 

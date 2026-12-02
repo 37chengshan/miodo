@@ -460,7 +460,8 @@ class OkHttpChatClient(
                             !effectiveOutputEmitted &&
                             stallRetryCount < maxStallRetries &&
                             (resolved is LlmError.Truncated ||
-                                (resolved is LlmError.Timeout && stallTimeoutKind == "first-byte")) &&
+                                (resolved is LlmError.Timeout &&
+                                    (stallTimeoutKind == "first-byte" || resolved.phase == "first-byte"))) &&
                             remainingMillis(deadlineAt) > 100L
                         if (canRecoverHalfOpen) {
                             stallRetryCount++

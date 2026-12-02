@@ -1,9 +1,11 @@
 package dev.pocketagent.agent.mika.capabilities
 
+import com.wangzan101.mika.core.search.DeepSeekSearch
 import com.wangzan101.mika.core.search.WebSearch
 import com.wangzan101.mika.core.search.WebSearchHit
 import com.wangzan101.mika.core.search.WebSearchResult
 import com.wangzan101.mika.core.search.YouSearch
+import dev.pocketagent.secrets.SecretStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -17,19 +19,23 @@ import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
+/** Active primary web search backend shown in Settings and selected at run start. */
+enum class SearchBackend { DeepSeek, Free }
+
 /**
- * Zero-cost, keyless web search stack for Miodo's Mika runs (`web_search` tool).
+ * Multi-tier web search stack for Miodo's Mika runs (`web_search` tool).
  *
  * Strategy:
- * 1. Primary: [YouSearch] keyless endpoint (`https://api.you.com/v1/agents/search`, free 100/day, structured JSON
- *    with strong Chinese + English hardware benchmark & review coverage), wrapped with [RetryingWebSearch] so
- *    transient HTTP 429/5xx spikes recover in ~1.2 s automatically.
- * 2. Fallback: [WikipediaWebSearch] (official MediaWiki open JSON API, zero key, zero CAPTCHA) for specs & product
- *    facts whenever the primary endpoint is unreachable or rate-limited.
- * 3. In-process short TTL cache ([CachedWebSearch]) deduplicating repeated queries within the same task to reduce
- *    latency and stay well under free-tier quotas.
+ * 1. Primary (when a search key is available — `SecretStore.SEARCH`, falling back to `SecretStore.ASR` per tt 12-01):
+ *    [DeepSeekSearch] (`POST https://api.deepseek.com/v1/tools/search`, direct in China, ~$0.75 / 1k successful calls,
+ *    high-quality Chinese + English ranked summaries), wrapped with [RetryingWebSearch] for transient 429/5xx.
+ * 2. Free fallback (or primary when no search key is configured):
+ *    [YouSearch] keyless endpoint (`https://api.you.com/v1/agents/search`, free 100/day) with 429/5xx retry.
+ * 3. Final open fallback:
+ *    [WikipediaWebSearch] (official MediaWiki open JSON API, zero key, zero CAPTCHA).
+ * 4. Shared bounded TTL cache ([CachedWebSearch], keyed by backend + query + count) deduplicating repeated queries.
  *
- * Never attaches any LLM or ASR credential.
+ * Never prints or forwards any LLM key or exposes credentials in logs/errors.
  */
 object MikaWebSearch {
 
@@ -43,35 +49,82 @@ object MikaWebSearch {
             .build()
     }
 
-    private val defaultInstance: WebSearch by lazy { createDefault(sharedClient) }
+    private val sharedCache = SearchTtlCache(ttlMs = 5 * 60_000L, maxEntries = 64)
 
-    fun default(): WebSearch = defaultInstance
+    private val defaultFreeInstance: WebSearch by lazy { createDefault(sharedClient, searchKey = null, cache = sharedCache) }
+
+    /** Keyless fallback chain (You.com + Wikipedia), kept for callers without a [SecretStore]. */
+    fun default(): WebSearch = defaultFreeInstance
+
+    /**
+     * Resolves the DeepSeek search key: dedicated [SecretStore.SEARCH] wins; when unset, falls back to the seeded
+     * DeepSeek key in [SecretStore.ASR]. Never logs or prints the returned value.
+     */
+    fun resolveSearchKey(secrets: SecretStore): String? {
+        val dedicated = runCatching { secrets.get(SecretStore.SEARCH) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+        if (dedicated != null) return dedicated
+        return runCatching { secrets.get(SecretStore.ASR) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    fun activeBackend(secrets: SecretStore): SearchBackend = activeBackend(resolveSearchKey(secrets))
+
+    fun activeBackend(searchKey: String?): SearchBackend =
+        if (!searchKey.isNullOrBlank()) SearchBackend.DeepSeek else SearchBackend.Free
+
+    /** Production entry: reads [SecretStore] at run start so seeded/updated search keys take effect immediately. */
+    fun forSecrets(secrets: SecretStore): WebSearch = forKey(resolveSearchKey(secrets))
+
+    fun forKey(searchKey: String?): WebSearch {
+        val clean = searchKey?.trim()?.takeIf { it.isNotEmpty() } ?: return defaultFreeInstance
+        return createDefault(sharedClient, searchKey = clean, cache = sharedCache)
+    }
 
     internal fun createDefault(
         client: OkHttpClient = sharedClient,
+        searchKey: String? = null,
+        deepSeekUrl: HttpUrl = DeepSeekSearch.URL.toHttpUrl(),
         youUrl: HttpUrl = YouSearch.KEYLESS_URL.toHttpUrl(),
         zhWikiApi: HttpUrl = WikipediaWebSearch.ZH_API.toHttpUrl(),
         enWikiApi: HttpUrl = WikipediaWebSearch.EN_API.toHttpUrl(),
         sleepMs: suspend (Long) -> Unit = { delay(it) },
         nowMs: () -> Long = System::currentTimeMillis,
+        cache: SearchTtlCache? = null,
     ): WebSearch {
-        val primary = RetryingWebSearch(
-            delegate = YouSearch(apiKey = null, client = client, keylessUrl = youUrl),
-            maxRetries = 1,
-            defaultDelayMs = 1_200L,
-            maxDelayMs = 2_500L,
-            sleepMs = sleepMs,
-        )
-        val fallback = WikipediaWebSearch(
-            client = client,
-            zhApi = zhWikiApi,
-            enApi = enWikiApi,
-        )
+        val cleanKey = searchKey?.trim()?.takeIf { it.isNotEmpty() }
+        val providers = buildList<WebSearch> {
+            if (cleanKey != null) {
+                add(
+                    RetryingWebSearch(
+                        delegate = DeepSeekSearch(apiKey = cleanKey, client = client, url = deepSeekUrl),
+                        maxRetries = 1,
+                        defaultDelayMs = 1_200L,
+                        maxDelayMs = 2_500L,
+                        sleepMs = sleepMs,
+                    ),
+                )
+            }
+            add(
+                RetryingWebSearch(
+                    delegate = YouSearch(apiKey = null, client = client, keylessUrl = youUrl),
+                    maxRetries = 1,
+                    defaultDelayMs = 1_200L,
+                    maxDelayMs = 2_500L,
+                    sleepMs = sleepMs,
+                ),
+            )
+            add(
+                WikipediaWebSearch(
+                    client = client,
+                    zhApi = zhWikiApi,
+                    enApi = enWikiApi,
+                ),
+            )
+        }
+        val cacheScope = if (cleanKey != null) "ds" else "free"
         return CachedWebSearch(
-            delegate = FallbackWebSearch(listOf(primary, fallback)),
-            ttlMs = 5 * 60_000L,
-            maxEntries = 64,
-            nowMs = nowMs,
+            delegate = FallbackWebSearch(providers),
+            cache = cache ?: SearchTtlCache(ttlMs = 5 * 60_000L, maxEntries = 64, nowMs = nowMs),
+            scope = cacheScope,
         )
     }
 }
@@ -102,7 +155,12 @@ internal class RetryingWebSearch(
     }
 
     private fun isTransient(code: String): Boolean =
-        code == "rate_limited" || code == "server_error" || code == "network_error" || code == "timeout"
+        code == "rate_limited" ||
+            code == "service_unavailable" ||
+            code == "server_error" ||
+            code == "offline" ||
+            code == "network_error" ||
+            code == "timeout"
 }
 
 /** Tries providers in order until one returns non-empty hits; keeps the most informative failure if all fail. */
@@ -129,37 +187,50 @@ internal class FallbackWebSearch(
     }
 }
 
-/** Bounded in-memory TTL cache for successful non-empty search responses. */
-internal class CachedWebSearch(
-    private val delegate: WebSearch,
+/** Bounded in-memory TTL store shared across [CachedWebSearch] wrappers. */
+internal class SearchTtlCache(
     private val ttlMs: Long = 5 * 60_000L,
     private val maxEntries: Int = 64,
     private val nowMs: () -> Long = System::currentTimeMillis,
-) : WebSearch {
-
+) {
     private data class Entry(val hits: List<WebSearchHit>, val expiresAtMs: Long)
 
-    private val cache = object : LinkedHashMap<String, Entry>(maxEntries + 1, 0.75f, true) {
+    private val entries = object : LinkedHashMap<String, Entry>(maxEntries + 1, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?): Boolean = size > maxEntries
     }
+
+    fun get(key: String): List<WebSearchHit>? {
+        val now = nowMs()
+        synchronized(entries) {
+            val cached = entries[key] ?: return null
+            if (cached.expiresAtMs > now) return cached.hits
+            entries.remove(key)
+            return null
+        }
+    }
+
+    fun put(key: String, hits: List<WebSearchHit>) {
+        synchronized(entries) {
+            entries[key] = Entry(hits, nowMs() + ttlMs)
+        }
+    }
+}
+
+/** Bounded in-memory TTL cache for successful non-empty search responses. */
+internal class CachedWebSearch(
+    private val delegate: WebSearch,
+    private val cache: SearchTtlCache = SearchTtlCache(),
+    private val scope: String = "free",
+) : WebSearch {
 
     override suspend fun search(query: String, count: Int): WebSearchResult {
         val clean = query.trim()
         val n = count.coerceIn(1, WebSearch.MAX_COUNT)
-        val key = "${clean.lowercase()}\u0000$n"
-        val now = nowMs()
-        synchronized(cache) {
-            val cached = cache[key]
-            if (cached != null) {
-                if (cached.expiresAtMs > now) return WebSearchResult.Success(cached.hits)
-                cache.remove(key)
-            }
-        }
+        val key = "$scope\u0000${clean.lowercase()}\u0000$n"
+        cache.get(key)?.let { return WebSearchResult.Success(it) }
         val result = delegate.search(clean, n)
         if (result is WebSearchResult.Success && result.hits.isNotEmpty()) {
-            synchronized(cache) {
-                cache[key] = Entry(result.hits, nowMs() + ttlMs)
-            }
+            cache.put(key, result.hits)
         }
         return result
     }

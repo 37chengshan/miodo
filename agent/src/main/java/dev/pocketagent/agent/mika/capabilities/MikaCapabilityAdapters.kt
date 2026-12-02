@@ -524,6 +524,7 @@ internal object MikaVisionFactory {
         resolve: () -> VisionAccess.Resolution,
         visionModelName: String = "vision-fallback",
         ops: ImageOps = VisionImageOps(AndroidImageOps),
+        onLog: ((String) -> Unit)? = null,
     ): VisionService? {
         val ready = resolve() as? VisionAccess.Resolution.Ready ?: return null
         val bridgeModel = object : ChatModel {
@@ -554,18 +555,42 @@ internal object MikaVisionFactory {
                 if (ops.isMostlyBlack(image)) {
                     throw ModelError.BadResponse("vision_screen_protected")
                 }
-                val answer = ready.askWithSystem?.invoke(system, userPrompt, image)
-                    ?: ready.ask(
-                        buildString {
-                            if (system.isNotBlank()) append(system).append("\n\n")
-                            append(userPrompt)
-                        }.trim(),
-                        image,
+                val startedNs = System.nanoTime()
+                val answer = try {
+                    ready.askWithSystem?.invoke(system, userPrompt, image)
+                        ?: ready.ask(
+                            buildString {
+                                if (system.isNotBlank()) append(system).append("\n\n")
+                                append(userPrompt)
+                            }.trim(),
+                            image,
+                        )
+                } catch (e: Throwable) {
+                    val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000L
+                    onLog?.invoke(
+                        "vision-call model=$name ok=false ms=$elapsedMs bytes=${image.size} err=${visionErrorTag(e)}",
                     )
+                    throw e
+                }
+                val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000L
+                onLog?.invoke(
+                    "vision-call model=$name ok=true ms=$elapsedMs bytes=${image.size} chars=${answer.length}",
+                )
                 return ModelReply(listOf(Part.Text(answer)), StopReason.EndTurn, usage = null)
             }
         }
         return VisionService(bridgeModel, ops)
+    }
+
+    private fun visionErrorTag(error: Throwable): String = when (error) {
+        is dev.pocketagent.llm.LlmError.Timeout -> "Timeout(${error.phase})"
+        is dev.pocketagent.llm.LlmError.Http -> "Http(${error.code})"
+        is dev.pocketagent.llm.LlmError.Empty -> "Empty"
+        is dev.pocketagent.llm.LlmError.Truncated -> "Truncated"
+        is dev.pocketagent.llm.LlmError.Tls -> "Tls"
+        is dev.pocketagent.llm.LlmError.Cancelled -> "Cancelled"
+        is dev.pocketagent.llm.LlmError.Malformed -> "Malformed"
+        else -> error.javaClass.simpleName.ifBlank { "Error" }
     }
 }
 

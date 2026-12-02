@@ -78,6 +78,14 @@ object ProviderClients {
     }
 
     /**
+     * Dedicated streaming stall budgets for vision calls (`phone_describe`, `phone_find_visually`).
+     * Keeping `VISION_IDLE_TIMEOUT_MS > VISION_FIRST_BYTE_TIMEOUT_MS` ensures a slow first byte is never
+     * preempted by an earlier idle timeout (which previously cut off at 18 s/20 s and skipped half-open recovery).
+     */
+    const val VISION_FIRST_BYTE_TIMEOUT_MS = 25_000L
+    const val VISION_IDLE_TIMEOUT_MS = 28_000L
+
+    /**
      * Client for vision lookups (`phone_describe`, `phone_find_visually`).
      *
      * Reasoning models behind OpenAI-compatible gateways (such as `deepseek-v4.1-flash-eco`) default to deep
@@ -92,6 +100,8 @@ object ProviderClients {
         maxTokens: Int = PLANNER_MAX_TOKENS,
         wire: okhttp3.OkHttpClient? = null,
         respectExplicitLevel: Boolean = true,
+        firstByteTimeoutMs: Long = VISION_FIRST_BYTE_TIMEOUT_MS,
+        idleTimeoutMs: Long = VISION_IDLE_TIMEOUT_MS,
     ): ChatClient {
         val spec = settings.spec
         if (spec.flavor != ApiFlavor.OpenAi) {
@@ -116,8 +126,8 @@ object ProviderClients {
             reasoningEffort = effort,
             retryWithoutReasoningEffort = true,
             reasoningEffortFallbacks = fallbacks,
-            idleTimeoutMs = STREAM_IDLE_TIMEOUT_MS,
-            firstByteTimeoutMs = STREAM_FIRST_BYTE_TIMEOUT_MS,
+            idleTimeoutMs = idleTimeoutMs,
+            firstByteTimeoutMs = firstByteTimeoutMs,
             slowThresholdMs = STREAM_SLOW_THRESHOLD_MS,
             maxStallRetries = STREAM_STALL_RETRIES,
         )

@@ -205,6 +205,13 @@ class MainActivity : ComponentActivity() {
         ) {
             secrets.put(dev.pocketagent.secrets.SecretStore.ASR, BuildConfig.SEED_ASR_KEY)
         }
+        // tt 12-01: dedicated searchKey wins; when omitted, reuse the seeded DeepSeek key for web search.
+        val searchSeed = BuildConfig.SEED_SEARCH_KEY.ifEmpty { BuildConfig.SEED_ASR_KEY }
+        if (searchSeed.isNotEmpty() &&
+            secrets.get(dev.pocketagent.secrets.SecretStore.SEARCH) != searchSeed
+        ) {
+            secrets.put(dev.pocketagent.secrets.SecretStore.SEARCH, searchSeed)
+        }
         // T1 (12-01): the seed only reached the legacy file. On a fresh install the vision line below then saved an empty
         // account list, which reads as "the owner deleted every account", so no migration ever ran and the planner said
         // "LLM not configured"; on an older install a new seed key never reached the migrated account. The seeded
