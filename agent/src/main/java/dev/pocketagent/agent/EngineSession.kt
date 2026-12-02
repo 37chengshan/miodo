@@ -4330,6 +4330,7 @@ class EngineSession(
                         adaptiveVision = true,
                         tablesAtBirth = true,
                         deepLinks = true,
+                        compactContext = true,
                         // C5: a record-only run still has to capture what the route needs; a replay run reads its
                         // matcher for the same reason.
                         replay = routeSettings.recordEnabled || routeSettings.replayEnabled,

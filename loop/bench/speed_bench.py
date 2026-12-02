@@ -299,22 +299,27 @@ def ensure_emulator_ready(wb: WinBridgeClient) -> None:
 
 
 def try_approve_send_dialog(wb: WinBridgeClient) -> bool:
-    """当 T5 弹出 miodo 发送前安全确认卡片时，用 uiautomator 找确认发送按钮并点击。"""
+    """当 T5 弹出 miodo 发送前安全确认卡片时，用 uiautomator 找确认按钮并点击/长按。"""
     xml = wb.adb_shell("uiautomator dump /sdcard/bench_ui.xml >/dev/null 2>&1 && cat /sdcard/bench_ui.xml", check=False)
     if not xml:
         return False
-    # 匹配常见确认按钮文案（允许 / 发送 / 确认 / 批准 / 发出去）
-    patterns = [
-        r'(?:text|content-desc)="(?:确认发送|允许发送|发送|确认|允许|好，发出去|继续发送|Send|Allow|Confirm)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',
-        r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"[^>]*?(?:text|content-desc)="(?:确认发送|允许发送|发送|确认|允许|好，发出去|继续发送|Send|Allow|Confirm)"',
-    ]
-    for pat in patterns:
-        m = re.search(pat, xml)
-        if m:
-            x1, y1, x2, y2 = map(int, m.groups())
-            cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-            wb.adb_shell(f"input tap {cx} {cy}", check=False)
-            return True
+    hold_labels = r"(?:按住批准|按住允许)"
+    tap_labels = r"(?:批准这一次|允许并解锁|确认发送|允许发送|发送|确认|允许|Continue|Allow|Confirm|Approve)"
+    for labels, hold in ((hold_labels, True), (tap_labels, False)):
+        patterns = [
+            rf'(?:text|content-desc)="{labels}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',
+            rf'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"[^>]*?(?:text|content-desc)="{labels}"',
+        ]
+        for pat in patterns:
+            m = re.search(pat, xml)
+            if m:
+                x1, y1, x2, y2 = map(int, m.groups())
+                cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+                if hold:
+                    wb.adb_shell(f"input swipe {cx} {cy} {cx} {cy} 1000", check=False)
+                else:
+                    wb.adb_shell(f"input tap {cx} {cy}", check=False)
+                return True
     return False
 
 

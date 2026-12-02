@@ -684,6 +684,11 @@ internal class MikaRun(
             )
         val resolvedVisionService = options.vision
         val resolvedVisionEnabled = options.visionEnabled && options.capabilities.vision
+        val compact = options.flags.compactContext
+        val goalLower = options.goal.lowercase()
+        val needsAlarmTools = ALARM_GOAL_CUES.any { it in goalLower }
+        val needsCalendarTools = CALENDAR_GOAL_CUES.any { it in goalLower }
+        val needsSkillCatalogTools = SKILL_GOAL_CUES.any { it in goalLower }
         val effectiveDisabledTools = buildSet {
             addAll(options.disabledTools)
             add("spawn_agent")
@@ -701,6 +706,23 @@ internal class MikaRun(
                 add("run_bundled_script")
                 add("share_file")
             }
+            if (compact) {
+                addAll(COMPACT_DISABLED_TOOLS)
+                if (!needsAlarmTools) {
+                    add("phone_set_alarm")
+                    add("phone_set_timer")
+                    add("phone_show_alarms")
+                }
+                if (!needsCalendarTools) {
+                    add("phone_add_calendar_event")
+                }
+                if (!needsSkillCatalogTools) {
+                    add("skill_search")
+                    add("skill_read")
+                    add("knowledge_search")
+                    add("knowledge_read")
+                }
+            }
         }
         val tools = toolDispatcher(
             dispatchScreen,
@@ -716,6 +738,7 @@ internal class MikaRun(
             personalSkills = options.personalSkills,
             runRecords = options.runRecords,
             webSearch = options.webSearch,
+            compactContext = compact,
         )
         // C5: one learning sink per run over the session's route store, composed with the card/evidence bridge so
         // both see the same events. The matcher is only built for a replay-enabled run; record-only runs do not
@@ -794,6 +817,7 @@ internal class MikaRun(
             extraKnowledgePackages = listOfNotNull(options.pkg.takeIf { it.isNotBlank() }),
             onToolStarted = { callId, name -> announceToolCall(callId, name, options.clock()) },
             skills = resolvedSkills,
+            recommendSkills = !compact || needsSkillCatalogTools,
             memory = options.memoryStore,
             verifier = resolvedVerifier,
             streamReplies = true,
@@ -929,7 +953,8 @@ internal class MikaRun(
      * no cap: a truncated list is what made the model say Taobao was not installed.
      */
     private fun basePromptWithApps(missingTarget: Pair<String, String>? = null): String {
-        val apps = options.installedApps
+        val compact = options.flags.compactContext
+        val apps = if (compact) selectCompactInstalledApps(options.installedApps, options.goal, options.pkg) else options.installedApps
         val launchHint = when {
             options.pkg.isNotBlank() && options.initialLaunchFailed -> {
                 val label = options.app.ifBlank { options.pkg }
@@ -937,21 +962,34 @@ internal class MikaRun(
             }
             options.pkg.isNotBlank() -> {
                 val label = options.app.ifBlank { options.pkg }
-                "\n\nTarget app note: $label (${options.pkg}) has already been launched in front by the host. Start by inspecting the current screen (phone_observe / phone_list_elements) instead of calling phone_launch_app again unless you need a different app."
+                "\n\nTarget app note: $label (${options.pkg}) has already been launched in front by the host. Start by inspecting the current screen (phone_observe) instead of calling phone_launch_app again unless you need a different app."
             }
             missingTarget != null -> {
                 "\n\nMissing target app note: The requested app ${missingTarget.second} (${missingTarget.first}) is NOT installed on this phone. Do NOT call phone_launch_app or phone_list_apps and do NOT reply with plain text as if done; immediately call end_not_done with a clear explanation in the user's language stating that the app is not installed."
             }
             else -> ""
         }
-        val summaryGuidance = StructuredSummaryPrompt.forRun(hasWebSearch = options.webSearch != null)
+        val alarmHint = if (compact && ALARM_GOAL_CUES.any { it in options.goal.lowercase() }) {
+            "\n\nAlarm shortcut: Call phone_set_alarm once with the exact 24h hour/minute and label. If it returns ok=true and handledBy is set, report the result directly unless the user explicitly asked to verify the alarm list; do not manually tap through the Clock UI."
+        } else ""
+        val summaryGuidance = StructuredSummaryPrompt.forRun(
+            hasWebSearch = options.webSearch != null,
+            goal = options.goal,
+            compact = compact,
+        )
         return buildString {
             append(MIKA_BASE_PROMPT)
             append(launchHint)
+            append(alarmHint)
             append("\n\n")
             append(summaryGuidance)
             if (apps.isNotEmpty()) {
-                append("\n\nApps installed on this phone (complete list, label = package); call phone_launch_app directly with a package from this list without calling phone_list_apps first:\n")
+                val header = if (compact && apps.size < options.installedApps.size) {
+                    "\n\nInstalled apps (key/matched subset, label = package; call phone_launch_app directly, or phone_list_apps only if needed):\n"
+                } else {
+                    "\n\nApps installed on this phone (complete list, label = package); call phone_launch_app directly with a package from this list without calling phone_list_apps first:\n"
+                }
+                append(header)
                 apps.forEach { (pkg, label) -> append("- ").append(label).append(" = ").append(pkg).append('\n') }
             }
         }.trimEnd()
@@ -1531,6 +1569,74 @@ internal class MikaRun(
             "phone_calendar_bulk_insert",
             "spawn_agent",
         )
+
+        /** 紧凑上下文模式下隐藏的冗余/低频/易绕路工具，把工具定义从 45+ 个压到 ~16 个核心工具。 */
+        internal val COMPACT_DISABLED_TOOLS: Set<String> = setOf(
+            "phone_query",
+            "phone_find",
+            "phone_extract",
+            "phone_collect",
+            "phone_wait",
+            "phone_event",
+            "phone_dialog",
+            "phone_gesture",
+            "phone_run",
+            "phone_diagnose",
+            "phone_list_elements",
+            "phone_app_after_task",
+            "phone_share_audio",
+            "phone_share_image",
+            "view_past_screens",
+            "skill_save",
+            "memory_save",
+            "memory_edit",
+            "memory_search",
+            "history_read",
+        )
+
+        private val ALARM_GOAL_CUES = listOf("闹钟", "定时", "计时", "倒计时", "alarm", "timer")
+        private val CALENDAR_GOAL_CUES = listOf("日历", "日程", "会议提醒", "calendar", "event", "schedule")
+        private val SKILL_GOAL_CUES = listOf("技能", "教我", "保存技能", "学一下", "skill")
+        private const val COMPACT_MAX_INSTALLED_APPS = 40
+
+        /** 紧凑模式下若手机已装 App 超过 40 个，优先保留目标包、句中提及的 App 及核心系统/常用包，避免百余行清单吃掉 ~2k token。 */
+        internal fun selectCompactInstalledApps(
+            all: List<Pair<String, String>>,
+            goal: String,
+            targetPkg: String,
+        ): List<Pair<String, String>> {
+            if (all.size <= COMPACT_MAX_INSTALLED_APPS) return all
+            val g = goal.lowercase()
+            val prioritized = LinkedHashMap<String, String>()
+            // 1. 目标包与句中名称/包名命中的 App
+            all.forEach { (pkg, label) ->
+                val l = label.lowercase()
+                if ((targetPkg.isNotBlank() && pkg == targetPkg) ||
+                    (l.length >= 2 && l in g) ||
+                    pkg.lowercase() in g
+                ) {
+                    prioritized[pkg] = label
+                }
+            }
+            // 2. 核心高频系统与应用包
+            all.forEach { (pkg, label) ->
+                if (prioritized.size >= COMPACT_MAX_INSTALLED_APPS) return@forEach
+                if (pkg == "com.android.settings" || pkg.contains("clock") || pkg.contains("contacts") ||
+                    pkg.contains("messaging") || pkg.contains("chrome") || pkg.contains("browser") ||
+                    pkg.contains("tencent.mm") || pkg.contains("jingdong") || pkg.contains("pinduoduo") ||
+                    pkg.contains("MobileTicket") || pkg.contains("dianping") || pkg.contains("benchchat") ||
+                    pkg.contains("taobao") || pkg.contains("alipay") || pkg.contains("meituan")
+                ) {
+                    prioritized.putIfAbsent(pkg, label)
+                }
+            }
+            // 3. 补足剩余配额
+            for ((pkg, label) in all) {
+                if (prioritized.size >= COMPACT_MAX_INSTALLED_APPS) break
+                prioritized.putIfAbsent(pkg, label)
+            }
+            return prioritized.entries.map { it.key to it.value }
+        }
         /**
          * U25: the UI merges "Handled" and "I finished it myself" into a single "I'm done" button that sends
          * [OwnerAnswer.Handled]. Because the owner may have completed the entire goal manually (for example,
