@@ -566,45 +566,64 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
                                 BasicText(clock(c.at), Modifier.padding(start = 8.dp), style = timeStyle)
                             }
                         }
+                        val menuDensity = androidx.compose.ui.platform.LocalDensity.current
+                        val menuShadowPad = 24.dp
+                        val menuPadPx = with(menuDensity) { menuShadowPad.roundToPx() }
+                        val menuRim = if (t.dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
                         MenuPopup(
                             visible = menu,
                             onDismissRequest = { menu = false },
+                            reduceMotion = reduce,
                             origin = androidx.compose.ui.graphics.TransformOrigin(1f, .5f),
-                            positioner = positionedAt { anchor, _, _, popup -> IntOffset(anchor.right - popup.width, anchor.top + (anchor.height - popup.height) / 2) },
+                            positioner = positionedAt { anchor, _, _, popup ->
+                                IntOffset(anchor.right - popup.width + menuPadPx, anchor.top + (anchor.height - popup.height) / 2)
+                            },
                         ) {
-                            val shape = RoundedCornerShape(Radius.image)
-                            Column(Modifier.width(168.dp).shadow(12.dp, shape).clip(shape).background(t.card).padding(vertical = 4.dp)) {
-                                BasicText(
-                                    stringResource(if (pinned) R.string.drawer_unpin else R.string.drawer_pin),
-                                    Modifier.fillMaxWidth().clickable(role = Role.Button, enabled = menu) { menu = false; chats.togglePin(c) }.padding(horizontal = 16.dp, vertical = 10.dp),
-                                    style = TextStyle(color = t.label, fontSize = IosType.body),
-                                )
-                                BasicText(
-                                    stringResource(R.string.drawer_rename),
-                                    Modifier.fillMaxWidth().clickable(role = Role.Button, enabled = menu) { menu = false; renamingChat = c }.padding(horizontal = 16.dp, vertical = 10.dp),
-                                    style = TextStyle(color = t.label, fontSize = IosType.body),
-                                )
-                                BasicText(
-                                    stringResource(R.string.drawer_archive),
-                                    Modifier.fillMaxWidth().clickable(role = Role.Button, enabled = menu) {
+                            val shape = RoundedCornerShape(Radius.card)
+                            Box(Modifier.padding(menuShadowPad)) {
+                                Column(
+                                    Modifier.width(176.dp)
+                                        .softMenuShadow(Radius.card, t.dark)
+                                        .clip(shape)
+                                        .background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f))
+                                        .border(0.5.dp, menuRim, shape)
+                                        .padding(vertical = 4.dp),
+                                ) {
+                                    @Composable
+                                    fun DrawerMenuRow(label: String, icon: Glyph, destructive: Boolean = false, first: Boolean = false, onClick: () -> Unit) {
+                                        if (!first) Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(t.line))
+                                        val ink = if (destructive) t.redInk else t.label
+                                        Row(
+                                            Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                                                .clickable(role = Role.Button, enabled = menu, onClick = onClick)
+                                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            BasicText(label, Modifier.weight(1f), style = TextStyle(color = ink, fontSize = IosType.body))
+                                            GlyphIcon(icon, if (destructive) t.redInk else t.secondaryLabel, size = IconSize.small, weight = IconStroke.regular)
+                                        }
+                                    }
+                                    DrawerMenuRow(stringResource(if (pinned) R.string.drawer_unpin else R.string.drawer_pin), Glyph.Sparkle, first = true) {
+                                        menu = false; chats.togglePin(c)
+                                    }
+                                    DrawerMenuRow(stringResource(R.string.drawer_rename), Glyph.Pencil) {
+                                        menu = false; renamingChat = c
+                                    }
+                                    DrawerMenuRow(stringResource(R.string.drawer_archive), Glyph.Layers) {
                                         menu = false
                                         chats.archive(c)
                                         undoNotice = archivedMsg to { chats.undoArchive(c.id); undoNotice = null }
-                                    }.padding(horizontal = 16.dp, vertical = 10.dp),
-                                    style = TextStyle(color = t.label, fontSize = IosType.body),
-                                )
-                                BasicText(
-                                    stringResource(R.string.drawer_delete),
-                                    Modifier.fillMaxWidth().clickable(role = Role.Button, enabled = menu) {
+                                    }
+                                    DrawerMenuRow(stringResource(R.string.drawer_delete), Glyph.Cross, destructive = true) {
                                         menu = false
                                         val willConfirm = c.id == chats.current && sessionBusy
                                         onDelete(c)
                                         if (!willConfirm) {
                                             undoNotice = deletedMsg to { chats.undoDelete(); undoNotice = null }
                                         }
-                                    }.padding(horizontal = 16.dp, vertical = 10.dp),
-                                    style = TextStyle(color = t.red, fontSize = IosType.body),
-                                )
+                                    }
+                                }
                             }
                         }
                     }
@@ -619,10 +638,11 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 BasicText(msg, Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.footnote))
-                BasicText(
-                    undoWord,
-                    Modifier.clickable(role = Role.Button, onClick = undo).padding(horizontal = 8.dp, vertical = 4.dp),
-                    style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold),
+                dev.pocketagent.appui.ui.kit.MiodoActionPill(
+                    text = undoWord,
+                    onClick = undo,
+                    tone = dev.pocketagent.appui.ui.kit.ActionPillTone.Tinted,
+                    icon = Glyph.Retry,
                 )
             }
         }

@@ -1005,13 +1005,13 @@ private fun ago(at: Long): String {
 
 @Composable
 private fun TextAction(label: String, glyph: Glyph?, enabled: Boolean = true, onClick: () -> Unit) {
-    val t = tint
-    val ink = if (enabled) t.blueText else t.tertiaryLabel
-    Row(Modifier.clip(RoundedCornerShape(Radius.icon)).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-        .padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (glyph != null) GlyphIcon(glyph, ink, size = IconSize.small, weight = IconStroke.regular)
-        BasicText(label, style = TextStyle(color = ink, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium))
-    }
+    dev.pocketagent.appui.ui.kit.MiodoActionPill(
+        text = label,
+        onClick = onClick,
+        tone = dev.pocketagent.appui.ui.kit.ActionPillTone.Tinted,
+        icon = glyph,
+        enabled = enabled,
+    )
 }
 
 @Composable

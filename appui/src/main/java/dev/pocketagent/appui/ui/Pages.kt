@@ -310,10 +310,13 @@ fun ConfirmCard(
             Spacer(Modifier.height(18.dp))
             MainButton(cancel, onClick = onCancel)
             Spacer(Modifier.height(8.dp))
-            Box(
-                Modifier.fillMaxWidth().heightIn(min = 50.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onConfirm),
-                contentAlignment = Alignment.Center,
-            ) { BasicText(confirm, style = TextStyle(color = t.red, fontSize = 16.sp, fontWeight = FontWeight.Medium)) }
+            dev.pocketagent.appui.ui.kit.MiodoButton(
+                text = confirm,
+                onClick = onConfirm,
+                modifier = Modifier.fillMaxWidth(),
+                style = dev.pocketagent.appui.ui.kit.MiodoButtonStyle.Destructive,
+                shape = CircleShape,
+            )
         }
     }
 }

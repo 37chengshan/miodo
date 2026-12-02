@@ -132,13 +132,10 @@ fun MemoryPage(
         onBack = onBack,
         action = if (allItems.isNotEmpty()) {
             {
-                BasicText(
-                    stringResource(R.string.memory_clear_all),
-                    Modifier
-                        .clip(CircleShape)
-                        .clickable(role = Role.Button) { confirmClear = true }
-                        .padding(horizontal = Space.m, vertical = Space.xs),
-                    style = TextStyle(color = t.red, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium),
+                dev.pocketagent.appui.ui.kit.MiodoActionPill(
+                    text = stringResource(R.string.memory_clear_all),
+                    tone = dev.pocketagent.appui.ui.kit.ActionPillTone.Destructive,
+                    onClick = { confirmClear = true },
                 )
             }
         } else null,
@@ -221,22 +218,20 @@ fun MemoryPage(
                     overflow = TextOverflow.Ellipsis,
                     style = TextStyle(color = t.label, fontSize = IosType.footnote),
                 )
-                Spacer(Modifier.width(Space.m))
-                BasicText(
-                    stringResource(R.string.memory_undo),
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable(role = Role.Button) {
-                            deletedUndo = null
-                            performRemember(item.content, item.appPackage)
-                            if (item.pinned) {
-                                val target = (if (store != null) store.all() else runtime!!.items.value)
-                                    .firstOrNull { it.content == item.content }
-                                if (target != null) performPin(target, true)
-                            }
+                Spacer(Modifier.width(Space.s))
+                dev.pocketagent.appui.ui.kit.MiodoActionPill(
+                    text = stringResource(R.string.memory_undo),
+                    icon = Glyph.Retry,
+                    tone = dev.pocketagent.appui.ui.kit.ActionPillTone.Tinted,
+                    onClick = {
+                        deletedUndo = null
+                        performRemember(item.content, item.appPackage)
+                        if (item.pinned) {
+                            val target = (if (store != null) store.all() else runtime!!.items.value)
+                                .firstOrNull { it.content == item.content }
+                            if (target != null) performPin(target, true)
                         }
-                        .padding(horizontal = Space.s, vertical = 4.dp),
-                    style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold),
+                    },
                 )
             }
         }
@@ -302,40 +297,32 @@ fun MemoryPage(
                     )
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 44.dp)
-                            .clip(CircleShape)
-                            .background(t.tertiaryFill)
-                            .clickable(role = Role.Button) { editingItem = null },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        BasicText(stringResource(R.string.cancel), style = TextStyle(color = t.label, fontSize = IosType.subheadline))
-                    }
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 44.dp)
-                            .clip(CircleShape)
-                            .background(t.blue)
-                            .clickable(role = Role.Button) {
-                                val nextText = editBuffer.trim()
-                                editingItem = null
-                                if (nextText.isNotEmpty() && nextText != toEdit.content) {
-                                    if (store != null) store.remove(toEdit.id) else runtime!!.remove(toEdit.id)
-                                    performRemember(nextText, toEdit.appPackage)
-                                    if (toEdit.pinned) {
-                                        val refreshed = (if (store != null) store.all() else runtime!!.items.value)
-                                            .firstOrNull { it.content == nextText }
-                                        if (refreshed != null) performPin(refreshed, true)
-                                    }
+                    dev.pocketagent.appui.ui.kit.MiodoButton(
+                        text = stringResource(R.string.cancel),
+                        onClick = { editingItem = null },
+                        modifier = Modifier.weight(1f),
+                        style = dev.pocketagent.appui.ui.kit.MiodoButtonStyle.Gray,
+                        shape = CircleShape,
+                    )
+                    dev.pocketagent.appui.ui.kit.MiodoButton(
+                        text = stringResource(R.string.save),
+                        onClick = {
+                            val nextText = editBuffer.trim()
+                            editingItem = null
+                            if (nextText.isNotEmpty() && nextText != toEdit.content) {
+                                if (store != null) store.remove(toEdit.id) else runtime!!.remove(toEdit.id)
+                                performRemember(nextText, toEdit.appPackage)
+                                if (toEdit.pinned) {
+                                    val refreshed = (if (store != null) store.all() else runtime!!.items.value)
+                                        .firstOrNull { it.content == nextText }
+                                    if (refreshed != null) performPin(refreshed, true)
                                 }
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        BasicText(stringResource(R.string.save), style = TextStyle(color = Color.White, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
-                    }
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        style = dev.pocketagent.appui.ui.kit.MiodoButtonStyle.Prominent,
+                        shape = CircleShape,
+                    )
                 }
             }
         }

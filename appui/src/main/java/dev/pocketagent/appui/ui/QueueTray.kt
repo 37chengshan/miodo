@@ -66,10 +66,12 @@ fun QueueTray(items: List<QueuedFollowUp>, onCancel: (String) -> Unit, onClear: 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     BasicText(stringResource(R.string.queue_title, waiting.size), Modifier.weight(1f).semantics { heading() },
                         style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
-                    if (waiting.size > 1) BasicText(stringResource(R.string.queue_clear),
-                        Modifier.heightIn(min = Space.x3).clip(RoundedCornerShape(Radius.icon)).clickable(role = Role.Button, onClick = onClear)
-                            .padding(horizontal = 10.dp, vertical = Space.s),
-                        style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+                    if (waiting.size > 1) dev.pocketagent.appui.ui.kit.MiodoActionPill(
+                        text = stringResource(R.string.queue_clear),
+                        onClick = onClear,
+                        tone = dev.pocketagent.appui.ui.kit.ActionPillTone.Neutral,
+                        icon = Glyph.Cross,
+                    )
                 }
                 Column(Modifier.heightIn(max = 144.dp).verticalScroll(rememberScrollState())) {
                     waiting.forEach { item ->

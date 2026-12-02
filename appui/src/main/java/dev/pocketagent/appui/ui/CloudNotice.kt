@@ -90,23 +90,22 @@ fun CloudNoticeCard(onContinue: () -> Unit, onUseOnDevice: () -> Unit, onCancel:
                 style = TextStyle(color = theme.secondaryLabel, fontSize = IosType.subheadline, lineHeight = 20.sp, textAlign = TextAlign.Center),
             )
             Spacer(Modifier.height(18.dp))
-            // Continue (the cloud service) is the big one; switching is the quiet alternative, not a trap.
-            Box(
-                Modifier.fillMaxWidth().heightIn(min = 50.dp).clip(CircleShape).background(theme.solid)
-                    .clickable(role = Role.Button, onClick = onContinue),
-                contentAlignment = Alignment.Center,
-            ) {
-                BasicText(stringResource(R.string.cloud_notice_continue),
-                    style = TextStyle(color = theme.onSolid, fontSize = IosType.body, fontWeight = FontWeight.SemiBold))
-            }
+            // Continue (the cloud service) is the big one; switching is a clearly framed tinted button, not bare text.
+            dev.pocketagent.appui.ui.kit.MiodoButton(
+                text = stringResource(R.string.cloud_notice_continue),
+                onClick = onContinue,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                style = dev.pocketagent.appui.ui.kit.MiodoButtonStyle.Prominent,
+                shape = CircleShape,
+            )
             Spacer(Modifier.height(8.dp))
-            Box(
-                Modifier.fillMaxWidth().heightIn(min = 50.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onUseOnDevice),
-                contentAlignment = Alignment.Center,
-            ) {
-                BasicText(stringResource(R.string.cloud_notice_on_device),
-                    style = TextStyle(color = theme.blueText, fontSize = 16.sp, fontWeight = FontWeight.Medium))
-            }
+            dev.pocketagent.appui.ui.kit.MiodoButton(
+                text = stringResource(R.string.cloud_notice_on_device),
+                onClick = onUseOnDevice,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                style = dev.pocketagent.appui.ui.kit.MiodoButtonStyle.Tinted,
+                shape = CircleShape,
+            )
         }
     }
 }

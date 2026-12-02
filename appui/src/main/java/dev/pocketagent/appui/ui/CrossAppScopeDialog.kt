@@ -74,12 +74,13 @@ internal fun CrossAppScopeDialog(
             MainButton(stringResource(R.string.cross_app_scope_allow), enabled = prompt.apps.isNotEmpty()) {
                 onApprove(prompt.requestId)
             }
-            Box(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = deny),
-                contentAlignment = Alignment.Center,
-            ) {
-                BasicText(stringResource(R.string.cancel), style = TextStyle(color = t.label, fontSize = IosType.body))
-            }
+            dev.pocketagent.appui.ui.kit.MiodoButton(
+                text = stringResource(R.string.cancel),
+                onClick = deny,
+                modifier = Modifier.fillMaxWidth(),
+                style = dev.pocketagent.appui.ui.kit.MiodoButtonStyle.Gray,
+                shape = CircleShape,
+            )
         }
     }
 }

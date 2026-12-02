@@ -252,21 +252,57 @@ private fun ShortcutPill(s: Shortcut, backdrop: Backdrop?, pick: (String) -> Uni
 @Composable
 private fun PillMenu(menu: Boolean, onDismiss: () -> Unit, edit: () -> Unit, forget: () -> Unit) {
     val t = tint
-    val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
+    val density = LocalDensity.current
+    val gap = with(density) { 8.dp.roundToPx() }
+    val shadowPad = 24.dp
+    val padPx = with(density) { shadowPad.roundToPx() }
+    val rimColor = if (t.dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
     MenuPopup(
         visible = menu,
         onDismissRequest = onDismiss,
+        reduceMotion = rememberReducedMotion(),
         // Above the pill and level with its left edge: it grows out of the pill it belongs to.
         origin = androidx.compose.ui.graphics.TransformOrigin(0f, 1f),
         positioner = positionedAt { anchor, window, _, popup ->
-            IntOffset(anchor.left.coerceIn(0, (window.width - popup.width).coerceAtLeast(0)), (anchor.top - popup.height - gap).coerceAtLeast(0))
+            val minX = -padPx
+            val maxX = (window.width - popup.width + padPx).coerceAtLeast(minX)
+            IntOffset((anchor.left - padPx).coerceIn(minX, maxX), (anchor.top - popup.height + padPx - gap).coerceAtLeast(0))
         },
     ) {
-        Column(Modifier.width(200.dp).clip(RoundedCornerShape(Radius.card)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f)).padding(vertical = 4.dp)) {
-            BasicText(androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.shortcut_edit), Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = edit).padding(horizontal = 18.dp, vertical = 12.dp),
-                style = TextStyle(color = t.label, fontSize = IosType.body))
-            BasicText(androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.shortcut_forget), Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = forget).padding(horizontal = 18.dp, vertical = 12.dp),
-                style = TextStyle(color = t.red, fontSize = IosType.body))
+        val shape = RoundedCornerShape(Radius.card)
+        Box(Modifier.padding(shadowPad)) {
+            Column(
+                Modifier.width(204.dp)
+                    .softMenuShadow(Radius.card, t.dark)
+                    .clip(shape)
+                    .background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f))
+                    .border(0.5.dp, rimColor, shape)
+                    .padding(vertical = 4.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .clickable(role = Role.Button, onClick = edit)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    BasicText(androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.shortcut_edit), Modifier.weight(1f),
+                        style = TextStyle(color = t.label, fontSize = IosType.body))
+                    GlyphIcon(Glyph.Pencil, t.secondaryLabel, size = IconSize.small, weight = IconStroke.regular)
+                }
+                Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(t.line))
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .clickable(role = Role.Button, onClick = forget)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    BasicText(androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.shortcut_forget), Modifier.weight(1f),
+                        style = TextStyle(color = t.redInk, fontSize = IosType.body))
+                    GlyphIcon(Glyph.Cross, t.redInk, size = IconSize.small, weight = IconStroke.regular)
+                }
+            }
         }
     }
 }

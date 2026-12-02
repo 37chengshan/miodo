@@ -137,8 +137,12 @@ fun RecordingBar(
                     BasicText(phase.reason, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         style = TextStyle(color = t.redInk, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
                     if (phase.needsSettings) {
-                        BasicText(stringResource(R.string.voice_bar_go_settings), Modifier.clickable(role = Role.Button, onClick = onSettings),
-                            style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
+                        dev.pocketagent.appui.ui.kit.MiodoActionPill(
+                            text = stringResource(R.string.voice_bar_go_settings),
+                            onClick = onSettings,
+                            tone = dev.pocketagent.appui.ui.kit.ActionPillTone.Tinted,
+                            icon = Glyph.Gear,
+                        )
                     }
                 }
             }
