@@ -1,5 +1,6 @@
 package dev.pocketagent.agent.mika.capabilities
 
+import com.wangzan101.mika.core.net.awaitBody
 import com.wangzan101.mika.core.search.DeepSeekSearch
 import com.wangzan101.mika.core.search.WebSearch
 import com.wangzan101.mika.core.search.WebSearchHit
@@ -7,9 +8,8 @@ import com.wangzan101.mika.core.search.WebSearchResult
 import com.wangzan101.mika.core.search.YouSearch
 import dev.pocketagent.secrets.SecretStore
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -148,7 +148,8 @@ internal class RetryingWebSearch(
             attempt++
             val waitMs = result.retryAfterSeconds
                 ?.takeIf { it > 0L }
-                ?.let { (it * 1_000L).coerceAtMost(maxDelayMs) }
+                ?.let { it.coerceAtMost(maxDelayMs / 1_000L + 1L) * 1_000L }
+                ?.coerceAtMost(maxDelayMs)
                 ?: defaultDelayMs
             sleepMs(waitMs)
         }
@@ -166,13 +167,18 @@ internal class RetryingWebSearch(
 /** Tries providers in order until one returns non-empty hits; keeps the most informative failure if all fail. */
 internal class FallbackWebSearch(
     private val providers: List<WebSearch>,
+    private val totalTimeoutMs: Long = 18_000L,
+    private val providerTimeoutMs: Long = 6_000L,
 ) : WebSearch {
 
-    override suspend fun search(query: String, count: Int): WebSearchResult {
+    override suspend fun search(query: String, count: Int): WebSearchResult =
+        withTimeoutOrNull(totalTimeoutMs) { searchProviders(query, count) } ?: timedOut()
+
+    private suspend fun searchProviders(query: String, count: Int): WebSearchResult {
         var firstFailure: WebSearchResult.Failure? = null
         var sawEmptySuccess = false
         for (provider in providers) {
-            when (val res = provider.search(query, count)) {
+            when (val res = withTimeoutOrNull(providerTimeoutMs) { provider.search(query, count) } ?: timedOut()) {
                 is WebSearchResult.Success -> {
                     if (res.hits.isNotEmpty()) return res
                     sawEmptySuccess = true
@@ -185,6 +191,10 @@ internal class FallbackWebSearch(
         return if (sawEmptySuccess) WebSearchResult.Success(emptyList())
         else firstFailure ?: WebSearchResult.Failure("unavailable", "No web search provider is configured.")
     }
+
+    private fun timedOut() = WebSearchResult.Failure(
+        "timeout", "Web search exceeded its time budget. Continue with the browser or the target app's search.",
+    )
 }
 
 /** Bounded in-memory TTL store shared across [CachedWebSearch] wrappers. */
@@ -263,43 +273,42 @@ internal class WikipediaWebSearch(
         return lastFailure ?: WebSearchResult.Success(emptyList())
     }
 
-    private suspend fun queryEndpoint(api: HttpUrl, lang: String, query: String, count: Int): WebSearchResult =
-        withContext(Dispatchers.IO) {
-            val url = api.newBuilder()
-                .addQueryParameter("action", "query")
-                .addQueryParameter("list", "search")
-                .addQueryParameter("srsearch", query)
-                .addQueryParameter("format", "json")
-                .addQueryParameter("utf8", "1")
-                .addQueryParameter("srlimit", count.toString())
-                .build()
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", "MiodoAgent/1.0 (Android)")
-                .header("Accept", "application/json")
-                .get()
-                .build()
-            try {
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        val code = when (resp.code) {
-                            429 -> "rate_limited"
-                            in 500..599 -> "server_error"
-                            else -> "http_${resp.code}"
-                        }
-                        return@withContext WebSearchResult.Failure(code, "Wikipedia search returned HTTP ${resp.code}.")
+    private suspend fun queryEndpoint(api: HttpUrl, lang: String, query: String, count: Int): WebSearchResult {
+        val url = api.newBuilder()
+            .addQueryParameter("action", "query")
+            .addQueryParameter("list", "search")
+            .addQueryParameter("srsearch", query)
+            .addQueryParameter("format", "json")
+            .addQueryParameter("utf8", "1")
+            .addQueryParameter("srlimit", count.toString())
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "MiodoAgent/1.0 (Android)")
+            .header("Accept", "application/json")
+            .get()
+            .build()
+        return try {
+            client.newCall(req).awaitBody { resp ->
+                if (!resp.isSuccessful) {
+                    val code = when (resp.code) {
+                        429 -> "rate_limited"
+                        in 500..599 -> "server_error"
+                        else -> "http_${resp.code}"
                     }
-                    val body = resp.body?.string().orEmpty()
-                    parse(body, lang, count)
+                    return@awaitBody WebSearchResult.Failure(code, "Wikipedia search returned HTTP ${resp.code}.")
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: IOException) {
-                WebSearchResult.Failure("network_error", "Wikipedia search failed: ${e.message ?: e.javaClass.simpleName}")
-            } catch (e: Exception) {
-                WebSearchResult.Failure("invalid_response", "Wikipedia search parse error: ${e.message ?: e.javaClass.simpleName}")
+                val body = resp.body?.string().orEmpty()
+                parse(body, lang, count)
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            WebSearchResult.Failure("network_error", "Wikipedia search failed: ${e.message ?: e.javaClass.simpleName}")
+        } catch (e: Exception) {
+            WebSearchResult.Failure("invalid_response", "Wikipedia search parse error: ${e.message ?: e.javaClass.simpleName}")
         }
+    }
 
     private fun parse(body: String, lang: String, count: Int): WebSearchResult {
         val root = JSONObject(body)
