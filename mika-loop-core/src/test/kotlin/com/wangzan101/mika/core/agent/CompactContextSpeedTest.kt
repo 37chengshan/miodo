@@ -10,6 +10,7 @@ import com.wangzan101.mika.core.model.StopReason
 import com.wangzan101.mika.core.model.ToolSpec
 import com.wangzan101.mika.core.tool.FakeScreen
 import com.wangzan101.mika.core.uistate.ScreenJson
+import com.wangzan101.mika.core.uistate.ScreenPort
 import com.wangzan101.mika.core.uistate.ScreenSnapshot
 import com.wangzan101.mika.core.uistate.UiElement
 import com.wangzan101.mika.core.uistate.UiTreeJson
@@ -68,13 +69,17 @@ class CompactContextSpeedTest {
         }
     }
 
-    private fun screenWith(snap: ScreenSnapshot): FakeScreen = object : FakeScreen() {
-        override suspend fun snapshot(): ScreenSnapshot {
-            snapshots++
-            return snap.copy(snapshotId = "snap$snapshots")
-        }
+    private fun screenWith(snap: ScreenSnapshot): ScreenPort {
+        val delegate = FakeScreen()
+        return object : ScreenPort by delegate {
+            private var n = 0
+            override suspend fun snapshot(): ScreenSnapshot {
+                n++
+                return snap.copy(snapshotId = "snap$n")
+            }
 
-        override suspend fun peek(): ScreenSnapshot = snap.copy(snapshotId = "peek")
+            override suspend fun peek(): ScreenSnapshot = snap.copy(snapshotId = "peek")
+        }
     }
 
     @Test
@@ -151,15 +156,16 @@ class CompactContextSpeedTest {
     fun currentViewDoesNotDoubleReadScreen() = runTest {
         var peekCalls = 0
         var snapCalls = 0
-        val screen = object : FakeScreen() {
+        val delegate = FakeScreen()
+        val screen = object : ScreenPort by delegate {
             override suspend fun peek(): ScreenSnapshot {
                 peekCalls++
-                return super.peek()
+                return delegate.peek()
             }
 
             override suspend fun snapshot(): ScreenSnapshot {
                 snapCalls++
-                return super.snapshot()
+                return delegate.snapshot()
             }
         }
         val td = toolDispatcher(screen, visionEnabled = true, adaptiveVision = true, compactContext = true)
