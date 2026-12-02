@@ -2559,6 +2559,20 @@ class EngineSession(
     private fun streamedAssistantRow(id: Long, text: ModelText): Row.Assistant = Row.Assistant(id, text.value)
 
     /**
+     * U13 (12-02): discards the row a non-final turn streamed — the model's working narration. Its words are not the
+     * run's answer, and left in place they hung under the task card for the rest of the run. A final turn (no tool
+     * call, no error) keeps its row, and [publishAssistant] finalises it.
+     */
+    private fun dropStreamedReply(token: Long) {
+        val streamed = synchronized(replyGate) {
+            val current = liveReply?.takeIf { it.token == token }
+            liveReply = null
+            current
+        } ?: return
+        mutable.update { ui -> ui.copy(rows = ui.rows.filterNot { it.id == streamed.id }) }
+    }
+
+    /**
      * C1: one visible answer snapshot of the send in flight.
      *
      * Called on the transport's worker thread. The first snapshot creates the row and remembers its id; every later
@@ -4085,6 +4099,9 @@ class EngineSession(
                 onEvent = { member, event ->
                     activeModelTrace?.mika("call", event)
                     noteExportTurn(event)
+                    // U13 (12-02): a turn that calls a tool or fails has only narration ("I'll open it first"), not
+                    // the run's answer. Leaving it in the chat put that sentence under the card for the whole run.
+                    if (event.error != null || event.toolCalls.isNotEmpty()) dropStreamedReply(replyToken)
                     if (event.error == null) {
                         // 11-29 walk: a run that really used tool calls left the model page saying 工具调用未测,
                         // because only the page's own probe could write the stronger mark. A tool call the provider
