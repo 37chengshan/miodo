@@ -438,6 +438,9 @@ class VoiceConversation(
      * reply it replaces can unwind, and this attempt speaks only after all of those markers complete.
      */
     private suspend fun speak(line: String): Turn {
+        // Captured before the attempt is registered: a reply already on its way when the owner hits
+        // interrupt must not speak after every older reply has cleaned up.
+        val generationAtStart = interruptGeneration.get()
         val (me, earlier) = synchronized(replyLock) {
             val before = replies.toList()
             val attempt = ReplyAttempt(CompletableDeferred())
@@ -448,6 +451,7 @@ class VoiceConversation(
         try {
             earlier.forEach { it.done.await() }
             if (_ended.value != null) return Turn.Ended
+            if (generationAtStart != interruptGeneration.get()) return Turn.Silent
             return speakNow(line)
         } finally {
             synchronized(replyLock) { replies -= me }
@@ -458,7 +462,7 @@ class VoiceConversation(
     /**
      * Stops the sentence playing now, at the engine, and hands the conversation back to listening.
      *
-     * The panel's barge-in use to clear the caption only; the speaker kept reading the line the owner had
+     * The panel's barge-in used to clear the caption only; the speaker kept reading the line the owner had
      * just interrupted. This is the one entry point that really stops it:
      * - the current [Playback] is stopped exactly once, and its awaiting [speak] unwinds through the normal
      *   reply barrier before anything newer may speak;
