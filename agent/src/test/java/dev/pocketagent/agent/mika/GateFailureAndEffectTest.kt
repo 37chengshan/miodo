@@ -133,6 +133,35 @@ class GateFailureAndEffectTest {
         latestStamp = { null },
     )
 
+    @Test
+    fun emptyFrameIsReadOnceMoreAndPersistentCaptureFailureStopsTheVirtualRun() = runBlocking {
+        val world = World(mutateOnCommit = false)
+        var reads = 0
+        var frameRecovered = true
+        val port = GateScreenPort(
+            engine = world.engine,
+            displayId = display,
+            packageName = "com.android.settings",
+            runId = "empty-frame",
+            clock = { world.wall },
+            observe = {
+                reads++
+                if (reads == 2 && frameRecovered) world.current else world.current.copy(elements = emptyList())
+            },
+            latestStamp = { null },
+            media = ScreenObservationMedia(captureRefusal = { "vd_frame_stale" }),
+            ocrFallback = true,
+        )
+
+        assertEquals("Static Button", port.snapshot().elements.single().name)
+        assertEquals(2, reads)
+
+        frameRecovered = false
+        val failure = runCatching { port.peek() }.exceptionOrNull() as MikaHalt
+        assertEquals(MikaHostEnding.VirtualFrameStale, failure.ending)
+        assertEquals(4, reads)
+    }
+
     private fun runTapAndCollectToolResults(world: World): List<String> {
         val toolResults = mutableListOf<String>()
         val model = object : ChatModel {

@@ -438,6 +438,7 @@ class LeaseVirtualDisplayDevice(
         lease: VirtualDisplayLease,
         timeoutMs: Long = OCR_CAPTURE_TIMEOUT_MS,
         minBytes: Long = MIN_FRAME_BYTES,
+        requireFresh: Boolean = false,
     ): ByteArray? {
         val current = liveLease(lease)
         if (current == null) {
@@ -464,9 +465,15 @@ class LeaseVirtualDisplayDevice(
                 val stale = runCatching { active.readLine(NOFRAME_PROBE_MS) }.getOrNull() ?: break
                 (HelperProtocol.parse(stale) as? HelperProtocol.Reply.Heartbeat)?.let { VdDiagnostics.beat(it.displayId, clock()) }
             }
+            val minCapturedAt = if (requireFresh) clock() - MAX_ACTION_FRAME_AGE_MS else null
             val sent = runCatching {
                 sessionLock.lock()
-                try { active.sendLine(HelperProtocol.FRAME_B64_COMMAND) } finally { sessionLock.unlock() }
+                try {
+                    active.sendLine(
+                        minCapturedAt?.let(HelperProtocol::freshFrameCommand)
+                            ?: HelperProtocol.FRAME_B64_COMMAND,
+                    )
+                } finally { sessionLock.unlock() }
             }
             if (sent.isFailure) {
                 log("frame-inline-refused why=send_refused err=${sent.exceptionOrNull()?.message?.take(60)}")
@@ -494,6 +501,7 @@ class LeaseVirtualDisplayDevice(
                     is HelperProtocol.Reply.Stopped -> if (reply.kind == "STREAMSTOPPED") Unit
                     is HelperProtocol.Reply.Unexpected -> if (reply.line.startsWith("STREAM_ERROR")) Unit
                     HelperProtocol.Reply.NoFrame -> {
+                        if (requireFresh) return refuseCapture("vd_frame_stale", "inline")
                         log("frame-inline-refused why=helper_noframe")
                         return refuseCapture("helper_noframe", "inline")
                     }
@@ -533,6 +541,13 @@ class LeaseVirtualDisplayDevice(
                             return refuseCapture("not_a_whole_png", "inline")
                         }
                         val ageMs = HelperProtocol.frameAgeMs(capturedAtMs, clock())
+                        if (minCapturedAt != null &&
+                            (capturedAtMs == null || capturedAtMs < minCapturedAt || seq == null || seq <= 0 ||
+                                ageMs == null || ageMs > MAX_ACTION_FRAME_AGE_MS)
+                        ) {
+                            log("frame-inline-refused why=vd_frame_stale ageMs=$ageMs seq=$seq")
+                            return refuseCapture("vd_frame_stale", "inline")
+                        }
                         lastCaptureRefusal = "none"
                         lastCaptureAgeMs = ageMs
                         lastCaptureCapturedAtMs = capturedAtMs
@@ -768,6 +783,7 @@ class LeaseVirtualDisplayDevice(
          * on a screen nobody can see (measured on vivo: two 45 s waits were the whole run).
          */
         const val OCR_CAPTURE_TIMEOUT_MS = 5_000L
+        private const val MAX_ACTION_FRAME_AGE_MS = 2_000L
 
         /** How long the "did the helper say there is no picture" probe waits: enough to drain a buffer, not a wait. */
         const val NOFRAME_PROBE_MS = 30

@@ -620,6 +620,7 @@ public final class Main {
                     latest[0] = bitmap;
                     latestAtMs.set(System.currentTimeMillis());
                     latestSeq.incrementAndGet();
+                    latest.notifyAll();
                     toDraw = bitmap;
                 }
                 // Outside the lock: this is the slow call, and holding the lock across it stalled every still
@@ -673,8 +674,44 @@ public final class Main {
             if (line.equals("stop")) {
                 break;
             }
-            if (line.equals("frameb64")) {
+            if (line.equals("frameb64") || line.startsWith("frameb64 fresh ")) {
+                final long minCapturedAt;
+                try {
+                    minCapturedAt = line.equals("frameb64") ? 0L : Long.parseLong(line.substring(15));
+                } catch (NumberFormatException invalidCutoff) {
+                    emit("ERROR bad_frame_cutoff");
+                    continue;
+                }
                 frameWrites.post(() -> {
+                    if (minCapturedAt > 0 && latestAtMs.get() < minCapturedAt) {
+                        int previousSeq = latestSeq.get();
+                        // A static surface can keep its last buffer indefinitely. Reattach the same sink once
+                        // so the compositor supplies a new buffer without moving the task or changing its display.
+                        try {
+                            live.setSurface(null);
+                            live.setSurface(reader.getSurface());
+                        } catch (RuntimeException refused) {
+                            emit("NOFRAME");
+                            return;
+                        }
+                        long deadline = android.os.SystemClock.uptimeMillis() + 800L;
+                        synchronized (latest) {
+                            while (latestSeq.get() <= previousSeq || latestAtMs.get() < minCapturedAt) {
+                                long remaining = deadline - android.os.SystemClock.uptimeMillis();
+                                if (remaining <= 0) break;
+                                try {
+                                    latest.wait(remaining);
+                                } catch (InterruptedException interrupted) {
+                                    Thread.currentThread().interrupt();
+                                    break;
+                                }
+                            }
+                        }
+                        if (latestSeq.get() <= previousSeq || latestAtMs.get() < minCapturedAt) {
+                            emit("NOFRAME");
+                            return;
+                        }
+                    }
                     byte[] png = null;
                     int fw = 0;
                     int fh = 0;

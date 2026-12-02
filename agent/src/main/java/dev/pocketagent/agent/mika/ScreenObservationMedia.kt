@@ -570,7 +570,7 @@ internal class ScreenObservationMedia(
                 targetPackage = fallbackPackage.takeIf { it.isNotBlank() },
                 displayExists = { displayId == dev.pocketagent.contracts.MAIN_DISPLAY_ID || service.displayExists(displayId) },
                 mainScreenTopPackage = { service.ownerScreenTop()?.substringBefore('/') },
-                captureRefusal = { service.taskFrameRefusal() },
+                captureRefusal = { service.taskFrameRefusal(displayId) },
             )
         }
     }

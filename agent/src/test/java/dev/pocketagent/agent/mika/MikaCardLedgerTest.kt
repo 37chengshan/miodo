@@ -184,7 +184,7 @@ class MikaCardLedgerTest {
         val tool = card.tools.singleOrNull()
         assertNotNull("the run's one tool call must be on the card", tool)
         assertEquals("phone_launch_app", tool!!.name)
-        assertEquals("a refused launch is Refused, not Committed", ToolOutcome.Refused, tool.outcome)
+        assertEquals("a failed launch is shown on its own row", ToolOutcome.Failed, tool.outcome)
         // The launch is not an input event: this port refuses it (the session owns the launch seam), so the honest
         // count of device inputs is zero and the card shows the refusal rather than a tap that never happened.
         assertEquals("a launch is not routed through the input path", 0, w.prepared.size)
@@ -207,12 +207,10 @@ class MikaCardLedgerTest {
     }
 
     @Test
-    fun anErrorFromTheDeviceLandsOnItsOwnCallAsRefused() = runBlocking {
-        // The device refusal path: the gate refuses, the loop reports the error on that call's id, and the card must
-        // show it as Refused on the call — not as a free-floating line, and not as Committed.
+    fun anInvalidToolArgumentFailsItsOwnCall() = runBlocking {
         val w = World().apply { current = screen() }
         val ledger = TaskRunLedger(clock = { w.wall })
-        // A tap on a ref this screen does not have is refused by the port before the gate (zero input).
+        val logs = mutableListOf<String>()
         val model = object : ChatModel {
             override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 8_000, reasoning = false)
             private var turn = 0
@@ -234,14 +232,27 @@ class MikaCardLedgerTest {
                 }
             }
         }
-        MikaRun(options(w, model), ledger).runInline()
+        MikaRun(options(w, model).copy(onStageTimingLog = { logs += it }), ledger).runInline()
 
         val card = ledger.card(42)!!
         assertEquals("a refused launch never reaches the device", 0, w.prepared.size)
         assertTrue(
             "the refusal must be on the card's tool list, tools=${card.tools}",
-            card.tools.any { it.outcome == ToolOutcome.Refused },
+            card.tools.any { it.outcome == ToolOutcome.Failed },
         )
+        assertTrue(logs.any { it.startsWith("mika-tool-failed ") && "error=" in it })
+        assertTrue(logs.none { "not a package" in it })
+    }
+
+    @Test
+    fun toolFailuresDistinguishStaleMissingAndProtectedActionsAndLogOnlyKnownCodes() {
+        assertEquals(ToolOutcome.RefreshScreen, MikaToolFailure.outcome("ref_expired", "located_stale"))
+        assertEquals(ToolOutcome.TargetMissing, MikaToolFailure.outcome("ref_expired", "ref_retired"))
+        assertEquals(ToolOutcome.Refused, MikaToolFailure.outcome("sensitive_field"))
+        assertEquals(ToolOutcome.Uncertain, MikaToolFailure.outcome("unknown_outcome"))
+        assertEquals(ToolOutcome.Failed, MikaToolFailure.outcome("invalid_arguments"))
+        assertEquals("located_stale", MikaToolFailure.logCode("located_stale"))
+        assertEquals("other", MikaToolFailure.logCode("unlisted_text"))
     }
 
     /**

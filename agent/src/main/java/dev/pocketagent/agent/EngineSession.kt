@@ -4291,6 +4291,8 @@ class EngineSession(
                                 texts.text(TextKey.ReasonEmptyTree, appLabel)
                             dev.pocketagent.agent.mika.MikaHostEnding.WeChatTree ->
                                 texts.text(TextKey.ReasonWeChatTree, appLabel)
+                            dev.pocketagent.agent.mika.MikaHostEnding.VirtualFrameStale ->
+                                texts.text(TextKey.ReasonVirtualFrameStale)
                             dev.pocketagent.agent.mika.MikaHostEnding.OwnerHandledUnchanged ->
                                 texts.text(TextKey.ReasonStuckMechanical)
                             dev.pocketagent.agent.mika.MikaHostEnding.OwnerSkipped ->
@@ -4926,13 +4928,25 @@ class EngineSession(
                 // there — but the cause the card names is the app, not the connection.
                 val appClosed = result is dev.pocketagent.agent.display.LoopResult.HandedBack &&
                     result.reason == dev.pocketagent.agent.display.LoopHandback.APP_CLOSED
-                if (escaped || screenLost || appClosed) {
+                val noFreshFrame = displayId != dev.pocketagent.contracts.MAIN_DISPLAY_ID &&
+                    result is dev.pocketagent.agent.display.LoopResult.HandedBack &&
+                    result.reason == dev.pocketagent.agent.display.LoopHandback.NO_VIEW && result.detail == "vd_frame_stale"
+                // A model-routed task may have started with no package, then launched and bound an app.
+                val continuationPlan = if (noFreshFrame) {
+                    val currentPkg = runCatching { service.frontPackageOnDisplay(displayId) }.getOrNull()
+                        ?.takeIf { it in service.currentAllowedForCapture() }
+                    if (currentPkg != null && currentPkg != p.pkg) {
+                        p.copy(pkg = currentPkg, app = appLabelFor(currentPkg, p))
+                    } else p
+                } else p
+                if (escaped || screenLost || appClosed || noFreshFrame) {
                     when (val escape = resolveEscape(
-                        runId, mode, result, p,
+                        runId, mode, result, continuationPlan,
                         // b16: a lost display asks the same question, with the cause that says the connection went.
                         cause = when {
                             screenLost -> DegradeCause.DISCONNECTED
                             appClosed -> DegradeCause.APP_CLOSED_BY_SYSTEM
+                            noFreshFrame -> DegradeCause.NO_PICTURE
                             else -> DegradeCause.ESCAPED_TO_MAIN
                         },
                     )) {
@@ -4948,7 +4962,7 @@ class EngineSession(
                             release = null
                             val continued = continueOnMain(
                                 runId = runId,
-                                plan = p,
+                                plan = continuationPlan,
                                 service = service,
                                 goal = userText,
                                 continuation = RunContinuation.of(result, record = checkpoints.get(runId)?.done.orEmpty()),
@@ -4969,7 +4983,7 @@ class EngineSession(
                 }
                 if (!isActive) return@launch
                 val helperLine = if (result is dev.pocketagent.agent.display.LoopResult.HandedBack &&
-                    result.reason == dev.pocketagent.agent.display.LoopHandback.NO_VIEW
+                    result.reason == dev.pocketagent.agent.display.LoopHandback.NO_VIEW && result.detail != "vd_frame_stale"
                 ) {
                     careLine()
                 } else {
@@ -5273,7 +5287,7 @@ class EngineSession(
         val answer = when (dev.pocketagent.agent.display.EscapePolicy.actionFor(mode, onOwnerScreen)) {
             dev.pocketagent.agent.display.EscapePolicy.Action.Ask -> {
                 publishScreenStatus(ScreenActual.None, ScreenReadiness.Failed)
-                askDegrade(runId, cause, appLabel = runAppLabel)
+                askDegrade(runId, cause, appLabel = if (cause == DegradeCause.NO_PICTURE) appLabelOf(p) else runAppLabel)
             }
             else -> null
         }
@@ -6676,6 +6690,7 @@ class EngineSession(
         // the flow result and `approvalTimedOut` was not set yet.
         "approval_expired" -> TextKey.ApprovalTimedOut
         SendSettled.UNCONFIRMED -> TextKey.SendUnconfirmed
+        "vd_frame_stale" -> TextKey.ReasonVirtualFrameStale
         else -> LoopOutcome.intentRefusalKey(detail) ?: dev.pocketagent.agent.crossapp.SendProblemCopy.refusalKey(detail)
     }
 

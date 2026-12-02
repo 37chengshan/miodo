@@ -201,6 +201,7 @@ enum class TextKey {
      * sentence says where, instead of telling the owner the app cannot be read at all.
      */
     ReasonWeChatTree,
+    ReasonVirtualFrameStale,
 
     /** The owner skipped the model's question; nothing was answered, so the run ended cleanly. */
     ReasonOwnerSkipped,

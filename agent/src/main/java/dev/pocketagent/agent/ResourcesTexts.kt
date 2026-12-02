@@ -72,6 +72,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.ReasonAppLaunchFailed -> R.string.agent_reason_app_launch_failed
         TextKey.ReasonEmptyTree -> R.string.agent_reason_empty_tree
         TextKey.ReasonWeChatTree -> R.string.agent_reason_we_chat_tree
+        TextKey.ReasonVirtualFrameStale -> R.string.agent_reason_virtual_frame_stale
         TextKey.ReasonOwnerSkipped -> R.string.agent_reason_owner_skipped
         TextKey.ReasonOwnerTimeout -> R.string.agent_reason_owner_timeout
         TextKey.ConfirmAsk -> R.string.agent_confirm_ask
