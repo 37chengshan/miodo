@@ -184,7 +184,7 @@ class TimelineAndProcessUiTest {
                 title = "查快递进度",
                 app = "淘宝",
                 plan = listOf("打开淘宝查物流"),
-                stepStates = listOf(StepUiState.Current),
+                stepStates = emptyList(),
                 thoughts = listOf(RunThought(t0 + 100L, "I will", done = false)),
                 tools = emptyList(),
                 phase = TaskRunPhase.Working,
@@ -201,12 +201,12 @@ class TimelineAndProcessUiTest {
         }
         compose.mainClock.advanceTimeBy(200)
 
-        // 1) A 2-word English prefix does not flash in a Chinese UI; the current step stays steady.
+        // 1) A 2-word English prefix does not flash before the first step has started.
         compose.onNodeWithText("I will", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        compose.onNodeWithText("淘宝查物流", substring = true, useUnmergedTree = true).assertExists()
 
         // 2) Live Chinese reasoning delta streams into view immediately.
         card = card.copy(
+            stepStates = listOf(StepUiState.Current),
             thoughts = listOf(RunThought(t0 + 100L, "先打开淘宝首页，再点击底部我的淘宝进入待收货。", done = false)),
             seq = 2L,
         )

@@ -4,6 +4,7 @@
     <string name="ma_title">模型</string>
     <string name="ma_roles">角色</string>
     <string name="ma_role_main">主模型</string>
+    <string name="ma_usage_tokens">%1$s 词元</string>
     <string name="ma_role_vision">看图</string>
     <string name="ma_role_fallback">备用 %1$d</string>
     <string name="ma_not_chosen">未选择</string>
@@ -123,7 +124,7 @@
     <string name="ma_level_high">高</string>
     <string name="ma_level_xhigh">很高</string>
     <string name="ma_level_max">最高</string>
-    <string name="ma_level_budget">%1$s tokens</string>
+    <string name="ma_level_budget">%1$s 词元</string>
     <string name="ma_src_manual">这些档位是你手动填写的。</string>
     <string name="ma_src_api">档位来自服务商的模型列表。「默认」表示不发这个参数，由服务商决定。</string>
     <string name="ma_src_preset">档位来自服务商的文档。「默认」表示不发这个参数，由服务商决定。</string>

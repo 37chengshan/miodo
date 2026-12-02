@@ -12,6 +12,7 @@
     <string name="capsule_fact_action">Taps</string>
     <string name="capsule_unverified">Couldn\'t verify on screen</string>
     <string name="capsule_cannot_verify">Something couldn\'t be verified, so I won\'t send it for you.</string>
+    <string name="capsule_action_cannot_verify">This step can’t continue because a check failed.</string>
     <string name="capsule_auth_hint">Allow asks for your fingerprint or PIN</string>
     <string name="capsule_cd_verified">Verified</string>
     <string name="capsule_cd_unverified">Not verified</string>

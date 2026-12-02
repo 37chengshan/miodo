@@ -214,7 +214,7 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
             // F6 (11-29): on a fresh install three zeros say nothing (tt: no meaningless numbers); the tiles come with the first use.
             tiles = if (today.first == 0 && today.second == 0 && models.roles.mainFallbacks.isEmpty()) emptyList() else listOf(
                 stringResource(R.string.ma_tile_today) to pluralStringResource(R.plurals.ma_tile_runs, today.first, today.first),
-                stringResource(R.string.ma_tile_usage) to "${compactCount(today.second)} tokens",
+                stringResource(R.string.ma_tile_usage) to stringResource(R.string.ma_usage_tokens, compactCount(today.second)),
                 stringResource(R.string.ma_tile_fallbacks) to pluralStringResource(R.plurals.ma_tile_models, models.roles.mainFallbacks.size, models.roles.mainFallbacks.size),
             ),
             onProfile = { go(SettingsPage.Names) },

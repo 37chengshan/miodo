@@ -3,6 +3,7 @@
     <string name="ma_title">Model</string>
     <string name="ma_roles">Roles</string>
     <string name="ma_role_main">Main model</string>
+    <string name="ma_usage_tokens">%1$s tokens</string>
     <string name="ma_role_vision">Vision</string>
     <string name="ma_role_fallback">Fallback %1$d</string>
     <string name="ma_not_chosen">Not chosen</string>

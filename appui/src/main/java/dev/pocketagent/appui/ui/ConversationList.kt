@@ -424,7 +424,6 @@ internal fun TaskStatusLine(
     // Prevent a 1-3 word English prefix from flashing "Thinking" for 100ms before word 4 flips `foreign` to true.
     val pendingForeignSample = thought != null && !foreign &&
         appLanguage in setOf("zh", "ja", "ko") &&
-        currentStepText != null &&
         !thought.text.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN } &&
         thought.text.any { it in 'A'..'Z' || it in 'a'..'z' }
     val showLiveThought = thought != null && !foreign && !pendingForeignSample
@@ -458,7 +457,7 @@ internal fun TaskStatusLine(
             liveLabel = label,
             liveMode = mode,
             liveStreamPreview = showLiveThought && activeThoughtText.isNotBlank(),
-            liveStreamText = thought?.text,
+            liveStreamText = if (showLiveThought) activeThoughtText else "",
         )
     } else {
         // U9 (tt 11-30): "thought for" is the time really spent thinking — the plan thought and each turn's — not the

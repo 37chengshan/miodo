@@ -704,7 +704,7 @@ private fun ReviewCard(
         Spacer(Modifier.size(Space.xl))
         if (!review.allVerified) {
             BasicText(
-                stringResource(R.string.capsule_cannot_verify),
+                stringResource(if (review.send) R.string.capsule_cannot_verify else R.string.capsule_action_cannot_verify),
                 style = TextStyle(color = c.danger, fontSize = Type.caption),
                 modifier = Modifier.padding(end = Space.s, bottom = Space.m),
             )

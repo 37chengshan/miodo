@@ -79,15 +79,15 @@
     <string name="backup_export_section">导出备份</string>
     <string name="backup_export_action">导出全量备份压缩包</string>
     <string name="backup_export_sub">包含模型配置、记忆、路线与偏好（已自动排除无线调试私钥）</string>
-    <string name="backup_export_footer">备份不含 API Key，恢复后需要重新填写；备份里仍有对话和记忆，请妥善保管。</string>
+    <string name="backup_export_footer">备份不含模型密钥，恢复后需要重新填写。备份包含对话和记忆，请妥善保管。</string>
     <string name="backup_export_ok">已导出 %1$d 项数据（不含 API key，恢复后需重新填写）</string>
     <string name="backup_export_fail">导出失败，请检查存储空间或文件权限</string>
     <string name="backup_import_section">导入恢复</string>
     <string name="backup_import_action">从备份文件恢复…</string>
-    <string name="backup_import_sub">导入后将使用本机 KeyStore 重新加密密钥</string>
+    <string name="backup_import_sub">导入后会用本机的系统密钥库重新加密密钥</string>
     <string name="backup_import_footer">无线调试配对密钥与设备唯一凭据不会覆盖导入，保障设备连接安全。</string>
     <string name="backup_import_confirm_title">确认恢复备份？</string>
-    <string name="backup_import_confirm_with_keys">检测到备份包内含 API Key，继续导入将覆盖本地模型配置与对应记忆，并使用本机 KeyStore 重新加密保存。</string>
+    <string name="backup_import_confirm_with_keys">备份包含模型密钥。继续导入会覆盖本地模型配置和对应记忆，并用本机的系统密钥库重新加密保存。</string>
     <string name="backup_import_confirm_no_keys">将从备份包恢复本地设置、记忆与常用路线，确认继续？</string>
     <string name="backup_import_confirm_btn">确认恢复</string>
     <string name="backup_import_ok">恢复完成：写入 %1$d 个文件，重加密 %2$d 条密钥</string>
@@ -99,7 +99,7 @@
     <string name="timeline_summary">执行概览</string>
     <string name="timeline_steps_count">步骤数</string>
     <string name="timeline_latency">模型耗时</string>
-    <string name="timeline_tokens">Token 消耗（入 / 出）</string>
+    <string name="timeline_tokens">词元用量（输入 / 输出）</string>
     <string name="timeline_tokens_unknown">未上报</string>
     <string name="timeline_steps_header">步骤明细与关键帧</string>
     <string name="timeline_empty">暂无记录步骤</string>
