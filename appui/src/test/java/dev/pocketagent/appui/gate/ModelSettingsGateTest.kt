@@ -364,9 +364,14 @@ class ModelSettingsGateTest {
         compose.onNodeWithText("添加服务商").performClick()
         compose.onNodeWithText("DeepSeek").performClick()
         compose.waitForIdle()
+        // The field's cursor / page ambient animation is endless by design; drive the frame clock here instead of
+        // waiting for an idle tree that a live text field never reaches.
+        compose.mainClock.autoAdvance = false
         field("密钥").performTextInput("sk-has a space")
+        compose.mainClock.advanceTimeBy(500)
         compose.onNodeWithText("保存并拉取模型").performClick()
-        compose.waitUntil(5_000) { shows("不该有的字符") }
+        compose.mainClock.advanceTimeBy(1_000)
+        assertTrue(shows("不该有的字符"))
         assertEquals(0, c.state.value.accounts.size)
     }
 
