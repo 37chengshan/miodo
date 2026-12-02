@@ -165,12 +165,12 @@ class CallMappingTest {
     }
 
     @Test
-    fun aFinishedTaskIsShownEvenWhileTheCatIsStillTalking() {
-        val ui = CallMapping.ui(
-            conv = ConvState.Speaking("上一句"),
-            agent = AgentUiState(rows = listOf(task(state = TaskState.Done))),
-        )
-        assertTrue(ui is CallUi.Finished)
+    fun aFinishedTaskKeepsTheInterruptControlUntilPlaybackEnds() {
+        val agent = AgentUiState(rows = listOf(task(state = TaskState.Done)))
+        val speaking = CallMapping.ui(ConvState.Speaking("上一句"), agent)
+        assertEquals(CallUi.Speaking("上一句"), speaking)
+        assertTrue(CallMapping.listens(speaking, muted = false))
+        assertTrue(CallMapping.ui(ConvState.Listening(), agent) is CallUi.Finished)
     }
 
     @Test

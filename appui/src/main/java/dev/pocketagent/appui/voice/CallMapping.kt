@@ -54,7 +54,8 @@ object CallMapping {
         val approve = agent.waiting as? Waiting.Approve
         if (approve != null) return CallUi.Confirm(approve, windowOpen)
         val task = agent.rows.lastOrNull { it is Row.Task } as? Row.Task
-        if (task != null && task.id > dismissedTaskId) {
+        // Keep the playback controls reachable until the reply has finished speaking.
+        if (conv !is ConvState.Speaking && task != null && task.id > dismissedTaskId) {
             terminalLine(task)?.let { line ->
                 return if (task.state == TaskState.Failed) CallUi.Problem(line, retry = true) else CallUi.Finished(line)
             }
