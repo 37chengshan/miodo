@@ -1078,7 +1078,7 @@ internal class MikaRun(
             after?.let(handledUnchanged::recordSuccess)
         }
         return when (answer) {
-            OwnerAnswer.Handled -> HandBack(HandBackOutcome.complete)
+            OwnerAnswer.Handled -> HandBack(HandBackOutcome.complete, note = OWNER_HANDLED_NOTE)
             OwnerAnswer.FinishedMyself -> HandBack(HandBackOutcome.complete, userFinished = true)
             OwnerAnswer.Skipped -> HandBack(HandBackOutcome.skipped)
             is OwnerAnswer.Said -> HandBack(HandBackOutcome.complete, note = answer.text)
@@ -1498,6 +1498,17 @@ internal class MikaRun(
             "phone_calendar_bulk_insert",
             "spawn_agent",
         )
+        /**
+         * U25: the UI merges "Handled" and "I finished it myself" into a single "I'm done" button that sends
+         * [OwnerAnswer.Handled]. Because the owner may have completed the entire goal manually (for example,
+         * signed in and sent the message or placed the order), instruct the model to inspect the current screen
+         * first and conclude as done without repeating any send/submit/order action if the goal is already met.
+         */
+        const val OWNER_HANDLED_NOTE =
+            "The owner says they have taken care of it. Inspect the current screen first: " +
+                "if the task goal is already achieved, conclude directly as done in plain text with no tool call " +
+                "(do not send, submit, or place an order again); otherwise continue from the current screen."
+
         /** F3: what the model is told when "handled it" left the screen exactly where the refused step found it. */
         const val OWNER_HANDLED_UNCHANGED =
             "The owner says they handled it, but the screen has not changed: the same step will be refused again. " +
