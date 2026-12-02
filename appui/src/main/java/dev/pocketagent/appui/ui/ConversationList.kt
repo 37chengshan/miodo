@@ -434,7 +434,7 @@ internal fun TaskStatusLine(
     val mode = when {
         waits || stallText != null -> DotMode.Waiting
         thought != null -> DotMode.Thinking
-        label != null -> DotMode.Working
+        label != null -> dotModeForStep(label)
         else -> DotMode.Thinking
     }
     if (live) {
