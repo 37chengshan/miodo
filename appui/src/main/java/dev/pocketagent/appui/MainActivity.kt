@@ -230,9 +230,16 @@ class MainActivity : ComponentActivity() {
         if (existing == null || account != existing || store.key(existing) != BuildConfig.SEED_KEY) store.saveAccount(account, BuildConfig.SEED_KEY)
         val main = dev.pocketagent.model.ModelRef(seeded.id, BuildConfig.SEED_MODEL)
         if (store.roles().main != main) store.setMain(main.accountId, main.modelId)
+        val app = getSharedPreferences("app", MODE_PRIVATE)
+        if (!app.getBoolean("seed_main_reasoning_none", false)) {
+            val reasoning = dev.pocketagent.model.ModelStorage.config(applicationContext).reasoning
+            if (reasoning.level(main, dev.pocketagent.model.ReasoningRole.Main) == null) {
+                reasoning.setLevel(main, dev.pocketagent.model.ReasoningRole.Main, dev.pocketagent.model.ReasoningOptions.OFF)
+            }
+            app.edit().putBoolean("seed_main_reasoning_none", true).apply()
+        }
         // Vision is set once per seeded choice ("main" when the seed names none, as since 11-30); the owner can change it
         // afterwards, and a new seed choice applies again.
-        val app = getSharedPreferences("app", MODE_PRIVATE)
         val want = vision.ifEmpty { "main" }
         if (app.getString("seed_vision", if (app.getBoolean("seed_vision_main", false)) "main" else null) != want) {
             val choice = if (vision.isEmpty()) dev.pocketagent.model.RoleChoice.SameAsMain

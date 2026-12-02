@@ -277,7 +277,8 @@ internal class DispatchGate(
             approval.contract is dev.pocketagent.contracts.ApprovalContract.GenericSensitiveAction &&
             !approval.isSend &&
             !approval.requiresHumanConfirmation &&
-            request.params is dev.pocketagent.contracts.ActionParams.Tap &&
+            (request.params is dev.pocketagent.contracts.ActionParams.Tap ||
+                request.params is dev.pocketagent.contracts.ActionParams.TapAt) &&
             SensitivityRules.classify(request, fallbackObservation) == SensitivityReason.UNKNOWN
         val policy = InputPolicy(
             allowReinjectOnMissingAck = mutations.allowReinjectOnMissingAck,

@@ -353,11 +353,11 @@ internal class GateScreenPort(
         return render(obs, read)
     }
 
-    override suspend fun screenshotPng(): ByteArray? = media.screenshotPng(observe())
+    override suspend fun screenshotPng(): ByteArray? = media.screenshotPng(observeLight())
 
-    override suspend fun isProtected(): Boolean = media.isProtected(observe())
+    override suspend fun isProtected(): Boolean = media.isProtected(observeLight())
 
-    override suspend fun frameGrid(): com.wangzan101.mika.core.visual.FrameGrid? = media.frameGrid(observe())
+    override suspend fun frameGrid(): com.wangzan101.mika.core.visual.FrameGrid? = media.frameGrid(observeLight())
 
     override suspend fun readVisibleText(): List<com.wangzan101.mika.core.uistate.VisibleTextLine>? {
         val obs = observe()
@@ -400,28 +400,26 @@ internal class GateScreenPort(
             ActionParams.Tap
         }
         val (flow, firstResult) = submitWithFlow(target, ref, "tap", params, resolved.read)
-        // Gap #9 + RFIX P0 #2: if a non-sensitive ACTION_CLICK returned COMPLETED, wait briefly for the screen to
-        // settle (~300 ms bounded) before deciding it had no effect. Never fall back for toggles/checkable/selected
-        // controls, and only fall back when the same target is still present with unchanged state and bounds.
+        // Gap #9 + RFIX P0 #2 + Mika ChangeWait fast path: check immediately after ACTION_CLICK and exit as soon as
+        // the screen changes (leaving post-action quiet settle to ScreenSession.withScreen once rather than stacking
+        // two waitStable windows). Only fall back to TapAt if the target remains unchanged across the probe window.
         val finalResult = if (firstResult is ActionResult.Ok &&
             flow?.approval == null &&
             flow?.action?.reason == "accessibility_click" &&
             !isToggleLike(target) &&
             !isToggleLike(resolved.element)
         ) {
-            waiter.waitStable(TAP_FALLBACK_SETTLE_MS)
-            var afterObs = observe()
-            // S9 (tt 11-30): a click that worked can take a second to show (Settings opening a sub-page on the
-            // emulator: 1.0 s). Judged at 300 ms it looked like no effect; the fallback then tapped the old page's
-            // container and held an owner approval for "content_parent" for 90 s. Look a little longer first.
-            for (i in 0 until TAP_FALLBACK_LOOKS) {
-                if (ObservationFacts.screenSignature(afterObs) != resolved.beforeSig) break
-                kotlinx.coroutines.delay(TAP_FALLBACK_LOOK_MS)
-                afterObs = observe()
+            var afterObs = observeLight()
+            var changed = ObservationFacts.screenSignature(afterObs) != resolved.beforeSig
+            var look = 0
+            while (!changed && look < TAP_FALLBACK_LOOKS) {
+                waiter.pause(TAP_FALLBACK_LOOK_MS)
+                afterObs = observeLight()
+                changed = ObservationFacts.screenSignature(afterObs) != resolved.beforeSig
+                look++
             }
-            val afterElements = exposed(afterObs)
-            val sameTargetUnchanged = ObservationFacts.screenSignature(afterObs) == resolved.beforeSig &&
-                afterElements.any { sameElementUnchanged(target, it) }
+            val afterElements = if (changed) emptyList() else exposed(afterObs)
+            val sameTargetUnchanged = !changed && afterElements.any { sameElementUnchanged(target, it) }
             if (sameTargetUnchanged) {
                 val fallbackRead = Issued(
                     id = resolved.read.id,
@@ -481,6 +479,18 @@ internal class GateScreenPort(
         return submit(hit, null, "double_tap", ActionParams.DoubleTap, read)
     }
 
+    override suspend fun typeAt(x: Int, y: Int, text: String): ActionResult {
+        val tapped = tapXY(x, y)
+        if (tapped !is ActionResult.Ok) return tapped
+        // Tapping a fake search bar (e.g. JD / PDD home bar) often opens a dedicated search page with a newly
+        // focused EditText. Poll lightly until the real editor appears so we type as soon as it is ready.
+        val (refreshed, focusedField) = awaitEditableFieldAfterTap()
+        if (focusedField != null) {
+            return submitType(focusedField, null, text, refreshed)
+        }
+        return typeText(null, refreshed.id, text)
+    }
+
     override suspend fun typeText(ref: String?, snapshotId: String?, text: String): ActionResult {
         val read = lookup(snapshotId ?: current?.id) ?: return refused(unknownSnapshot(snapshotId), snapshotId)
         val element = if (ref != null) {
@@ -489,9 +499,48 @@ internal class GateScreenPort(
             // Mika's point-based `typeAt` taps first, then asks for the focused field. On an OCR read the focused
             // field is the bottom line the tap just selected, not a node that does not exist.
             lastTyped ?: read.ocrInput
-                ?: read.elements.firstOrNull { it.focused && it.role == ElementRole.EDIT_TEXT }
+                ?: findEditableField(read)
                 ?: return refused("no_focused_field", read.id)
         }
+        // Fake search bars (clickable TextView/container on home pages like JD/PDD) are not EditText themselves:
+        // tapping them through the normal gate opens the real search input page with a focused EditText.
+        if (ref != null &&
+            !element.ref.startsWith(OcrObservation.REF_PREFIX) &&
+            element.role != ElementRole.EDIT_TEXT &&
+            element.actionable
+        ) {
+            val tapResult = tapRef(ref, read.id)
+            if (tapResult !is ActionResult.Ok) return tapResult
+            val (refreshed, openedField) = awaitEditableFieldAfterTap()
+            if (openedField != null) {
+                return submitType(openedField, null, text, refreshed)
+            }
+            // If tapping did not open a dedicated EditText (e.g. custom editable widget), fall through to SetText.
+        }
+        return submitType(element, ref, text, read)
+    }
+
+    private suspend fun awaitEditableFieldAfterTap(): Pair<Issued, Element?> {
+        var latestObs = observeLight()
+        var refreshed = issue(latestObs).also { current = it }
+        var field = findEditableField(refreshed)
+        var look = 0
+        while (field == null && look < FAKE_INPUT_FOCUS_LOOKS) {
+            kotlinx.coroutines.delay(FAKE_INPUT_FOCUS_POLL_MS)
+            latestObs = observeLight()
+            refreshed = issue(latestObs).also { current = it }
+            field = findEditableField(refreshed)
+            look++
+        }
+        return refreshed to field
+    }
+
+    private fun findEditableField(read: Issued): Element? =
+        read.elements.firstOrNull { it.visible && it.focused && it.role == ElementRole.EDIT_TEXT }
+            ?: read.elements.firstOrNull { it.visible && it.searchField && it.role == ElementRole.EDIT_TEXT }
+            ?: read.elements.filter { it.visible && it.role == ElementRole.EDIT_TEXT }.singleOrNull()
+
+    private suspend fun submitType(element: Element, ref: String?, text: String, read: Issued): ActionResult {
         val params = if (element.ref.startsWith(OcrObservation.REF_PREFIX)) {
             ActionParams.SetTextAt(centreX(element), centreY(element), text)
         } else {
@@ -573,7 +622,7 @@ internal class GateScreenPort(
         // RFIX P2 #8: ACTION_SCROLL_* returning false can mean either true end-of-list OR a custom/non-standard
         // scrollable view. Try one coordinate swipe across the container before reporting atEnd (changed = false).
         if (result is ActionResult.Failed && result.reason == "scroll_failed") {
-            val beforeSig = ObservationFacts.screenSignature(observe())
+            val beforeSig = ObservationFacts.screenSignature(observeLight())
             val boxWidth = target.bounds.right - target.bounds.left
             val boxHeight = target.bounds.bottom - target.bounds.top
             val (x, fromY, toY) = if (boxWidth > 0 && boxHeight > 40) {
@@ -591,7 +640,7 @@ internal class GateScreenPort(
             }
             val swipeResult = swipe(x, fromY, x, toY, 400L)
             if (swipeResult is ActionResult.Failed) return swipeResult
-            val afterSig = ObservationFacts.screenSignature(observe())
+            val afterSig = ObservationFacts.screenSignature(observeLight())
             return ActionResult.Ok(changed = afterSig != beforeSig)
         }
         return result
@@ -635,11 +684,11 @@ internal class GateScreenPort(
      * still submits through [ApprovalEngine], so it can never bypass approval or the stop latch.
      */
     override suspend fun back(): ActionResult {
-        val beforeObs = observe()
+        val beforeObs = observeLight()
         val beforeSig = ObservationFacts.screenSignature(beforeObs)
         val (flow, firstResult) = submitGlobalWithFlow("back", ActionParams.Back, beforeObs)
         if (flow?.action?.reason == "stopped") return firstResult
-        val afterObs = observe()
+        val afterObs = observeLight()
         val swallowed = (firstResult is ActionResult.Ok && ObservationFacts.screenSignature(afterObs) == beforeSig) ||
             (firstResult is ActionResult.Failed && firstResult.reason == "back_unavailable")
         if (!swallowed) return firstResult
@@ -729,7 +778,8 @@ internal class GateScreenPort(
         }
     }
 
-    override suspend fun waitStable(timeoutMs: Long): Boolean = waiter.waitStable(timeoutMs)
+    override suspend fun waitStable(timeoutMs: Long): Boolean =
+        waiter.waitStable(timeoutMs.coerceAtMost(MAX_WAIT_STABLE_MS))
 
     override suspend fun waitFor(condition: String, value: String?, timeoutMs: Long): Boolean =
         waiter.waitFor(
@@ -963,7 +1013,7 @@ internal class GateScreenPort(
         )
         val beforeSend = if (settleSend != null &&
             (params is ActionParams.Tap || params is ActionParams.TapAt || params is ActionParams.EditorAction)
-        ) SmsEvidence.withEvidence(observe()) else null
+        ) SmsEvidence.withEvidence(observeLight()) else null
         // Recorded as *dispatched* before the call returns: an input the device has accepted is in flight from the
         // moment it is handed over, and stop has to be able to report that fact even if the commit is still running.
         val at = record(key, alias, kind, ActionStatus.DISPATCHED, null, read.id)
@@ -1144,7 +1194,7 @@ internal class GateScreenPort(
                         control,
                         read,
                         relocatedTo = null,
-                        beforeSig = ObservationFacts.screenSignature(observe()),
+                        beforeSig = ObservationFacts.screenSignature(observeLight()),
                     ),
                 )
             }
@@ -1160,10 +1210,10 @@ internal class GateScreenPort(
         // is a coordinate tap at that row's centre, guarded by the observation generation.
         if (named.ref.startsWith(OcrObservation.REF_PREFIX)) {
             return ElementResolution.Found(
-                ResolvedElement(named, read, relocatedTo = null, beforeSig = ObservationFacts.screenSignature(observe())),
+                ResolvedElement(named, read, relocatedTo = null, beforeSig = ObservationFacts.screenSignature(observeLight())),
             )
         }
-        val live = observe()
+        val live = observeLight()
         val beforeSig = ObservationFacts.screenSignature(live)
         val liveElements = exposed(live)
         val namedId = identity(named)
@@ -1449,10 +1499,14 @@ internal class GateScreenPort(
         /** How many reads the port remembers, so a refusal can say "stale" rather than "unknown". */
         const val ISSUED_MEMORY = 8
 
-        /** Bounded quiet settle budget before deciding ACTION_CLICK had no effect (RFIX P0 #2). */
-        const val TAP_FALLBACK_SETTLE_MS = 300L
-        const val TAP_FALLBACK_LOOKS = 8
-        const val TAP_FALLBACK_LOOK_MS = 150L
+        /** Event-driven probe window before deciding ACTION_CLICK had no effect (~720 ms ceiling, instant exit on change). */
+        const val TAP_FALLBACK_LOOKS = 9
+        const val TAP_FALLBACK_LOOK_MS = 80L
+        /** Bounded light polling after tapping a non-EditText search bar until the real editor appears. */
+        const val FAKE_INPUT_FOCUS_LOOKS = 5
+        const val FAKE_INPUT_FOCUS_POLL_MS = 80L
+        /** Hard cap for post-action waitStable so animating pages never stall a step beyond ~650 ms. */
+        const val MAX_WAIT_STABLE_MS = 650L
     }
 }
 

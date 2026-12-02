@@ -189,4 +189,45 @@ class LlmPlannerTest {
         val unavailable = LlmPlanner(config, unreadable)
         assertThrows(PlannerUnavailable::class.java) { unavailable.plan("x", PlanContext()) }
     }
+
+    @Test
+    fun invalidJsonTriggersBoundedRepairRetryAndSucceeds() {
+        secrets.put(SecretStore.LLM, "sk-test-key")
+        config.save("deepseek", "https://api.deepseek.com", "deepseek-chat")
+        val replies = ArrayDeque(
+            listOf(
+                """{"title":"给爸发微信","steps":["打开微信""",
+                """{"title":"给爸发微信","app":"微信","pkg":"com.tencent.mm","to":"爸","body":"我是37","steps":["打开微信","找到爸","发送消息"]}""",
+            ),
+        )
+        val planner = LlmPlanner(config, secrets) { _, _ ->
+            object : ChatClient {
+                override fun start(request: ChatRequest): PendingTurn {
+                    requests.add(request)
+                    val text = replies.removeFirst()
+                    return object : PendingTurn {
+                        override fun await(): Turn = Turn(text, null, emptyList(), StopReason.EndTurn, Usage(1, 1, 0, 0), 1)
+                        override fun cancel() {}
+                    }
+                }
+            }
+        }
+
+        val plan = planner.plan("打开微信给爸发消息", PlanContext(language = "zh"))
+        assertEquals("com.tencent.mm", plan.pkg)
+        assertEquals("爸", plan.to)
+        assertEquals("first failed parse + 1 repair retry", 2, requests.size)
+        val repairMsg = (requests.last().messages.last() as Message.User).parts.single() as Part.Text
+        assertTrue("repair prompt should ask for valid JSON", repairMsg.text.contains("valid JSON"))
+    }
+
+    @Test
+    fun repeatedInvalidJsonStopsAtBoundedRetryCap() {
+        secrets.put(SecretStore.LLM, "sk-test-key")
+        config.save("deepseek", "https://api.deepseek.com", "deepseek-chat")
+        val planner = planner(text = """{"broken":""", stop = StopReason.EndTurn)
+
+        assertThrows(PlannerUnavailable::class.java) { planner.plan("查拼多多订单", PlanContext(language = "zh")) }
+        assertEquals("initial attempt + MAX_JSON_REPAIR_RETRIES", 1 + LlmPlanner.MAX_JSON_REPAIR_RETRIES, requests.size)
+    }
 }

@@ -40,6 +40,8 @@ import kotlinx.coroutines.launch
 
 /** The real planner; settings and the key are read from their stores at the moment it plans. */
 class PrefsPlanner(context: Context) : dev.pocketagent.agent.Planner {
+    override val bypassForSingleEntryMika: Boolean = true
+
     private val app = context.applicationContext
 
     /**

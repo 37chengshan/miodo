@@ -165,6 +165,8 @@ class LlmPlanner(
         { settings, key -> ProviderClients.create(settings, key) },
 ) : Planner {
 
+    override val bypassForSingleEntryMika: Boolean = true
+
     /**
      * The reader a plan uses, built once.
      *
@@ -242,6 +244,9 @@ class LlmPlanner(
 
         /** A plan that failed later than this is not asked again: the owner has waited long enough to be told. */
         private const val ASK_AGAIN_WITHIN_MS = 30_000L
+
+        /** Bounded repair retries when the planner returns invalid or incomplete JSON. */
+        const val MAX_JSON_REPAIR_RETRIES = 2
 
         /**
          * The model's instructions, in one place and deliberately not a string resource: see [ModelPrompts].
@@ -389,41 +394,80 @@ class LlmPlanner(
                 }
             }
         }
-        val ask = {
+        val ask: (ChatRequest) -> AttemptedTurn = { req ->
             try {
-                planWithFailover(chain, providerList, snapshots, main, usageBase, client, request, listener, trace)
+                planWithFailover(chain, providerList, snapshots, main, usageBase, client, req, listener, trace)
             } catch (e: LlmError) {
                 dev.pocketagent.agent.display.DisplayPlanningView.logger("plan-failed kind=${e.javaClass.simpleName} ${pace.line()}")
                 throw e
             }
         }
-        // A reply that never came, or came unusable, is asked for once more, unless the owner has waited long already.
-        val outcome = try {
-            ask()
+        fun dispatchOnce(req: ChatRequest): AttemptedTurn = try {
+            ask(req)
         } catch (e: LlmError) {
             val mayAsk = e is LlmError.Timeout || e is LlmError.Empty || e is LlmError.Malformed || e is LlmError.Truncated
             if (!mayAsk || pace.elapsed() >= ASK_AGAIN_WITHIN_MS) throw e
-            ask()
+            ask(req)
         }
-        val turn = outcome.turn
-        dev.pocketagent.agent.display.DisplayPlanningView.logger("plan-ok ${pace.line()}")
-        // P1-3: a model that answered *is* a working model — **the one that answered**, which after a failover is the
-        // backup. Marking the snapshot's main here made a 429 on main look like "main is proven" while the entry that
-        // actually returned the plan stayed untested (and, in the old code, could also mark a model the owner had
-        // switched to mid-flight). Cheap by construction: at most once per (account, model) per process.
-        runCatching {
-            // P1: the mark names the binding that answered, so it can carry the origin/epoch it was measured on and
-            // the recorder can refuse a configuration that moved while the answer was in flight.
-            outcome.who.binding?.let { binding -> snapshots.verified.note(binding) }
+        // A reply that never came, or came with invalid/incomplete JSON, gets bounded repair retries unless the owner
+        // has waited long already.
+        var currentRequest = request
+        var lastParseError: PlannerUnavailable? = null
+        for (repairAttempt in 0..MAX_JSON_REPAIR_RETRIES) {
+            deliveredLive = false
+            replySoFar.setLength(0)
+            lastVisible = null
+            lastThought = null
+            val outcome = dispatchOnce(currentRequest)
+            val turn = outcome.turn
+            // P1-3: a model that answered *is* a working model — **the one that answered**, which after a failover is the
+            // backup. Marking the snapshot's main here made a 429 on main look like "main is proven" while the entry that
+            // actually returned the plan stayed untested (and, in the old code, could also mark a model the owner had
+            // switched to mid-flight). Cheap by construction: at most once per (account, model) per process.
+            runCatching {
+                // P1: the mark names the binding that answered, so it can carry the origin/epoch it was measured on and
+                // the recorder can refuse a configuration that moved while the answer was in flight.
+                outcome.who.binding?.let { binding -> snapshots.verified.note(binding) }
+            }
+            val parsed = try {
+                PlannerJson.parse(turn.text, turn.stop, context)
+            } catch (e: PlannerUnavailable) {
+                lastParseError = e
+                val mayRepair = repairAttempt < MAX_JSON_REPAIR_RETRIES &&
+                    pace.elapsed() < ASK_AGAIN_WITHIN_MS &&
+                    PlannerJson.isRetryableParseFailure(e)
+                if (!mayRepair) throw e
+                dev.pocketagent.agent.display.DisplayPlanningView.logger(
+                    "plan-retry attempt=${repairAttempt + 1} reason=${e.message?.take(120)}",
+                )
+                val badExcerpt = turn.text?.trim()?.take(600).orEmpty()
+                val repairPrompt = buildString {
+                    append("Your previous output could not be parsed (")
+                    append(e.message ?: "invalid JSON")
+                    append("). Output ONLY one valid JSON object matching the required schema, with no markdown code fences and no extra text.")
+                }
+                val repairMessages = buildList {
+                    addAll(request.messages)
+                    if (badExcerpt.isNotEmpty()) {
+                        add(Message.Assistant(text = badExcerpt, toolCalls = emptyList()))
+                    }
+                    add(Message.User(listOf(Part.Text(repairPrompt))))
+                }
+                currentRequest = request.copy(messages = repairMessages)
+                continue
+            }
+            val repairTag = if (repairAttempt > 0) " repair=$repairAttempt" else ""
+            dev.pocketagent.agent.display.DisplayPlanningView.logger("plan-ok ${pace.line()}$repairTag")
+            // A provider with no live pieces gets its row filled from the finished Turn, so an Anthropic
+            // or Gemini plan still shows what the model thought. A streaming provider that delivered
+            // nothing (a proxy that dropped them) is filled the same way; a streaming one that did
+            // deliver must not repeat the whole text as a second piece.
+            if (!deliveredLive) turn.reasoning?.takeIf { it.isNotEmpty() }?.let(context.reasoning)
+            // Whole-response providers and proxies that omit text deltas use the same explicit progress field.
+            publishThought(turn.text.orEmpty())
+            return parsed
         }
-        // A provider with no live pieces gets its row filled from the finished Turn, so an Anthropic
-        // or Gemini plan still shows what the model thought. A streaming provider that delivered
-        // nothing (a proxy that dropped them) is filled the same way; a streaming one that did
-        // deliver must not repeat the whole text as a second piece.
-        if (!deliveredLive) turn.reasoning?.takeIf { it.isNotEmpty() }?.let(context.reasoning)
-        // Whole-response providers and proxies that omit text deltas use the same explicit progress field.
-        publishThought(turn.text.orEmpty())
-        return PlannerJson.parse(turn.text, turn.stop, context)
+        throw lastParseError ?: PlannerUnavailable("planner sent invalid JSON")
     }
 
     /**
@@ -860,6 +904,146 @@ object PlannerJson {
     /** Past this, a non-JSON reply is a dump rather than something a person reads on a phone. */
     private const val MAX_PLAIN_ANSWER = 2000
 
+    private val FENCE_REGEX = Regex("""```(?:[A-Za-z0-9_-]+)?\s*([\s\S]*?)```""")
+    private val TRAILING_COMMA_REGEX = Regex(""",(\s*[}\]])""")
+
+    /** Whether [error] is a JSON syntax / truncation / empty-response failure worth a bounded repair retry. */
+    internal fun isRetryableParseFailure(error: PlannerUnavailable): Boolean {
+        val msg = error.message.orEmpty()
+        return msg.startsWith("planner sent invalid JSON") ||
+            msg == "empty planner response" ||
+            msg == "planner did not finish normally"
+    }
+
+    /**
+     * Tolerant JSON-object extractor for planner responses.
+     *
+     * Handles common LLM wrapping quirks without inventing fields:
+     *  - BOM / zero-width chars
+     *  - prose before/after a markdown code fence (` ```json ... ``` ` or ` ```JSON ... ``` `)
+     *  - prose before/after a balanced `{ ... }` object
+     *  - single-element array wrapping a plan object (`[{...}]`)
+     *  - trailing commas before `}` / `]` and unescaped literal newlines inside string values
+     */
+    internal fun extractJsonObject(raw: String): JSONObject? {
+        val cleaned = raw
+            .replace("\uFEFF", "")
+            .replace("\u200B", "")
+            .replace("\u200C", "")
+            .replace("\u200D", "")
+            .trim()
+        if (cleaned.isEmpty()) return null
+
+        val candidates = LinkedHashSet<String>()
+        candidates += cleaned
+
+        // 1. Any fenced code blocks (supports leading/trailing prose and uppercase ```JSON).
+        for (match in FENCE_REGEX.findAll(cleaned)) {
+            match.groupValues[1].trim().takeIf { it.isNotEmpty() }?.let { candidates += it }
+        }
+        // 2. Simple prefix/suffix fence stripping (including case-insensitive ```JSON).
+        val fenceStripped = cleaned
+            .replaceFirst(Regex("""^```[A-Za-z0-9_-]*\s*"""), "")
+            .replaceFirst(Regex("""\s*```$"""), "")
+            .trim()
+        if (fenceStripped.isNotEmpty()) candidates += fenceStripped
+
+        // 3. First balanced `{ ... }` span inside the text (handles prose before/after raw JSON).
+        extractBalancedSpan(cleaned, '{', '}')?.let { candidates += it }
+        extractBalancedSpan(fenceStripped, '{', '}')?.let { candidates += it }
+
+        for (candidate in candidates) {
+            parseObjectOrSingleArray(candidate)?.let { return it }
+            val repaired = repairJsonSyntax(candidate)
+            if (repaired != candidate) {
+                parseObjectOrSingleArray(repaired)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun parseObjectOrSingleArray(candidate: String): JSONObject? {
+        val trimmed = candidate.trim()
+        if (trimmed.startsWith("{")) {
+            return runCatching { JSONObject(trimmed) }.getOrNull()
+        }
+        if (trimmed.startsWith("[")) {
+            val arr = runCatching { org.json.JSONArray(trimmed) }.getOrNull() ?: return null
+            if (arr.length() == 1) {
+                return arr.optJSONObject(0)
+            }
+        }
+        return null
+    }
+
+    private fun repairJsonSyntax(text: String): String {
+        val noTrailingCommas = TRAILING_COMMA_REGEX.replace(text, "$1")
+        return escapeNewlinesInsideStrings(noTrailingCommas)
+    }
+
+    private fun escapeNewlinesInsideStrings(text: String): String {
+        val out = StringBuilder(text.length + 16)
+        var inString = false
+        var escaped = false
+        for (ch in text) {
+            if (inString) {
+                if (escaped) {
+                    out.append(ch)
+                    escaped = false
+                } else {
+                    when (ch) {
+                        '\\' -> {
+                            out.append(ch)
+                            escaped = true
+                        }
+                        '"' -> {
+                            out.append(ch)
+                            inString = false
+                        }
+                        '\n' -> out.append("\\n")
+                        '\r' -> out.append("\\r")
+                        '\t' -> out.append("\\t")
+                        else -> out.append(ch)
+                    }
+                }
+            } else {
+                if (ch == '"') inString = true
+                out.append(ch)
+            }
+        }
+        return out.toString()
+    }
+
+    private fun extractBalancedSpan(text: String, open: Char, close: Char): String? {
+        val start = text.indexOf(open)
+        if (start < 0) return null
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (i in start until text.length) {
+            val ch = text[i]
+            if (inString) {
+                if (escaped) {
+                    escaped = false
+                } else if (ch == '\\') {
+                    escaped = true
+                } else if (ch == '"') {
+                    inString = false
+                }
+            } else {
+                when (ch) {
+                    '"' -> inString = true
+                    open -> depth++
+                    close -> {
+                        depth--
+                        if (depth == 0) return text.substring(start, i + 1)
+                    }
+                }
+            }
+        }
+        return null
+    }
+
     fun parse(text: String?, stop: StopReason, context: PlanContext): AgentPlan {
         if (text == null) throw PlannerUnavailable("empty planner response")
         // G3c: a reply that ran out of tokens is not a plan, but it can still be an *answer* — a long list of
@@ -872,9 +1056,7 @@ object PlannerJson {
             throw PlannerUnavailable("planner did not finish normally")
         }
         if (stop != StopReason.EndTurn) throw PlannerUnavailable("planner did not finish normally")
-        var json = try {
-            JSONObject(text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
-        } catch (e: JSONException) {
+        var json = extractJsonObject(text) ?: run {
             // G3c: not an object — a list, a sentence, a markdown table — is the model answering rather than
             // planning (the vivo log: a long app list, `not an object`). Shown as the answer it is, with no
             // action attached, so nothing is dispatched from a shape the parser did not validate.

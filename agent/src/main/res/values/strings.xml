@@ -92,7 +92,7 @@
     <string name="agent_reason_model_credit">模型账户余额不足，去服务商那里充值</string>
     <string name="agent_reason_model_rate">模型服务正在限流，稍等一下再试</string>
     <string name="agent_reason_model_server">模型服务那边出错了，稍后再试</string>
-    <string name="agent_reason_model_unreachable">连不上模型服务，检查一下网络</string>
+    <string name="agent_reason_model_unreachable">多次重试后仍连不上模型服务（网络异常或响应超时），请检查网络和模型地址后重试</string>
     <string name="agent_reason_model_reply">模型回了一句我看不懂的内容，再试一次</string>
     <string name="agent_reason_model_no_action">模型没有给出下一步操作，提醒过也没有，所以停下了</string>
     <string name="agent_open_model_and_key">打开「模型与密钥」</string>

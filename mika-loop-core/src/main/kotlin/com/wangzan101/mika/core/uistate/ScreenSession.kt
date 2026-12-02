@@ -39,6 +39,8 @@ internal const val MAX_ELEMENTS = 200
 private const val MAX_CHAIN_DIFFS = 5
 /** 写操作后读屏前等界面稳定的上限。 */
 private const val INLINE_SETTLE_MS = 1500L
+/** 纯文本模式下，当无障碍树可读元素达到此数量时，判效果直接用控件树差异，避免每步前后白截 2 次全屏图。 */
+private const val ADEQUATE_TREE_ELEMENTS_NO_GRID = 8
 /** OCR 是读屏补充，不能无限期挡住下一次模型调用。 */
 private const val OCR_WAIT_MS = 2000L
 /** 树不够用时屏上文字就是主要材料:多等一会儿(端口要先等画面停稳再认)。 */
@@ -373,17 +375,28 @@ internal class ScreenSession(
      * 动作前看一眼,最多花 [EffectTuning.PROBE_MS];来不及的部分为 null(之后只按端口的事实判)。
      * 动作用的正是刚按描述读的那一屏([snapshotId] 对得上)就用它,不再读一次。
      */
+    private fun needsFrameGrid(snapshot: ScreenSnapshot?): Boolean {
+        if (visionEnabled) return true
+        val s = snapshot ?: return true
+        return s.elements.count { it.meaningful } < ADEQUATE_TREE_ELEMENTS_NO_GRID
+    }
+
     suspend fun probe(snapshotId: String? = null): EffectProbe {
         val ready = primed?.takeIf { it.first == snapshotId }?.second
         primed = null
         if (ready != null) {
             var frame: FrameGrid? = null
-            withTimeoutOrNull(EffectTuning.PROBE_MS) { frame = grid() }
+            if (needsFrameGrid(ready)) {
+                withTimeoutOrNull(EffectTuning.PROBE_MS) { frame = grid() }
+            }
             return EffectProbe(ready, frame).also { pendingProbe = it }
         }
         var before: ScreenSnapshot? = null
         var frame: FrameGrid? = null
-        withTimeoutOrNull(EffectTuning.PROBE_MS) { before = peek(); frame = grid() }
+        withTimeoutOrNull(EffectTuning.PROBE_MS) {
+            before = peek()
+            if (needsFrameGrid(before)) frame = grid()
+        }
         return EffectProbe(before, frame).also { pendingProbe = it }
     }
 
@@ -421,13 +434,15 @@ internal class ScreenSession(
             if (!fresh && !portWaited) settle(EffectTuning.SETTLE_MS)
             val after = if (fresh) lastSnapshot else peek()
             limit = LimitNotice.find(probe.before, after)
-            effect = judge(after, grid())
+            val afterFrame = if (probe.frame != null) grid() else null
+            effect = judge(after, afterFrame)
             if (effect?.kind == EffectKind.NoEffect) {
                 // 界面可能是异步更新的:再等一会儿重看一次,仍没变才算没效果
                 delay(EffectTuning.RECHECK_MS)
                 val again = peek()
                 limit = limit ?: LimitNotice.find(probe.before, again)
-                effect = judge(again, grid())
+                val againFrame = if (probe.frame != null) grid() else null
+                effect = judge(again, againFrame)
             }
         }
         // 树读不出点的那一处(只在手机上判:网页没有树够不够用这回事):看不出变化不等于没点上

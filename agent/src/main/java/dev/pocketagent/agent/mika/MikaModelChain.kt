@@ -52,7 +52,7 @@ internal object MikaModelChain {
                 redact(key.value)
                 val settings = member.asSettings(depth)
                 clientFactory?.invoke(settings, key)
-                    ?: ProviderClients.create(settings, key, onStallStateChanged = onStallStateChanged)
+                    ?: ProviderClients.createForAgentLoop(settings, key, onStallStateChanged = onStallStateChanged)
             },
             caps = caps,
             onVisibleText = onVisibleText,

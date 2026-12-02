@@ -2925,7 +2925,7 @@ class EngineSession(
             var flushJob: Job? = null
             val planLanguage = LlmPlanner.reasoningLanguage(appLanguage(context))
             val recent = ConversationHistory.recent(mutable.value.rows, noticeRowIds)
-            val useSingleEntryMika = activeEngine == EngineChoice.Mika && replayPlan == null && planner is LlmPlanner
+            val useSingleEntryMika = activeEngine == EngineChoice.Mika && replayPlan == null && planner.bypassForSingleEntryMika
             val result = if (useSingleEntryMika) {
                 if (attachments.isNotEmpty()) {
                     prepareMikaAttachments(
@@ -3194,7 +3194,9 @@ class EngineSession(
             }
         }
         val query = userText.ifBlank { prompt }.trim()
-        val named = activePlanPkg?.let { null } ?: runCatching { appsForNaming?.resolveNamed(query) }.getOrNull()
+        val named = activePlanPkg?.let { null }
+            ?: runCatching { appsForNaming?.resolveFromSentence(query) }.getOrNull()
+            ?: runCatching { appsForNaming?.resolveNamed(query) }.getOrNull()
         val resolvedPkg = activePlanPkg
             ?: (named as? dev.pocketagent.agent.knowledge.AppNameResolver.Result.Resolved)?.pkg
             ?: lingering.state.value?.pkg
@@ -4101,20 +4103,30 @@ class EngineSession(
                     workspaceRoot = File(mikaSandboxRoot, runId),
                 )
             }
-            val mikaVision = runCatching {
-                val access = dev.pocketagent.agent.vision.visionAccessFor(snapshots, snapshot)
-                dev.pocketagent.agent.mika.capabilities.MikaVisionFactory.build(
-                    resolve = access::resolve,
-                    onLog = { line -> Log.i("M0C", line) },
-                )
-            }.getOrNull()
-            val mikaVisionEnabled = runCatching {
+            val visionPrefEnabled = runCatching {
                 dev.pocketagent.agent.vision.VisionPref.enabled(context)
-            }.getOrDefault(false) && mikaVision != null
+            }.getOrDefault(false)
+            // Vision tools (phone_find_visually / phone_describe / view_image) are only exposed when the owner has
+            // enabled vision AND a vision-capable role binding resolves cleanly.
+            val mikaVision = if (visionPrefEnabled) {
+                runCatching {
+                    val access = dev.pocketagent.agent.vision.visionAccessFor(snapshots, snapshot)
+                    dev.pocketagent.agent.mika.capabilities.MikaVisionFactory.build(
+                        resolve = access::resolve,
+                        onLog = { line -> Log.i("M0C", line) },
+                    )
+                }.getOrNull()
+            } else {
+                null
+            }
+            // Direct image-to-main-model delivery requires both the owner toggle and a vision-capable main model.
+            val mikaVisionEnabled = visionPrefEnabled && mainVision
             val mikaCatalog = dev.pocketagent.agent.mika.capabilities.defaultBundledCatalog(personalSkillsStore)
             val mikaKnowledge = runCatching {
                 com.wangzan101.mika.core.knowledge.KnowledgeStore(
-                    com.wangzan101.mika.core.knowledge.KnowledgeStore.loadBundled(),
+                    dev.pocketagent.agent.mika.capabilities.MikaExtraKnowledge.withHostEntries(
+                        com.wangzan101.mika.core.knowledge.KnowledgeStore.loadBundled(),
+                    ),
                 )
             }.getOrNull()
             val mikaNextAlarm: () -> Long? = {
@@ -4276,7 +4288,9 @@ class EngineSession(
                     defaultSmsPackage = { currentDefaultSmsPkg() },
                     androidContext = context.applicationContext,
                     onStageTimingLog = onStageTimingLog,
-                    intentJudge = if (planner is LlmPlanner && replayPlan == null) model else null,
+                    // Keep intentJudge disabled when no dedicated fast light model is wired so the main model
+                    // handles discussion vs action directly in turn 1 without an extra LLM round-trip.
+                    intentJudge = null,
                     onRunRecordCaptured = { capturedRecord, verdict, safeFrames ->
                         effectiveRecordStore?.save(runId, capturedRecord)
                         if (verdict != null) verdictForRun = verdict

@@ -129,4 +129,35 @@ class PlannerJsonTest {
         assertEquals("com.example.weather", scheduled.pkg)
         assertNotNull(scheduled.schedule)
     }
+
+    @Test
+    fun wrappedMarkdownFenceWithProseAndUppercaseTagParses() {
+        val wrapped = """
+            好的，我来帮你发这条消息：
+            ```JSON
+            {"title":"给爸发微信","app":"微信","pkg":"com.tencent.mm","to":"爸","body":"我是37","steps":["打开微信","搜索联系人爸","发送消息"]}
+            ```
+            接下来我会按步骤执行。
+        """.trimIndent()
+        val plan = parse(wrapped)
+        assertEquals("com.tencent.mm", plan.pkg)
+        assertEquals("爸", plan.to)
+        assertEquals("我是37", plan.body)
+        assertEquals(3, plan.steps.size)
+    }
+
+    @Test
+    fun trailingCommasSingleElementArrayAndRawProseWrapperParse() {
+        val trailingComma = """
+            计划如下：{"title":"查拼多多订单","app":"拼多多","pkg":"com.xunmeng.pinduoduo","to":"","body":"","steps":["打开拼多多","进入我的订单",],}
+        """.trimIndent()
+        val p1 = parse(trailingComma)
+        assertEquals("com.xunmeng.pinduoduo", p1.pkg)
+        assertEquals(listOf("打开拼多多", "进入我的订单"), p1.steps)
+
+        val wrappedArray = """[{"title":"京东比价","app":"京东","pkg":"com.jingdong.app.mall","to":"","body":"","steps":["打开京东","搜索 Mac mini M4"]}]"""
+        val p2 = parse(wrappedArray)
+        assertEquals("com.jingdong.app.mall", p2.pkg)
+        assertEquals(2, p2.steps.size)
+    }
 }
