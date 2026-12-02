@@ -135,19 +135,17 @@ class VoiceBarFixGateTest {
     }
 
     @Test
-    fun aSecondStartIsRefusedWhileTheFirstHoldsTheMicrophone() {
-        val r = runner()
-        assertTrue(r.start())
-        // Another feature already holds it: refuse, and say so, rather than opening a second AudioRecord.
-        val lease = MicOwner.shared.lease
-        assertNotNull(lease)
-        MicOwner.shared.release(lease)
-        assertNull("released", MicOwner.shared.current)
-        val other = runner()
-        val call = MicOwner.shared.acquire(MicOwner.Feature.Call)
-        assertFalse("the bar cannot start while the call has it", other.start())
-        assertTrue(last is BarPhase.Failed)
-        MicOwner.shared.release(call)
+    fun theBarRefusesRecordingWhileTheCallHoldsTheMicrophone() {
+        var opened = false
+        val bar = runner(recorder = { opened = true; FakeRecorder() })
+        val call = checkNotNull(MicOwner.shared.acquire(MicOwner.Feature.Call))
+        try {
+            assertFalse("the bar cannot start while the call has it", bar.start())
+            assertFalse("a refused start must not open a second recorder", opened)
+            assertTrue(last is BarPhase.Failed)
+        } finally {
+            MicOwner.shared.release(call)
+        }
     }
 
     // ---- #2: dispose/rotation/background releases directly, not through a collector ----
