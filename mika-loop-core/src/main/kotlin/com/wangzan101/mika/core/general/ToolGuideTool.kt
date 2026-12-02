@@ -55,7 +55,7 @@ class DeferredCatalog(
         if (visibleGroups.isEmpty() && visibleGuides.isEmpty()) return ""
         return buildString {
             append("## On-Demand Tools & Guides (`load_tool_guide`)\n")
-            append("To keep context fast, extra tools and long guides are deferred. Call `load_tool_guide(topic=\"...\")` only when needed:\n")
+            append("Core tools (launch/observe/tap/type/scroll/back) cover normal UI tasks. Extra tools/guides are deferred; call `load_tool_guide(topic=\"...\")` ONLY when genuinely needed:\n")
             visibleGroups.forEach { append(it).append('\n') }
             visibleGuides.forEach { append(it).append('\n') }
         }.trimEnd()
@@ -91,8 +91,13 @@ class DeferredCatalog(
             ),
             DeferredToolGroup(
                 id = "advanced_read",
-                summary = "query/find/extract/collect large trees, read dialogs, screenshot, or view past screens",
-                tools = setOf("phone_query", "phone_find", "phone_extract", "phone_collect", "phone_dialog", "phone_wait", "phone_diagnose", "phone_list_elements", "phone_screenshot", "view_past_screens"),
+                summary = "query/find/extract/collect large trees, read dialogs, or wait for UI state",
+                tools = setOf("phone_query", "phone_find", "phone_extract", "phone_collect", "phone_dialog", "phone_wait", "phone_list_elements"),
+            ),
+            DeferredToolGroup(
+                id = "screen_visual",
+                summary = "take raw screenshot, diagnose blank/blocked screen, or recall past screens",
+                tools = setOf("phone_screenshot", "phone_diagnose", "view_past_screens"),
             ),
             DeferredToolGroup(
                 id = "knowledge_memory",
@@ -151,17 +156,27 @@ internal object LoadToolGuide : AgentTool {
         val missing = mutableListOf<String>()
 
         for (t in topics) {
+            val exactTool = catalog.groups.asSequence().flatMap { it.tools.asSequence() }.firstOrNull { it.equals(t, ignoreCase = true) }
+            if (exactTool != null) {
+                activated += catalog.activate(setOf(exactTool))
+                val desc = catalog.describeTool(exactTool)?.let(::briefDoc)
+                docs += buildString {
+                    append("## Tool: ").append(exactTool).append(" (activated; full schema available next turn)\n")
+                    if (desc != null) append("### ").append(exactTool).append('\n').append(desc)
+                }
+                continue
+            }
             val group = catalog.resolveGroup(t)
             if (group != null) {
                 val newly = catalog.activate(group.tools)
                 activated += newly
                 val toolNames = group.tools.sorted()
                 val toolDocs = toolNames.mapNotNull { tn ->
-                    catalog.describeTool(tn)?.let { d -> "### $tn\n$d" }
+                    catalog.describeTool(tn)?.let { d -> "### $tn\n${briefDoc(d)}" }
                 }
                 docs += buildString {
-                    append("## Tool Group: ").append(group.id).append(" (activated: ").append(toolNames.joinToString(", ")).append(")\n")
-                    if (toolDocs.isNotEmpty()) append(toolDocs.joinToString("\n\n"))
+                    append("## Tool Group: ").append(group.id).append(" (activated: ").append(toolNames.joinToString(", ")).append("; schemas active next turn)\n")
+                    if (toolDocs.isNotEmpty()) append(toolDocs.joinToString("\n"))
                 }
                 continue
             }
@@ -182,5 +197,12 @@ internal object LoadToolGuide : AgentTool {
             if (missing.isNotEmpty()) put("notFound", JsonArray(missing.map(::JsonPrimitive)))
             put("guide", docs.joinToString("\n\n"))
         })
+    }
+
+    private fun briefDoc(raw: String): String {
+        val clean = raw.replace(Regex("\\s+"), " ").trim()
+        if (clean.length <= 140) return clean
+        val dot = clean.indexOf(". ").takeIf { it in 24..140 }
+        return if (dot != null) clean.substring(0, dot + 1) else clean.take(139).trimEnd() + "…"
     }
 }

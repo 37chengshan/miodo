@@ -997,7 +997,7 @@ internal class MikaRun(
             ) as? dev.pocketagent.agent.knowledge.AppNameResolver.Result.Resolved
             resolved?.let { r ->
                 val lbl = r.label?.ifBlank { r.pkg } ?: r.pkg
-                "\n\nDirect launch hint: Target app is $lbl (${r.pkg}). Call phone_launch_app(package=\"${r.pkg}\") directly (or phone_open_link for Android Settings); do NOT call phone_list_apps first."
+                "\n\nDirect launch hint: Target app is $lbl (${r.pkg}). Call phone_launch_app(package=\"${r.pkg}\") directly; do NOT call phone_list_apps first."
             }.orEmpty()
         } else ""
         val alarmHint = if (compact && ALARM_GOAL_CUES.any { it in options.goal.lowercase() }) {

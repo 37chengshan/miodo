@@ -144,7 +144,8 @@ internal class PhoneCapability(
                 "- To type: enter the full string in one `phone_type_text` call. On OCR-only screens pass the box point directly to `phone_type_text` (no pre-tap needed). Search box placeholder/hot-search text (`hint:true`) is NOT your query — always type your own term.\n" +
                 "- Never repeat an unchanged tap/back: inspect the screen and try a clearer target or page back control. For an unreadable/splash screen, back once before `hand_to_user`.\n" +
                 "- Know the package? Call `phone_launch_app` directly (skip `phone_list_apps`).\n" +
-                "<!-- needs: phone_open_link --> - For standard Android settings pages, jump directly with `phone_open_link(action=...)` instead of scrolling Settings menus: `android.settings.DISPLAY_SETTINGS` (font/display/auto-rotate), `android.settings.DEVICE_INFO_SETTINGS` (Android version/model), `android.settings.WIFI_SETTINGS`; fall back to tapping only if `link_unresolved`.\n" +
+                "- In Android Settings, tap the target category first (e.g. Display/显示 for font/auto-rotate, About phone/关于手机 for Android version/model) instead of scrolling the root list repeatedly.\n" +
+                "- Before sending messages/emails/posts or submitting orders/payments, call `request_confirmation` FIRST — never tap Send before approval.\n" +
                 "<!-- needs: phone_set_alarm --> - For alarms/timers/calendar, prefer `phone_set_alarm`/`phone_set_timer`/`phone_add_calendar_event` over manual UI tapping.\n" +
                 "- Close dismissible popups/ads (`×`/`跳过`); hand over blocking login walls or CAPTCHAs via `handle_obstacle`/`hand_to_user`. Read-only lookup tasks must not modify settings or copy to clipboard."
 
