@@ -430,13 +430,13 @@
     <string name="degrade_create_failed">Its own screen didn’t start</string>
     <string name="degrade_escaped">It moved to your screen</string>
     <string name="degrade_closed">The system closed that app</string>
-    <string name="degrade_no_picture">No picture from its screen</string>
+    <string name="degrade_no_picture">The virtual screen did not refresh</string>
     <string name="degrade_in_use">You’re using that app</string>
     <string name="degrade_in_use_is">It’s open on your screen, so it wasn’t taken. Ask again when you’re done.</string>
     <string name="degrade_stopped">The task stopped. Your screen wasn’t touched.</string>
     <string name="degrade_escaped_is">It left its own screen and is on yours now.</string>
     <string name="degrade_closed_is">The task can’t go on.</string>
-    <string name="degrade_no_picture_is">The task goes on, without a live picture.</string>
+    <string name="degrade_no_picture_is">You can retry in foreground mode.</string>
     <string name="notice_ok">OK</string>
     <string name="notice_close">Dismiss</string>
     <string name="notice_model">Model settings</string>
@@ -455,6 +455,9 @@
     <string name="run_ui_tool_committed">%1$s · done</string>
     <string name="run_ui_tool_uncertain">%1$s · sent, needs checking</string>
     <string name="run_ui_tool_refused">%1$s · refused, nothing done</string>
+    <string name="run_ui_tool_refresh_screen">%1$s · screen changed, needs a fresh look</string>
+    <string name="run_ui_tool_target_missing">%1$s · target not found</string>
+    <string name="run_ui_tool_failed">%1$s · could not complete</string>
     <string name="run_ui_tool_running">%1$s · running</string>
     <string name="run_ui_question">Waiting for your answer</string>
     <string name="run_ui_takeover">Needs you</string>

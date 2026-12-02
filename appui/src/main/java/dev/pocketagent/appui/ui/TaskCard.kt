@@ -518,5 +518,8 @@ internal fun toolLine(outcome: ToolOutcome): Int = when (outcome) {
     ToolOutcome.Committed -> R.string.run_ui_tool_committed
     ToolOutcome.Uncertain -> R.string.run_ui_tool_uncertain
     ToolOutcome.Refused -> R.string.run_ui_tool_refused
+    ToolOutcome.RefreshScreen -> R.string.run_ui_tool_refresh_screen
+    ToolOutcome.TargetMissing -> R.string.run_ui_tool_target_missing
+    ToolOutcome.Failed -> R.string.run_ui_tool_failed
     ToolOutcome.Running -> R.string.run_ui_tool_running
 }

@@ -431,13 +431,13 @@
     <string name="degrade_create_failed">虚拟屏没开成</string>
     <string name="degrade_escaped">它跑到你的屏幕上了</string>
     <string name="degrade_closed">系统关掉了那个 app</string>
-    <string name="degrade_no_picture">虚拟屏没有画面</string>
+    <string name="degrade_no_picture">虚拟屏画面无法刷新</string>
     <string name="degrade_in_use">你正在用这个 app</string>
     <string name="degrade_in_use_is">它在你的屏幕上开着，所以没有去抢。用完再说一声。</string>
     <string name="degrade_stopped">任务停下了，没有动你的屏幕。</string>
     <string name="degrade_escaped_is">它离开了虚拟屏，现在在你的屏幕上。</string>
     <string name="degrade_closed_is">任务没法接着做。</string>
-    <string name="degrade_no_picture_is">任务还在，但看不到实时画面。</string>
+    <string name="degrade_no_picture_is">可切换到主屏模式重试。</string>
     <string name="notice_ok">知道了</string>
     <string name="notice_close">关掉提示</string>
     <string name="notice_model">看模型设置</string>
@@ -456,6 +456,9 @@
     <string name="run_ui_tool_committed">%1$s · 已完成</string>
     <string name="run_ui_tool_uncertain">%1$s · 已发出，待核对</string>
     <string name="run_ui_tool_refused">%1$s · 已拒绝，没有执行</string>
+    <string name="run_ui_tool_refresh_screen">%1$s · 画面已过期，需要重新查看</string>
+    <string name="run_ui_tool_target_missing">%1$s · 没找到目标</string>
+    <string name="run_ui_tool_failed">%1$s · 未完成</string>
     <string name="run_ui_tool_running">%1$s · 执行中</string>
     <string name="run_ui_question">等你回答</string>
     <string name="run_ui_takeover">需要你处理</string>

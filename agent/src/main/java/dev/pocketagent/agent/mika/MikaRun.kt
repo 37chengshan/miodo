@@ -1203,7 +1203,13 @@ internal class MikaRun(
                         // stage differ from what was sent.
                         observeTrace.result(tool = e.tool, resultJson = e.resultJson)
                         totalActionWaitMs += e.durationMs
-                        val toolOutcome = outcomeOf(e)
+                        val resultObj = runCatching { org.json.JSONObject(e.resultJson) }.getOrNull()
+                        val toolOutcome = outcomeOf(resultObj)
+                        if (resultObj?.optBoolean("ok", true) == false) {
+                            val code = MikaToolFailure.logCode(resultObj.optString("error"))
+                            val cause = MikaToolFailure.logCode(resultObj.optString("cause"))
+                            logTiming("mika-tool-failed run=${options.runId} step=${e.step} error=$code cause=$cause")
+                        }
                         val callKey = e.callId ?: "${e.tool}#${e.step}"
                         val meta = pendingCalls.remove(callKey)
                         val cleanSummary = meta?.humanSummary?.takeIf { it.isNotBlank() } ?: ""
@@ -1217,7 +1223,6 @@ internal class MikaRun(
                         logTiming("mika-step run=${options.runId} step=${e.step} tool=${e.tool} llmMs=$totalLlmMs actionWaitMs=${e.durationMs} waitMs=${e.waitMs}")
                         // Advance the checklist ONLY from verified execution results and observed screen facts.
                         if (options.plan.isNotEmpty()) {
-                            val resultObj = runCatching { org.json.JSONObject(e.resultJson) }.getOrNull()
                             val effectKind = resultObj?.optJSONObject("effect")?.optString("kind")?.takeIf { it.isNotBlank() }
                             val screenText = extractScreenEvidence(resultObj)
                             val evidenceStep = StepEvidence(
@@ -1252,16 +1257,10 @@ internal class MikaRun(
     }
 
     /** A tool result's three-way outcome, from the gate's status rather than from the model's words. */
-    private fun outcomeOf(e: RunEvent.ToolResult): ToolOutcome {
-        val failed = runCatching { org.json.JSONObject(e.resultJson).optBoolean("ok", true).not() }.getOrDefault(false)
-        val code = runCatching { org.json.JSONObject(e.resultJson).optString("error") }.getOrDefault("")
-        return when {
-            // The host's own uncertainty markers, which are the ones a resume must reconcile.
-            code == "unknown_outcome" || code == "uncertain" -> ToolOutcome.Uncertain
-            failed -> ToolOutcome.Refused
-            else -> ToolOutcome.Committed
-        }
-    }
+    private fun outcomeOf(result: org.json.JSONObject?): ToolOutcome =
+        if (result?.optBoolean("ok", true) == false) {
+            MikaToolFailure.outcome(result.optString("error"), result.optString("cause"))
+        } else ToolOutcome.Committed
 
     private fun humanToolSummary(args: org.json.JSONObject?): String {
         if (args == null) return ""
@@ -1479,6 +1478,9 @@ internal class MikaRun(
     }
 
     private fun publishAction(action: GateScreenPort.GateAction) {
+        if (action.status == ActionStatus.NOT_DISPATCHED || action.status == ActionStatus.UNKNOWN) {
+            logTiming("mika-action-failed run=${options.runId} reason=${MikaToolFailure.logCode(action.code.orEmpty())}")
+        }
         publish(
             RunUiEvent.ToolCall(
                 runId = options.runId, seq = nextSeq(), atMs = action.atMs,
@@ -1487,7 +1489,7 @@ internal class MikaRun(
                 outcome = when (action.status) {
                     ActionStatus.COMPLETED, ActionStatus.DISPATCHED -> ToolOutcome.Committed
                     ActionStatus.UNKNOWN -> ToolOutcome.Uncertain
-                    ActionStatus.NOT_DISPATCHED -> ToolOutcome.Refused
+                    ActionStatus.NOT_DISPATCHED -> MikaToolFailure.outcome(action.code.orEmpty())
                 },
             ),
         )

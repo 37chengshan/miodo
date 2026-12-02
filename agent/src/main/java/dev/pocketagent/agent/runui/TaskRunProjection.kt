@@ -149,6 +149,10 @@ enum class ToolOutcome {
     /** Refused before anything was sent: zero input. */
     Refused,
 
+    RefreshScreen,
+    TargetMissing,
+    Failed,
+
     /** Still running. */
     Running,
 }

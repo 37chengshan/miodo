@@ -17,10 +17,12 @@ import dev.pocketagent.agent.StepState
 import dev.pocketagent.agent.runui.RunResult
 import dev.pocketagent.agent.runui.StepUiState
 import dev.pocketagent.agent.runui.TaskRunCard
+import dev.pocketagent.agent.runui.ToolOutcome
 import dev.pocketagent.appui.ui.ProcessView
 import dev.pocketagent.appui.ui.RunProcess
 import dev.pocketagent.appui.ui.Tint
 import dev.pocketagent.appui.ui.Tone
+import dev.pocketagent.appui.ui.toolLine
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
@@ -58,6 +60,19 @@ class RunProcessToolLineGateTest {
         )), running = false, over = true, open = true)
         compose.onNodeWithText(ctx.getString(R.string.run_ui_tool_committed, ctx.getString(R.string.tool_tap))).assertExists()
         assertEquals(0, compose.onAllNodesWithText("{", substring = true).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun theProcessNamesStaleScreensAndMissingTargetsSeparatelyFromSafetyRefusals() {
+        val outcomes = listOf(ToolOutcome.RefreshScreen, ToolOutcome.TargetMissing, ToolOutcome.Refused)
+        show(ProcessView(emptyList(), outcomes.mapIndexed { index, outcome ->
+            ProcessLog.Tool(toolLine(outcome), listOf("phone_tap"), index.toLong(), running = false)
+        }), running = false, over = true, open = true)
+
+        val tap = ctx.getString(R.string.tool_tap)
+        compose.onNodeWithText(ctx.getString(R.string.run_ui_tool_refresh_screen, tap)).assertExists()
+        compose.onNodeWithText(ctx.getString(R.string.run_ui_tool_target_missing, tap)).assertExists()
+        compose.onNodeWithText(ctx.getString(R.string.run_ui_tool_refused, tap)).assertExists()
     }
 
     /** U2 (11-29 walk): the model's "I moved on" is not proof; only a run that ended done turns its steps green. */
