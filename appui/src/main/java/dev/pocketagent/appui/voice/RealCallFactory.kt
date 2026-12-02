@@ -52,8 +52,9 @@ object RealCallFactory {
             asr = asr,
             tts = TtsInput(app, forCall = true),
             onUserSaid = { text ->
-                // What the user said *is* the task: the same path the text field uses.
-                session.send(text)
+                // What the user said *is* the task: the same path the text field uses. Noise and echo are not (U12).
+                val replies = session.rows.filterIsInstance<dev.pocketagent.agent.Row.Assistant>().takeLast(3).map { it.text }
+                if (!isCallNoise(text, replies)) session.send(text)
                 null
             },
         )

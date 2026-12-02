@@ -34,6 +34,10 @@ object LiveRequests { val open = MutableStateFlow(false) }
  * Coordinates M2's unified accessibility capsule host ([M0cService.capsuleHost]) between virtual-display
  * ([LiveOverlay]) and main-screen ([MainScreenBall]) observers so state transitions never overwrite each other.
  */
+/** A ball that only reports an ended task; the app itself shows that ending. */
+internal fun leavesWhenOwnerReturns(phase: CapsulePhase): Boolean =
+    phase == CapsulePhase.COMPLETED || phase == CapsulePhase.FAILED
+
 internal object CapsuleHostCoordinator {
     enum class Source { None, Virtual, Main }
 
@@ -128,6 +132,17 @@ internal object CapsuleHostCoordinator {
     }
 
     private const val FINISH_SHOWN_MS = 1_800L
+
+    /**
+     * U12 (vivo 12-01): the owner is back in the app, where the card already says how the task ended. A done / failed
+     * ball still out — the 1.8 s exit above is skipped once it was opened — must not sit on the home or call page.
+     * Only a finished ball: a running or waiting one belongs to its owner's rules.
+     */
+    fun ownerInApp() {
+        if (owner != Source.None) return
+        val host = M0cService.instance?.capsuleHost ?: return
+        if (leavesWhenOwnerReturns(host.state.value.phase)) host.hide()
+    }
 
     fun hide(source: Source) {
         if (owner != source && owner != Source.None) return

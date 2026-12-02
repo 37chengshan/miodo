@@ -52,6 +52,7 @@ class MainScreenBall(private val app: Context) {
     private var up = false
 
     fun bind(session: AgentSession, shown: StateFlow<Boolean>) {
+        MainScope().launch { shown.collect { inApp -> if (inApp) CapsuleHostCoordinator.ownerInApp() } }
         MainScope().launch {
             combine(session.state, session.screenStatus, shown, session.waitingForOwner) { ui, screen, inApp, owner ->
                 val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task
