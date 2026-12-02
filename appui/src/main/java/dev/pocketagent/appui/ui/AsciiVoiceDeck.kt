@@ -706,6 +706,7 @@ fun AsciiVoiceStage(
     minHeight: Dp = 186.dp,
     variant: VoiceWaveVariant = VoiceWaveVariant.Ascii,
     useCharcoalSurface: Boolean = true,
+    compact: Boolean = false,
 ) {
     val t = tint
     val reduce = rememberReducedMotion()
@@ -819,7 +820,7 @@ fun AsciiVoiceStage(
             val cols = (waveSpanW / cellW).toInt().coerceIn(36, 84)
             val maxRows = 11
             val maxWaveHeightPx = maxRows * cellH
-            val bottomPadPx = 4.dp.toPx()
+            val bottomPadPx = (if (compact) 10.dp else 4.dp).toPx()
             val baseY = h - bottomPadPx
 
             // Soft radial clearance around the bottom-right primary circular button so glyphs never collide under it,
@@ -896,7 +897,11 @@ fun AsciiVoiceStage(
                                     gChan,
                                     bChan,
                                 )
-                                glyphBuf[0] = AsciiScrambleDecoder.glyphForIntensity(baseIntensity, c, r, curTick)
+                                glyphBuf[0] = if (compact && rowsToDraw <= 2) {
+                                    '·'
+                                } else {
+                                    AsciiScrambleDecoder.glyphForIntensity(baseIntensity, c, r, curTick)
+                                }
                                 native.drawText(glyphBuf, 0, 1, xPx, yPx, textPaint)
                             }
                         }
@@ -1042,7 +1047,7 @@ fun AsciiVoiceStage(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = minHeight)
-                .padding(start = 20.dp, end = 14.dp, top = 18.dp, bottom = 14.dp),
+                .padding(start = 20.dp, end = 14.dp, top = if (compact) 12.dp else 18.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1082,7 +1087,7 @@ fun AsciiVoiceStage(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(top = 44.dp),
+                    .padding(top = if (compact) 12.dp else 44.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
                 if (leadingAction != null) {

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
@@ -182,7 +183,7 @@ class VoiceHoldController(
         onError: (String) -> Unit = {},
         overrideOutcome: VoiceSwipeOutcome? = null,
     ) {
-        if (!active) return
+        if (!active || transcribing) return
         val duration = (clock() - startedAtMs).coerceAtLeast(elapsedMs)
         val chosenOutcome = overrideOutcome ?: outcome
         val preview = liveTranscript
@@ -404,12 +405,59 @@ object VoiceHoldOverlay {
                 .padding(horizontal = Space.l, vertical = Space.x3),
             contentAlignment = Alignment.BottomCenter,
         ) {
+            val scale by animateFloatAsState(
+                if (outcome == VoiceSwipeOutcome.SendRight || outcome == VoiceSwipeOutcome.CancelLeft) 1.02f else 1f,
+                Physics.pop(),
+                label = "vh-scale",
+            )
+            val hintRes = when (outcome) {
+                VoiceSwipeOutcome.SendRight -> R.string.voice_hold_hint_send
+                VoiceSwipeOutcome.CancelLeft -> R.string.voice_hold_hint_cancel
+                else -> R.string.voice_hold_hint_draft
+            }
+            val sec = (elapsedMs / 1000L).toInt().coerceAtLeast(0)
+            val stageShape = RoundedCornerShape(VoiceStagePalette.CardCorner)
             Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(Space.m),
+                Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { scaleX = scale; scaleY = scale }
+                    .clip(stageShape)
+                    .background(VoiceStagePalette.CardBackground)
+                    .border(1.dp, borderTint, stageShape)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
             ) {
+                AsciiVoiceStage(
+                    mode = if (transcribing) AsciiStageMode.Thinking else AsciiStageMode.Listening,
+                    level = { amplitude },
+                    text = liveTranscript,
+                    placeholder = if (transcribing) "" else stringResource(hintRes),
+                    statusBadge = {
+                        VoiceStageBadge(
+                            dotColor = waveInk,
+                            text = if (transcribing) {
+                                stringResource(R.string.voice_hold_transcribing)
+                            } else {
+                                "%d:%02d".format(sec / 60, sec % 60)
+                            },
+                            pulsing = true,
+                        )
+                    },
+                    trailingAction = {
+                        VoiceStageMorphButton(
+                            buttonMode = if (transcribing) VoiceMorphButtonMode.Thinking else VoiceMorphButtonMode.Stop,
+                            label = stringResource(R.string.voice_bar_stop),
+                            onClick = { onRelease(VoiceSwipeOutcome.KeepToInput, liveTranscript) },
+                            enabled = !transcribing,
+                        )
+                    },
+                    waveTintOverride = waveInk,
+                    minHeight = 118.dp,
+                    variant = variant,
+                    useCharcoalSurface = false,
+                    compact = true,
+                )
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = Space.s),
+                    Modifier.fillMaxWidth().padding(start = Space.l, end = Space.l, bottom = Space.l),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -419,7 +467,7 @@ object VoiceHoldOverlay {
                         active = outcome == VoiceSwipeOutcome.CancelLeft,
                         activeBg = t.red,
                         reduce = reduce,
-                        modifier = Modifier.testTag("voice_hold_cancel_zone").clickable(role = Role.Button) {
+                        modifier = Modifier.testTag("voice_hold_cancel_zone").clickable(enabled = !transcribing, role = Role.Button) {
                             onRelease(VoiceSwipeOutcome.CancelLeft, liveTranscript)
                         },
                     )
@@ -429,60 +477,9 @@ object VoiceHoldOverlay {
                         active = outcome == VoiceSwipeOutcome.SendRight,
                         activeBg = t.blue,
                         reduce = reduce,
-                        modifier = Modifier.testTag("voice_hold_send_zone").clickable(role = Role.Button) {
+                        modifier = Modifier.testTag("voice_hold_send_zone").clickable(enabled = !transcribing, role = Role.Button) {
                             onRelease(VoiceSwipeOutcome.SendRight, liveTranscript)
                         },
-                    )
-                }
-
-                val scale by animateFloatAsState(
-                    if (outcome == VoiceSwipeOutcome.SendRight || outcome == VoiceSwipeOutcome.CancelLeft) 1.02f else 1f,
-                    Physics.pop(),
-                    label = "vh-scale",
-                )
-                val hintRes = when (outcome) {
-                    VoiceSwipeOutcome.SendRight -> R.string.voice_hold_hint_send
-                    VoiceSwipeOutcome.CancelLeft -> R.string.voice_hold_hint_cancel
-                    else -> R.string.voice_hold_hint_draft
-                }
-                val sec = (elapsedMs / 1000L).toInt().coerceAtLeast(0)
-                val stageShape = RoundedCornerShape(VoiceStagePalette.CardCorner)
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer { scaleX = scale; scaleY = scale }
-                        .clip(stageShape)
-                        .border(1.dp, borderTint, stageShape)
-                        .semantics { liveRegion = LiveRegionMode.Polite },
-                ) {
-                    AsciiVoiceStage(
-                        mode = if (transcribing) AsciiStageMode.Thinking else AsciiStageMode.Listening,
-                        level = { amplitude },
-                        text = liveTranscript,
-                        placeholder = stringResource(hintRes),
-                        statusBadge = {
-                            VoiceStageBadge(
-                                dotColor = waveInk,
-                                text = if (transcribing) {
-                                    stringResource(R.string.voice_stage_thinking)
-                                } else {
-                                    "%d:%02d".format(sec / 60, sec % 60)
-                                },
-                                pulsing = true,
-                            )
-                        },
-                        trailingAction = {
-                            VoiceStageMorphButton(
-                                buttonMode = if (transcribing) VoiceMorphButtonMode.Thinking else VoiceMorphButtonMode.Stop,
-                                label = stringResource(R.string.voice_hold_send),
-                                onClick = { onRelease(VoiceSwipeOutcome.SendRight, liveTranscript) },
-                                enabled = !transcribing,
-                            )
-                        },
-                        waveTintOverride = waveInk,
-                        minHeight = 180.dp,
-                        variant = variant,
-                        useCharcoalSurface = true,
                     )
                 }
             }
@@ -506,6 +503,7 @@ private fun HoldZonePill(
     Row(
         modifier
             .graphicsLayer { scaleX = scale; scaleY = scale }
+            .heightIn(min = 48.dp)
             .clip(CircleShape)
             .background(bg)
             .border(0.5.dp, t.line.copy(alpha = 0.5f), CircleShape)
