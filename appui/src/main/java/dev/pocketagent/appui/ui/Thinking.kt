@@ -101,6 +101,24 @@ internal object ThinkText {
 
     /** Whole seconds, at least 1: a reply that took 0.4 s did not think for "0 seconds". */
     fun seconds(fromMs: Long, toMs: Long): Int = (((toMs - fromMs).coerceAtLeast(0) + 500) / 1000).toInt().coerceAtLeast(1)
+
+    private val quoted = Regex("\"[^\"]*\"|“[^”]*”|「[^」]*」|『[^』]*』|\\([^)]*\\)|（[^）]*）|`[^`]*`")
+    private val cjk = Regex("[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}\\p{IsHangul}]")
+    private val latinWord = Regex("[A-Za-z]+")
+
+    /**
+     * S5 (12-01): the reasoning is mostly not in [language], the app's ("zh", "en"…): CJK characters against Latin
+     * words, so "点击 Display & touch。" is Chinese; quoted or bracketed names do not count. Too little text is not foreign.
+     */
+    fun foreign(text: String, language: String): Boolean {
+        val s = quoted.replace(text, " ")
+        val c = cjk.findAll(s).count()
+        val w = latinWord.findAll(s).count()
+        if (c + w < 4) return false
+        return if (language in CJK_APP) w > c else c > w
+    }
+
+    private val CJK_APP = setOf("zh", "ja", "ko")
 }
 
 /**
@@ -163,7 +181,9 @@ fun ThoughtRow(
                 .then(if (canOpen) Modifier.clip(shape).clickable(role = Role.Button, onClickLabel = if (panel) hiddenLabel else shownLabel) { userExpansion = !panel } else Modifier)
                 // The state, said as a state (it read "收起思考过程", an action, while the row was folded).
                 .semantics { if (canOpen) stateDescription = if (panel) openState else closedState }
-                .heightIn(min = if (canOpen) 48.dp else 36.dp).padding(horizontal = 4.dp),
+                // U1 (tt 11-30): one height whether or not there is reasoning to open — the first sentence used to grow
+                // the row by 12dp and push the card under it down.
+                .heightIn(min = 48.dp).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val style = TextStyle(color = t.secondaryLabel, fontSize = IosType.subheadline, fontFeatureSettings = "tnum")

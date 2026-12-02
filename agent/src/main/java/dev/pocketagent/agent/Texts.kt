@@ -35,7 +35,6 @@ enum class TextKey {
      */
     PlanReadyApp,
     /** "Approved automatically: to %1$s" — hands-off approved a step nobody was asked about. */
-    AutoApproved,
     /**
      * "I don't work inside %1$s: banking, payment and password apps are off limits."
      *
@@ -175,6 +174,7 @@ enum class TextKey {
      */
     PopupClosed,
     ReasonEngine,
+    ReasonInternal,
     ReasonUncertain,
     /** "I could not read the screen of %1$s." */
     ReasonNoView,
@@ -187,6 +187,9 @@ enum class TextKey {
 
     /** H8/H18: the app's process is gone (no application window on the task's display). Names the app. */
     ReasonAppClosed,
+
+    /** Repeated launch failures or startup crashes prevented the target app from opening. Names the app. */
+    ReasonAppLaunchFailed,
 
     /** H8/H18, V-17: a window with zero nodes, or taps on an unchanged empty screen. Names the app. */
     ReasonEmptyTree,

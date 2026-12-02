@@ -230,8 +230,11 @@ class SecretStore(
         /** The chat/planner model key. */
         const val LLM = "llm"
 
-        /** Reserved for speech recognition. */
+        /** Reserved for speech recognition (and DeepSeek search fallback when [SEARCH] is unset). */
         const val ASR = "asr"
+
+        /** Dedicated DeepSeek web search API key (falls back to [ASR] when unset). */
+        const val SEARCH = "search"
 
         const val PREFS = "pocket_agent_secrets"
 

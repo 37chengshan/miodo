@@ -230,6 +230,12 @@ interface AgentSession {
      * Returns true when a resumable run was found and dispatched.
      */
     fun resumeRun(runId: String): Boolean = false
+
+    /**
+     * U25 (12-02): whether [runId] has a checkpoint that can be continued. The card offers its continue action only
+     * then; without one (a missing app, a run that never started) the only honest next step is starting over.
+     */
+    fun canResumeRun(runId: String): Boolean = false
 }
 
 /** F10: phase of a slow/reconnecting LLM network stream. */

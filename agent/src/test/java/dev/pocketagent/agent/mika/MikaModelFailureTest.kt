@@ -117,7 +117,7 @@ class MikaModelFailureTest {
     @Test
     fun aFiveHundredIsModelServer() {
         val (ending, model) = run(ModelError.Server(503))
-        assertEquals("a 5xx gets one retry", 2, model.calls)
+        assertEquals("a 5xx follows Mika RetryPolicy(maxRetries = 3) -> 4 total attempts", 4, model.calls)
         assertEquals(FailureCode.ModelServer, (ending.status as MikaTaskState.Failed).code)
         val back = handback(ending)
         assertEquals(LoopHandback.MODEL_SERVER, back.reason)
@@ -127,7 +127,7 @@ class MikaModelFailureTest {
     @Test
     fun aTimeoutIsModelUnreachableAndStopsAfterOneRetry() {
         val (ending, model) = run(ModelError.Network())
-        assertEquals("one transient failure retries exactly once", 2, model.calls)
+        assertEquals("transient network failures follow Mika RetryPolicy(maxRetries = 3) -> 4 total attempts", 4, model.calls)
         assertEquals(FailureCode.ModelUnreachable, (ending.status as MikaTaskState.Failed).code)
         val back = handback(ending)
         assertEquals(LoopHandback.MODEL_UNREACHABLE, back.reason)

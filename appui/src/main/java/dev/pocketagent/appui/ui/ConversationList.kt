@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,6 +31,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -130,6 +132,8 @@ internal fun Conversation(
     stallState: dev.pocketagent.agent.NetworkStallState? = null,
     /** Trigger resume of an interrupted/failed run by runId. */
     onResumeRun: ((String) -> Unit)? = null,
+    /** U25: whether that run has a checkpoint; without one the card shows "重来" alone. */
+    canResume: ((String) -> Boolean)? = null,
     /** Trigger restarting a failed/stopped task from its prompt. */
     onRestartTask: ((Row.Task) -> Unit)? = null,
 ) {
@@ -158,17 +162,30 @@ internal fun Conversation(
         }
     }
     val atBottom by remember { derivedStateOf { !list.canScrollForward } }
+    // U4 (tt 11-30): following a turn scrolls no further than its first row (the owner's message) at the top. The
+    // reply grows below it instead of pushing the card and the answer's head under the top bar and the mascot (no
+    // veil there, by design). A turn that still fits is followed to the end as before (the list stops at its end);
+    // once the owner has scrolled past that row themselves, following goes on to the end.
+    fun followTarget(): Int {
+        val start = shown.indexOfLast { it is Row.User }
+        if (start < 0) return shown.size
+        val passed = list.firstVisibleItemIndex > start ||
+            (list.firstVisibleItemIndex == start && list.firstVisibleItemScrollOffset > 0)
+        return if (passed) shown.size else start
+    }
     var unseen by remember { mutableStateOf(false) }
     val dragged by list.interactionSource.collectIsDraggedAsState()
     LaunchedEffect(atBottom, dragged) {
         when {
-            atBottom -> { unseen = false; wasAtBottom = true }
+            // Check dragged first so the very first frame of dragging upward from the bottom marks
+            // wasAtBottom = false instead of hitting `atBottom` and fighting the user's scroll.
             dragged -> wasAtBottom = false
-            wasAtBottom && shown.isNotEmpty() && !list.isScrollInProgress -> list.animateScrollToItem(shown.size)
+            atBottom -> { unseen = false; wasAtBottom = true }
+            wasAtBottom && shown.isNotEmpty() && !list.isScrollInProgress -> list.animateScrollToItem(followTarget())
         }
     }
     val stickToBottom = wasAtBottom
-    LaunchedEffect(bottomPad) { if (stickToBottom && shown.isNotEmpty()) list.scrollToItem(shown.size) }
+    LaunchedEffect(bottomPad) { if (stickToBottom && shown.isNotEmpty()) list.scrollToItem(followTarget()) }
     val lastUserId = rows.lastOrNull { it is Row.User }?.id
     var seenUserId by remember { mutableStateOf(lastUserId) }
     var justSent by remember { mutableStateOf(false) }
@@ -181,7 +198,7 @@ internal fun Conversation(
         justSent = sent
         if (shown.isEmpty()) return@LaunchedEffect
         if (batch && !sent) { list.scrollToItem(shown.size); wasAtBottom = true; return@LaunchedEffect }
-        if (sent || wasAtBottom) list.animateScrollToItem(shown.size) else unseen = true
+        if (sent || wasAtBottom) list.animateScrollToItem(followTarget()) else unseen = true
     }
     val liveLen = (rows.lastOrNull { it is Row.Thought } as? Row.Thought)?.takeIf { it.endedAt == null }?.text?.length
     val liveActivity = (rows.lastOrNull { it is Row.Task } as? Row.Task)?.activity?.lastOrNull()?.id
@@ -190,7 +207,7 @@ internal fun Conversation(
         val hasDelta = liveLen != null || liveActivity != null || lastAssistantLen != null
         if (shouldAutoScrollOnStreamDelta(hasDelta, shown.isNotEmpty(), justSent, wasAtBottom)) {
             justSent = false
-            list.animateScrollToItem(shown.size)
+            list.animateScrollToItem(followTarget())
         }
     }
     Box(Modifier.fillMaxSize()) {
@@ -199,9 +216,11 @@ internal fun Conversation(
         // U3: a run waiting on the owner (a question, a takeover, an approval) — nothing is thinking meanwhile.
         val ownerWait = shown.any { it is Row.Task && projectedState(it, taskRuns[it.id]).let { s ->
             s == dev.pocketagent.agent.TaskState.NeedsYou || s == dev.pocketagent.agent.TaskState.YourTurn } }
-        val statusTop = WindowInsets.statusBars.getTop(LocalDensity.current).toFloat()
-        LazyColumn(
-            Modifier.fillMaxSize()
+        val t = tint
+        val density = LocalDensity.current
+        val statusTop = WindowInsets.statusBars.getTop(density).toFloat()
+        val fadeStripModifier = if (t.dark) {
+            Modifier
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
@@ -218,7 +237,14 @@ internal fun Conversation(
                         ),
                         blendMode = BlendMode.DstIn,
                     )
-                },
+                }
+        } else {
+            // Light mode sits on a solid `t.page` backdrop, so a thin top strip gradient gives the exact
+            // same status-bar fade without allocating a full-screen offscreen FBO on every scroll frame.
+            Modifier
+        }
+        LazyColumn(
+            Modifier.fillMaxSize().then(fadeStripModifier),
             state = list,
             contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = Space.l, end = Space.l),
         ) {
@@ -237,7 +263,9 @@ internal fun Conversation(
                         .animateItem(
                             fadeInSpec = null,
                             fadeOutSpec = null,
-                            placementSpec = if (reduce) null else spring(0.86f, THREAD_STIFFNESS, IntOffset.VisibilityThreshold),
+                            // Critically damped (ζ = 1) so expanding/collapsing a task card glides
+                            // subsequent rows into place without overshoot bounce.
+                            placementSpec = if (reduce) null else spring(1f, THREAD_STIFFNESS, IntOffset.VisibilityThreshold),
                         )
                         .padding(top = gap),
                 ) {
@@ -305,6 +333,7 @@ internal fun Conversation(
                                 fresh = row.id in fresh,
                                 projected = taskRuns[row.id],
                                 onResumeRun = onResumeRun,
+                                canResume = canResume,
                                 onRestartTask = onRestartTask,
                             )
                         }
@@ -322,6 +351,29 @@ internal fun Conversation(
                 }
             }
         }
+        if (!t.dark) {
+            val stripDp = with(density) { statusTop.toDp() } + Space.l
+            val pageBg = t.page
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(stripDp)
+                    .drawBehind {
+                        val bar = size.height.coerceAtLeast(1f)
+                        val stop = (statusTop / bar).coerceIn(0f, 0.95f)
+                        drawRect(
+                            Brush.verticalGradient(
+                                0f to pageBg,
+                                stop to pageBg,
+                                1f to Color.Transparent,
+                                startY = 0f,
+                                endY = bar,
+                            ),
+                        )
+                    },
+            )
+        }
         val away = !atBottom && shown.isNotEmpty()
         LaunchedEffect(away, unseen) {
             jump.value = if (away) Jump(unseen) { scope.launch { list.animateScrollToItem(shown.size) } } else null
@@ -335,7 +387,7 @@ internal fun Conversation(
  * a wait said as a wait — then "思考了 Ns ›" over everything it reasoned, plan thought included.
  */
 @Composable
-private fun TaskStatusLine(
+internal fun TaskStatusLine(
     task: Row.Task,
     projected: TaskRunCard?,
     lead: Row.Thought?,
@@ -364,25 +416,38 @@ private fun TaskStatusLine(
             dev.pocketagent.agent.ResourcesTexts(ctx).text(dev.pocketagent.agent.TextKey.WaitModelSlow, task.app)
         }
     }
-    val hasRunningCardStep = view.steps.any { it.state == dev.pocketagent.agent.StepState.Current }
+    // S5 (12-01): the model still reasons in English on some turns (13 of 21 in Chinese after the prompt fix). Live, a
+    // thought not in the app's language says the step under way instead; its text stays under "thought for".
+    val appLanguage = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language
+    val foreign = thought != null && ThinkText.foreign(thought.text, appLanguage)
     val label = when {
         waits -> androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.needs_you)
         stallText != null -> stallText
-        thought != null -> null
-        // Avoid duplicating the current step shimmer & elapsed clock that the expanded TaskCard's StepRail already shows.
-        live && hasRunningCardStep -> null
+        thought != null && !foreign -> null
+        // U1 (tt 11-30): the line stays up for the whole run and says the step under way while the model acts.
+        // Returning nothing here took the line away every turn and the card under it jumped a row each time.
+        live -> view.steps.firstOrNull { it.state == dev.pocketagent.agent.StepState.Current }?.text
         else -> null
     }
     val reasoning = (listOfNotNull(lead?.text) + view.log.filterIsInstance<ProcessLog.Thought>().map { it.text })
         .filter { it.isNotBlank() }.joinToString("\n\n")
-    // Suppress duplicate line when TaskCard is running and already displays StepRail without live thought or stall notice.
-    if (live && !waits && stallText == null && thought == null && hasRunningCardStep) return
-    val end = if (live) null else (projected?.endedAtMs ?: task.endedAt ?: start)
     val mode = when {
         waits || stallText != null -> DotMode.Waiting
+        thought != null -> DotMode.Thinking
         label != null -> DotMode.Working
         else -> DotMode.Thinking
     }
-    val timed = !waits && stallText == null
-    ThoughtRow(if (live) thought?.text.orEmpty() else reasoning, start, end, timed = timed, liveLabel = label, liveMode = mode)
+    if (live) {
+        // Live: a thought counts from its own start; a step or a wait says no seconds.
+        ThoughtRow(thought?.text.orEmpty(), thought?.startedAt ?: start, null, timed = thought != null || label == null, liveLabel = label, liveMode = mode)
+    } else {
+        // U9 (tt 11-30): "thought for" is the time really spent thinking — the plan thought and each turn's — not the
+        // whole run (it said 653 s for a run that thought for a fraction of that). Unknown: the line names no time.
+        val leadMs = lead?.let { l -> l.endedAt?.let { (it - l.startedAt).coerceAtLeast(0) } }
+        val thinkMs = listOfNotNull(leadMs, view.thinkMs).takeIf { it.isNotEmpty() }?.sum()
+        // U20 (12-02): with reasoning_effort=none a run has no reasoning and no thinking time. The ended line then said
+        // "Thinking" next to the still ball and read as a thinking ball that had frozen. Nothing to say, no line.
+        if (reasoning.isBlank() && thinkMs == null) return
+        ThoughtRow(reasoning, 0L, thinkMs ?: 0L, timed = thinkMs != null)
+    }
 }

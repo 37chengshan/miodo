@@ -140,6 +140,8 @@ class FakeAgentSession(
         return true
     }
 
+    override fun canResumeRun(runId: String): Boolean = runId.isNotBlank()
+
     /** Mirrors the production shape: a no ends the task, a yes records that it draws on the main screen. */
     override fun answerDegrade(allowMain: Boolean) {
         val notice = degraded.value ?: return

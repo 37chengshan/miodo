@@ -55,4 +55,70 @@ object LiveFrameDecoder {
         if (scaled !== decoded) decoded.recycle()
         return scaled
     }
+
+    /**
+     * U18: detects blank or solid-colour virtual-display screens (e.g. Android's empty
+     * `SecondaryDisplayLauncher` `#EAEBF2` background before the target app renders, or an
+     * unpainted black surface).
+     *
+     * Samples a 10×16 grid inside the central 90%×84% body (skipping status/nav bar fringes)
+     * and checks whether at least 98% of sampled pixels sit within ±14 RGB of the dominant
+     * colour. Tiny synthetic test bitmaps (<24 px on either edge) are never treated as blank.
+     */
+    fun isBlankScreen(bitmap: Bitmap): Boolean {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 24 || h < 24) return false
+
+        val cols = 10
+        val rows = 16
+        val xStart = (w * 0.05f).toInt().coerceAtLeast(0)
+        val xEnd = (w * 0.95f).toInt().coerceAtMost(w - 1)
+        val yStart = (h * 0.08f).toInt().coerceAtLeast(0)
+        val yEnd = (h * 0.92f).toInt().coerceAtMost(h - 1)
+        if (xEnd <= xStart || yEnd <= yStart) return false
+
+        val samples = IntArray(cols * rows)
+        val bucketCounts = HashMap<Int, Int>(16)
+        var dominantBucket = 0
+        var dominantCount = 0
+        var dominantPixel = 0
+        var idx = 0
+
+        for (r in 0 until rows) {
+            val y = yStart + (yEnd - yStart) * r / (rows - 1)
+            for (c in 0 until cols) {
+                val x = xStart + (xEnd - xStart) * c / (cols - 1)
+                val px = bitmap.getPixel(x, y)
+                samples[idx++] = px
+                val bucket = (((px ushr 16) and 0xF0) shl 4) or
+                    ((px ushr 8) and 0xF0) or
+                    ((px and 0xF0) ushr 4)
+                val next = (bucketCounts[bucket] ?: 0) + 1
+                bucketCounts[bucket] = next
+                if (next > dominantCount) {
+                    dominantCount = next
+                    dominantBucket = bucket
+                    dominantPixel = px
+                }
+            }
+        }
+        if (idx == 0) return false
+
+        val refR = (dominantPixel ushr 16) and 0xFF
+        val refG = (dominantPixel ushr 8) and 0xFF
+        val refB = dominantPixel and 0xFF
+        var varied = 0
+        for (i in 0 until idx) {
+            val px = samples[i]
+            val dr = kotlin.math.abs(((px ushr 16) and 0xFF) - refR)
+            val dg = kotlin.math.abs(((px ushr 8) and 0xFF) - refG)
+            val db = kotlin.math.abs((px and 0xFF) - refB)
+            if (dr > 14 || dg > 14 || db > 14) {
+                varied++
+            }
+        }
+        // Less than 2% non-background pixels across the main screen area means no app content has rendered yet.
+        return varied * 100 < idx * 2 && dominantBucket >= 0
+    }
 }

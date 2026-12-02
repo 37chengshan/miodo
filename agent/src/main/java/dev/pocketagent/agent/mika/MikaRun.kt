@@ -296,6 +296,12 @@ internal class MikaRun(
         val onRunRecordCaptured: ((dev.pocketagent.engine.RunRecord, dev.pocketagent.engine.Grounding.Record?, Int) -> Unit)? = null,
         /** F11: optional IntentGate judge model for single-entry discussion vs action routing. */
         val intentJudge: com.wangzan101.mika.core.model.ChatModel? = null,
+        /** B6: keyless web search backend exposing Mika's `web_search` tool for live benchmark/spec lookups. */
+        val webSearch: com.wangzan101.mika.core.search.WebSearch? = null,
+        /** True when the host's upfront launch of [pkg] failed or crashed before entering the loop. */
+        val initialLaunchFailed: Boolean = false,
+        /** Optional pre-resolved uninstalled target app `(pkg, displayName)` from the user sentence. */
+        val missingTargetApp: Pair<String, String>? = null,
     )
 
     /** What a finished run tells the session. [status] is the loop's own ending, not a sentence. */
@@ -438,6 +444,11 @@ internal class MikaRun(
         )
     }
 
+    private fun closeThought(atMs: Long) {
+        val text = synchronized(thoughtBuffer) { thoughtBuffer.toString().also { thoughtBuffer.setLength(0) } }
+        if (text.isNotEmpty()) publish(RunUiEvent.Thought(runId = options.runId, seq = nextSeq(), atMs = atMs, text = text, done = true))
+    }
+
     private fun logTiming(line: String) {
         DisplayPlanningView.logger(line)
         options.onStageTimingLog?.let { cb -> runCatching { cb(line) } }
@@ -532,6 +543,7 @@ internal class MikaRun(
                         } else {
                             bindPixels(next)
                             boundEngine = next
+                            guard.updatePackage(pkg)
                             holder[0]?.rebind(next, pkg)
                             DisplayPlanningView.logger("mika-launch rebind pkg=$pkg engine=ok")
                             true
@@ -556,6 +568,7 @@ internal class MikaRun(
             defaultSmsPackage = options.defaultSmsPackage,
             dismissPopups = true,
             onSafeFrame = { safeFrameCount++ },
+            initialLaunchFailedPkg = options.pkg.takeIf { options.initialLaunchFailed && it.isNotBlank() },
         )
         holder[0] = port
         return port
@@ -598,8 +611,10 @@ internal class MikaRun(
         }
         // D6/C1: the model-facing port is the gated V-28 action plus the AlarmManager readback; the run's own port
         // stays raw for Stop and the observation guards. C4: the sandbox port comes from the session's options.
-        val toolScreen: com.wangzan101.mika.core.uistate.ScreenPort =
-            options.readNextAlarm?.let { read -> AlarmReadbackPort(port, read) } ?: port
+        val toolScreen: com.wangzan101.mika.core.uistate.ScreenPort = TimedScreenPort(
+            options.readNextAlarm?.let { read -> AlarmReadbackPort(port, read) } ?: port,
+            log = { DisplayPlanningView.logger(it) },
+        )
         // D6/C3: the browser App route rides the same one chain; the open callback is the host's task-display launch
         // (not SystemIntent.OpenLink), and the URLs the browser really showed are recorded from its URL bar.
         val browserActions = options.browserOpen?.let { open ->
@@ -639,11 +654,30 @@ internal class MikaRun(
             ?: dev.pocketagent.agent.mika.capabilities.defaultBundledCatalog(options.personalSkills)
         val resolvedKnowledge = options.knowledge
             ?: com.wangzan101.mika.core.knowledge.KnowledgeStore(
-                com.wangzan101.mika.core.knowledge.KnowledgeStore.loadBundled(),
+                dev.pocketagent.agent.mika.capabilities.MikaExtraKnowledge.withHostEntries(
+                    com.wangzan101.mika.core.knowledge.KnowledgeStore.loadBundled(),
+                ),
             )
-        val effectiveDisabledTools = options.disabledTools + "spawn_agent"
         val resolvedVisionService = options.vision
-        val resolvedVisionEnabled = options.visionEnabled && resolvedVisionService != null
+        val resolvedVisionEnabled = options.visionEnabled && options.capabilities.vision
+        val effectiveDisabledTools = buildSet {
+            addAll(options.disabledTools)
+            add("spawn_agent")
+            // A text-only main model cannot view screenshots; withhold `phone_screenshot` so it does not spend a turn
+            // calling it and getting `save_path_required` when the folder-only sandbox adapter is attached.
+            if (!resolvedVisionEnabled) {
+                add("phone_screenshot")
+                if (resolvedVisionService == null) {
+                    add("view_image")
+                }
+            }
+            // The host's folder-only sandbox adapter does not back Linux shell commands (`exitCode = 126`) or export.
+            if (options.sandbox is dev.pocketagent.agent.mika.capabilities.MikaSandboxPortAdapter) {
+                add("run_command")
+                add("run_bundled_script")
+                add("share_file")
+            }
+        }
         val tools = toolDispatcher(
             dispatchScreen,
             visionEnabled = resolvedVisionEnabled,
@@ -656,6 +690,7 @@ internal class MikaRun(
             memory = options.memoryStore,
             personalSkills = options.personalSkills,
             runRecords = options.runRecords,
+            webSearch = options.webSearch,
         )
         // C5: one learning sink per run over the session's route store, composed with the card/evidence bridge so
         // both see the same events. The matcher is only built for a replay-enabled run; record-only runs do not
@@ -706,15 +741,28 @@ internal class MikaRun(
             visionModel = null,
             ops = dev.pocketagent.agent.mika.capabilities.AndroidImageOps,
         )
+        val installedForMissing = options.listApps().ifEmpty { options.installedApps }
+            .map { (pkg, label) -> dev.pocketagent.agent.knowledge.AppNameResolver.InstalledApp(pkg, label) }
+        val missingTarget = options.missingTargetApp ?: if (options.pkg.isBlank() && installedForMissing.isNotEmpty()) {
+            dev.pocketagent.agent.knowledge.AppNameResolver.resolveMissingFromSentence(
+                sentence = options.goal,
+                installed = installedForMissing,
+            )
+        } else {
+            null
+        }
         val loop = AgentLoop(
             model = options.model,
             tools = tools,
-            basePrompt = basePromptWithApps(),
+            basePrompt = basePromptWithApps(missingTarget),
             knowledge = resolvedKnowledge,
             skills = resolvedSkills,
             memory = options.memoryStore,
             verifier = resolvedVerifier,
             streamReplies = true,
+            // tt 11-30: Mika's own product path runs with this off (TaskRun.kt). On, every answer after a tap paid a
+            // second model call (41 s on the emulator) whose JSON verdict streamed into the chat as a bubble.
+            reviewFinalAnswer = false,
             intentJudge = options.intentJudge,
             beforeAccept = { smsDraft?.check() ?: com.wangzan101.mika.core.agent.BeforeAccept.Accept },
             // A step budget is the host's, not the loop's default: a screen loop that never ends is a run the owner
@@ -723,9 +771,9 @@ internal class MikaRun(
             sink = runSink,
             // C5: a replay-enabled run gets the matcher; `flags.replay` also makes the loop capture route targets.
             routes = routes,
-            // A single transient failure (a network timeout, one 5xx) gets one retry; a provider that keeps failing
-            // must not spend the task's whole wall budget on backoff. Non-transient answers are not retried (RetryPolicy.transient).
-            retry = RetryPolicy(maxRetries = 1),
+            // Align with upstream Mika RetryPolicy (3 exponential-backoff retries with jitter), bounded by a 45s
+            // per-task wait cap so transient network drops or slow TTFB spikes recover cleanly without stalling runs.
+            retry = RetryPolicy(maxRetries = 3, baseMs = 1_000L, maxBackoffMs = 6_000L, taskWaitBudgetMs = 45_000L),
             flags = options.flags,
             clock = options.clock,
             // C4/C6: the same installed list the old planner puts in its prompt, for Mika's knowledge matching and
@@ -776,16 +824,29 @@ internal class MikaRun(
                     ),
                     inbox,
                 )
+                // Unify missing-app endings: if the task targeted an app that is not installed and never interacted
+                // with any installed app, a plain-text reply (forgetting to call end_not_done) still ends as Failed
+                // with the model's clear explanation rather than falsely succeeding as Done.
+                val normalized = if (result is MikaTaskState.Succeeded &&
+                    (port.lastUnresolvedNotInstalledPkg != null || missingTarget != null) &&
+                    !port.anyAppInteractionSucceeded
+                ) {
+                    val fallbackReason = missingTarget?.let { "${it.second} (${it.first}) is not installed on this phone" }
+                        ?: "Target app (${port.lastUnresolvedNotInstalledPkg}) is not installed on this phone"
+                    MikaTaskState.Failed(result.answer.trim().ifBlank { fallbackReason }, FailKind.GaveUp)
+                } else {
+                    result
+                }
                 // Mika's last-step conclusion deliberately skips beforeAccept; it still cannot turn a missing
                 // persisted SMS draft into Done when its step budget is exhausted.
-                val receipt = if (result is MikaTaskState.Succeeded) {
-                    sendSettlement.verdict(LoopResult.Done(result.answer), options.expectsSend)
+                val receipt = if (normalized is MikaTaskState.Succeeded) {
+                    sendSettlement.verdict(LoopResult.Done(normalized.answer), options.expectsSend)
                 } else null
-                if (result is MikaTaskState.Succeeded && smsDraft?.check() is com.wangzan101.mika.core.agent.BeforeAccept.Continue) {
+                if (normalized is MikaTaskState.Succeeded && smsDraft?.check() is com.wangzan101.mika.core.agent.BeforeAccept.Continue) {
                     MikaTaskState.Failed("sms_draft_not_saved", FailKind.Guard)
                 } else if (receipt is LoopResult.HandedBack) {
                     MikaTaskState.Failed(receipt.detail ?: SendSettled.UNCONFIRMED, FailKind.Guard)
-                } else result
+                } else normalized
             } catch (e: CancellationException) {
                 ownerWatcher?.cancel()
                 // A host fact carried as cancellation is not the owner's Stop: it has its own ending and reason.
@@ -833,13 +894,32 @@ internal class MikaRun(
      * cannot deny an app that is on the phone. It is the same rendered list (`installedAppLines`), one heading, and
      * no cap: a truncated list is what made the model say Taobao was not installed.
      */
-    private fun basePromptWithApps(): String {
+    private fun basePromptWithApps(missingTarget: Pair<String, String>? = null): String {
         val apps = options.installedApps
-        if (apps.isEmpty()) return MIKA_BASE_PROMPT
+        val launchHint = when {
+            options.pkg.isNotBlank() && options.initialLaunchFailed -> {
+                val label = options.app.ifBlank { options.pkg }
+                "\n\nTarget app note: The host attempted to launch $label (${options.pkg}) before the loop, but it did not stay in front (it may have crashed on startup). Try phone_launch_app at most 1-2 times; if it still fails to open, immediately call end_not_done with a clear reason in the user's language."
+            }
+            options.pkg.isNotBlank() -> {
+                val label = options.app.ifBlank { options.pkg }
+                "\n\nTarget app note: $label (${options.pkg}) has already been launched in front by the host. Start by inspecting the current screen (phone_observe / phone_list_elements) instead of calling phone_launch_app again unless you need a different app."
+            }
+            missingTarget != null -> {
+                "\n\nMissing target app note: The requested app ${missingTarget.second} (${missingTarget.first}) is NOT installed on this phone. Do NOT call phone_launch_app or phone_list_apps and do NOT reply with plain text as if done; immediately call end_not_done with a clear explanation in the user's language stating that the app is not installed."
+            }
+            else -> ""
+        }
+        val summaryGuidance = StructuredSummaryPrompt.forRun(hasWebSearch = options.webSearch != null)
         return buildString {
             append(MIKA_BASE_PROMPT)
-            append("\n\nApps installed on this phone (label = package); choose a package only from this list:\n")
-            apps.forEach { (pkg, label) -> append("- ").append(label).append(" = ").append(pkg).append('\n') }
+            append(launchHint)
+            append("\n\n")
+            append(summaryGuidance)
+            if (apps.isNotEmpty()) {
+                append("\n\nApps installed on this phone (complete list, label = package); call phone_launch_app directly with a package from this list without calling phone_list_apps first:\n")
+                apps.forEach { (pkg, label) -> append("- ").append(label).append(" = ").append(pkg).append('\n') }
+            }
         }.trimEnd()
     }
 
@@ -998,7 +1078,7 @@ internal class MikaRun(
             after?.let(handledUnchanged::recordSuccess)
         }
         return when (answer) {
-            OwnerAnswer.Handled -> HandBack(HandBackOutcome.complete)
+            OwnerAnswer.Handled -> HandBack(HandBackOutcome.complete, note = OWNER_HANDLED_NOTE)
             OwnerAnswer.FinishedMyself -> HandBack(HandBackOutcome.complete, userFinished = true)
             OwnerAnswer.Skipped -> HandBack(HandBackOutcome.skipped)
             is OwnerAnswer.Said -> HandBack(HandBackOutcome.complete, note = answer.text)
@@ -1026,12 +1106,23 @@ internal class MikaRun(
      * One sink rather than two subscriptions: the run's timeline and its evidence are the same events, and two
      * readers of one stream cannot disagree about what happened.
      */
+    private data class PendingCallMeta(
+        val tool: String,
+        val reason: String?,
+        val actionText: String?,
+    )
+
     private inner class EventBridge : RunSink {
         private var chargedStep = -1
+        private val pendingCalls = mutableMapOf<String, PendingCallMeta>()
         override fun event(e: RunEvent) {
             evidence.event(e)
             when (e) {
                     is RunEvent.ModelReply -> {
+                        // U1/U9 (tt 11-30): a turn's reasoning ends with its reply. Closing it here gives the card one
+                        // thought per turn with a real end, so the status line can say "acting" between turns and
+                        // "thought for" adds up real thinking instead of the whole run.
+                        closeThought(e.atMs)
                         if (e.step != chargedStep) {
                             chargedStep = e.step
                             options.budgetMeter?.spendTurns()
@@ -1053,7 +1144,8 @@ internal class MikaRun(
                             ),
                         )
                         e.tool?.let { name ->
-                            lastTool = "${e.toolCallId ?: name}/$name"
+                            val callKey = e.toolCallId ?: name
+                            lastTool = "$callKey/$name"
                             // F5C item 4: the card pairs a result with its call by the call's id, so the running entry
                             // is keyed by the model's own call id (`toolCallId`). Keying it by the tool *name* was the
                             // defect: two `phone_tap` calls in a row are two calls, and the second overwrote the first's
@@ -1063,17 +1155,27 @@ internal class MikaRun(
                             publish(
                                 RunUiEvent.ToolCall(
                                     runId = options.runId, seq = nextSeq(), atMs = e.atMs,
-                                    callId = e.toolCallId ?: name, name = name,
+                                    callId = callKey, name = name,
                                     summary = e.argsJson.orEmpty(), outcome = ToolOutcome.Running,
                                 ),
                             )
-                            // tt 11-30: e.step counts tool calls, not plan steps — reading it as the plan index ticked
-                            // "searched / compared / concluded" while JD still sat on its home page. Without a real
-                            // per-step signal the plan stays on its first step until the run itself ends.
+                            // Show step 0 as Current once execution starts, but NEVER tick any step Done until a
+                            // ToolResult confirms the action actually succeeded with real screen progress.
                             if (!planShownRunning) {
                                 planShownRunning = true
                                 if (options.plan.isNotEmpty()) publish(RunUiEvent.Step(options.runId, nextSeq(), e.atMs, 0, StepUiState.Current))
                             }
+                            val argsObj = runCatching { org.json.JSONObject(e.argsJson.orEmpty()) }.getOrNull()
+                            val reason = argsObj?.optString("reason")?.takeIf { it.isNotBlank() }
+                            val actionText = buildString {
+                                listOf("text", "target", "element", "app", "packageName", "query", "url").forEach { key ->
+                                    argsObj?.optString(key)?.takeIf { it.isNotBlank() }?.let { v ->
+                                        if (isNotEmpty()) append(' ')
+                                        append(v)
+                                    }
+                                }
+                            }.takeIf { it.isNotBlank() }
+                            pendingCalls[callKey] = PendingCallMeta(tool = name, reason = reason, actionText = actionText)
                         }
                         if (e.step > 0) publishThought(e.step)
                     }
@@ -1085,22 +1187,44 @@ internal class MikaRun(
                         // stage differ from what was sent.
                         observeTrace.result(tool = e.tool, resultJson = e.resultJson)
                         totalActionWaitMs += e.durationMs
+                        val toolOutcome = outcomeOf(e)
                         runRecord.step(
                             index = e.step,
                             action = e.tool,
-                            effect = outcomeOf(e).name.lowercase(),
+                            effect = toolOutcome.name.lowercase(),
                             durationMs = e.durationMs,
                         )
                         logTiming("mika-step run=${options.runId} step=${e.step} tool=${e.tool} llmMs=$totalLlmMs actionWaitMs=${e.durationMs} waitMs=${e.waitMs}")
+                        val callKey = e.callId ?: e.tool
+                        val meta = pendingCalls.remove(callKey) ?: pendingCalls.remove(e.tool)
+                        // Advance the checklist ONLY from verified execution results and observed screen facts.
+                        if (options.plan.isNotEmpty()) {
+                            val resultObj = runCatching { org.json.JSONObject(e.resultJson) }.getOrNull()
+                            val effectKind = resultObj?.optJSONObject("effect")?.optString("kind")?.takeIf { it.isNotBlank() }
+                            val screenText = extractScreenEvidence(resultObj)
+                            val evidenceStep = StepEvidence(
+                                tool = e.tool,
+                                succeeded = toolOutcome == ToolOutcome.Committed,
+                                effectKind = effectKind,
+                                reason = meta?.reason,
+                                actionText = meta?.actionText,
+                                screenText = screenText,
+                            )
+                            PlanCursor.advanceVerified(options.plan, planIndex, evidenceStep)?.let { next ->
+                                publish(RunUiEvent.Step(options.runId, nextSeq(), e.atMs, next, StepUiState.Current))
+                                (planIndex until next).forEach { publish(RunUiEvent.Step(options.runId, nextSeq(), e.atMs, it, StepUiState.Done)) }
+                                planIndex = next
+                            }
+                        }
                         // The result's own callId is the model's id (Mika's ToolResult carries it). A result without one
                         // — a batch child, an old record — cannot be paired by id; the tool name is then the only key
                         // there is, and using it keeps such a result on the card instead of dropping it.
                         publish(
                             RunUiEvent.ToolCall(
                                 runId = options.runId, seq = nextSeq(), atMs = e.atMs,
-                                callId = e.callId ?: e.tool, name = e.tool,
+                                callId = callKey, name = e.tool,
                                 summary = summarise(e.resultJson),
-                                outcome = outcomeOf(e),
+                                outcome = toolOutcome,
                             ),
                         )
                     }
@@ -1125,6 +1249,49 @@ internal class MikaRun(
     private fun summarise(json: String): String {
         val one = json.replace('\n', ' ').trim()
         return if (one.length <= SUMMARY_CHARS) one else one.take(SUMMARY_CHARS) + "…"
+    }
+
+    /** Extracts real on-screen text from a ToolResult payload (elements/added/visibleText/app) for plan verification. */
+    private fun extractScreenEvidence(obj: org.json.JSONObject?): String? {
+        if (obj == null) return null
+        val sb = StringBuilder()
+        fun appendText(v: String?) {
+            val clean = v?.trim().orEmpty()
+            if (clean.isEmpty() || sb.length >= 1200) return
+            if (sb.isNotEmpty()) sb.append(' ')
+            sb.append(clean.take(120))
+        }
+        fun collectElements(arr: org.json.JSONArray?) {
+            if (arr == null) return
+            val limit = minOf(arr.length(), 40)
+            for (i in 0 until limit) {
+                val item = arr.opt(i)
+                when (item) {
+                    is org.json.JSONObject -> {
+                        appendText(item.optString("name"))
+                        appendText(item.optString("text"))
+                        appendText(item.optString("label"))
+                    }
+                    is String -> appendText(item)
+                }
+                if (sb.length >= 1200) break
+            }
+        }
+        appendText(obj.optString("currentApp"))
+        appendText(obj.optString("app_switched"))
+        appendText(obj.optString("description"))
+        collectElements(obj.optJSONArray("elements"))
+        collectElements(obj.optJSONArray("visibleText"))
+        collectElements(obj.optJSONArray("matches"))
+        val screen = obj.optJSONObject("screen")
+        if (screen != null) {
+            appendText(screen.optString("currentApp"))
+            collectElements(screen.optJSONArray("elements"))
+            collectElements(screen.optJSONArray("added"))
+            collectElements(screen.optJSONArray("changed"))
+            collectElements(screen.optJSONArray("visibleText"))
+        }
+        return sb.toString().takeIf { it.isNotBlank() }
     }
 
     private fun publishThought(step: Int) {
@@ -1221,7 +1388,8 @@ internal class MikaRun(
         )
     }
 
-    private fun answerOf(state: MikaTaskState): String? = (state as? MikaTaskState.Succeeded)?.answer
+    private fun answerOf(state: MikaTaskState): String? =
+        (state as? MikaTaskState.Succeeded)?.answer?.let(FinalAnswerSanitizer::sanitize)
 
     private fun reasonOf(state: MikaTaskState): String? = when (state) {
         is MikaTaskState.Failed -> state.reason
@@ -1272,6 +1440,7 @@ internal class MikaRun(
     private val seq = AtomicLong(0)
 
     @Volatile private var planShownRunning = false
+    @Volatile private var planIndex = 0
 
     private fun nextSeq(): Long = seq.incrementAndGet()
 
@@ -1330,6 +1499,17 @@ internal class MikaRun(
             "phone_calendar_bulk_insert",
             "spawn_agent",
         )
+        /**
+         * U25: the UI merges "Handled" and "I finished it myself" into a single "I'm done" button that sends
+         * [OwnerAnswer.Handled]. Because the owner may have completed the entire goal manually (for example,
+         * signed in and sent the message or placed the order), instruct the model to inspect the current screen
+         * first and conclude as done without repeating any send/submit/order action if the goal is already met.
+         */
+        const val OWNER_HANDLED_NOTE =
+            "The owner says they have taken care of it. Inspect the current screen first: " +
+                "if the task goal is already achieved, conclude directly as done in plain text with no tool call " +
+                "(do not send, submit, or place an order again); otherwise continue from the current screen."
+
         /** F3: what the model is told when "handled it" left the screen exactly where the refused step found it. */
         const val OWNER_HANDLED_UNCHANGED =
             "The owner says they handled it, but the screen has not changed: the same step will be refused again. " +
@@ -1377,7 +1557,10 @@ internal const val MIKA_BASE_PROMPT =
         "While the task needs another step, call exactly one tool. " +
         "When you have the answer, reply to the owner in plain text with no tool call — that reply is what " +
         "finishes the task and is shown as its result. Do not call end_not_done to report a finished task: " +
-        "it means the task could not be done."
+        "it means the task could not be done. " +
+        "In your final reply to the owner, speak only about the requested result and visible facts in natural language; " +
+        "never mention internal mechanics such as tool calls, tools, execution steps, step counts, internal tool names, " +
+        "or that calling tools/steps has ended."
 
 /**
  * D6/C1: the tool-facing screen port. The gated action path is the delegate's own V-28 `systemAction` — exactly one

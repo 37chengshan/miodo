@@ -143,10 +143,15 @@ class ContextBuilderTest {
     @Test fun runtimeStateQuotesUserWordsForReplyLanguage() {
         val b = ContextBuilder(zone = utc)
         fun last(words: String?) = ContextBuilder.bodyOf(Message(Role.User, listOf(b.runtimeState(null, null, null, 1, 60, 0, words)), Author.Mika))!!.lines().last()
-        assertEquals("Write to the user in the language of their latest message: \"Open Settings and\ntell me the version\"".replace("\n", " "),
+        assertEquals("Write to the user in the language of their latest message: \"Open Settings and\ntell me the version\". Think in that language too.".replace("\n", " "),
             last("  Open Settings and\n tell me the version "))
         val long = last("Open the Settings app and tell me which Android version this phone is running and how much storage is used.")
-        assertTrue(long, long.endsWith("Open the Settings app and tell me which Android version this…\""))
+        assertTrue(long, long.endsWith("Open the Settings app and tell me which Android version this…\". Think in that language too."))
+        // S5: a Chinese message is named, reasoning included (the quoted form left 12 of 12 steps reasoning in English)
+        val zh = last("打开设置，进入 Display & touch 页面，告诉我字体大小")
+        assertEquals("请用中文思考：推理、步骤说明和回答都用中文，从推理的第一个字开始。", zh)
+        val zhLines = ContextBuilder.bodyOf(Message(Role.User, listOf(b.runtimeState(null, null, null, 1, 60, 0, "打开设置，告诉我字体大小")), Author.Mika))!!.lines()
+        assertTrue(zhLines[zhLines.size - 2], zhLines[zhLines.size - 2].startsWith("Language: the user writes in Chinese (their latest message: \"打开设置"))
         assertEquals("Local time: 1970-01-01 00:00 Thursday", last(null))
         assertEquals("Local time: 1970-01-01 00:00 Thursday", last("   "))
     }

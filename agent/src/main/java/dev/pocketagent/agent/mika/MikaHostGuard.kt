@@ -26,6 +26,9 @@ internal enum class MikaHostEnding {
     /** The display exists but no application window does: the target's process is gone. */
     AppClosed,
 
+    /** Repeated attempts to launch the target app failed or crashed before reaching the foreground. */
+    AppLaunchFailed,
+
     /** There is a window but not one node in it: a self-drawn app (WeChat) gives the accessibility tree nothing. */
     EmptyTree,
 
@@ -111,15 +114,30 @@ internal class MikaHostGuard(
     private val ocrFallback: Boolean = false,
 ) {
 
-    private val escape = if (listTasks != null && moveTask != null) {
-        EscapedApp(
-            pkg = pkg,
-            ownDisplay = displayId,
-            handedOver = handedOver,
-            log = log,
-        )
-    } else {
-        null
+    @Volatile
+    private var currentPkg: String = pkg
+
+    @Volatile
+    private var escape: EscapedApp? = buildEscape(pkg)
+
+    private fun buildEscape(targetPkg: String): EscapedApp? =
+        if (listTasks != null && moveTask != null && targetPkg.isNotBlank()) {
+            EscapedApp(
+                pkg = targetPkg,
+                ownDisplay = displayId,
+                handedOver = handedOver,
+                log = log,
+            )
+        } else {
+            null
+        }
+
+    /** Updates the guarded package after an in-run `phone_launch_app` switches to a different app. */
+    fun updatePackage(nextPkg: String) {
+        if (nextPkg.isBlank() || nextPkg == currentPkg) return
+        currentPkg = nextPkg
+        escape = buildEscape(nextPkg)
+        resetEmpty()
     }
 
     /** Whether this run has ever seen a readable screen, which chooses the old loop's cold-start allowance. */
@@ -221,6 +239,11 @@ internal class MikaHostGuard(
         emptyReads++
 
         val appWindow = obs.windows.any { it.type == WindowType.APPLICATION && !it.ownedByUs }
+        // In single-entry mode before any target app is launched, an empty display is expected and must not halt.
+        if (!appWindow && currentPkg.isBlank()) {
+            resetEmpty()
+            return
+        }
         val allowance = when {
             // No app window is the process-gone case (H8/H18). Before the first view it is also every cold start's
             // first frames, so it gets the same 12 s the old loop gives before its first readable screen.

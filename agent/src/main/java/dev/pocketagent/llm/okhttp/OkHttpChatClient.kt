@@ -94,6 +94,11 @@ class OkHttpChatClient(
      */
     private val firstByteTimeoutMs: Long = FIRST_BYTE_TIMEOUT_MS,
     private val retryWithoutReasoningEffort: Boolean = false,
+    /**
+     * Ordered fallback values for `reasoning_effort` when a provider returns HTTP 400 refusing the initial value
+     * (e.g. `"none"` -> `"low"` -> omitted when [retryWithoutReasoningEffort] is true).
+     */
+    private val reasoningEffortFallbacks: List<String> = emptyList(),
     /** Threshold (ms) after which a silent stream emits [NetworkStallState] for UI feedback (default 12s). */
     private val slowThresholdMs: Long = DEFAULT_SLOW_THRESHOLD_MS,
     /** Optional callback for structured network stall / reconnect state updates. */
@@ -113,9 +118,16 @@ class OkHttpChatClient(
 
     companion object {
         private val endpointsWithoutEffort = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        private val refusedEffortValues = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
         /** The shared transport a production client uses; a replay supplies its own. */
         fun defaultHttpClient(): OkHttpClient = DEFAULT_HTTP_CLIENT
+
+        /** Tests only: clears process-wide `reasoning_effort` refusal memory between cases. */
+        internal fun forgetRefusedEffortsForTests() {
+            endpointsWithoutEffort.clear()
+            refusedEffortValues.clear()
+        }
     }
 
     override fun start(request: ChatRequest): PendingTurn = PendingCall(request, null).start()
@@ -152,6 +164,9 @@ class OkHttpChatClient(
 
         @Volatile
         private var effectiveChunkSeen: Boolean = false
+
+        @Volatile
+        private var responseBodySeen: Boolean = false
 
         @Volatile
         private var effectiveOutputEmitted: Boolean = false
@@ -288,11 +303,28 @@ class OkHttpChatClient(
                 RefusesRequiredToolChoice.mayUseRequired(key) -> "required"
                 else -> "auto"
             }
-            var effort = reasoningEffort?.takeUnless { retryWithoutReasoningEffort && baseUrlKey in endpointsWithoutEffort }
+            val effortCandidates = buildList {
+                if (!reasoningEffort.isNullOrBlank()) add(reasoningEffort)
+                reasoningEffortFallbacks.filter { it.isNotBlank() && it !in this }.forEach(::add)
+            }
+            var effortIndex = 0
+            fun nextAllowedEffort(): String? {
+                if (retryWithoutReasoningEffort && baseUrlKey in endpointsWithoutEffort) return null
+                while (effortIndex < effortCandidates.size) {
+                    val candidate = effortCandidates[effortIndex++]
+                    if (!retryWithoutReasoningEffort || "$baseUrlKey\u0000$candidate" !in refusedEffortValues) {
+                        return candidate
+                    }
+                }
+                return null
+            }
+            var effort = nextAllowedEffort()
             var payload = RequestJson.encode(request, effort, toolChoice)
             var droppedRequired = false
+            // Watchdog enforces firstByteTimeoutMs and idleTimeoutMs independently; OkHttp's readTimeout is only a
+            // socket safety net and must use maxOrNull() so a shorter idleTimeoutMs never kills a slow first byte early.
             val socketReadBudget = if (request.stream) {
-                listOf(idleTimeoutMs, firstByteTimeoutMs).filter { it > 0L }.minOrNull()
+                listOf(idleTimeoutMs, firstByteTimeoutMs).filter { it > 0L }.maxOrNull()
             } else {
                 null
             }
@@ -336,6 +368,7 @@ class OkHttpChatClient(
                     val nowNanos = System.nanoTime()
                     lastProgressNanos = nowNanos
                     effectiveChunkSeen = false
+                    responseBodySeen = false
                     effectiveOutputEmitted = false
                     stallTimeoutKind = null
                     attemptFirstByteDeadlineNanos = if (request.stream && firstByteTimeoutMs > 0L) {
@@ -388,8 +421,10 @@ class OkHttpChatClient(
                                 if (code == 400 && retryWithoutReasoningEffort && effort != null &&
                                     refusesReasoningEffort(errorBody)
                                 ) {
-                                    endpointsWithoutEffort += baseUrlKey
-                                    effort = null
+                                    refusedEffortValues += "$baseUrlKey\u0000$effort"
+                                    val next = nextAllowedEffort()
+                                    if (next == null) endpointsWithoutEffort += baseUrlKey
+                                    effort = next
                                     payload = RequestJson.encode(request, effort, toolChoice)
                                     return@use
                                 }
@@ -431,7 +466,8 @@ class OkHttpChatClient(
                             !effectiveOutputEmitted &&
                             stallRetryCount < maxStallRetries &&
                             (resolved is LlmError.Truncated ||
-                                (resolved is LlmError.Timeout && stallTimeoutKind == "first-byte")) &&
+                                (resolved is LlmError.Timeout &&
+                                    (stallTimeoutKind == "first-byte" || resolved.phase == "first-byte"))) &&
                             remainingMillis(deadlineAt) > 100L
                         if (canRecoverHalfOpen) {
                             stallRetryCount++
@@ -474,12 +510,13 @@ class OkHttpChatClient(
                 val now = System.nanoTime()
                 val fbDeadline = attemptFirstByteDeadlineNanos
                 val idleDeadline = progressDeadlineNanos
-                if (!effectiveChunkSeen && fbDeadline != NO_DEADLINE && now >= fbDeadline) {
-                    if (stallTimeoutKind == null) stallTimeoutKind = "first-byte"
-                    activeCall?.cancel()
-                    return@scheduleWithFixedDelay
-                }
-                if (idleDeadline != NO_DEADLINE && now >= idleDeadline) {
+                if (!effectiveChunkSeen && !responseBodySeen && fbDeadline != NO_DEADLINE) {
+                    if (now >= fbDeadline) {
+                        if (stallTimeoutKind == null) stallTimeoutKind = "first-byte"
+                        activeCall?.cancel()
+                        return@scheduleWithFixedDelay
+                    }
+                } else if (idleDeadline != NO_DEADLINE && now >= idleDeadline) {
                     if (stallTimeoutKind == null) {
                         stallTimeoutKind = "idle"
                     }
@@ -653,11 +690,13 @@ class OkHttpChatClient(
             var progressDeadline = if (idleTimeoutMs > 0) deadlineNanos(idleTimeoutMs) else NO_DEADLINE
 
             while (true) {
+                val waitingFirstByte = !effectiveChunkSeen && !responseBodySeen && attemptFirstByteDeadlineNanos != NO_DEADLINE
+                val readDeadline = if (waitingFirstByte) attemptFirstByteDeadlineNanos else progressDeadline
                 val line = try {
-                    reader.readLine(progressDeadline)
+                    reader.readLine(readDeadline, if (waitingFirstByte) "first-byte" else "idle")
                 } catch (e: LlmError) {
                     if (e is LlmError.Timeout && stallTimeoutKind == null) {
-                        stallTimeoutKind = if (e.message?.contains("first-byte") == true) "first-byte" else "idle"
+                        stallTimeoutKind = e.phase
                     }
                     throw e
                 } catch (e: IOException) {
@@ -668,6 +707,11 @@ class OkHttpChatClient(
                     throw mapAttemptIoError(e, duringBody = true)
                 }
                 if (line == null) break
+                if (!responseBodySeen) {
+                    progressDeadline = nextProgressDeadline()
+                    progressDeadlineNanos = progressDeadline
+                    responseBodySeen = true
+                }
                 if (line.isEmpty()) {
                     if (pendingData.isEmpty()) continue
                     val payload = pendingData.joinToString("\n")
@@ -1119,11 +1163,13 @@ private class SseLineReader(
         .onUnmappableCharacter(CodingErrorAction.REPORT)
 
     /** Returns the next line (without its terminator), or null at EOF. */
-    fun readLine(progressDeadline: Long = NO_DEADLINE): String? {
+    fun readLine(progressDeadline: Long = NO_DEADLINE, deadlineKind: String = "idle"): String? {
         lineLength = 0
         var sawBytes = false
         while (true) {
-            if (progressDeadline != NO_DEADLINE && System.nanoTime() >= progressDeadline) throw LlmError.Timeout("idle")
+            if (progressDeadline != NO_DEADLINE && System.nanoTime() >= progressDeadline) {
+                throw LlmError.Timeout(deadlineKind)
+            }
             val byte = nextByte()
             if (byte == EOF) {
                 return if (sawBytes) decodeLine() else null

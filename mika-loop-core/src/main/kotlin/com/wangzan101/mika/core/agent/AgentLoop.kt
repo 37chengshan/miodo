@@ -1110,6 +1110,12 @@ class AgentLoop(
                     history += calls.results()
                     return@repeat
                 }
+                // S10 (tt 11-30): the closeout turn called a tool it no longer has (run_command after three reads of a
+                // slider) and the run failed with the answer on screen. Say the tools are closed and ask once more.
+                if (calls.action != null && text.isEmpty() && attempt < 2) {
+                    history += calls.closed()
+                    return@repeat
+                }
                 if (calls.action != null || text.isEmpty() || reply.stopReason == StopReason.MaxTokens) return StopRules.closeoutFailed(closeout, maxSteps)
                 return conclude(task, text, step, facts, history = null)!!
             }

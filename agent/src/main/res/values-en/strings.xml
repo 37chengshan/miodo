@@ -38,7 +38,6 @@
     <string name="agent_demo_denied">OK, that message was not sent.</string>
     <string name="agent_blocked_app">“%1$s” is a banking, payment or password app — I don’t work inside it.</string>
     <string name="agent_loop_not_ready">I cannot drive %1$s yet. Nothing was opened.</string>
-    <string name="agent_auto_approved">Approved automatically: to %1$s</string>
     <string name="agent_loop_done">Done: %1$s</string>
     <string name="agent_loop_ask">I need you: %1$s</string>
     <string name="agent_loop_handed_back">I stopped: %1$s</string>
@@ -55,6 +54,7 @@
     <string name="agent_reason_time">this task has run out of time</string>
     <string name="agent_reason_stranded">the screen stopped changing</string>
     <string name="agent_reason_engine">the phone would not carry out the step</string>
+    <string name="agent_reason_internal">something broke on my side, so I could not go on</string>
     <string name="agent_reason_uncertain">I could not tell whether the last step happened, so I did not repeat it</string>
     <string name="agent_reason_no_view">I could not read the screen of %1$s</string>
     <string name="agent_reason_other_app">another app came to the front, and I am not allowed to act there</string>
@@ -92,7 +92,7 @@
     <string name="agent_reason_model_credit">the model account is out of credit. Top it up with the provider</string>
     <string name="agent_reason_model_rate">the model service is rate-limiting requests. Try again in a moment</string>
     <string name="agent_reason_model_server">the model service reported an error on its side. Try again later</string>
-    <string name="agent_reason_model_unreachable">I could not reach the model service. Check the connection</string>
+    <string name="agent_reason_model_unreachable">I could not reach the model service after retries (network error or timeout). Check the network and model endpoint, then try again</string>
     <string name="agent_reason_model_reply">the model sent a reply I could not use. Try again</string>
     <string name="agent_reason_model_no_action">the model gave no next action, even after reminders, so the task stopped</string>
     <string name="agent_open_model_and_key">Open Model &amp; key</string>
@@ -171,7 +171,7 @@
     <string name="agent_owner_reason_payment">This needs your payment.</string>
     <string name="agent_owner_reason_login">Sign in on the phone and I will carry on.</string>
     <string name="agent_owner_reason_code">I need the verification code.</string>
-    <string name="agent_owner_move_failed">I could not move the app to your screen. Use the live view here, then tap Handled.</string>
+    <string name="agent_owner_move_failed">I could not move the app to your screen. Use the live view here, then tap Done.</string>
     <string name="agent_owner_finished_answer">You finished it on the phone.</string>
     <string name="agent_owner_still_waiting">Still waiting on you: %1$s</string>
     <string name="agent_resume_already_done">Picking up where I stopped: %1$s steps were already done, do not repeat them:\n%2$s</string>
@@ -288,6 +288,7 @@
     <string name="agent_reason_display_lost">the virtual screen was disconnected</string>
     <string name="agent_launch_blocked_by_system">the system blocked %1$s from opening on the hidden screen</string>
     <string name="agent_reason_app_closed">the system closed %1$s</string>
+    <string name="agent_reason_app_launch_failed">%1$s failed to start or crashed repeatedly, so the task stopped</string>
     <string name="agent_reason_empty_tree">%1$s draws its own screen and has no readable controls, so the task cannot go on</string>
     <string name="agent_reason_we_chat_tree">I cannot read the %1$s screen: this page has no readable controls and its picture had no recognized text. Wait for it to settle, or open it in the floating window first.</string>
     <string name="agent_reason_owner_skipped">you skipped the question, so I stopped here</string>
@@ -301,7 +302,7 @@
     <string name="thinking_depth_saved">Thinking depth updated.</string>
     <string name="thinking_depth_failed">Could not save thinking depth.</string>
     <string name="attachment_resend">The queued attachments are no longer available. Select them again and resend.</string>
-    <string name="agent_send_recovery_pending">An earlier message may already have been sent. Check the original conversation, then type “Review unconfirmed sends” to record what you found.</string>
+    <string name="agent_send_recovery_pending">An earlier message may already have been sent, but it wasn’t confirmed.</string>
     <string name="agent_send_recovery_confirmed">When the screen came back I checked: the message did go out.</string>
     <string name="agent_send_recovery_not_sent">When the screen came back I checked: the message was not sent.</string>
     <string name="agent_send_recovery_unknown">The screen came back, but I still cannot tell whether the message went out. Check the conversation.</string>

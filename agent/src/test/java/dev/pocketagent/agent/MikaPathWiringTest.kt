@@ -70,6 +70,12 @@ class MikaPathWiringTest {
             "the Mika model's visible text must reach the session's answer row",
             "onVisibleText = { text -> publishReplySnapshot(text, replyToken) }" in factory,
         )
+        // U13 (12-02): only the final turn's text is the answer. A tool turn's narration ("I'll open it first") was
+        // left in the row and hung under the card for the whole run; the turn's event now drops it.
+        assertTrue(
+            "a tool turn's narration must not stay in the chat",
+            "if (event.error != null || event.toolCalls.isNotEmpty()) dropStreamedReply(replyToken)" in factory,
+        )
         // The token is the send's own: a late piece from a stopped run must not grow the next answer's row.
         val token = factory.indexOf("val replyToken = synchronized(replyGate) { sendToken }")
         assertTrue("the token is read from the session, not minted here", token in 0..factory.indexOf("MikaModelChain.build("))

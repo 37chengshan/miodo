@@ -32,6 +32,8 @@ class LiveFramePublisher(
     /** The PNG decoder; injectable so the rules are testable without the Android codec. */
     private val decode: (png: ByteArray, maxSide: Int) -> Bitmap? = LiveFrameDecoder::decode,
     private val maxSidePx: Int = LiveFrameDecoder.MAX_SIDE,
+    /** U18: skips blank/solid virtual-display frames so an empty launcher frame never overlays the task card. */
+    private val isBlank: (Bitmap) -> Boolean = LiveFrameDecoder::isBlankScreen,
 ) {
     private val lock = Any()
     private var runId: String? = null
@@ -61,7 +63,8 @@ class LiveFramePublisher(
      */
     fun begin(runId: String, virtual: Boolean, displayWidth: Int, displayHeight: Int) {
         synchronized(lock) {
-            if (this.runId != null && this.runId != runId && shown) publish(null)
+            // The previous run's picture was kept for its ended card ([end]); the next run takes it off the screen.
+            if ((this.runId != null && this.runId != runId && shown) || current != null) publish(null)
             this.runId = runId
             this.virtual = virtual
             this.displayWidth = displayWidth
@@ -93,6 +96,9 @@ class LiveFramePublisher(
         }
         // Decode outside the state lock: it is the only slow part, and a stop/clear must not wait for it.
         val bitmap = decode(png, maxSidePx) ?: return false
+        // U18/U19 (12-02): a blank or solid virtual-display frame (the empty launcher background, a black frame
+        // between displays) is never published; the previous real frame stays, and the card's "last frame" is real.
+        if (isBlank(bitmap)) return false
         synchronized(lock) {
             // The run may have ended while the decode ran; never publish a picture it no longer owns.
             if (!owns(runId) || !virtual) return false
@@ -126,14 +132,18 @@ class LiveFramePublisher(
         synchronized(lock) { if (owns(runId)) clearLocked() }
     }
 
-    /** The run ended. Clears the picture and releases ownership; a newer run's picture is left alone. */
+    /**
+     * The run ended, so it no longer owns its picture. The last shareable frame is kept for the ended card ("the last
+     * frame the agent saw", U19): the live window itself is only drawn while a task runs, and the next run's [begin]
+     * clears it. A cleared picture (a protected screen, a take-over) is never resurrected here.
+     */
     fun end(runId: String) {
         synchronized(lock) {
             if (!owns(runId)) return
-            clearLocked()
             this.runId = null
             virtual = false
             lastTap = null
+            shown = current != null
         }
     }
 

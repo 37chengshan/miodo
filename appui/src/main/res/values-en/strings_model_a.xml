@@ -114,6 +114,7 @@
     <string name="ma_depth_unsupported">This model doesn\'t think</string>
     <string name="ma_depth_unsupported_sub">Its model list says it takes no thinking setting, so none is sent. If that\'s wrong, type your own levels.</string>
     <string name="ma_level_default">Default</string>
+    <string name="ma_level_vision_default">Default (Off)</string>
     <string name="ma_level_none">Off</string>
     <string name="ma_level_minimal">Minimal</string>
     <string name="ma_level_low">Low</string>
@@ -139,5 +140,13 @@
     <string name="ma_address_needs_key">A different address needs the key again; the old key is never sent there</string>
     <string name="ma_status_connected">Connected · tool use not tested</string>
     <string name="ma_role_vision_is">Vision: %1$s</string>
+    <string name="ma_vision_depth_default_hint">Vision defaults to thinking off for fast screenshot replies (~4–6 s). Turning thinking on is much slower.</string>
+    <string name="ma_vision_depth_slow_warning">Thinking is enabled for vision; screenshot lookups can become much slower or time out. Switch back to Default or Off.</string>
+    <string name="ma_vision_depth_slow_short">Thinking slows vision</string>
+    <string name="settings_web_search">Search</string>
+    <string name="settings_web_search_deepseek">DeepSeek</string>
+    <string name="settings_web_search_free">Free</string>
+    <string name="settings_web_search_deepseek_sub">DeepSeek primary · free fallback</string>
+    <string name="settings_web_search_free_sub">You.com · Wikipedia fallback</string>
     <string name="ma_key_for_other_target">The address changed; the key you typed was for the old one. Enter the key for the new address.</string>
 </resources>

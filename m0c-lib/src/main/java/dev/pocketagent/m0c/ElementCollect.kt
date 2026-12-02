@@ -306,6 +306,11 @@ internal object ElementCollect {
         // 15 of 108 rows on the JD screen) and made [DropReason.NO_LABEL_NOT_ACTIONABLE] unreachable, which is the
         // rule that exists to remove exactly those rows.
         val named = ownText != null || hint != null
+        val stateOnlyDescription = if (!named && !interactive && !node.scrollable && !node.credential) {
+            node.state.description
+        } else {
+            null
+        }
         val label: String? = when {
             node.credential -> hint
             ownText != null -> ownText
@@ -313,10 +318,11 @@ internal object ElementCollect {
             // The JD search container's case: no name of its own, so it speaks for its children (text, description
             // and hint). Its own hint is the last resort, because a container's hint is a caption, not its content.
             node.clickable -> aggregate(node) ?: hint
+            stateOnlyDescription != null -> stateOnlyDescription
             else -> hint
         }
         val because = when {
-            named -> KeptBecause.NAMED
+            named || stateOnlyDescription != null -> KeptBecause.NAMED
             node.clickable || node.editable -> KeptBecause.ANONYMOUS_INTERACTIVE
             node.scrollable -> KeptBecause.SCROLL_CONTAINER
             // A bare view id with nothing to say and nothing to do: the row this rule exists to remove.

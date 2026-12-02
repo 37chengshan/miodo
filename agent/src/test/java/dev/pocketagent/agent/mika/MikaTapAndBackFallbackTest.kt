@@ -191,6 +191,31 @@ class MikaTapAndBackFallbackTest {
     }
 
     @Test
+    fun tapRefWaitsForASlowPageChangeBeforeFallingBack() = runBlocking {
+        // S9 (tt 11-30): Settings opened its sub-page about 1 s after the click. Judged at 300 ms the click looked
+        // like it had done nothing, and the fallback tapped the old page's container (an approval held for 90 s).
+        val screen = obs(listOf(el("path:370:0.1", "Display", Bounds(0, 400, 1080, 560))))
+        val next = obs(listOf(el("path:370:0.2", "Font size", Bounds(0, 200, 1080, 300))), generation = 9L)
+        var clickedAt = 0L
+        val w = World(screen) { _, _ ->
+            clickedAt = System.nanoTime()
+            ActionResult(ActionStatus.COMPLETED, "accessibility_click")
+        }
+        val p = GateScreenPort(
+            engine = w.engine, displayId = display, packageName = pkg, runId = "run-s9",
+            clock = { w.wall },
+            observe = { if (clickedAt > 0 && System.nanoTime() - clickedAt > 400_000_000L) next else w.current },
+            latestStamp = { null }, toolCallId = { "call_s9" },
+        )
+        val snap = p.snapshot()
+        val alias = snap.elements.first { it.name == "Display" }.ref
+
+        p.tapRef(alias, snap.snapshotId)
+
+        assertEquals("only the click: the page changed on its own, a little late", 1, w.prepared.size)
+    }
+
+    @Test
     fun tapRefSensitiveActionNeverSkipsApprovalOrFallsBackUnapproved() = runBlocking {
         // Gate invariant: a sensitive target ("提交订单") goes through ApprovalEngine. When denied, zero inputs
         // reach the backend and no touch fallback runs. When approved, the sensitive click never emits a second
@@ -518,5 +543,118 @@ class MikaTapAndBackFallbackTest {
         assertEquals("only the initial BACK reached InputBackend; fallback TAP was blocked", 1, w.prepared.size)
         assertEquals(ActionKind.BACK, w.prepared.single().params.kind)
         assertFalse(w.prepared.any { it.params.kind == ActionKind.TAP })
+    }
+
+    @Test
+    fun typeTextOnFakeSearchBarTapsFirstThenTypesIntoOpenedEditText() = runBlocking {
+        val jdPkg = "com.jingdong.app.mall"
+        val homeScreen = Observation(
+            taskId = "t",
+            epoch = 1L,
+            capturedAt = 1_000L,
+            generation = 1L,
+            displayId = display,
+            windows = listOf(Window(jdPkg, WindowType.APPLICATION, windowId = winId, displayId = display)),
+            elements = listOf(
+                Element(
+                    ref = "$jdPkg:id/search_bar_container",
+                    role = ElementRole.BUTTON,
+                    label = "搜索商品",
+                    pkg = jdPkg,
+                    windowId = winId,
+                    bounds = Bounds(80, 100, 980, 200),
+                    actionable = true,
+                    displayId = display,
+                ),
+            ),
+        )
+        val searchPage = Observation(
+            taskId = "t",
+            epoch = 1L,
+            capturedAt = 1_500L,
+            generation = 2L,
+            displayId = display,
+            windows = listOf(Window(jdPkg, WindowType.APPLICATION, windowId = winId, displayId = display)),
+            elements = listOf(
+                Element(
+                    ref = "$jdPkg:id/search_edit",
+                    role = ElementRole.EDIT_TEXT,
+                    label = "",
+                    hint = "搜索商品",
+                    pkg = jdPkg,
+                    windowId = winId,
+                    bounds = Bounds(80, 100, 900, 200),
+                    actionable = true,
+                    focused = true,
+                    searchField = true,
+                    displayId = display,
+                ),
+            ),
+        )
+        val w = World(homeScreen) { req, world ->
+            if (req.params is ActionParams.Tap) {
+                world.current = searchPage
+                ActionResult(ActionStatus.COMPLETED, "gesture_completed")
+            } else {
+                world.current = world.current.copy(generation = world.current.generation + 1, capturedAt = world.wall)
+                ActionResult(ActionStatus.COMPLETED, "set_text")
+            }
+        }
+        val p = GateScreenPort(
+            engine = w.engine,
+            displayId = display,
+            packageName = jdPkg,
+            runId = "run-jd-search",
+            clock = { w.wall },
+            observe = { w.current },
+            latestStamp = { null },
+            toolCallId = { "call_jd_type" },
+        )
+        val snap = p.snapshot()
+        val barAlias = snap.elements.first { it.name == "搜索商品" }.ref
+
+        val result = p.typeText(barAlias, snap.snapshotId, "Mac mini M4")
+
+        assertTrue("typing on fake search bar must succeed, was $result", result is com.wangzan101.mika.core.uistate.ActionResult.Ok)
+        assertEquals("must tap fake search bar then SetText on opened EditText", 2, w.prepared.size)
+        assertEquals(ActionKind.TAP, w.prepared[0].params.kind)
+        assertEquals(ActionKind.SET_TEXT, w.prepared[1].params.kind)
+        assertEquals("$jdPkg:id/search_edit", w.prepared[1].target.ref)
+    }
+
+    @Test
+    fun tapRefPollingUsesLightweightObserveInsteadOfFullObserve() = runBlocking {
+        val screen = obs(listOf(el("path:370:0.1", "Display", Bounds(0, 400, 1080, 560))))
+        val next = obs(listOf(el("path:370:0.2", "Font size", Bounds(0, 200, 1080, 300))), generation = 9L)
+        var fullObserves = 0
+        var lightObserves = 0
+        var clicked = false
+        val w = World(screen) { _, _ ->
+            clicked = true
+            fullObserves = 0
+            lightObserves = 0
+            ActionResult(ActionStatus.COMPLETED, "accessibility_click")
+        }
+        val p = GateScreenPort(
+            engine = w.engine,
+            displayId = display,
+            packageName = pkg,
+            runId = "run-light-poll",
+            clock = { w.wall },
+            observe = { fullObserves++; if (clicked) next else w.current },
+            observeLight = { lightObserves++; if (clicked) next else w.current },
+            latestStamp = { null },
+            toolCallId = { "call_light" },
+        )
+        val snap = p.snapshot()
+        fullObserves = 0
+        lightObserves = 0
+        val alias = snap.elements.first { it.name == "Display" }.ref
+
+        val res = p.tapRef(alias, snap.snapshotId)
+
+        assertTrue(res is com.wangzan101.mika.core.uistate.ActionResult.Ok)
+        assertTrue("tapRef poll should use observeLight", lightObserves >= 1)
+        assertEquals("changed page on first light poll should not run extra full observe", 0, fullObserves)
     }
 }

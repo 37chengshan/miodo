@@ -223,6 +223,9 @@ private object AppKnowledge {
                 .also { store = it }
         }
 
+    fun storeOrNull(context: android.content.Context): dev.pocketagent.agent.knowledge.KnowledgeStore? =
+        runCatching { loaded(context) }.getOrNull()
+
     fun forText(context: android.content.Context, text: String, language: String): String? {
         if (text.isBlank()) return null
         val loaded = loaded(context)
@@ -2359,6 +2362,12 @@ class EngineSession(
         return true
     }
 
+    override fun canResumeRun(runId: String): Boolean {
+        if (runId.isBlank()) return false
+        val known = runCatching { checkpoints.get(runId) }.getOrNull() ?: return false
+        return known.interrupted || known.endReason in dev.pocketagent.resume.CheckpointLedger.RESUMABLE_REASONS
+    }
+
     /**
      * F13: Resumes a previously checkpointed run by [runId] (explicit owner action), notifying
      * [onResumeFromCheckpoint] when continuation actually starts.
@@ -2554,6 +2563,20 @@ class EngineSession(
 
     /** A row re-published in place as a reply streams in; its id is the one the UI already holds. */
     private fun streamedAssistantRow(id: Long, text: ModelText): Row.Assistant = Row.Assistant(id, text.value)
+
+    /**
+     * U13 (12-02): discards the row a non-final turn streamed — the model's working narration. Its words are not the
+     * run's answer, and left in place they hung under the task card for the rest of the run. A final turn (no tool
+     * call, no error) keeps its row, and [publishAssistant] finalises it.
+     */
+    private fun dropStreamedReply(token: Long) {
+        val streamed = synchronized(replyGate) {
+            val current = liveReply?.takeIf { it.token == token }
+            liveReply = null
+            current
+        } ?: return
+        mutable.update { ui -> ui.copy(rows = ui.rows.filterNot { it.id == streamed.id }) }
+    }
 
     /**
      * C1: one visible answer snapshot of the send in flight.
@@ -2925,7 +2948,7 @@ class EngineSession(
             var flushJob: Job? = null
             val planLanguage = LlmPlanner.reasoningLanguage(appLanguage(context))
             val recent = ConversationHistory.recent(mutable.value.rows, noticeRowIds)
-            val useSingleEntryMika = activeEngine == EngineChoice.Mika && replayPlan == null && planner is LlmPlanner
+            val useSingleEntryMika = activeEngine == EngineChoice.Mika && replayPlan == null && planner.bypassForSingleEntryMika
             val result = if (useSingleEntryMika) {
                 if (attachments.isNotEmpty()) {
                     prepareMikaAttachments(
@@ -2935,7 +2958,13 @@ class EngineSession(
                     ).also { preparedAttachmentsByRun[runId] = it }
                 }
                 onStageTimingLog?.invoke("mika-single-entry run=$runId plannerBypassed=true")
-                runCatching { buildSingleEntryMikaPlan(prompt, text) }
+                val pinnedPkg = activePlanPkg
+                val held = lingering.state.value
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        buildSingleEntryMikaPlan(prompt, text, pinnedPkg, held?.pkg, held?.label)
+                    }
+                }
             } else {
                 // Knowledge and memory are file work — 65 bundled guides read out of the assets, the encrypted
                 // memory file — and this coroutine starts on Main, so doing it here would put that read in front of
@@ -3142,6 +3171,7 @@ class EngineSession(
                     return@onSuccess
                 }
                 plan = p
+                noticeFlow.update(NoticePanel::afterPlanOk)
                 mutable.update { ui ->
                     ui.copy(
                         thinking = false, mood = Mood.Working,
@@ -3167,7 +3197,9 @@ class EngineSession(
                 if (attachments.any { it.isImage } && (imageRequestRefused(t) || t is ImageAttachmentsUnsupported)) {
                     notice(SessionNoticeKind.PLANNER_PARSE, texts.text(TextKey.AttachmentVision))
                 } else {
-                    notice(plannerNoticeKind(t), line)
+                    // U16: one strip per kind of planner failure; the same "key is invalid" twice says nothing new.
+                    val kind = plannerNoticeKind(t)
+                    notice(kind, line, dedupeKey = kind.name)
                 }
                 finishCheckpoint("failed")
                 // A scheduled run that never got a plan did not happen: the window has to say so, or the plan page
@@ -3183,7 +3215,13 @@ class EngineSession(
      * in-process without a blocking `LlmPlanner.plan` round-trip so `AgentLoop` + `IntentGate`
      * handle both pure discussion and phone tasks in one model entry.
      */
-    private fun buildSingleEntryMikaPlan(prompt: String, userText: String): AgentPlan {
+    private fun buildSingleEntryMikaPlan(
+        prompt: String,
+        userText: String,
+        pinnedPkg: String? = activePlanPkg,
+        lingeringPkg: String? = lingering.state.value?.pkg,
+        lingeringLabel: String? = lingering.state.value?.label,
+    ): AgentPlan {
         if (mikaChatClientFactory == null) {
             val snap = runCatching { snapshotsFactory(context).snapshot() }.getOrNull()
             if (snap == null || snap.main !is dev.pocketagent.model.RoleBinding.Ready) {
@@ -3191,13 +3229,16 @@ class EngineSession(
             }
         }
         val query = userText.ifBlank { prompt }.trim()
-        val named = activePlanPkg?.let { null } ?: runCatching { appsForNaming?.resolveNamed(query) }.getOrNull()
-        val resolvedPkg = activePlanPkg
+        val knowledge = AppKnowledge.storeOrNull(context)
+        val named = pinnedPkg?.let { null }
+            ?: runCatching { appsForNaming?.resolveFromSentence(query, knowledge) }.getOrNull()
+            ?: runCatching { appsForNaming?.resolveNamed(query, knowledge) }.getOrNull()
+        val resolvedPkg = pinnedPkg
             ?: (named as? dev.pocketagent.agent.knowledge.AppNameResolver.Result.Resolved)?.pkg
-            ?: lingering.state.value?.pkg
+            ?: lingeringPkg
             ?: ""
         val resolvedApp = (named as? dev.pocketagent.agent.knowledge.AppNameResolver.Result.Resolved)?.label
-            ?: lingering.state.value?.label
+            ?: lingeringLabel
             ?: resolvedPkg
         val title = query.lineSequence().firstOrNull()?.take(40)?.ifBlank { "Mika" } ?: "Mika"
         val step = query.take(80).ifBlank { title }
@@ -3967,6 +4008,7 @@ class EngineSession(
         step: Int? = null,
         stageGuard: SendGuard = sendGuard,
         meter: dev.pocketagent.agent.display.BudgetMeter? = null,
+        initialLaunchFailed: Boolean = false,
     ): suspend (String, dev.pocketagent.engine.ApprovalEngine, Int) -> dev.pocketagent.agent.mika.MikaRun.Finished {
         return { userText, engine, displayId ->
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -4064,6 +4106,9 @@ class EngineSession(
                 onEvent = { member, event ->
                     activeModelTrace?.mika("call", event)
                     noteExportTurn(event)
+                    // U13 (12-02): a turn that calls a tool or fails has only narration ("I'll open it first"), not
+                    // the run's answer. Leaving it in the chat put that sentence under the card for the whole run.
+                    if (event.error != null || event.toolCalls.isNotEmpty()) dropStreamedReply(replyToken)
                     if (event.error == null) {
                         // 11-29 walk: a run that really used tool calls left the model page saying 工具调用未测,
                         // because only the page's own probe could write the stronger mark. A tool call the provider
@@ -4098,17 +4143,30 @@ class EngineSession(
                     workspaceRoot = File(mikaSandboxRoot, runId),
                 )
             }
-            val mikaVision = runCatching {
-                val access = dev.pocketagent.agent.vision.visionAccessFor(snapshots, snapshot)
-                dev.pocketagent.agent.mika.capabilities.MikaVisionFactory.build(access::resolve)
-            }.getOrNull()
-            val mikaVisionEnabled = runCatching {
+            val visionPrefEnabled = runCatching {
                 dev.pocketagent.agent.vision.VisionPref.enabled(context)
-            }.getOrDefault(false) && mikaVision != null
+            }.getOrDefault(false)
+            // Vision tools (phone_find_visually / phone_describe / view_image) are only exposed when the owner has
+            // enabled vision AND a vision-capable role binding resolves cleanly.
+            val mikaVision = if (visionPrefEnabled) {
+                runCatching {
+                    val access = dev.pocketagent.agent.vision.visionAccessFor(snapshots, snapshot)
+                    dev.pocketagent.agent.mika.capabilities.MikaVisionFactory.build(
+                        resolve = access::resolve,
+                        onLog = { line -> Log.i("M0C", line) },
+                    )
+                }.getOrNull()
+            } else {
+                null
+            }
+            // Direct image-to-main-model delivery requires both the owner toggle and a vision-capable main model.
+            val mikaVisionEnabled = visionPrefEnabled && mainVision
             val mikaCatalog = dev.pocketagent.agent.mika.capabilities.defaultBundledCatalog(personalSkillsStore)
             val mikaKnowledge = runCatching {
                 com.wangzan101.mika.core.knowledge.KnowledgeStore(
-                    com.wangzan101.mika.core.knowledge.KnowledgeStore.loadBundled(),
+                    dev.pocketagent.agent.mika.capabilities.MikaExtraKnowledge.withHostEntries(
+                        com.wangzan101.mika.core.knowledge.KnowledgeStore.loadBundled(),
+                    ),
                 )
             }.getOrNull()
             val mikaNextAlarm: () -> Long? = {
@@ -4207,6 +4265,8 @@ class EngineSession(
                                 texts.text(TextKey.ReasonEscapedToMain, appLabel)
                             dev.pocketagent.agent.mika.MikaHostEnding.AppClosed ->
                                 texts.text(TextKey.ReasonAppClosed, appLabel)
+                            dev.pocketagent.agent.mika.MikaHostEnding.AppLaunchFailed ->
+                                texts.text(TextKey.ReasonAppLaunchFailed, appLabel)
                             dev.pocketagent.agent.mika.MikaHostEnding.EmptyTree ->
                                 texts.text(TextKey.ReasonEmptyTree, appLabel)
                             dev.pocketagent.agent.mika.MikaHostEnding.WeChatTree ->
@@ -4264,10 +4324,27 @@ class EngineSession(
                     memory = mikaMemoryText,
                     memoryStore = mikaMemoryStore,
                     runRecords = mikaRunRecords,
+                    webSearch = dev.pocketagent.agent.mika.capabilities.MikaWebSearch.forSecrets(
+                        dev.pocketagent.model.ModelStorage.secrets(context),
+                    ),
+                    initialLaunchFailed = initialLaunchFailed,
+                    missingTargetApp = if (plan.pkg.isBlank() && installed.isNotEmpty()) {
+                        dev.pocketagent.agent.knowledge.AppNameResolver.resolveMissingFromSentence(
+                            sentence = userText.ifBlank { goal },
+                            installed = installed.map { (pkg, label) ->
+                                dev.pocketagent.agent.knowledge.AppNameResolver.InstalledApp(pkg, label)
+                            },
+                            knowledge = AppKnowledge.storeOrNull(context),
+                        )
+                    } else {
+                        null
+                    },
                     defaultSmsPackage = { currentDefaultSmsPkg() },
                     androidContext = context.applicationContext,
                     onStageTimingLog = onStageTimingLog,
-                    intentJudge = if (planner is LlmPlanner && replayPlan == null) model else null,
+                    // Keep intentJudge disabled when no dedicated fast light model is wired so the main model
+                    // handles discussion vs action directly in turn 1 without an extra LLM round-trip.
+                    intentJudge = null,
                     onRunRecordCaptured = { capturedRecord, verdict, safeFrames ->
                         effectiveRecordStore?.save(runId, capturedRecord)
                         if (verdict != null) verdictForRun = verdict
@@ -4537,6 +4614,7 @@ class EngineSession(
                 // One launch, on the task's display, before the loop reads anything (TargetLaunch owns the decision).
                 // It runs here and not on Main: a virtual-display launch is a round trip through the lease shell (up
                 // to its 20 s timeout), and on Main that froze the app into an ANR before the first step.
+                var initialLaunchFailed = false
                 if (p.pkg.isNotBlank()) {
                     val launchAttempt = launchTargetFromForeground(p, confirm = confirmTargetLaunch)
                     if (activeEngine == EngineChoice.Mika &&
@@ -4558,6 +4636,8 @@ class EngineSession(
                         }
                         return@launch
                     }
+                    initialLaunchFailed = launchAttempt is dev.pocketagent.agent.LaunchAttempt.Refused ||
+                        (confirmTargetLaunch && launchAttempt is dev.pocketagent.agent.LaunchAttempt.Launched && !launchAttempt.verified)
                     runCare?.muted(p.pkg)
                 }
                 val displayId = service.currentTaskDisplay()
@@ -4660,6 +4740,7 @@ class EngineSession(
                             attachments = attachments,
                             sendOutcome = settlement.wrap(::finishSend),
                             meter = runMeter,
+                            initialLaunchFailed = initialLaunchFailed,
                         )
                     } else {
                         null
@@ -4779,7 +4860,7 @@ class EngineSession(
                 } catch (e: Throwable) {
                     Log.w("EngineSession", "loop failed", e)
                     dev.pocketagent.agent.display.LoopResult.HandedBack(
-                        dev.pocketagent.agent.display.LoopHandback.ENGINE,
+                        dev.pocketagent.agent.display.LoopHandback.INTERNAL,
                         e.javaClass.simpleName,
                     )
                 }
@@ -5442,7 +5523,7 @@ class EngineSession(
         } catch (e: Throwable) {
             Log.w("EngineSession", "vd-escape continuation loop failed", e)
             dev.pocketagent.agent.display.LoopResult.HandedBack(
-                dev.pocketagent.agent.display.LoopHandback.ENGINE, e.javaClass.simpleName,
+                dev.pocketagent.agent.display.LoopHandback.INTERNAL, e.javaClass.simpleName,
             )
         }
     }
@@ -5814,12 +5895,22 @@ class EngineSession(
      * ("open WeChat") while the plan carries a package.
      */
     private fun openAppAllowed(pkg: String, plan: AgentPlan): Boolean {
+        if (pkg.isNotBlank() && dev.pocketagent.engine.AppBlocklist.blocked(pkg)) {
+            Log.w("EngineSession", "open_app refused pkg=$pkg reason=blocked")
+            return false
+        }
+        val allowDynamic = activeEngine == EngineChoice.Mika &&
+            plan.pkg.isBlank() &&
+            plan.subtasks.isEmpty() &&
+            pkg != context.packageName &&
+            pkg !in neverAdopted
         val decision = OpenAppPolicy.decide(
             pkg = pkg,
             planPkg = plan.pkg,
             subtaskPkgs = plan.subtasks.map { it.pkg }.toSet(),
             approved = approvedPackagesForThisRun,
             ownerNamed = ownerNamedApp(pkg),
+            singleEntryDynamic = allowDynamic,
         )
         if (decision is OpenAppPolicy.Decision.Refuse) {
             Log.w("EngineSession", "open_app refused pkg=$pkg reason=${decision.reason}")
@@ -5828,16 +5919,18 @@ class EngineSession(
         return true
     }
 
-    /** Whether the current sentence names [pkg] by its package or by the launcher label the owner sees. */
+    /** Whether the current sentence names [pkg] by package id, launcher label, KnownApps alias, or knowledge alias. */
     private fun ownerNamedApp(pkg: String): Boolean {
         val text = ownerTextForRun ?: return false
-        if (text.contains(pkg, ignoreCase = true)) return true
-        val labels = runCatching {
-            InstalledApps(context.applicationContext).installed()
-                .filter { it.pkg == pkg }
-                .map { it.label }
+        val installed = runCatching {
+            (appsForNaming ?: InstalledApps(context.applicationContext)).installed()
         }.getOrDefault(emptyList())
-        return labels.any { it.isNotBlank() && text.contains(it, ignoreCase = true) }
+        return dev.pocketagent.agent.knowledge.AppNameResolver.sentenceNamesPackage(
+            sentence = text,
+            pkg = pkg,
+            installed = installed,
+            knowledge = AppKnowledge.storeOrNull(context),
+        )
     }
 
     /**
@@ -6087,13 +6180,17 @@ class EngineSession(
             val rule = ended.detail?.takeIf { Regex("[a-z]{1,20}(_[a-z0-9]{1,20}){1,6}").matches(it) } ?: "-"
             Log.i("EngineSession", "run-ended run=$runId reason=${ended.reason} rule=$rule")
         }
-        // U1 (11-29 walk): the card's reason is the owner's sentence. The handback's detail is the rule name
-        // (app_closed_by_system), which is for the log line above, not for the card's footer.
+        // U1 (11-29 walk) + U24: the card's reason is the owner's sentence. When the model ended via
+        // `end_not_done` (or normalized missing-app failure), `back.detail` carries the model's human-readable
+        // explanation — preserve it into both `TaskRunProjection.reason` and `Row.Task.reason` rather than
+        // overwriting it with the generic `ReasonLoopGaveUp` template. Internal rule names stay in logs only.
         val cardReason = (result as? dev.pocketagent.agent.display.LoopResult.HandedBack)?.let { back ->
-            (timedOutKey(back) ?: actionOutcomeKey(back.detail) ?: LoopOutcome.cardKey(back.reason))?.let { texts.text(it) }
+            LoopOutcome.modelGaveUpReason(back)
+                ?: (timedOutKey(back) ?: actionOutcomeKey(back.detail) ?: LoopOutcome.cardKey(back.reason))?.let { texts.text(it) }
                 ?: handbackReason(back.reason, p)
         }
-        mikaTimelines.remove(runId)?.finish(
+        val carded = mikaTimelines.remove(runId)
+        carded?.finish(
             if (result is dev.pocketagent.agent.display.LoopResult.Done) dev.pocketagent.agent.runui.RunResult.Done
             else dev.pocketagent.agent.runui.RunResult.Failed,
             endedAt, reason = cardReason,
@@ -6136,7 +6233,8 @@ class EngineSession(
                 }
             is dev.pocketagent.agent.display.LoopResult.Ask -> texts.text(TextKey.LoopAsk, result.question)
             is dev.pocketagent.agent.display.LoopResult.HandedBack -> {
-                val reason = (timedOutKey(result) ?: actionOutcomeKey(result.detail))?.let { texts.text(it) }
+                val reason = LoopOutcome.modelGaveUpReason(result)
+                    ?: (timedOutKey(result) ?: actionOutcomeKey(result.detail))?.let { texts.text(it) }
                     ?: texts.text(TextKey.LoopHandedBack, handbackReason(result.reason, p))
                 val summary = stopSummaryLines()
                 if (summary.isEmpty()) reason else (listOf(reason) + summary).joinToString("\n")
@@ -6147,7 +6245,12 @@ class EngineSession(
         // Only the model's own words (an answer it reached). Everything else the run says about its ending is
         // either already on the card (`reason`, set above) or a notice.
         publishAssistant(modelWords?.let { ModelTexts.modelText(it) })
-        if (result !is dev.pocketagent.agent.display.LoopResult.Done) {
+        // U17 (vivo 12-01): a run that ended is no longer making sound, so its "could not mute" strip goes with it.
+        noticeFlow.update(NoticePanel::afterRunEnded)
+        // U17: a handback on a card already says why on the card, with the open-app button next to it; the same
+        // sentence again as a strip under it read as a second failure.
+        val reasonOnCard = carded != null && result is dev.pocketagent.agent.display.LoopResult.HandedBack
+        if (result !is dev.pocketagent.agent.display.LoopResult.Done && !reasonOnCard) {
             // Keyed by the run: two tasks failing the same way are two things that happened (review of ebd83e2).
             notice(
                 SessionNoticeKind.TERMINAL_FAILED,
@@ -6379,7 +6482,8 @@ class EngineSession(
         notice(
             SessionNoticeKind.RESULT_UNKNOWN,
             texts.text(TextKey.SendRecoveryPending),
-            action = SessionNoticeAction.OPEN_APP,
+            // U7 (tt 11-30): the strip's own button starts the review; it used to ask the owner to type a command.
+            action = SessionNoticeAction.REVIEW_SENDS,
             dedupeKey = "recovery",
         )
     }
@@ -6403,7 +6507,11 @@ class EngineSession(
                     runCatching { sendRecovery.unrecoverablePending().firstOrNull() }.getOrNull()
                 }
                 if (bad == null) {
-                    notice(SessionNoticeKind.RESULT_UNKNOWN, texts.text(TextKey.SendReviewUnavailable))
+                    // U14 (12-02): there is no record to show. The old code posted a second warning and left the
+                    // "check me" strip up forever — the review action was a dead end whose button could never clear.
+                    // The ledger is untouched (a replay is still refused); the strip that sent them here is closed.
+                    noticeFlow.update { list -> list.filterNot { it.dedupeKey == "recovery" } }
+                    notice(SessionNoticeKind.SEND_RECOVERED, texts.text(TextKey.SendReviewUnavailable))
                     return@launch
                 }
                 val prompt = texts.text(TextKey.SendReviewUnavailable)
@@ -7703,9 +7811,9 @@ class EngineSession(
             // 完全放手: the engine approved the step itself. It is not "waiting" — nobody is being asked —
             // but the owner still reads what happened, and the step stays attributed to them.
             "agent-approval-auto" -> {
-                val to = payload.optString("to", plan?.to ?: "")
+                // U6 (tt 11-30): nobody was asked, so nothing is said. The line ("已自动批准：发给 com.jingdong…") came
+                // in a failure's strip and named a package for a tap that sent nothing.
                 mutable.update { it.copy(waiting = null, mood = Mood.Working) }
-                notice(SessionNoticeKind.TERMINAL_FAILED, texts.text(TextKey.AutoApproved, to), dedupeKey = "auto:${activeRunId ?: to}")
             }
             "agent-approval" -> {
                 // The engine names the package; the card names the app — the plan's, a stage's, or the launcher's

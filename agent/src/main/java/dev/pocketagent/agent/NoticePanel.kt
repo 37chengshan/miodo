@@ -31,6 +31,20 @@ object NoticePanel {
         return if (dropAt < 0) next else next.filterIndexed { index, _ -> index != dropAt }
     }
 
+    /**
+     * U16 (12-01): a plan that came back means the model works now, so every earlier "the key is invalid" / "no
+     * network" / "unreadable reply" strip is stale. On the vivo two of them stayed up through a run that planned fine.
+     */
+    fun afterPlanOk(list: List<SessionNotice>): List<SessionNotice> = list.filterNot { it.kind in PLANNER_FAILURES }
+
+    /** U17: what is left once a run ends — a note that its app may make sound is about a run that is over. */
+    fun afterRunEnded(list: List<SessionNotice>): List<SessionNotice> = list.filterNot { it.kind == SessionNoticeKind.MUTE_NOT_WORKED }
+
+    private val PLANNER_FAILURES = setOf(
+        SessionNoticeKind.PLANNER_UNCONFIGURED, SessionNoticeKind.PLANNER_PARSE, SessionNoticeKind.PLANNER_NETWORK,
+        SessionNoticeKind.PLANNER_AUTH, SessionNoticeKind.PLANNER_NO_CREDIT, SessionNoticeKind.PLANNER_RATE_LIMITED,
+    )
+
     /** A new conversation keeps only the unread result-unknowns; see [dev.pocketagent.agent.AgentSession.dismissNotice]. */
     fun keptAcrossConversations(list: List<SessionNotice>): List<SessionNotice> =
         list.filter { it.kind == SessionNoticeKind.RESULT_UNKNOWN }

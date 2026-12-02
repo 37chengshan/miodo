@@ -28,8 +28,8 @@
     <string name="think_stall_retry_wait">等待重试（%1$ds）</string>
 
     <!-- TaskCard / RunProcess Resume & Evidence -->
-    <string name="task_resume_checkpoint">从检查点继续</string>
-    <string name="task_restart">重新开始</string>
+    <string name="task_resume_checkpoint">继续</string>
+    <string name="task_restart">重来</string>
     <string name="task_view_timeline">查看时间线</string>
     <string name="task_open_shot">点击放大查看</string>
     <string name="task_shot_close">关闭预览</string>
@@ -65,4 +65,6 @@
     <string name="look_obsidian">夜幕黑曜</string>
     <string name="look_paper">暖纸护眼</string>
     <string name="look_glass">清透玻璃</string>
+    <string name="md_field_sep">：</string>
+    <string name="task_fix_settings">去设置</string>
 </resources>

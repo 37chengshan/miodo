@@ -100,11 +100,11 @@ fun OwnerCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.width(3.dp).height(16.dp).clip(RoundedCornerShape(2.dp)).background(t.amber))
                 BasicText(stringResource(titleOf(w.kind)), Modifier.padding(start = 8.dp),
-                    style = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = FontWeight.SemiBold))
+                    style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
             }
             (w.detail?.takeIf { it.isNotBlank() } ?: if (w.kind == Kind.Blocked) stringResource(R.string.owner_blocked_why) else null)?.let {
                 BasicText(it, Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()),
-                    style = TextStyle(color = t.secondaryLabel, fontSize = IosType.subheadline, lineHeight = 20.sp))
+                    style = TextStyle(color = t.label, fontSize = IosType.subheadline, lineHeight = 21.sp))
             }
             val note = when {
                 w.problem == WaitingForOwner.Problem.MoveToMainFailed -> R.string.owner_move_failed
@@ -118,17 +118,20 @@ fun OwnerCard(
                 BasicText(stringResource(it), style = TextStyle(color = if (w.problem != null) t.amberInk else t.secondaryLabel,
                     fontSize = IosType.footnote, lineHeight = 17.sp))
             }
-            FlowRow(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // U25 (tt 12-02): icon + short word, one filled, like every other card; at most three in the open.
+            Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 val (shown, more) = ownerChoices(w, handedOver)
-                if (w.problem == WaitingForOwner.Problem.MoveToMainFailed) OwnerPill(stringResource(R.string.owner_open_live), true, enabled = waiting != null, onClick = onOpenLive)
+                val live = w.problem == WaitingForOwner.Problem.MoveToMainFailed
                 val act: (Action) -> Unit = { a ->
                     when (a) {
                         Action.TakeOver -> onTakeOver(); Action.Handled -> onHandled(); Action.FinishedMyself -> onFinished()
                         Action.Skip -> onSkip(); Action.Cancel -> onCancel(); Action.Answer -> Unit
                     }
                 }
-                shown.forEachIndexed { i, a -> OwnerPill(stringResource(actionOf(a)), i == 0 && w.problem != WaitingForOwner.Problem.MoveToMainFailed, enabled = waiting != null, onClick = { act(a) }) }
+                if (live) CardActionChip(CardAct(Glyph.Screen, stringResource(R.string.owner_open_live), primary = true, enabled = waiting != null, onClick = onOpenLive))
+                shown.forEachIndexed { i, a ->
+                    CardActionChip(CardAct(glyphOf(a), stringResource(actionOf(a)), primary = i == 0 && !live, enabled = waiting != null) { act(a) })
+                }
                 if (more.isNotEmpty()) MoreChoices(more, act)
             }
         }
@@ -169,6 +172,13 @@ private fun titleOf(kind: Kind) = when (kind) {
     Kind.Blocked -> R.string.owner_title_blocked
 }
 
+private fun glyphOf(a: Action) = when (a) {
+    Action.TakeOver -> Glyph.Hand
+    Action.Handled, Action.FinishedMyself -> Glyph.Check
+    Action.Skip -> Glyph.Chevron
+    Action.Cancel, Action.Answer -> Glyph.Cross
+}
+
 private fun actionOf(a: Action) = when (a) {
     Action.TakeOver -> R.string.owner_take_over
     Action.Handled -> R.string.owner_handled
@@ -177,12 +187,15 @@ private fun actionOf(a: Action) = when (a) {
     Action.Cancel, Action.Answer -> R.string.owner_cancel
 }
 
-/** At most two choices in the open, most likely first; what is left goes behind "more". Cancel is never in the open. */
+/**
+ * U25 (tt 12-02): "我弄好了" (Handled) leads — the agent re-reads the screen, so it also covers "I finished it myself",
+ * which no longer has its own button. Then "I'll do it" until the app is on the owner's screen; then cancel. Skip, when
+ * offered, waits behind "more" with cancel, so at most three choices show.
+ */
 internal fun ownerChoices(w: WaitingForOwner, handedOver: Boolean): Pair<List<Action>, List<Action>> {
-    val order = if (handedOver || w.problem != null) listOf(Action.Handled, Action.FinishedMyself, Action.Skip)
-        else listOf(Action.TakeOver, Action.Skip, Action.Handled, Action.FinishedMyself)
-    val can = order.filter { it in w.actions }
-    return can.take(2) to can.drop(2) + listOf(Action.Cancel).filter { it in w.actions }
+    val lead = listOfNotNull(Action.Handled, Action.TakeOver.takeUnless { handedOver || w.problem != null }).filter { it in w.actions }
+    val rest = listOf(Action.Skip, Action.Cancel).filter { it in w.actions }
+    return if (rest.size <= 1) (lead + rest) to emptyList() else lead to rest
 }
 
 @Composable
@@ -191,7 +204,7 @@ private fun MoreChoices(choices: List<Action>, onPick: (Action) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
     Box {
-        OwnerPill(stringResource(R.string.owner_more), false, onClick = { open = true })
+        CardActionChip(CardAct(Glyph.Menu, stringResource(R.string.owner_more)) { open = true })
         MenuPopup(visible = open, onDismissRequest = { open = false }, origin = TransformOrigin(.5f, 1f),
             positioner = positionedAt { anchor, window, _, popup -> IntOffset((anchor.right - popup.width).coerceIn(gap, (window.width - popup.width - gap).coerceAtLeast(gap)), (anchor.top - popup.height - gap).coerceAtLeast(0)) }) {
             val shape = RoundedCornerShape(Radius.card)

@@ -80,6 +80,9 @@ enum class LoopHandback {
     /** The turn budget ran out. */
     TURNS,
 
+    /** The loop itself threw: our own fault, not the phone's (U17: a release-build crash read "the phone would not"). */
+    INTERNAL,
+
     /** The wall-clock budget ran out. */
     TIME,
 
@@ -252,6 +255,11 @@ enum class LoopHandback {
      * this is Mika's `maxSteps`, and saying "the phone refused" for it is the lie item 7 exists to remove.
      */
     STEP_BUDGET,
+
+    /**
+     * Repeated attempts to launch the target app failed or crashed before reaching the foreground.
+     */
+    APP_LAUNCH_FAILED,
 
     /**
      * F5C item 7: the run ended because **the loop gave up** — its own guard/closeout stopped it, or the model

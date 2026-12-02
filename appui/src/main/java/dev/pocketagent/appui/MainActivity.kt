@@ -149,6 +149,11 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         SharedIn.offer(intent)
+        if (SharedIn.textOf(intent) == null && !intent.getBooleanExtra("autoSend", false)) {
+            intent.getStringExtra("draft")?.takeIf { it.isNotBlank() }?.let { incoming ->
+                SharedIn.pending.value = incoming
+            }
+        }
         intent.getStringExtra("page")?.trim()?.takeIf { it.isNotEmpty() }?.let { page ->
             pendingDeepLinkPage = page
         }
@@ -205,14 +210,46 @@ class MainActivity : ComponentActivity() {
         ) {
             secrets.put(dev.pocketagent.secrets.SecretStore.ASR, BuildConfig.SEED_ASR_KEY)
         }
-        // tt 11-30: the seeded model reads pictures (Open Design's /models lists it as text-only, which left 看图 off and
-        // the screen loop blind). Turn vision on to "same as main" once; the owner can still turn it off afterwards.
-        val app = getSharedPreferences("app", MODE_PRIVATE)
-        if (!app.getBoolean("seed_vision_main", false) &&
-            dev.pocketagent.model.ProviderSettingsStore.forApp(application)
-                .setVision(dev.pocketagent.model.RoleChoice.SameAsMain) == null
+        // tt 12-01: dedicated searchKey wins; when omitted, reuse the seeded DeepSeek key for web search.
+        val searchSeed = BuildConfig.SEED_SEARCH_KEY.ifEmpty { BuildConfig.SEED_ASR_KEY }
+        if (searchSeed.isNotEmpty() &&
+            secrets.get(dev.pocketagent.secrets.SecretStore.SEARCH) != searchSeed
         ) {
-            app.edit().putBoolean("seed_vision_main", true).apply()
+            secrets.put(dev.pocketagent.secrets.SecretStore.SEARCH, searchSeed)
+        }
+        // T1 (12-01): the seed only reached the legacy file. On a fresh install the vision line below then saved an empty
+        // account list, which reads as "the owner deleted every account", so no migration ever ran and the planner said
+        // "LLM not configured"; on an older install a new seed key never reached the migrated account. The seeded
+        // account (the id a migration would give it) is made to exist, carry the seed key and be main, every start.
+        val store = dev.pocketagent.model.ProviderSettingsStore.forApp(application)
+        val seeded = store.migrate(prefs.settings).accounts.single()
+        val existing = store.accounts().firstOrNull { it.id == seeded.id }
+        // 12-01: the eco model returns nothing for a picture (18 s, empty choices), so phone_describe timed out and the
+        // model said it could not see. A seeded vision model is put on the same account, where the role can name it.
+        val vision = BuildConfig.SEED_VISION_MODEL
+        val base = existing ?: seeded
+        val account = if (vision.isEmpty() || vision in base.typedModels) base else base.copy(
+            models = base.models?.let { list -> if (list.any { it.id == vision }) list else list + dev.pocketagent.model.CachedModel(vision) },
+            typedModels = base.typedModels + vision,
+        )
+        if (existing == null || account != existing || store.key(existing) != BuildConfig.SEED_KEY) store.saveAccount(account, BuildConfig.SEED_KEY)
+        val main = dev.pocketagent.model.ModelRef(seeded.id, BuildConfig.SEED_MODEL)
+        if (store.roles().main != main) store.setMain(main.accountId, main.modelId)
+        val app = getSharedPreferences("app", MODE_PRIVATE)
+        if (!app.getBoolean("seed_main_reasoning_none", false)) {
+            val reasoning = dev.pocketagent.model.ModelStorage.config(applicationContext).reasoning
+            if (reasoning.level(main, dev.pocketagent.model.ReasoningRole.Main) == null) {
+                reasoning.setLevel(main, dev.pocketagent.model.ReasoningRole.Main, dev.pocketagent.model.ReasoningOptions.OFF)
+            }
+            app.edit().putBoolean("seed_main_reasoning_none", true).apply()
+        }
+        // Vision is set once per seeded choice ("main" when the seed names none, as since 11-30); the owner can change it
+        // afterwards, and a new seed choice applies again.
+        val want = vision.ifEmpty { "main" }
+        if (app.getString("seed_vision", if (app.getBoolean("seed_vision_main", false)) "main" else null) != want) {
+            val choice = if (vision.isEmpty()) dev.pocketagent.model.RoleChoice.SameAsMain
+            else dev.pocketagent.model.RoleChoice.Model(dev.pocketagent.model.ModelRef(seeded.id, vision))
+            if (store.setVision(choice) == null) app.edit().putString("seed_vision", want).apply()
         }
     }
 
@@ -582,7 +619,7 @@ class MainActivity : ComponentActivity() {
                             onSettings = { settingsAtModel = false; settingsAtPairing = false; settings = true },
                             onSchedules = { drawer = false; schedules = true }) },
                     ) {
-                        CompositionLocalProvider(LocalCovered provides covered) { ChatPage(session, lang, onGalleryNext = if (gallery) ({ (session as FakeSession).next() }) else null, initialDraft = draft,
+                        CompositionLocalProvider(LocalCovered provides (LocalCovered.current || covered)) { ChatPage(session, lang, onGalleryNext = if (gallery) ({ (session as FakeSession).next() }) else null, initialDraft = if (autoSend) "" else draft,
                             runProjection = runLedger,
                             onMenu = { chats.keep(session); drawer = true }, onNew = { if (session.started) requestNew() else hint = needsInput },
                             missing = missing, fix = fix) }
@@ -644,6 +681,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
             }
+        }
+        // U11: let the Activity root view hold initial window focus so launching home never hands focus
+        // straight to the first BasicTextField and pops the soft keyboard before the owner taps the field.
+        findViewById<android.view.ViewGroup>(android.R.id.content)?.apply {
+            isFocusable = true
+            isFocusableInTouchMode = true
+            descendantFocusability = android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS
+            requestFocus()
         }
     }
 }

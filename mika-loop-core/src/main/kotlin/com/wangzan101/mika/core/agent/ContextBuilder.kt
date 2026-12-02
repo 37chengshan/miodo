@@ -170,7 +170,7 @@ class ContextBuilder(
         }
         val at = Instant.ofEpochMilli(nowMs).atZone(zone)
         val time = TIME.format(at) + " " + WEEKDAYS[at.dayOfWeek.value - 1]
-        val language = userWords?.let(::excerpt)?.let { "\nWrite to the user in the language of their latest message: \"$it\"" }.orEmpty()
+        val language = userWords?.let(::languageLine)?.let { "\n$it" }.orEmpty()
         val goals = pending?.let { "\n$it" }.orEmpty()
         return Part.Text(envelope(ContextKind.RuntimeState, "runtime", "Current place: $surface\nStep: $steps\nLocal time: $time$goals$language"))
     }
@@ -248,6 +248,27 @@ class ContextBuilder(
         private const val EXCERPT_CHARS = 60
 
         /** 用户原话的开头:空白并成一个空格,超出 [EXCERPT_CHARS] 字截断加省略号;没有字为 null。 */
+        /**
+         * S5 (tt 11-30): "write to the user in the language of their latest message" left the live reasoning in English
+         * for 12 of 12 steps of a Chinese task. A CJK language is named, and the reasoning is in the line; a Latin-script
+         * message cannot be named from its letters, so it is quoted.
+         */
+        internal fun languageLine(words: String): String? {
+            val named = ReplyLanguage.units(words, skipNames = false).maxByOrNull { it.value }?.key
+                ?.takeIf { it == ReplyLanguage.CHINESE || it == ReplyLanguage.JAPANESE || it == ReplyLanguage.KOREAN }?.display
+            val quoted = excerpt(words) ?: return null
+            if (named != null) return "Language: the user writes in $named (their latest message: \"$quoted\"). Think, write step notes and reply in $named, from the first word of your reasoning on, even though these notes and the screens are in English." +
+                NATIVE[named]?.let { "\n$it" }.orEmpty()
+            return "Write to the user in the language of their latest message: \"$quoted\". Think in that language too."
+        }
+
+        /** The same ask in the user's own language: the English line alone left the reasoning English (lz1: 10 of 10 steps). */
+        private val NATIVE = mapOf(
+            "Chinese" to "请用中文思考：推理、步骤说明和回答都用中文，从推理的第一个字开始。",
+            "Japanese" to "日本語で考えてください。推論、手順のメモ、回答はすべて日本語で、推論の最初の一語から。",
+            "Korean" to "한국어로 생각하세요. 추론, 단계 메모, 답변 모두 한국어로, 추론의 첫 단어부터.",
+        )
+
         internal fun excerpt(words: String): String? {
             val flat = words.trim().replace(Regex("\\s+"), " ").takeIf { it.isNotEmpty() } ?: return null
             return if (flat.length <= EXCERPT_CHARS) flat else flat.take(EXCERPT_CHARS).trimEnd() + "…"

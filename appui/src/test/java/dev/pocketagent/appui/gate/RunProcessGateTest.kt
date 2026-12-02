@@ -20,10 +20,13 @@ import dev.pocketagent.agent.StepState
 import dev.pocketagent.agent.TaskActivity
 import dev.pocketagent.agent.TaskState
 import dev.pocketagent.agent.ToolActivityState
+import dev.pocketagent.agent.runui.RunResult
 import dev.pocketagent.agent.runui.RunThought
+import dev.pocketagent.agent.runui.RunTool
 import dev.pocketagent.agent.runui.StepUiState
 import dev.pocketagent.agent.runui.TaskRunCard
 import dev.pocketagent.agent.runui.TaskRunPhase
+import dev.pocketagent.agent.runui.ToolOutcome
 import dev.pocketagent.appui.glass.Shaders
 import dev.pocketagent.appui.ui.LocalTint
 import dev.pocketagent.appui.ui.TaskCard
@@ -108,19 +111,22 @@ class RunProcessGateTest {
 
     @Test fun overIsOneLineThatOpens() {
         show(done, "process-done")
-        compose.onNodeWithText("思考 14 秒 · 做了 5 步", useUnmergedTree = true).assertExists()
-        compose.onNodeWithText("查看过程", useUnmergedTree = true).assertExists()
+        // tt 11-30: the thinking time is the status line's above the card; the card says only the steps.
+        compose.onNodeWithText("做了 5 步", substring = true, useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("思考 14 秒", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        // U25: the steps open from one icon + word chip.
+        compose.onNodeWithText("过程", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("找到妈妈").assertDoesNotExist()
         compose.onNodeWithText("查天气并发给妈妈").performClick()
         compose.waitForIdle()
         save("process-done-open")
         compose.onNodeWithText("找到妈妈").assertExists()
-        compose.onNodeWithText("收起过程", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("收起", useUnmergedTree = true).assertExists()
     }
 
     @Test fun aRunWithNoThoughtsSaysNothingAboutThinking() {
         show(done.copy(activity = emptyList()), "process-done-nothought")
-        compose.onNodeWithText("做了 5 步", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("做了 5 步", substring = true, useUnmergedTree = true).assertExists()
         compose.onNodeWithText("思考", substring = true, useUnmergedTree = true).assertDoesNotExist()
     }
 
@@ -140,8 +146,83 @@ class RunProcessGateTest {
         )
         val v = processOf(card)
         assertNull("first-seen time only: no honest length", v.thinkMs)
+        // A thought its producer closed (Mika closes each turn's at the reply) has a real length.
+        assertEquals(3_000L, processOf(card.copy(thoughts = listOf(RunThought(t0, "x", done = true, endMs = t0 + 3_000)))).thinkMs)
         assertEquals(StepState.Done, v.steps[0].state)
         assertNull("not started is to come, not waiting on the owner", v.steps[1].state)
         assertEquals(1, v.stepCount)
+    }
+
+    /** U21 (12-02): a Mika run that called 13 tools with one plan step done says 13, not "1 step". */
+    @Test fun aProjectedRunCountsItsToolCalls() {
+        val tools = (0 until 13).map { i ->
+            RunTool("c$i", "tool$i", "did something", ToolOutcome.Committed, t0 + i * 100)
+        }
+        val card = TaskRunCard(
+            runId = "r", taskRowId = 1, title = "t", app = "a", plan = listOf("字体大小"),
+            stepStates = listOf(StepUiState.Done),
+            thoughts = emptyList(), tools = tools,
+            phase = TaskRunPhase.Result, startedAtMs = t0, seq = 1, result = RunResult.Done,
+        )
+        val v = processOf(card)
+        assertEquals(1, v.stepCount)
+        assertEquals(13, v.actionCount)
+        // A run that recorded no tool call still says how many plan steps it finished.
+        assertEquals(1, processOf(card.copy(tools = emptyList())).actionCount)
+    }
+
+    @Test fun theCardsSubtitleSaysTheToolCount() {
+        val tools = (0 until 13).map { i ->
+            RunTool("c$i", "tool$i", "did something", ToolOutcome.Committed, t0 + i * 100)
+        }
+        val row = Row.Task(3, "查看字体大小", "设置", "com.android.settings", emptyList(), emptyList(),
+            TaskState.Running, t0, null)
+        val card = TaskRunCard(
+            runId = "r", taskRowId = 3, title = "查看字体大小", app = "设置", plan = listOf("字体大小"),
+            stepStates = listOf(StepUiState.Done), thoughts = emptyList(), tools = tools,
+            phase = TaskRunPhase.Result, startedAtMs = t0, endedAtMs = t0 + 72_000, seq = 1, result = RunResult.Done,
+        )
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                Box(Modifier.background(Color(0xFFF2F2F7)).padding(16.dp)) { TaskCard(row, projected = card) }
+            }
+        }
+        compose.waitForIdle()
+        save("u21-card-steps")
+        compose.onNodeWithText("做了 13 步", substring = true, useUnmergedTree = true).assertExists()
+    }
+
+    /** U25: a run with no checkpoint says only "重来"; a checkpointed one also offers "继续". */
+    private fun failedJd() = Pair(
+        Row.Task(4, "打开京东", "京东", "com.jingdong.app.mall", emptyList(), emptyList(),
+            TaskState.Running, t0, null),
+        TaskRunCard(
+            runId = "run-4", taskRowId = 4, title = "打开京东", app = "京东", plan = listOf("打开京东"),
+            stepStates = emptyList(), thoughts = emptyList(), tools = emptyList(),
+            phase = TaskRunPhase.Result, startedAtMs = t0, endedAtMs = t0 + 20_000, seq = 1,
+            result = RunResult.Failed, reason = "这台手机没装京东，没法在京东里查",
+        ),
+    )
+
+    private fun showFailed(can: Boolean) {
+        val (row, card) = failedJd()
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                TaskCard(row, projected = card, onResumeRun = {}, canResume = { can }, onRestartTask = {})
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    @Test fun aRunWithNoCheckpointOffersRestartOnly() {
+        showFailed(false)
+        compose.onNodeWithText("继续", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("重来", useUnmergedTree = true).assertExists()
+    }
+
+    @Test fun aCheckpointedRunAlsoOffersContinue() {
+        showFailed(true)
+        compose.onNodeWithText("继续", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("重来", useUnmergedTree = true).assertExists()
     }
 }

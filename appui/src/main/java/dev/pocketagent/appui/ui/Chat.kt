@@ -198,7 +198,15 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     var renameAsk by remember { mutableIntStateOf(0) }
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val renamePrefix = stringResource(R.string.rename_prefix)
+    // U11: opening home must not auto-focus the composer or pop the soft keyboard on ROMs that focus the first field.
+    LaunchedEffect(Unit) {
+        if (home && draft.isBlank() && shared == null) {
+            runCatching { focusManager.clearFocus(force = true) }
+            keyboard?.hide()
+        }
+    }
     LaunchedEffect(renameAsk) { if (renameAsk > 0) { draft = renamePrefix; kotlinx.coroutines.delay(60); runCatching { focus.requestFocus() } } } // clock: focus after the field exists
     // Walkthrough 11-21: after a task the owner comes back to read its result, and the field still focused from the
     // send brought the keyboard up over it. Leaving with nothing typed lets the field go; a half-typed line keeps it.
@@ -571,6 +579,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 onSaveAsShortcut = { text -> store.record(text); store.record(text); shortcutsVersion++ },
                 stallState = stallState,
                 onResumeRun = { runId -> session.resumeRun(runId) },
+                canResume = { runId -> session.canResumeRun(runId) },
                 onRestartTask = { tk -> val p = tk.title; if (p.isNotBlank()) session.send(p) },
                 onRunAnswer = { answer ->
                     val q = projected?.question
@@ -763,7 +772,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             if (!readyShown) IssueNotice(missing, fix, Modifier.padding(bottom = Space.s))
             NoticeStrips(notices + listOfNotNull(pageNotice?.let { dev.pocketagent.agent.SessionNotice(PAGE_NOTICE, dev.pocketagent.agent.SessionNoticeKind.COMMAND_NOT_DELIVERED, it) }),
                 onDismiss = { id -> if (id == PAGE_NOTICE) pageNotice = null else session.dismissNotice(id) },
-                onPair = { fix(Need.Pairing) }, onModel = { fix(Need.Model) }, onUndoMemory = undoMemory)
+                onPair = { fix(Need.Pairing) }, onModel = { fix(Need.Model) }, onUndoMemory = undoMemory,
+                onReviewSends = { session.reviewUnconfirmedSends() })
             NameAsk(!names.asked && !ui.started, onTell = { naming = true }, onSkip = names::skip)
             QueueTray(queued, onCancel = { session.cancelQueued(it) }, onClear = session::clearQueue,
                 onEdit = { q -> if (session.cancelQueued(q.id)) { draft = if (draft.isBlank()) q.text else draft + "\n" + q.text; runCatching { focus.requestFocus() } } })

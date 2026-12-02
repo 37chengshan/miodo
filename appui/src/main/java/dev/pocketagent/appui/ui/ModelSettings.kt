@@ -216,10 +216,18 @@ private fun DepthSection(s: ModelSettingsUiState, go: (MaPage) -> Unit) {
     }
     Section(stringResource(R.string.ma_depth)) {
         rows.forEachIndexed { i, (role, slot, fm) ->
+            val lv = fm.level(role)
+            val isVision = role == dev.pocketagent.model.ReasoningRole.Vision
+            val valueText = if (isVision && lv == null) stringResource(R.string.ma_level_vision_default) else levelLabel(lv)
+            val subText = if (isVision && isVisionSlowReasoningLevel(lv)) {
+                "${fm.ref.modelId} · ${stringResource(R.string.ma_vision_depth_slow_short)}"
+            } else {
+                fm.ref.modelId
+            }
             SettingRow(
                 slotName(role, slot),
-                value = levelLabel(fm.level(role)),
-                sub = fm.ref.modelId,
+                value = valueText,
+                sub = subText,
                 icon = Glyph.Sparkle,
                 iconTone = IconTone.Gray,
                 last = i == rows.lastIndex,
@@ -299,7 +307,13 @@ private fun DepthPage(s: ModelSettingsUiState, role: dev.pocketagent.model.Reaso
                 SettingRow(stringResource(R.string.ma_depth_unsupported), chevron = false, last = true)
             }
         } else {
-            Section(stringResource(R.string.ma_depth_level), footer = sourceText(opts.source)) {
+            val isVision = role == dev.pocketagent.model.ReasoningRole.Vision
+            val footerText = if (isVision) {
+                "${stringResource(R.string.ma_vision_depth_default_hint)}\n${sourceText(opts.source)}"
+            } else {
+                sourceText(opts.source)
+            }
+            Section(stringResource(R.string.ma_depth_level), footer = footerText) {
                 androidx.compose.foundation.layout.FlowRow(
                     Modifier.fillMaxWidth().padding(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -314,6 +328,9 @@ private fun DepthPage(s: ModelSettingsUiState, role: dev.pocketagent.model.Reaso
                         }
                     }
                 }
+            }
+            if (isVision && isVisionSlowReasoningLevel(chosen)) {
+                ProblemLine(stringResource(R.string.ma_vision_depth_slow_warning))
             }
         }
         var manualOn by remember(fm) { mutableStateOf(fm.custom() != null) }
@@ -1024,6 +1041,15 @@ internal fun Tabs(labels: List<String>, selectedIndex: Int, onSelect: (Int) -> U
             }
         }
     }
+}
+
+/**
+ * Vision requests (`phone_describe`, `phone_find_visually`) default to `reasoning_effort = "none"` when [level] is null
+ * or `"none"`. Any non-off explicit level enables reasoning and can make screenshot lookups much slower or time out.
+ */
+internal fun isVisionSlowReasoningLevel(level: String?): Boolean {
+    val clean = level?.trim()?.lowercase()
+    return !clean.isNullOrEmpty() && clean != dev.pocketagent.model.ReasoningOptions.OFF
 }
 
 @Composable

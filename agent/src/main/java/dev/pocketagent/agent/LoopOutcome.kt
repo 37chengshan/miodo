@@ -108,12 +108,14 @@ object LoopOutcome {
         LoopHandback.STRANDED -> TextKey.ReasonStranded
         LoopHandback.STALLED -> TextKey.ReasonStalled
         LoopHandback.ENGINE -> TextKey.ReasonEngine
+        LoopHandback.INTERNAL -> TextKey.ReasonInternal
         LoopHandback.UNCERTAIN -> TextKey.ReasonUncertain
         LoopHandback.NO_VIEW -> TextKey.ReasonNoView
         // b16: the display is gone, which is a dropped connection — not a screen that went unreadable.
         LoopHandback.DISPLAY_LOST -> TextKey.ReasonDisplayLost
         // H8/H18: the app's process is gone, and the card names it; the sentence is not "unreadable".
         LoopHandback.APP_CLOSED -> TextKey.ReasonAppClosed
+        LoopHandback.APP_LAUNCH_FAILED -> TextKey.ReasonAppLaunchFailed
         LoopHandback.EMPTY_TREE -> TextKey.ReasonEmptyTree
         // WeChat's own accessibility mode is off; the sentence names the setting instead of blaming the phone.
         LoopHandback.WECHAT_TREE -> TextKey.ReasonWeChatTree
@@ -184,10 +186,25 @@ object LoopOutcome {
     /** The reason for a handback, reading `pkg` only where the sentence names the app. */
     fun reasonArgs(handback: LoopHandback, app: String): List<String> =
         if (handback == LoopHandback.NO_VIEW || handback == LoopHandback.ESCAPED_TO_MAIN ||
-            handback == LoopHandback.APP_CLOSED || handback == LoopHandback.EMPTY_TREE ||
-            handback == LoopHandback.WECHAT_TREE
+            handback == LoopHandback.APP_CLOSED || handback == LoopHandback.APP_LAUNCH_FAILED ||
+            handback == LoopHandback.EMPTY_TREE || handback == LoopHandback.WECHAT_TREE
         ) listOf(app)
         else emptyList()
+
+    private val INTERNAL_REASON_CODE = Regex("^[a-z][a-z0-9_.:-]{0,63}$")
+
+    /**
+     * When the loop ended via `end_not_done` (or normalized missing-app failure), [LoopResult.HandedBack.detail]
+     * holds the model's human-readable explanation (e.g. Chinese reason). Guard/cancel halts instead pass an
+     * internal lowercase code (`cancelled`, `stalled`, `sms_draft_not_saved`). Preserve the model's words for UI
+     * display (`TaskRunProjection.reason` and `Row.Task.reason`) rather than replacing them with `ReasonLoopGaveUp`.
+     */
+    fun modelGaveUpReason(back: LoopResult.HandedBack): String? {
+        if (back.reason != LoopHandback.LOOP_GAVE_UP) return null
+        val text = back.detail?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (INTERNAL_REASON_CODE.matches(text)) return null
+        return text
+    }
 
     /**
      * The line a verified step shows the owner. The loop's own line (`tap:<label>`, `type:<label>`, `scroll:…`,

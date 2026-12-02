@@ -33,12 +33,17 @@ object RealCallFactory {
             asr = asr,
             tts = TtsInput(app, forCall = true),
             onUserSaid = { text ->
-                if (session.state.value.busy) {
-                    if (!session.steer(text)) {
+                // What the user said *is* the task: the same path the text field uses. Noise and echo are not (U12),
+                // and only what survives that filter may steer a busy run or start one.
+                val replies = session.rows.filterIsInstance<dev.pocketagent.agent.Row.Assistant>().takeLast(3).map { it.text }
+                if (!isCallNoise(text, replies)) {
+                    if (session.state.value.busy) {
+                        if (!session.steer(text)) {
+                            session.send(text)
+                        }
+                    } else {
                         session.send(text)
                     }
-                } else {
-                    session.send(text)
                 }
                 null
             },

@@ -257,9 +257,13 @@ internal fun HomeHeroLayer(
         ),
     ) {
         val baseInset = (maxHeight.value * 0.34f).coerceIn(24f, 240f).dp
-        val pillsBlock = with(density) { (homePillsH + WindowInsets.navigationBars.getBottom(density)).toDp() } + FIELD_LIFT + Space.m
+        // Motion fix: keep a stable pills height estimate even while pillsShown is false during the chat->home
+        // flight, so homePlace never jumps mid-flight when pills arrive (eliminating new_chat velocity reversals).
+        val estimatedPillsH = with(density) { (shortcutCfg.rows * 46).dp.roundToPx() }
+        val stablePillsH = if (homePillsH > 0) homePillsH else estimatedPillsH
+        val pillsBlock = with(density) { (stablePillsH + WindowInsets.navigationBars.getBottom(density)).toDp() } + FIELD_LIFT + Space.m
         val room = maxHeight - pillsBlock - with(density) { homeHeroH.toDp() } - Space.s
-        val measured = pillsShown && homePillsH > 0 && homeHeroH > 0
+        val measured = homeHeroH > 0
         val greetingFits = !measured || room >= 0.dp
         val pictureRoom = maxHeight - pillsBlock - HomeMotion.homeAvatar - Space.xs
         val inset = when {
@@ -303,10 +307,11 @@ internal fun HomeHeroLayer(
                     val all = store.pills(examples, knownApps)
                     arrangeShortcuts(all, effectiveOrder(shortcutCfg.order, all), shortcutCfg.hidden, shortcutCfg.autoSuggest, store.rank(examples, knownApps))
                 }
+                val covered = dev.pocketagent.appui.glass.LocalCovered.current
                 ShortcutRows(
                     shown,
                     backdrop,
-                    running = home && !reduce && !editing,
+                    running = home && !reduce && !editing && !covered,
                     pick = onPickShortcut,
                     rows = shortcutCfg.rows,
                     perRow = shortcutCfg.perRow,

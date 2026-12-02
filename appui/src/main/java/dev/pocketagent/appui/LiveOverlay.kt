@@ -34,6 +34,10 @@ object LiveRequests { val open = MutableStateFlow(false) }
  * Coordinates M2's unified accessibility capsule host ([M0cService.capsuleHost]) between virtual-display
  * ([LiveOverlay]) and main-screen ([MainScreenBall]) observers so state transitions never overwrite each other.
  */
+/** A ball that only reports an ended task; the app itself shows that ending. */
+internal fun leavesWhenOwnerReturns(phase: CapsulePhase): Boolean =
+    phase == CapsulePhase.COMPLETED || phase == CapsulePhase.FAILED
+
 internal object CapsuleHostCoordinator {
     enum class Source { None, Virtual, Main }
 
@@ -116,12 +120,28 @@ internal object CapsuleHostCoordinator {
         if (owner != source && owner != Source.None) return
         owner = Source.None
         val host = M0cService.instance?.capsuleHost ?: return
-        host.publish(
-            CapsuleHostState(
-                phase = if (ok) CapsulePhase.COMPLETED else CapsulePhase.FAILED,
-                statusMessage = text,
-            ),
-        )
+        val phase = if (ok) CapsulePhase.COMPLETED else CapsulePhase.FAILED
+        host.publish(CapsuleHostState(phase = phase, statusMessage = text))
+        // U10 (tt 11-30): the ball said done / failed and then stayed over the owner's other apps for good — the
+        // unified host never got the old capsule's "say it for a moment, then go", and the capsule's own finish is
+        // skipped while the host shows. Same moment as the capsule; an opened card or a new task keeps it.
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            val now = host.state.value
+            if (owner == Source.None && now.phase == phase && now.statusMessage == text && !now.expanded) host.hide()
+        }, FINISH_SHOWN_MS)
+    }
+
+    private const val FINISH_SHOWN_MS = 1_800L
+
+    /**
+     * U12 (vivo 12-01): the owner is back in the app, where the card already says how the task ended. A done / failed
+     * ball still out — the 1.8 s exit above is skipped once it was opened — must not sit on the home or call page.
+     * Only a finished ball: a running or waiting one belongs to its owner's rules.
+     */
+    fun ownerInApp() {
+        if (owner != Source.None) return
+        val host = M0cService.instance?.capsuleHost ?: return
+        if (leavesWhenOwnerReturns(host.state.value.phase)) host.hide()
     }
 
     fun hide(source: Source) {

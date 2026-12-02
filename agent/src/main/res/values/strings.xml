@@ -38,7 +38,6 @@
     <string name="agent_demo_denied">好，这条消息没有发出去。</string>
     <string name="agent_blocked_app">「%1$s」是银行、支付或密码类应用，我不会在里面操作。</string>
     <string name="agent_loop_not_ready">我还不能操作%1$s。这次什么都没打开。</string>
-    <string name="agent_auto_approved">已自动批准：发给 %1$s</string>
     <string name="agent_loop_done">完成了：%1$s</string>
     <string name="agent_loop_ask">我需要你：%1$s</string>
     <string name="agent_loop_handed_back">我停下来了：%1$s</string>
@@ -55,6 +54,7 @@
     <string name="agent_reason_time">这一任务的时间用完了</string>
     <string name="agent_reason_stranded">屏幕不再变化了</string>
     <string name="agent_reason_engine">手机不肯执行这一步</string>
+    <string name="agent_reason_internal">我这边出了故障，没能继续</string>
     <string name="agent_reason_uncertain">我无法确定上一步是否发生，所以没有重复它</string>
     <string name="agent_reason_no_view">我读不到 %1$s 的屏幕</string>
     <string name="agent_reason_other_app">前面变成了另一个 app，我不能在那里操作</string>
@@ -92,7 +92,7 @@
     <string name="agent_reason_model_credit">模型账户余额不足，去服务商那里充值</string>
     <string name="agent_reason_model_rate">模型服务正在限流，稍等一下再试</string>
     <string name="agent_reason_model_server">模型服务那边出错了，稍后再试</string>
-    <string name="agent_reason_model_unreachable">连不上模型服务，检查一下网络</string>
+    <string name="agent_reason_model_unreachable">多次重试后仍连不上模型服务（网络异常或响应超时），请检查网络和模型地址后重试</string>
     <string name="agent_reason_model_reply">模型回了一句我看不懂的内容，再试一次</string>
     <string name="agent_reason_model_no_action">模型没有给出下一步操作，提醒过也没有，所以停下了</string>
     <string name="agent_open_model_and_key">打开「模型与密钥」</string>
@@ -171,7 +171,7 @@
     <string name="agent_owner_reason_payment">这一步需要你支付。</string>
     <string name="agent_owner_reason_login">在手机上登录一下，我就接着做。</string>
     <string name="agent_owner_reason_code">我需要验证码。</string>
-    <string name="agent_owner_move_failed">没法把 App 挪到你的屏幕上。用实时画面在这里处理，然后点「我处理好了」。</string>
+    <string name="agent_owner_move_failed">没法把 App 挪到你的屏幕上。用实时画面在这里处理，然后点「我弄好了」。</string>
     <string name="agent_owner_finished_answer">你在手机上自己做完了。</string>
     <string name="agent_owner_still_waiting">还在等你：%1$s</string>
     <string name="agent_resume_already_done">接着上次停下的地方：已经做完 %1$s 步，不要重复：\n%2$s</string>
@@ -289,6 +289,7 @@
     <string name="agent_reason_display_lost">虚拟屏断开了，没法继续</string>
     <string name="agent_launch_blocked_by_system">%1$s 被系统拦住，没能开到虚拟屏</string>
     <string name="agent_reason_app_closed">%1$s 被系统关掉了</string>
+    <string name="agent_reason_app_launch_failed">%1$s 多次启动失败或反复闪退，无法打开，任务已停止</string>
     <string name="agent_reason_empty_tree">%1$s 自己画界面，屏幕上没有任何可读的控件，任务没法继续</string>
     <string name="agent_reason_we_chat_tree">%1$s 画面读不到：这一页没有可读的控件，画面里也没认出文字。等画面稳定后再试，或先把微信开在悬浮窗里</string>
     <string name="agent_reason_owner_skipped">你跳过了这个问题，我就停在这里</string>
@@ -302,7 +303,7 @@
     <string name="thinking_depth_saved">已更新思考深度。</string>
     <string name="thinking_depth_failed">无法保存思考深度。</string>
     <string name="attachment_resend">排队时添加的附件已不可用，请重新选择后发送。</string>
-    <string name="agent_send_recovery_pending">上一次有一条消息可能已经发出，但没能确认。先查看原对话，再输入“核对未确认发送”记录核对结果。</string>
+    <string name="agent_send_recovery_pending">上一次有一条消息可能已经发出，但没能确认。</string>
     <string name="agent_send_recovery_confirmed">画面回来后我看过了：那条消息确实已经发出。</string>
     <string name="agent_send_recovery_not_sent">画面回来后我看过了：那条消息没有发出去。</string>
     <string name="agent_send_recovery_unknown">画面回来了，但我还是无法确认那条消息有没有发出去。请先看对话。</string>

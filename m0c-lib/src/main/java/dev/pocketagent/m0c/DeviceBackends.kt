@@ -96,7 +96,8 @@ class DeviceObservationBackend(
     private var contentVersion: Long = 0L
 
     override fun observe(taskId: String, epoch: Long): Observation {
-        val deadline = SystemClock.uptimeMillis() + timeoutMillis
+        val startedAt = SystemClock.uptimeMillis()
+        val deadline = startedAt + timeoutMillis
         var firstRootlessAt: Long = -1L
         var captured: List<CapturedWindow> = emptyList()
         val stability = ObservationStability()
@@ -165,7 +166,12 @@ class DeviceObservationBackend(
                     hasElements = active?.elements?.isNotEmpty() == true,
                     waitForTarget = waitForTarget,
                 )
-                val admitted = stable && (
+                // tt 11-30: "stable" needs three identical reads in a row, which a page that never stops moving (JD's
+                // home feed, a blinking caret in a search field) never gives — every read then waited the full 8 s.
+                // Past STABLE_CAP_MS the current read is good enough, as in Mika (1.5 s) and Poki (0.5 s).
+                // Not mid-slide: the cap only stands in for "three identical reads", never for "root on screen".
+                val settled = stable || (rootOnScreen && SystemClock.uptimeMillis() - startedAt >= STABLE_CAP_MS)
+                val admitted = settled && (
                     verdict == dev.pocketagent.engine.ObservationAdmission.Verdict.ADMITTED ||
                         verdict == dev.pocketagent.engine.ObservationAdmission.Verdict.ADMITTED_OTHER_APP
                     )
@@ -441,6 +447,9 @@ private data class ScrollPreparation(
 /** The clipboard entry's own label, as the paste UI shows it. Neutral on purpose: it must not describe the text. */
 private const val CLIP_LABEL = "pocket-agent"
 
+/** Longest a main-display read waits for three identical captures before it takes the current one. */
+private const val STABLE_CAP_MS = 350L
+
 class DeviceInputBackend(private val service: M0cService) : InputBackend {
     override fun prepare(
         request: ActionRequest,
@@ -451,11 +460,13 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         return try {
             when (val params = request.params) {
                 ActionParams.Tap -> when (SemanticClickPolicy.primitiveFor(sensitive, params)) {
-                    TapPrimitive.SEMANTIC_CLICK -> prepareSemantic(request)
+                    TapPrimitive.SEMANTIC_CLICK -> prepareSemantic(request, policy, cancelled)
                     TapPrimitive.COORDINATE_TAP -> prepareTap(request, sensitive, cancelled)
                     TapPrimitive.NONE -> failed("tap_primitive_unavailable")
                 }
-                is ActionParams.TapAt -> when (SemanticClickPolicy.primitiveFor(sensitive, params, policy.approvedPixelSend)) {
+                is ActionParams.TapAt -> when (
+                    SemanticClickPolicy.primitiveFor(sensitive, params, policy.approvedPixelSend, policy.unlabeledTapAllowed)
+                ) {
                     TapPrimitive.SEMANTIC_CLICK -> failed("sensitive_point_has_no_node")
                     TapPrimitive.COORDINATE_TAP -> prepareTapAt(request, sensitive, params.x, params.y, cancelled)
                     TapPrimitive.NONE -> failed("sensitive_point_requires_semantic_target")
@@ -652,12 +663,18 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         observation: dev.pocketagent.contracts.Observation,
     ): dev.pocketagent.contracts.Element? = observation.observedElement(request.target)
 
-    private fun prepareSemantic(request: ActionRequest): InputPreparationResult {
+    private fun prepareSemantic(request: ActionRequest, policy: InputPolicy, cancelled: () -> Boolean): InputPreparationResult {
         val node = service.resolveNode(request.target) ?: return failed("semantic_target_missing")
         if (!node.isEnabled) return failed("semantic_target_disabled")
         val role = service.roleOfNode(node)
         val label = service.labelOfNode(node)
-        if (label.isNullOrBlank()) return failed("semantic_target_unlabeled")
+        // tt 11-30: JD's search box has no label, so the one tap the task needed was refused outright. Only when the
+        // gate found nothing sensitive on or around it (policy.unlabeledTapAllowed) is it tapped at its centre;
+        // an unlabeled send or anything overlapping one keeps the refusal.
+        if (label.isNullOrBlank()) {
+            return if (policy.unlabeledTapAllowed) prepareTap(request, sensitive = true, cancelled = cancelled)
+            else failed("semantic_target_unlabeled")
+        }
         val bounds = service.boundsOf(node).let { Bounds.orNull(it.left, it.top, it.right, it.bottom) }
             ?: return failed("bounds_unavailable")
         return InputPreparationResult.Ready(

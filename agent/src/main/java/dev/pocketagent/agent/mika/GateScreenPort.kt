@@ -114,6 +114,12 @@ internal class GateScreenPort(
     private val dismissPopups: Boolean = true,
     /** F12: callback invoked only with non-blocked, non-protected, non-sensitive observations for RunRecord capture. */
     private val onSafeFrame: ((Observation) -> Unit)? = null,
+    /** Set when the host's upfront launch of [packageName] failed/crashed before the loop started (counts as failure #1). */
+    private val initialLaunchFailedPkg: String? = null,
+    /** Consecutive launch failures/startup crashes on the same app before halting the run cleanly. */
+    private val maxConsecutiveLaunchFailures: Int = MAX_CONSECUTIVE_LAUNCH_FAILURES,
+    /** After a launch failure on [packageName], consecutive off-target snapshots before halting. */
+    private val maxOffTargetReadsAfterLaunchFailure: Int = MAX_OFF_TARGET_READS_AFTER_LAUNCH_FAILURE,
 ) : ScreenPort {
 
     /** One action as the gate saw it, for the run record and for a test to assert on. */
@@ -221,6 +227,73 @@ internal class GateScreenPort(
 
     private var popupsClosedThisRun: Int = 0
 
+    /** Package rejected as not installed via `openApp` and not yet superseded by a real app interaction. */
+    @Volatile
+    internal var lastUnresolvedNotInstalledPkg: String? = null
+        private set
+
+    /** True once this run has successfully opened or interacted with a target app screen. */
+    @Volatile
+    internal var anyAppInteractionSucceeded: Boolean = false
+        private set
+
+    private val launchFailuresByPkg = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    @Volatile private var lastLaunchedPkgPendingVerify: String? = null
+    @Volatile private var everSawTargetInFront: Boolean = false
+    @Volatile private var offTargetSnapshotsAfterLaunchFailure: Int = 0
+
+    init {
+        initialLaunchFailedPkg?.takeIf { it.isNotBlank() }?.let { pkg ->
+            launchFailuresByPkg[pkg] = 1
+        }
+    }
+
+    private fun recordLaunchFailureOrHalt(pkg: String, detail: String) {
+        val count = launchFailuresByPkg.compute(pkg) { _, prev -> (prev ?: 0) + 1 } ?: 1
+        DisplayPlanningView.logger("mika-launch-guard failure pkg=$pkg count=$count/$maxConsecutiveLaunchFailures detail=$detail")
+        if (count >= maxConsecutiveLaunchFailures) {
+            throw MikaHalt(MikaHostEnding.AppLaunchFailed, detail)
+        }
+    }
+
+    private fun trackObservedForeground(obs: Observation, countOffTarget: Boolean) {
+        val fg = foreground(obs)?.pkg
+        val readable = !obs.blockedApp && obs.elements.isNotEmpty()
+        if (fg != null && fg == packageName && readable) {
+            everSawTargetInFront = true
+            offTargetSnapshotsAfterLaunchFailure = 0
+            launchFailuresByPkg.remove(fg)
+        }
+        val pending = lastLaunchedPkgPendingVerify
+        if (pending != null) {
+            if (fg == pending && readable) {
+                lastLaunchedPkgPendingVerify = null
+                launchFailuresByPkg.remove(pending)
+                lastUnresolvedNotInstalledPkg = null
+                anyAppInteractionSucceeded = true
+                offTargetSnapshotsAfterLaunchFailure = 0
+            } else if (countOffTarget && fg != pending) {
+                lastLaunchedPkgPendingVerify = null
+                recordLaunchFailureOrHalt(pending, "app_launch_crashed")
+            }
+        }
+        if (countOffTarget &&
+            packageName.isNotBlank() &&
+            !everSawTargetInFront &&
+            (launchFailuresByPkg[packageName] ?: 0) > 0 &&
+            fg != packageName
+        ) {
+            offTargetSnapshotsAfterLaunchFailure++
+            if (offTargetSnapshotsAfterLaunchFailure >= maxOffTargetReadsAfterLaunchFailure) {
+                DisplayPlanningView.logger(
+                    "mika-launch-guard halt pkg=$packageName offTargetSnapshots=$offTargetSnapshotsAfterLaunchFailure " +
+                        "failures=${launchFailuresByPkg[packageName]}",
+                )
+                throw MikaHalt(MikaHostEnding.AppLaunchFailed, "app_launch_failed")
+            }
+        }
+    }
+
     override suspend fun snapshot(): ScreenSnapshot {
         val raw = observe()
         var obs = SmsEvidence.withEvidence(enrich(raw) ?: raw, defaultSmsPkg = defaultSmsPackage())
@@ -232,6 +305,7 @@ internal class GateScreenPort(
             }
             throw MikaHalt(ending, "ocr_empty")
         }
+        trackObservedForeground(obs, countOffTarget = true)
         if (dismissPopups && !obs.blockedApp && obs.elements.isNotEmpty() && obs.channel != OcrObservation.CHANNEL) {
             maybeDismissPopups(obs)?.let { refreshed ->
                 obs = refreshed
@@ -342,6 +416,7 @@ internal class GateScreenPort(
             }
             throw MikaHalt(ending, "ocr_empty")
         }
+        trackObservedForeground(obs, countOffTarget = false)
         val read = current ?: return snapshot()
         return render(obs, read)
     }
@@ -353,11 +428,11 @@ internal class GateScreenPort(
         return render(obs, read)
     }
 
-    override suspend fun screenshotPng(): ByteArray? = media.screenshotPng(observe())
+    override suspend fun screenshotPng(): ByteArray? = media.screenshotPng(observeLight())
 
-    override suspend fun isProtected(): Boolean = media.isProtected(observe())
+    override suspend fun isProtected(): Boolean = media.isProtected(observeLight())
 
-    override suspend fun frameGrid(): com.wangzan101.mika.core.visual.FrameGrid? = media.frameGrid(observe())
+    override suspend fun frameGrid(): com.wangzan101.mika.core.visual.FrameGrid? = media.frameGrid(observeLight())
 
     override suspend fun readVisibleText(): List<com.wangzan101.mika.core.uistate.VisibleTextLine>? {
         val obs = observe()
@@ -400,20 +475,26 @@ internal class GateScreenPort(
             ActionParams.Tap
         }
         val (flow, firstResult) = submitWithFlow(target, ref, "tap", params, resolved.read)
-        // Gap #9 + RFIX P0 #2: if a non-sensitive ACTION_CLICK returned COMPLETED, wait briefly for the screen to
-        // settle (~300 ms bounded) before deciding it had no effect. Never fall back for toggles/checkable/selected
-        // controls, and only fall back when the same target is still present with unchanged state and bounds.
+        // Gap #9 + RFIX P0 #2 + Mika ChangeWait fast path: check immediately after ACTION_CLICK and exit as soon as
+        // the screen changes (leaving post-action quiet settle to ScreenSession.withScreen once rather than stacking
+        // two waitStable windows). Only fall back to TapAt if the target remains unchanged across the probe window.
         val finalResult = if (firstResult is ActionResult.Ok &&
             flow?.approval == null &&
             flow?.action?.reason == "accessibility_click" &&
             !isToggleLike(target) &&
             !isToggleLike(resolved.element)
         ) {
-            waiter.waitStable(TAP_FALLBACK_SETTLE_MS)
-            val afterObs = observe()
-            val afterElements = exposed(afterObs)
-            val sameTargetUnchanged = ObservationFacts.screenSignature(afterObs) == resolved.beforeSig &&
-                afterElements.any { sameElementUnchanged(target, it) }
+            var afterObs = observeLight()
+            var changed = ObservationFacts.screenSignature(afterObs) != resolved.beforeSig
+            var look = 0
+            while (!changed && look < TAP_FALLBACK_LOOKS) {
+                waiter.pause(TAP_FALLBACK_LOOK_MS)
+                afterObs = observeLight()
+                changed = ObservationFacts.screenSignature(afterObs) != resolved.beforeSig
+                look++
+            }
+            val afterElements = if (changed) emptyList() else exposed(afterObs)
+            val sameTargetUnchanged = !changed && afterElements.any { sameElementUnchanged(target, it) }
             if (sameTargetUnchanged) {
                 val fallbackRead = Issued(
                     id = resolved.read.id,
@@ -473,6 +554,18 @@ internal class GateScreenPort(
         return submit(hit, null, "double_tap", ActionParams.DoubleTap, read)
     }
 
+    override suspend fun typeAt(x: Int, y: Int, text: String): ActionResult {
+        val tapped = tapXY(x, y)
+        if (tapped !is ActionResult.Ok) return tapped
+        // Tapping a fake search bar (e.g. JD / PDD home bar) often opens a dedicated search page with a newly
+        // focused EditText. Poll lightly until the real editor appears so we type as soon as it is ready.
+        val (refreshed, focusedField) = awaitEditableFieldAfterTap()
+        if (focusedField != null) {
+            return submitType(focusedField, null, text, refreshed)
+        }
+        return typeText(null, refreshed.id, text)
+    }
+
     override suspend fun typeText(ref: String?, snapshotId: String?, text: String): ActionResult {
         val read = lookup(snapshotId ?: current?.id) ?: return refused(unknownSnapshot(snapshotId), snapshotId)
         val element = if (ref != null) {
@@ -481,9 +574,48 @@ internal class GateScreenPort(
             // Mika's point-based `typeAt` taps first, then asks for the focused field. On an OCR read the focused
             // field is the bottom line the tap just selected, not a node that does not exist.
             lastTyped ?: read.ocrInput
-                ?: read.elements.firstOrNull { it.focused && it.role == ElementRole.EDIT_TEXT }
+                ?: findEditableField(read)
                 ?: return refused("no_focused_field", read.id)
         }
+        // Fake search bars (clickable TextView/container on home pages like JD/PDD) are not EditText themselves:
+        // tapping them through the normal gate opens the real search input page with a focused EditText.
+        if (ref != null &&
+            !element.ref.startsWith(OcrObservation.REF_PREFIX) &&
+            element.role != ElementRole.EDIT_TEXT &&
+            element.actionable
+        ) {
+            val tapResult = tapRef(ref, read.id)
+            if (tapResult !is ActionResult.Ok) return tapResult
+            val (refreshed, openedField) = awaitEditableFieldAfterTap()
+            if (openedField != null) {
+                return submitType(openedField, null, text, refreshed)
+            }
+            // If tapping did not open a dedicated EditText (e.g. custom editable widget), fall through to SetText.
+        }
+        return submitType(element, ref, text, read)
+    }
+
+    private suspend fun awaitEditableFieldAfterTap(): Pair<Issued, Element?> {
+        var latestObs = observeLight()
+        var refreshed = issue(latestObs).also { current = it }
+        var field = findEditableField(refreshed)
+        var look = 0
+        while (field == null && look < FAKE_INPUT_FOCUS_LOOKS) {
+            kotlinx.coroutines.delay(FAKE_INPUT_FOCUS_POLL_MS)
+            latestObs = observeLight()
+            refreshed = issue(latestObs).also { current = it }
+            field = findEditableField(refreshed)
+            look++
+        }
+        return refreshed to field
+    }
+
+    private fun findEditableField(read: Issued): Element? =
+        read.elements.firstOrNull { it.visible && it.focused && it.role == ElementRole.EDIT_TEXT }
+            ?: read.elements.firstOrNull { it.visible && it.searchField && it.role == ElementRole.EDIT_TEXT }
+            ?: read.elements.filter { it.visible && it.role == ElementRole.EDIT_TEXT }.singleOrNull()
+
+    private suspend fun submitType(element: Element, ref: String?, text: String, read: Issued): ActionResult {
         val params = if (element.ref.startsWith(OcrObservation.REF_PREFIX)) {
             ActionParams.SetTextAt(centreX(element), centreY(element), text)
         } else {
@@ -565,7 +697,7 @@ internal class GateScreenPort(
         // RFIX P2 #8: ACTION_SCROLL_* returning false can mean either true end-of-list OR a custom/non-standard
         // scrollable view. Try one coordinate swipe across the container before reporting atEnd (changed = false).
         if (result is ActionResult.Failed && result.reason == "scroll_failed") {
-            val beforeSig = ObservationFacts.screenSignature(observe())
+            val beforeSig = ObservationFacts.screenSignature(observeLight())
             val boxWidth = target.bounds.right - target.bounds.left
             val boxHeight = target.bounds.bottom - target.bounds.top
             val (x, fromY, toY) = if (boxWidth > 0 && boxHeight > 40) {
@@ -583,7 +715,7 @@ internal class GateScreenPort(
             }
             val swipeResult = swipe(x, fromY, x, toY, 400L)
             if (swipeResult is ActionResult.Failed) return swipeResult
-            val afterSig = ObservationFacts.screenSignature(observe())
+            val afterSig = ObservationFacts.screenSignature(observeLight())
             return ActionResult.Ok(changed = afterSig != beforeSig)
         }
         return result
@@ -627,11 +759,11 @@ internal class GateScreenPort(
      * still submits through [ApprovalEngine], so it can never bypass approval or the stop latch.
      */
     override suspend fun back(): ActionResult {
-        val beforeObs = observe()
+        val beforeObs = observeLight()
         val beforeSig = ObservationFacts.screenSignature(beforeObs)
         val (flow, firstResult) = submitGlobalWithFlow("back", ActionParams.Back, beforeObs)
         if (flow?.action?.reason == "stopped") return firstResult
-        val afterObs = observe()
+        val afterObs = observeLight()
         val swallowed = (firstResult is ActionResult.Ok && ObservationFacts.screenSignature(afterObs) == beforeSig) ||
             (firstResult is ActionResult.Failed && firstResult.reason == "back_unavailable")
         if (!swallowed) return firstResult
@@ -711,17 +843,31 @@ internal class GateScreenPort(
         if (dev.pocketagent.engine.AppBlocklist.blocked(packageName)) {
             return ActionResult.Failed("blocked_app", GateFailureMessages.hintFor("blocked_app"))
         }
+        val installed = installedApps()
+        if (installed.isNotEmpty() && installed.none { it.first == packageName }) {
+            lastUnresolvedNotInstalledPkg = packageName
+            return ActionResult.Failed("app_not_installed", GateFailureMessages.hintFor("app_not_installed"))
+        }
         val window = foreground(observe())
-        if (!cold && window?.pkg == packageName) return ActionResult.Ok(changed = null)
+        if (!cold && window?.pkg == packageName) {
+            launchFailuresByPkg.remove(packageName)
+            lastUnresolvedNotInstalledPkg = null
+            anyAppInteractionSucceeded = true
+            return ActionResult.Ok(changed = null)
+        }
         return if (launchApp(packageName, cold)) {
+            lastUnresolvedNotInstalledPkg = null
+            lastLaunchedPkgPendingVerify = packageName
             ActionResult.Ok(changed = null)
         } else {
+            recordLaunchFailureOrHalt(packageName, "app_launch_failed")
             // MSP V-04: the host already tried app options then the shell; a refusal here is the system's.
             ActionResult.Failed("launch_blocked_by_system", GateFailureMessages.hintFor("launch_blocked_by_system"))
         }
     }
 
-    override suspend fun waitStable(timeoutMs: Long): Boolean = waiter.waitStable(timeoutMs)
+    override suspend fun waitStable(timeoutMs: Long): Boolean =
+        waiter.waitStable(timeoutMs.coerceAtMost(MAX_WAIT_STABLE_MS))
 
     override suspend fun waitFor(condition: String, value: String?, timeoutMs: Long): Boolean =
         waiter.waitFor(
@@ -955,7 +1101,7 @@ internal class GateScreenPort(
         )
         val beforeSend = if (settleSend != null &&
             (params is ActionParams.Tap || params is ActionParams.TapAt || params is ActionParams.EditorAction)
-        ) SmsEvidence.withEvidence(observe()) else null
+        ) SmsEvidence.withEvidence(observeLight()) else null
         // Recorded as *dispatched* before the call returns: an input the device has accepted is in flight from the
         // moment it is handed over, and stop has to be able to report that fact even if the commit is still running.
         val at = record(key, alias, kind, ActionStatus.DISPATCHED, null, read.id)
@@ -973,7 +1119,12 @@ internal class GateScreenPort(
             // A completed injection is not a changed screen. Leaving `changed` null lets ScreenSession settle,
             // diff before/after and classify Done / SmallChange / NoEffect honestly; claiming true here made a tap
             // that did nothing look like `small_change`, so the model never retried (set01 20261129-120337).
-            ActionStatus.COMPLETED -> ActionResult.Ok(changed = null)
+            ActionStatus.COMPLETED -> {
+                if (lastUnresolvedNotInstalledPkg == null && (packageName.isBlank() || target.pkg == packageName)) {
+                    anyAppInteractionSucceeded = true
+                }
+                ActionResult.Ok(changed = null)
+            }
             ActionStatus.DISPATCHED -> ActionResult.Ok(changed = null)
             // The host cannot say what happened: the model must reconcile, never be told it worked.
             ActionStatus.UNKNOWN -> ActionResult.Failed("unknown_outcome", GateFailureMessages.hintFor("unknown_outcome"))
@@ -1136,7 +1287,7 @@ internal class GateScreenPort(
                         control,
                         read,
                         relocatedTo = null,
-                        beforeSig = ObservationFacts.screenSignature(observe()),
+                        beforeSig = ObservationFacts.screenSignature(observeLight()),
                     ),
                 )
             }
@@ -1152,10 +1303,10 @@ internal class GateScreenPort(
         // is a coordinate tap at that row's centre, guarded by the observation generation.
         if (named.ref.startsWith(OcrObservation.REF_PREFIX)) {
             return ElementResolution.Found(
-                ResolvedElement(named, read, relocatedTo = null, beforeSig = ObservationFacts.screenSignature(observe())),
+                ResolvedElement(named, read, relocatedTo = null, beforeSig = ObservationFacts.screenSignature(observeLight())),
             )
         }
-        val live = observe()
+        val live = observeLight()
         val beforeSig = ObservationFacts.screenSignature(live)
         val liveElements = exposed(live)
         val namedId = identity(named)
@@ -1382,33 +1533,43 @@ internal class GateScreenPort(
      * `phone_extract`/`phone_dialog` still answer empty until a later task builds it; the port can only say that
      * much.
      */
-    private fun toElement(e: Element, alias: String, width: Int, height: Int): UiElement = UiElement(
-        ref = alias,
-        role = roleOf(e),
-        name = e.label ?: e.value.orEmpty(),
-        centerX = centreX(e),
-        centerY = centreY(e),
-        bounds = listOf(
-            normalize(e.bounds.left, width), normalize(e.bounds.top, height),
-            normalize(e.bounds.right, width), normalize(e.bounds.bottom, height),
-        ),
-        resourceId = readableResourceId(e.ref),
-        clickable = e.actionable,
-        editable = e.role == ElementRole.EDIT_TEXT,
-        scrollable = e.scrollable,
-        // The words on an empty field are its placeholder, not content: `hint` marks the row, `placeholder` is the
-        // text. Both come from the collector's own `hint` (ElementCollect.kt), never from the label.
-        hint = e.role == ElementRole.EDIT_TEXT && e.value.isNullOrEmpty() && !e.hint.isNullOrEmpty(),
-        focused = e.focused,
-        secret = e.sensitiveField,
-        placeholder = e.hint?.takeIf { e.role == ElementRole.EDIT_TEXT },
-        searchField = e.searchField,
-        states = buildSet {
-            if (e.checked == true) add(UiStates.CHECKED)
-            if (e.selected) add(UiStates.SELECTED)
-            if (!e.enabled) add(UiStates.DISABLED)
-        },
-    )
+    private fun toElement(e: Element, alias: String, width: Int, height: Int): UiElement {
+        val baseName = e.label ?: e.value.orEmpty()
+        val stateDesc = e.stateDescription?.trim()?.takeIf { it.isNotEmpty() }
+        val displayName = when {
+            stateDesc == null || e.role == ElementRole.EDIT_TEXT -> baseName
+            baseName.isBlank() -> stateDesc
+            baseName.contains(stateDesc, ignoreCase = true) -> baseName
+            else -> "$baseName [$stateDesc]"
+        }
+        return UiElement(
+            ref = alias,
+            role = roleOf(e),
+            name = displayName,
+            centerX = centreX(e),
+            centerY = centreY(e),
+            bounds = listOf(
+                normalize(e.bounds.left, width), normalize(e.bounds.top, height),
+                normalize(e.bounds.right, width), normalize(e.bounds.bottom, height),
+            ),
+            resourceId = readableResourceId(e.ref),
+            clickable = e.actionable,
+            editable = e.role == ElementRole.EDIT_TEXT,
+            scrollable = e.scrollable,
+            // The words on an empty field are its placeholder, not content: `hint` marks the row, `placeholder` is the
+            // text. Both come from the collector's own `hint` (ElementCollect.kt), never from the label.
+            hint = e.role == ElementRole.EDIT_TEXT && e.value.isNullOrEmpty() && !e.hint.isNullOrEmpty(),
+            focused = e.focused,
+            secret = e.sensitiveField,
+            placeholder = e.hint?.takeIf { e.role == ElementRole.EDIT_TEXT },
+            searchField = e.searchField,
+            states = buildSet {
+                if (e.checked == true) add(UiStates.CHECKED)
+                if (e.selected) add(UiStates.SELECTED)
+                if (!e.enabled) add(UiStates.DISABLED)
+            },
+        )
+    }
 
     /**
      * Mika's `readableResourceId` (`ScreenReader.kt:310`): the short id after the last `/`, only when it is a word
@@ -1434,15 +1595,25 @@ internal class GateScreenPort(
         ElementRole.OTHER -> "other"
     }
 
-    private companion object {
+    internal companion object {
         /** One action's own budget; the engine's gate re-checks the stop latch inside it. */
         const val ACTION_DEADLINE_MS = 10_000L
 
         /** How many reads the port remembers, so a refusal can say "stale" rather than "unknown". */
         const val ISSUED_MEMORY = 8
 
-        /** Bounded quiet settle budget before deciding ACTION_CLICK had no effect (RFIX P0 #2). */
-        const val TAP_FALLBACK_SETTLE_MS = 300L
+        /** Event-driven probe window before deciding ACTION_CLICK had no effect (~720 ms ceiling, instant exit on change). */
+        const val TAP_FALLBACK_LOOKS = 9
+        const val TAP_FALLBACK_LOOK_MS = 80L
+        /** Bounded light polling after tapping a non-EditText search bar until the real editor appears. */
+        const val FAKE_INPUT_FOCUS_LOOKS = 5
+        const val FAKE_INPUT_FOCUS_POLL_MS = 80L
+        /** Hard cap for post-action waitStable so animating pages never stall a step beyond ~650 ms. */
+        const val MAX_WAIT_STABLE_MS = 650L
+        /** Consecutive launch failures/startup crashes on the same package before halting the run. */
+        const val MAX_CONSECUTIVE_LAUNCH_FAILURES = 3
+        /** Consecutive off-target snapshots after a launch failure before halting (prevents launcher detour loops). */
+        const val MAX_OFF_TARGET_READS_AFTER_LAUNCH_FAILURE = 4
     }
 }
 

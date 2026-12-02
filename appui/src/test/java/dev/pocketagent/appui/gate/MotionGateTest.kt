@@ -1,23 +1,31 @@
 package dev.pocketagent.appui.gate
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.junit4.createComposeRule
 import dev.pocketagent.appui.ui.HomeMotion
+import dev.pocketagent.appui.ui.Physics
+import dev.pocketagent.appui.ui.RisingSheet
 import dev.pocketagent.appui.ui.pageLocal
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * BCD-D regressions the JVM can hold (LOOP v2 L1). D6's cause is a pure rule — "a fixed wait belongs to the first
  * move only" — so it is asserted on the motion token itself, no pixels needed.
  */
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34])
 class MotionGateTest {
+    @get:Rule val compose = createComposeRule()
 
     /**
      * D6: toggling home → chat → home queued a fresh 300 ms wait on every retarget, so two quick taps showed
@@ -78,5 +86,39 @@ class MotionGateTest {
         assertEquals("a still release stays where it is", 0.5f, dev.pocketagent.appui.ui.Physics.project(0.5f, 0f), 1e-6f)
         assertTrue("a short flick open from near shut still opens", dev.pocketagent.appui.ui.Physics.project(0.2f, 1.5f) > 0.5f)
         assertTrue("a flick back from nearly open closes", dev.pocketagent.appui.ui.Physics.project(0.8f, -1.5f) < 0.5f)
+    }
+
+    /** Motion fix: drawer settle must be critically damped (ζ >= 1) so closing never overshoots past 0. */
+    @Test fun drawerSpringDoesNotOvershoot() {
+        val spec = Physics.drawer<Float>()
+        assertTrue("drawer settle must not under-damp (was ${spec.dampingRatio})", spec.dampingRatio >= 1f)
+    }
+
+    /** Motion fix: RisingSheet must read Animatable only in draw/graphicsLayer phases, never recomposing its body per frame. */
+    @Test fun risingSheetDoesNotRecomposeContentWhileSliding() {
+        compose.mainClock.autoAdvance = false
+        val visible = mutableStateOf(false)
+        var bodyCompositions = 0
+        compose.setContent {
+            RisingSheet(visible = visible.value, onDismiss = {}, onSettled = {}) {
+                bodyCompositions++
+            }
+        }
+        compose.mainClock.advanceTimeBy(32)
+        assertEquals(0, bodyCompositions)
+
+        visible.value = true
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        repeat(24) { compose.mainClock.advanceTimeBy(16) }
+        assertTrue("content must compose at most twice during the whole slide, not per frame (was $bodyCompositions)", bodyCompositions in 1..2)
+    }
+
+    /** Motion fix: thread item placement during card expand/collapse uses critical damping so lower rows do not bounce. */
+    @Test fun conversationPlacementIsCriticallyDamped() {
+        val listSrc = java.io.File("src/main/java/dev/pocketagent/appui/ui/ConversationList.kt").readText()
+        assertTrue(
+            "placementSpec must use dampingRatio = 1f to avoid overshoot bounce when task cards expand/collapse",
+            listSrc.contains("spring(1f, THREAD_STIFFNESS, IntOffset.VisibilityThreshold)"),
+        )
     }
 }

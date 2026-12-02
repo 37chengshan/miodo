@@ -59,6 +59,10 @@ enum class Glyph {
     Search,
     /** Three stacked sheets: providers. */
     Layers,
+    /** U25: a play triangle: carry a stopped task on from where it was. */
+    Play,
+    /** U25: a raised hand: "I'll do it" (the owner takes the step over). */
+    Hand,
 }
 
 @Composable
@@ -251,6 +255,14 @@ fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier, size: D
                 drawPath(Path().apply { moveTo(w * .5f, w * .14f); lineTo(w * .9f, w * .34f); lineTo(w * .5f, w * .54f); lineTo(w * .1f, w * .34f); close() }, color, style = stroke)
                 drawPath(Path().apply { moveTo(w * .1f, w * .5f); lineTo(w * .5f, w * .7f); lineTo(w * .9f, w * .5f) }, color, style = stroke)
                 drawPath(Path().apply { moveTo(w * .1f, w * .66f); lineTo(w * .5f, w * .86f); lineTo(w * .9f, w * .66f) }, color, style = stroke)
+            }
+            Glyph.Play -> drawPath(Path().apply { moveTo(w * .32f, w * .2f); lineTo(w * .8f, w * .5f); lineTo(w * .32f, w * .8f); close() }, color, style = stroke)
+            Glyph.Hand -> {
+                listOf(.34f to .3f, .47f to .2f, .6f to .24f, .73f to .34f).forEach { (x, top) -> drawLine(color, Offset(w * x, w * top), Offset(w * x, w * .56f), s, StrokeCap.Round) }
+                drawPath(Path().apply {
+                    moveTo(w * .34f, w * .56f); lineTo(w * .2f, w * .46f)
+                    moveTo(w * .34f, w * .56f); quadraticTo(w * .34f, w * .88f, w * .56f, w * .88f); quadraticTo(w * .73f, w * .88f, w * .73f, w * .66f); lineTo(w * .73f, w * .56f)
+                }, color, style = stroke)
             }
             Glyph.Speaker -> {
                 drawPath(Path().apply {

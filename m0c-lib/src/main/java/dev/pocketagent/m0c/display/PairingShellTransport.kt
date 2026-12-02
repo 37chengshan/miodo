@@ -109,6 +109,8 @@ internal class AdbShellSession(private val live: AdbShell.LiveShell) : ShellSess
         live.write(bytes, bytes.size)
     }
 
+    override fun hasBufferedInput(): Boolean = pending.isNotEmpty() || live.readyBytes() != 0
+
     override fun readLine(timeoutMs: Int): String? {
         val deadline = System.currentTimeMillis() + timeoutMs
         val chunk = ByteArray(512)

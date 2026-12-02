@@ -157,17 +157,17 @@ fun DegradeCard(notice: DegradeNotice?, onAnswer: (Boolean) -> Unit, onPair: () 
         val t = tint
         Strip(amber = true) {
             Column(Modifier.padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                BasicText(stringResource(degradeTitle(n.cause)), style = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = FontWeight.SemiBold))
+                BasicText(stringResource(degradeTitle(n.cause)), style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
                 BasicText(if (n.asksMain) stringResource(R.string.degrade_ask, n.appLabel) else stringResource(degradeVerdict(n.cause)),
-                    style = TextStyle(color = t.secondaryLabel, fontSize = IosType.subheadline, lineHeight = 20.sp))
-                FlowRow(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (n.asksMain) {
-                        StripPill(stringResource(R.string.degrade_yes), true) { onAnswer(true) }
-                        StripPill(stringResource(R.string.degrade_no), false) { onAnswer(false) }
-                    } else StripPill(stringResource(R.string.notice_ok), false) { read = n }
-                    if (n.cause == DegradeCause.NOT_PAIRED || n.cause == DegradeCause.DISCONNECTED)
-                        StripPill(stringResource(if (n.cause == DegradeCause.NOT_PAIRED) R.string.mode_pair else R.string.mode_reconnect), false, onPair)
-                }
+                    style = TextStyle(color = t.label, fontSize = IosType.subheadline, lineHeight = 21.sp))
+                // U25 (tt 12-02): icon + short word like every card; "use my screen" is the one filled.
+                val link = n.cause == DegradeCause.NOT_PAIRED || n.cause == DegradeCause.DISCONNECTED
+                CardActions(listOfNotNull(
+                    if (n.asksMain) CardAct(Glyph.Screen, stringResource(R.string.degrade_yes), primary = true) { onAnswer(true) } else null,
+                    if (link) CardAct(Glyph.Link, stringResource(if (n.cause == DegradeCause.NOT_PAIRED) R.string.mode_pair else R.string.mode_reconnect), onClick = onPair) else null,
+                    if (n.asksMain) CardAct(Glyph.Cross, stringResource(R.string.degrade_no)) { onAnswer(false) }
+                    else CardAct(Glyph.Check, stringResource(R.string.notice_ok)) { read = n },
+                ))
             }
         }
     }
@@ -199,7 +199,7 @@ internal fun noticesToShow(all: List<SessionNotice>): List<SessionNotice> =
     all.sortedWith(compareByDescending<SessionNotice> { it.kind == SessionNoticeKind.RESULT_UNKNOWN }.thenByDescending { it.id }).take(2)
 
 @Composable
-fun NoticeStrips(notices: List<SessionNotice>, onDismiss: (Long) -> Unit, onPair: () -> Unit, onModel: () -> Unit, onUndoMemory: (() -> Unit)? = null) {
+fun NoticeStrips(notices: List<SessionNotice>, onDismiss: (Long) -> Unit, onPair: () -> Unit, onModel: () -> Unit, onUndoMemory: (() -> Unit)? = null, onReviewSends: () -> Unit = {}) {
     val t = tint
     val close = stringResource(R.string.notice_close)
     noticesToShow(notices).forEach { n ->
@@ -218,6 +218,7 @@ fun NoticeStrips(notices: List<SessionNotice>, onDismiss: (Long) -> Unit, onPair
                         val go = if (undo != null) R.string.memory_undo_action to undo else when (n.action) {
                             SessionNoticeAction.OPEN_PAIRING -> R.string.mode_pair to onPair
                             SessionNoticeAction.OPEN_MODEL_SETTINGS -> R.string.notice_model to onModel
+                            SessionNoticeAction.REVIEW_SENDS -> R.string.notice_review_sends to onReviewSends
                             else -> null
                         }
                         if (go != null) BasicText(stringResource(go.first), Modifier.heightIn(min = 48.dp).clickable(enabled = !leaving, role = Role.Button, onClick = go.second).padding(horizontal = 8.dp, vertical = 14.dp),
@@ -251,12 +252,3 @@ fun NameAsk(visible: Boolean, onTell: () -> Unit, onSkip: () -> Unit) {
     }
 }
 
-@Composable
-private fun StripPill(label: String, primary: Boolean, onClick: () -> Unit) {
-    val t = tint
-    val source = remember { MutableInteractionSource() }
-    // D1 (UIREVIEW3): ink for the primary, quiet grey for the other — no brand blue on buttons.
-    BasicText(label, Modifier.heightIn(min = Space.x4).pressableScale(source, shape = CircleShape).clip(CircleShape).background(if (primary) t.solid else t.tertiaryFill)
-        .clickable(source, null, role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
-        style = TextStyle(color = if (primary) t.onSolid else t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium))
-}

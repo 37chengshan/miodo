@@ -63,11 +63,13 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.ReasonStalled -> R.string.agent_reason_stalled
         TextKey.PopupClosed -> R.string.agent_popup_closed
         TextKey.ReasonEngine -> R.string.agent_reason_engine
+        TextKey.ReasonInternal -> R.string.agent_reason_internal
         TextKey.ReasonUncertain -> R.string.agent_reason_uncertain
         TextKey.ReasonNoView -> R.string.agent_reason_no_view
         TextKey.ReasonDisplayLost -> R.string.agent_reason_display_lost
         TextKey.LaunchBlockedBySystem -> R.string.agent_launch_blocked_by_system
         TextKey.ReasonAppClosed -> R.string.agent_reason_app_closed
+        TextKey.ReasonAppLaunchFailed -> R.string.agent_reason_app_launch_failed
         TextKey.ReasonEmptyTree -> R.string.agent_reason_empty_tree
         TextKey.ReasonWeChatTree -> R.string.agent_reason_we_chat_tree
         TextKey.ReasonOwnerSkipped -> R.string.agent_reason_owner_skipped
@@ -135,7 +137,6 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.RefusalNotInstalled -> R.string.agent_refusal_not_installed
         TextKey.RefusalNoLauncher -> R.string.agent_refusal_no_launcher
         TextKey.RefusalBlocked -> R.string.agent_refusal_blocked
-        TextKey.AutoApproved -> R.string.agent_auto_approved
         TextKey.Busy -> R.string.agent_busy
         TextKey.RetryWhileBusy -> R.string.agent_retry_while_busy
         TextKey.RetryNotYours -> R.string.agent_retry_not_yours

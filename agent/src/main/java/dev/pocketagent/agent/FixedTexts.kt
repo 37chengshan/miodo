@@ -10,7 +10,6 @@ package dev.pocketagent.agent
 object FixedTexts : Texts {
 
     override fun text(key: TextKey, vararg args: Any?): String = when (key) {
-        TextKey.AutoApproved -> "Approved automatically: to ${args.getOrNull(0)}"
         TextKey.LoopNotReady -> "I cannot drive ${args.getOrNull(0)} yet. Nothing was opened."
         TextKey.PlanReadyApp -> "Opening ${args.getOrNull(0)} and working through what is on screen."
         TextKey.LoopDone -> "Done: ${args.getOrNull(0)}"
@@ -39,11 +38,14 @@ object FixedTexts : Texts {
         TextKey.ReasonStalled -> "it kept doing the same thing on the same screen"
         TextKey.PopupClosed -> "Closed a popup: ${args.getOrNull(0)}"
         TextKey.ReasonEngine -> "the phone would not carry out the step"
+        TextKey.ReasonInternal -> "something broke on my side, so I could not go on"
         TextKey.ReasonUncertain -> "I could not tell whether the last step happened, so I did not repeat it"
         TextKey.ReasonDisplayLost -> "the virtual screen was disconnected"
         TextKey.LaunchBlockedBySystem ->
             "the system blocked ${args.getOrNull(0) ?: "the app"} from opening on the hidden screen"
         TextKey.ReasonAppClosed -> "the system closed ${args.getOrNull(0) ?: "the app"}"
+        TextKey.ReasonAppLaunchFailed ->
+            "${args.getOrNull(0) ?: "the app"} failed to start or crashed repeatedly, so the task stopped"
         TextKey.ReasonEmptyTree ->
             "${args.getOrNull(0) ?: "the app"} draws its own screen and has no readable controls, so the task cannot go on"
         TextKey.ReasonWeChatTree ->
@@ -75,7 +77,8 @@ object FixedTexts : Texts {
         TextKey.ReasonModelCredit -> "the model account is out of credit. Top it up with the provider"
         TextKey.ReasonModelRate -> "the model service is rate-limiting requests. Try again in a moment"
         TextKey.ReasonModelServer -> "the model service reported an error on its side. Try again later"
-        TextKey.ReasonModelUnreachable -> "I could not reach the model service. Check the connection"
+        TextKey.ReasonModelUnreachable ->
+            "I could not reach the model service after retries (network error or timeout). Check the network and model endpoint, then try again"
         TextKey.ReasonModelReply -> "the model sent a reply I could not use. Try again"
         // c15: words are not actions. The screen is fine; the model never asked it to change.
         TextKey.ReasonModelNoAction ->
@@ -174,7 +177,7 @@ object FixedTexts : Texts {
         TextKey.SendUnknown -> "I tapped send but couldn't confirm it arrived — please check."
         TextKey.SendNotSent -> "Not sent — the draft is still there, and I didn't retry."
         TextKey.SendUnconfirmed -> "I didn't see the message go out, so I'm not calling it sent — please check the conversation."
-        TextKey.SendRecoveryPending -> "An earlier message may already have been sent. Check the original conversation, then type “Review unconfirmed sends” to record what you found."
+        TextKey.SendRecoveryPending -> "An earlier message may already have been sent, but it wasn’t confirmed."
         TextKey.SendRecoveryConfirmed -> "When the screen came back I checked: the message did go out."
         TextKey.SendRecoveryNotSent -> "When the screen came back I checked: the message was not sent."
         TextKey.SendRecoveryUnknown -> "The screen came back, but I still cannot tell whether the message went out. Check the conversation."
@@ -231,7 +234,7 @@ object FixedTexts : Texts {
         TextKey.OwnerReasonPayment -> "This needs your payment."
         TextKey.OwnerReasonLogin -> "Sign in on the phone and I will carry on."
         TextKey.OwnerReasonCode -> "I need the verification code."
-        TextKey.OwnerMoveFailed -> "I could not move the app to your screen. Use the live view here, then tap Handled."
+        TextKey.OwnerMoveFailed -> "I could not move the app to your screen. Use the live view here, then tap Done."
         TextKey.OwnerFinishedAnswer -> "You finished it on the phone."
         TextKey.OwnerStillWaiting -> "Still waiting on you: ${args.getOrNull(0)}"
         TextKey.ResumeAlreadyDone -> "Picking up where I stopped: ${args.getOrNull(0)} steps were already done, do not repeat them:\n${args.getOrNull(1)}"

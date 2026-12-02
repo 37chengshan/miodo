@@ -318,8 +318,8 @@ class AgentLoopTest {
         val m = FakeModel(tools(call("wait", """{"seconds":0.2}""")), repeatLast = true)
         val r = loop(m, maxSteps = 3).run("t")
         assertTrue(r is TaskState.Failed && "3" in r.reason && r.kind == FailKind.StepLimit)
-        // 3 步 + 最后一轮收尾(模型还想 wait,不算数)
-        assertEquals(4, m.requests.size)
+        // 3 步 + 收尾(模型还想 wait,不算数;S10 起告诉它工具已关、再问,最多三次)
+        assertEquals(6, m.requests.size)
     }
 
     @Test fun tokenBudgetExhaustionEndsAsTokenLimitEvenDuringCloseout() = runTest {
@@ -364,6 +364,15 @@ class AgentLoopTest {
         // 最后一轮回了空话或又想调别的工具:算步数用完
         val empty = loop(FakeModel(*waits(3), reply(Part.Text(""))), maxSteps = 3).run("t")
         assertTrue("$empty", empty is TaskState.Failed && empty.kind == FailKind.StepLimit)
+    }
+
+    @Test fun finalTurnToolCallIsToldToolsAreClosedThenAnswers() = runTest {
+        // S10 (tt 11-30): the closeout turn called a tool it no longer had and the run failed with the answer on
+        // screen. The call is not run; the model hears the tools are closed and answers on the next ask.
+        val m = FakeModel(*waits(3), tools(call("phone_observe")), finish("字号在最小一档"))
+        com.wangzan101.mika.core.testing.assertAnswered("字号在最小一档", loop(m, maxSteps = 3).run("t"))
+        val closed = m.requests.last().withoutRuntime().last { it.role == Role.Tool }
+        assertTrue("tools_closed" in (closed.parts.single() as Part.ToolResult).content)
     }
 
     @Test fun finalTurnUnreadValueIsLabelledNotRetried() = runTest {
