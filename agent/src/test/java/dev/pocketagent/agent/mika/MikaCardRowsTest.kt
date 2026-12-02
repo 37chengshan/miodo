@@ -102,11 +102,11 @@ class MikaCardRowsTest {
         val body = bodyOf(source, "private fun finishRun(")
         assertEquals("finishRun must read the clock once", 1, Regex("""val endedAt = clock\(\)""").findAll(body).count())
         val stamp = body.indexOf("val endedAt = clock()")
-        val card = body.indexOf("mikaTimelines.remove(runId)?.finish(")
+        val card = body.indexOf("carded?.finish(")
         org.junit.Assert.assertTrue("the ending is stamped before the card is closed", stamp in 0 until card)
         org.junit.Assert.assertTrue(
             "the card's Ended uses the one stamp, not a second clock read",
-            "mikaTimelines.remove(runId)?.finish(" in body && "endedAt, reason =" in body,
+            "val carded = mikaTimelines.remove(runId)" in body && "carded?.finish(" in body && "endedAt, reason =" in body,
         )
         org.junit.Assert.assertTrue(
             "the row is stamped with the same value",

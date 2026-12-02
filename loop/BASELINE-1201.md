@@ -20,6 +20,7 @@
 | 京东 Mac mini 比价 | vivo | ⚠️ 无效 | 录屏 24 s 就停了；画面停在抽屉打开、首页，没发出任务；只有一次 plan-ok | — | 0 | tasks/jd/（seg-1.mp4、shots/） |
 | 设置：查看字体大小（lz5） | 模拟器 | ❌ 失败 | phone_describe（看图）3 次都 ~20 s 超时 → 模型说"视觉模型不可用"，反复 query/extract/截图/run_command | 9.6 min 未结束 | 14 | emu-1130/lz5/ |
 | 12306 查车次 | 模拟器 | ⛔ 跑不了 | 官方 dynamic.12306.cn 12306v5.9.4.5.apk（com.MobileTicket，签名 CN=12306/OU=rails/O=ztc，SHA-256 证书 53a2508d…1904）只带 arm64，能装上；同意隐私协议后加固库 libAPSE_8.0.0.so 在 ARM 转译层 SIGABRT（code_gen.cc:38 CHECK failed），2/2 次复现 → 留 vivo | — | — | — |
+| 设置：查看字体大小（lz6 回归，合入 agy② 883cdca6 后） | 模拟器 | ✅ 成功 | 答对（滑块在左起第 2 档，没有修改）；卡片"做了 3 步"。phone_describe 仍等了 20.2 s（step 9）；仍调了一次 run_command（B4）；模型思考总计 147 s | 3 min 27 s（lz5 是 9.6 min 未完成） | 10 次工具调用（lz5 是 14 次） | emu-1130/lz6/ |
 | 京东 Mac mini 比价 | 模拟器 | ⛔ 跑不了 | 京东 16.2.0（应用宝渠道，包名 com.jingdong.app.mall，签名 CN=jingdong，SHA-256 证书 a5fdbfa8…217d）只带 armeabi-v7a；AVD 只支持 x86_64,arm64-v8a → INSTALL_FAILED_NO_MATCHING_ABIS。京东官网下载链接 storage.360buyimg.com/jdmobile/JDMALL-PC2.apk 返回 403 | — | — | — |
 
 ## 问题清单（P0 先修）

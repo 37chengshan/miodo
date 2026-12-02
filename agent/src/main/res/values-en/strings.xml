@@ -54,6 +54,7 @@
     <string name="agent_reason_time">this task has run out of time</string>
     <string name="agent_reason_stranded">the screen stopped changing</string>
     <string name="agent_reason_engine">the phone would not carry out the step</string>
+    <string name="agent_reason_internal">something broke on my side, so I could not go on</string>
     <string name="agent_reason_uncertain">I could not tell whether the last step happened, so I did not repeat it</string>
     <string name="agent_reason_no_view">I could not read the screen of %1$s</string>
     <string name="agent_reason_other_app">another app came to the front, and I am not allowed to act there</string>

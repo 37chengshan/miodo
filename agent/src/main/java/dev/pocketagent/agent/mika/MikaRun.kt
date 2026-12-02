@@ -296,6 +296,8 @@ internal class MikaRun(
         val onRunRecordCaptured: ((dev.pocketagent.engine.RunRecord, dev.pocketagent.engine.Grounding.Record?, Int) -> Unit)? = null,
         /** F11: optional IntentGate judge model for single-entry discussion vs action routing. */
         val intentJudge: com.wangzan101.mika.core.model.ChatModel? = null,
+        /** B6: keyless web search backend exposing Mika's `web_search` tool for live benchmark/spec lookups. */
+        val webSearch: com.wangzan101.mika.core.search.WebSearch? = null,
     )
 
     /** What a finished run tells the session. [status] is the loop's own ending, not a sentence. */
@@ -683,6 +685,7 @@ internal class MikaRun(
             memory = options.memoryStore,
             personalSkills = options.personalSkills,
             runRecords = options.runRecords,
+            webSearch = options.webSearch,
         )
         // C5: one learning sink per run over the session's route store, composed with the card/evidence bridge so
         // both see the same events. The matcher is only built for a replay-enabled run; record-only runs do not
@@ -869,15 +872,16 @@ internal class MikaRun(
             val label = options.app.ifBlank { pkg }
             "\n\nTarget app note: $label ($pkg) has already been launched in front by the host. Start by inspecting the current screen (phone_observe / phone_list_elements) instead of calling phone_launch_app again unless you need a different app."
         }.orEmpty()
-        val formatHint =
-            "\n\nResponse format note: For comparisons (e.g. shopping prices + performance) or schedules (e.g. train timetables/fares), present a clean Markdown table with exact models/train numbers, times/durations, prices/seats, sources, and a concise recommendation."
-        if (apps.isEmpty()) return MIKA_BASE_PROMPT + launchHint + formatHint
+        val summaryGuidance = StructuredSummaryPrompt.forRun(hasWebSearch = options.webSearch != null)
         return buildString {
             append(MIKA_BASE_PROMPT)
             append(launchHint)
-            append(formatHint)
-            append("\n\nApps installed on this phone (label = package); choose a package only from this list:\n")
-            apps.forEach { (pkg, label) -> append("- ").append(label).append(" = ").append(pkg).append('\n') }
+            append("\n\n")
+            append(summaryGuidance)
+            if (apps.isNotEmpty()) {
+                append("\n\nApps installed on this phone (label = package); choose a package only from this list:\n")
+                apps.forEach { (pkg, label) -> append("- ").append(label).append(" = ").append(pkg).append('\n') }
+            }
         }.trimEnd()
     }
 

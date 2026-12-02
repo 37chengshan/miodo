@@ -37,6 +37,9 @@ object NoticePanel {
      */
     fun afterPlanOk(list: List<SessionNotice>): List<SessionNotice> = list.filterNot { it.kind in PLANNER_FAILURES }
 
+    /** U17: what is left once a run ends — a note that its app may make sound is about a run that is over. */
+    fun afterRunEnded(list: List<SessionNotice>): List<SessionNotice> = list.filterNot { it.kind == SessionNoticeKind.MUTE_NOT_WORKED }
+
     private val PLANNER_FAILURES = setOf(
         SessionNoticeKind.PLANNER_UNCONFIGURED, SessionNoticeKind.PLANNER_PARSE, SessionNoticeKind.PLANNER_NETWORK,
         SessionNoticeKind.PLANNER_AUTH, SessionNoticeKind.PLANNER_NO_CREDIT, SessionNoticeKind.PLANNER_RATE_LIMITED,

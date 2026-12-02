@@ -80,6 +80,9 @@ enum class LoopHandback {
     /** The turn budget ran out. */
     TURNS,
 
+    /** The loop itself threw: our own fault, not the phone's (U17: a release-build crash read "the phone would not"). */
+    INTERNAL,
+
     /** The wall-clock budget ran out. */
     TIME,
 

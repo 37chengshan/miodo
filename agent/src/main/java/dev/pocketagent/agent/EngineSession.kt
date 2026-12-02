@@ -4279,6 +4279,7 @@ class EngineSession(
                     memory = mikaMemoryText,
                     memoryStore = mikaMemoryStore,
                     runRecords = mikaRunRecords,
+                    webSearch = dev.pocketagent.agent.mika.capabilities.MikaWebSearch.default(),
                     defaultSmsPackage = { currentDefaultSmsPkg() },
                     androidContext = context.applicationContext,
                     onStageTimingLog = onStageTimingLog,
@@ -4796,7 +4797,7 @@ class EngineSession(
                 } catch (e: Throwable) {
                     Log.w("EngineSession", "loop failed", e)
                     dev.pocketagent.agent.display.LoopResult.HandedBack(
-                        dev.pocketagent.agent.display.LoopHandback.ENGINE,
+                        dev.pocketagent.agent.display.LoopHandback.INTERNAL,
                         e.javaClass.simpleName,
                     )
                 }
@@ -5459,7 +5460,7 @@ class EngineSession(
         } catch (e: Throwable) {
             Log.w("EngineSession", "vd-escape continuation loop failed", e)
             dev.pocketagent.agent.display.LoopResult.HandedBack(
-                dev.pocketagent.agent.display.LoopHandback.ENGINE, e.javaClass.simpleName,
+                dev.pocketagent.agent.display.LoopHandback.INTERNAL, e.javaClass.simpleName,
             )
         }
     }
@@ -6110,7 +6111,8 @@ class EngineSession(
             (timedOutKey(back) ?: actionOutcomeKey(back.detail) ?: LoopOutcome.cardKey(back.reason))?.let { texts.text(it) }
                 ?: handbackReason(back.reason, p)
         }
-        mikaTimelines.remove(runId)?.finish(
+        val carded = mikaTimelines.remove(runId)
+        carded?.finish(
             if (result is dev.pocketagent.agent.display.LoopResult.Done) dev.pocketagent.agent.runui.RunResult.Done
             else dev.pocketagent.agent.runui.RunResult.Failed,
             endedAt, reason = cardReason,
@@ -6164,7 +6166,12 @@ class EngineSession(
         // Only the model's own words (an answer it reached). Everything else the run says about its ending is
         // either already on the card (`reason`, set above) or a notice.
         publishAssistant(modelWords?.let { ModelTexts.modelText(it) })
-        if (result !is dev.pocketagent.agent.display.LoopResult.Done) {
+        // U17 (vivo 12-01): a run that ended is no longer making sound, so its "could not mute" strip goes with it.
+        noticeFlow.update(NoticePanel::afterRunEnded)
+        // U17: a handback on a card already says why on the card, with the open-app button next to it; the same
+        // sentence again as a strip under it read as a second failure.
+        val reasonOnCard = carded != null && result is dev.pocketagent.agent.display.LoopResult.HandedBack
+        if (result !is dev.pocketagent.agent.display.LoopResult.Done && !reasonOnCard) {
             // Keyed by the run: two tasks failing the same way are two things that happened (review of ebd83e2).
             notice(
                 SessionNoticeKind.TERMINAL_FAILED,

@@ -38,6 +38,7 @@ object FixedTexts : Texts {
         TextKey.ReasonStalled -> "it kept doing the same thing on the same screen"
         TextKey.PopupClosed -> "Closed a popup: ${args.getOrNull(0)}"
         TextKey.ReasonEngine -> "the phone would not carry out the step"
+        TextKey.ReasonInternal -> "something broke on my side, so I could not go on"
         TextKey.ReasonUncertain -> "I could not tell whether the last step happened, so I did not repeat it"
         TextKey.ReasonDisplayLost -> "the virtual screen was disconnected"
         TextKey.LaunchBlockedBySystem ->

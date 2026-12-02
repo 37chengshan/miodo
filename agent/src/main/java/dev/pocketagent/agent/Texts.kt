@@ -174,6 +174,7 @@ enum class TextKey {
      */
     PopupClosed,
     ReasonEngine,
+    ReasonInternal,
     ReasonUncertain,
     /** "I could not read the screen of %1$s." */
     ReasonNoView,

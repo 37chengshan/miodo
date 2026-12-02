@@ -94,6 +94,11 @@ class OkHttpChatClient(
      */
     private val firstByteTimeoutMs: Long = FIRST_BYTE_TIMEOUT_MS,
     private val retryWithoutReasoningEffort: Boolean = false,
+    /**
+     * Ordered fallback values for `reasoning_effort` when a provider returns HTTP 400 refusing the initial value
+     * (e.g. `"none"` -> `"low"` -> omitted when [retryWithoutReasoningEffort] is true).
+     */
+    private val reasoningEffortFallbacks: List<String> = emptyList(),
     /** Threshold (ms) after which a silent stream emits [NetworkStallState] for UI feedback (default 12s). */
     private val slowThresholdMs: Long = DEFAULT_SLOW_THRESHOLD_MS,
     /** Optional callback for structured network stall / reconnect state updates. */
@@ -113,9 +118,16 @@ class OkHttpChatClient(
 
     companion object {
         private val endpointsWithoutEffort = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        private val refusedEffortValues = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
         /** The shared transport a production client uses; a replay supplies its own. */
         fun defaultHttpClient(): OkHttpClient = DEFAULT_HTTP_CLIENT
+
+        /** Tests only: clears process-wide `reasoning_effort` refusal memory between cases. */
+        internal fun forgetRefusedEffortsForTests() {
+            endpointsWithoutEffort.clear()
+            refusedEffortValues.clear()
+        }
     }
 
     override fun start(request: ChatRequest): PendingTurn = PendingCall(request, null).start()
@@ -288,7 +300,22 @@ class OkHttpChatClient(
                 RefusesRequiredToolChoice.mayUseRequired(key) -> "required"
                 else -> "auto"
             }
-            var effort = reasoningEffort?.takeUnless { retryWithoutReasoningEffort && baseUrlKey in endpointsWithoutEffort }
+            val effortCandidates = buildList {
+                if (!reasoningEffort.isNullOrBlank()) add(reasoningEffort)
+                reasoningEffortFallbacks.filter { it.isNotBlank() && it !in this }.forEach(::add)
+            }
+            var effortIndex = 0
+            fun nextAllowedEffort(): String? {
+                if (retryWithoutReasoningEffort && baseUrlKey in endpointsWithoutEffort) return null
+                while (effortIndex < effortCandidates.size) {
+                    val candidate = effortCandidates[effortIndex++]
+                    if (!retryWithoutReasoningEffort || "$baseUrlKey\u0000$candidate" !in refusedEffortValues) {
+                        return candidate
+                    }
+                }
+                return null
+            }
+            var effort = nextAllowedEffort()
             var payload = RequestJson.encode(request, effort, toolChoice)
             var droppedRequired = false
             // Watchdog enforces firstByteTimeoutMs and idleTimeoutMs independently; OkHttp's readTimeout is only a
@@ -390,8 +417,10 @@ class OkHttpChatClient(
                                 if (code == 400 && retryWithoutReasoningEffort && effort != null &&
                                     refusesReasoningEffort(errorBody)
                                 ) {
-                                    endpointsWithoutEffort += baseUrlKey
-                                    effort = null
+                                    refusedEffortValues += "$baseUrlKey\u0000$effort"
+                                    val next = nextAllowedEffort()
+                                    if (next == null) endpointsWithoutEffort += baseUrlKey
+                                    effort = next
                                     payload = RequestJson.encode(request, effort, toolChoice)
                                     return@use
                                 }

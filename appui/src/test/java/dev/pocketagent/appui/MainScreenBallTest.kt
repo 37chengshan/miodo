@@ -18,6 +18,13 @@ class MainScreenBallTest {
         assertEquals(BallMove.Keep, move(TaskState.Running, inApp = true, up = false))
     }
 
+    @Test fun onlyAnEndedBallLeavesWhenTheOwnerComesBack() {
+        assertTrue(leavesWhenOwnerReturns(dev.pocketagent.m0c.ui.CapsulePhase.FAILED))
+        assertTrue(leavesWhenOwnerReturns(dev.pocketagent.m0c.ui.CapsulePhase.COMPLETED))
+        assertTrue(!leavesWhenOwnerReturns(dev.pocketagent.m0c.ui.CapsulePhase.RUNNING))
+        assertTrue(!leavesWhenOwnerReturns(dev.pocketagent.m0c.ui.CapsulePhase.WAITING_OWNER))
+    }
+
     @Test fun aTaskOnItsOwnScreenHasNoBall() {
         assertEquals(BallMove.Keep, move(TaskState.Running, ScreenActual.Virtual, up = false))
         assertEquals(BallMove.Hide, move(TaskState.Running, ScreenActual.Virtual))

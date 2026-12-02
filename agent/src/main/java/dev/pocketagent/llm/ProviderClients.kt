@@ -77,6 +77,52 @@ object ProviderClients {
         runCatching { Providers.spec(Providers.DEEPSEEK).defaultBaseUrl.toHttpUrl().host }.getOrDefault("")
     }
 
+    /**
+     * Client for vision lookups (`phone_describe`, `phone_find_visually`).
+     *
+     * Reasoning models behind OpenAI-compatible gateways (such as `deepseek-v4.1-flash-eco`) default to deep
+     * reasoning when `reasoning_effort` is omitted or set to `high`, spending 20-115 s on reasoning tokens and
+     * returning empty choices or timing out on a screenshot. For vision calls, send explicit `reasoning_effort: "none"`
+     * unless [respectExplicitLevel] is true and the owner picked a dedicated non-off level for the vision role,
+     * with automatic 400 fallback `"none"` -> `"low"` -> omitted for gateways that reject `"none"`.
+     */
+    fun createForVision(
+        settings: ModelSettings,
+        apiKey: dev.pocketagent.secrets.PlannerCredential,
+        maxTokens: Int = PLANNER_MAX_TOKENS,
+        wire: okhttp3.OkHttpClient? = null,
+        respectExplicitLevel: Boolean = true,
+    ): ChatClient {
+        val spec = settings.spec
+        if (spec.flavor != ApiFlavor.OpenAi) {
+            return create(settings, apiKey, maxTokens = maxTokens, wire = wire)
+        }
+        val key = apiKey.value
+        val base = Providers.normalize(spec, settings.baseUrl)
+        if (key.isNotBlank() && !Providers.isCredentialSafe(base)) {
+            throw ProviderUrlException("a credential is not allowed on this transport")
+        }
+        val explicit = settings.reasoningLevel?.takeIf { respectExplicitLevel }
+        val explicitEffort = explicit?.let { dev.pocketagent.model.ReasoningWire.openAiEffort(it) }
+        val (effort, fallbacks) = if (explicitEffort != null) {
+            explicitEffort to listOf("low")
+        } else {
+            "none" to listOf("low")
+        }
+        return OkHttpChatClient(
+            base,
+            key,
+            http = wire ?: OkHttpChatClient.defaultHttpClient(),
+            reasoningEffort = effort,
+            retryWithoutReasoningEffort = true,
+            reasoningEffortFallbacks = fallbacks,
+            idleTimeoutMs = STREAM_IDLE_TIMEOUT_MS,
+            firstByteTimeoutMs = STREAM_FIRST_BYTE_TIMEOUT_MS,
+            slowThresholdMs = STREAM_SLOW_THRESHOLD_MS,
+            maxStallRetries = STREAM_STALL_RETRIES,
+        )
+    }
+
     /** The client the planner uses; [settings] has already been normalized or is normalized here. */
     fun create(
         settings: ModelSettings,
