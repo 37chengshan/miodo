@@ -79,12 +79,12 @@ val verifyReleaseHasNoSeedKey by tasks.registering {
             return@doLast
         }
         val seed = Properties().apply { seedFile.inputStream().use { load(it) } }
-        val secrets = listOf("key" to seed.getProperty("key"), "asrKey" to seed.getProperty("asrKey"))
+        val secrets = listOf("key", "asrKey", "searchKey").map { it to seed.getProperty(it) }
             .mapNotNull { (name, value) ->
                 value?.trim()?.takeIf { it.isNotEmpty() }?.let { name to it.toByteArray(Charsets.UTF_8) }
             }
         if (secrets.isEmpty()) {
-            logger.lifecycle("verifyReleaseHasNoSeedKey: the seed file has no key/asrKey, nothing to check")
+            logger.lifecycle("verifyReleaseHasNoSeedKey: the seed file has no key/asrKey/searchKey, nothing to check")
             return@doLast
         }
         val apks = apkDir.get().asFile.listFiles { entry -> entry.isFile && entry.extension == "apk" }.orEmpty()
