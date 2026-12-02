@@ -61,6 +61,8 @@ internal object StatusWords {
         val lower = s.lowercase()
         // Complete English narrative descriptions ("Searching for information on...", "Summarizing the...") stay uniform grey.
         if (prosePrefixes.any { lower.startsWith(it) }) return s to null
+        // Chinese progressive status phrases starting with "正在" (e.g. "正在思考", "正在分析") stay uniform grey without splitting.
+        if (s.startsWith("正在") && !s.contains(' ')) return s to null
         // Explicit space separator: e.g. "搜索中 m6mini" -> ("搜索中", "m6mini"), "打开 微信" -> ("打开", "微信").
         val sp = s.indexOf(' ')
         if (sp in 1 until s.length - 1) {
