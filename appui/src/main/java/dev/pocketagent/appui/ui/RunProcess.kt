@@ -409,8 +409,12 @@ internal fun toolText(tool: ProcessLog.Tool): String = stringResource(tool.res, 
 /** Extracts a clean, owner-readable detail (app/query/target) from a tool log entry, rejecting raw JSON noise. */
 internal fun toolHumanDetail(tool: ProcessLog.Tool): String? = sanitizeToolDetail(tool.args.getOrNull(1))
 
+/** A no-tool turn is recorded under this internal marker; it is not owner copy. */
+private val INTERNAL_STEP_TOKENS = setOf("nothingtocheck")
+
 internal fun sanitizeToolDetail(raw: String?): String? {
     val s = raw?.replace('\n', ' ')?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    if (s.lowercase() in INTERNAL_STEP_TOKENS) return null
     if (s.contains('{') || s.contains('}') || s.contains("\":")) return null
     return if (s.length <= 56) s else s.take(56) + "…"
 }
