@@ -346,10 +346,13 @@ fun PairingPage(onBack: () -> Unit) {
                 if (!waiting) port?.beginPairing()
                 openWirelessDebugging(ctx)
             }
-            if (waiting) BasicText(stringResource(R.string.pair_cancel),
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).clickable(role = Role.Button) { port?.cancelPairing() }
-                    .wrapContentHeight(Alignment.CenterVertically),
-                style = TextStyle(color = t.blue, fontSize = IosType.body, textAlign = androidx.compose.ui.text.style.TextAlign.Center))
+            if (waiting) dev.pocketagent.appui.ui.kit.MiodoButton(
+                text = stringResource(R.string.pair_cancel),
+                onClick = { port?.cancelPairing() },
+                modifier = Modifier.fillMaxWidth(),
+                style = dev.pocketagent.appui.ui.kit.MiodoButtonStyle.Gray,
+                shape = CircleShape,
+            )
         }
         // F9: the diagnostics only once there is something in them; three rows of "—" told the owner nothing (11-23 D3).
         if (diag.displayId != null || diag.lastBeatAtMs != null || diag.reconnects > 0) Section(stringResource(R.string.pair_diag)) {

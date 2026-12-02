@@ -7,9 +7,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 
@@ -152,6 +155,17 @@ fun MenuPopup(
         // the keyboard either, or the row underneath could not be tapped until the exit finished.
         properties = PopupProperties(focusable = focusable && visible),
     ) {
+        // Clear Android PopupLayout's default 8dp window elevation & outline so OEM ROMs (e.g. vivo OriginOS)
+        // never cast a rectangular system shadow box around the transparent Popup window bounds.
+        val hostView = androidx.compose.ui.platform.LocalView.current
+        androidx.compose.runtime.SideEffect {
+            if (hostView.javaClass.simpleName.contains("Popup", ignoreCase = true)) {
+                hostView.elevation = 0f
+                hostView.outlineProvider = null
+                hostView.background = null
+                hostView.clipToOutline = false
+            }
+        }
         AnimatedVisibility(
             state,
             enter = if (reduceMotion) androidx.compose.animation.EnterTransition.None else
@@ -180,6 +194,34 @@ fun positionedAt(where: (anchor: IntRect, window: IntSize, layout: LayoutDirecti
         override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize) =
             where(anchorBounds, windowSize, layoutDirection, popupContentSize)
     }
+
+/**
+ * Soft rounded drop shadow drawn directly with Skia's BlurMaskFilter (cached per size/theme, zero per-frame
+ * allocations). Unlike Android's RenderNode `Modifier.shadow`, its blur falls smoothly to alpha 0 inside a
+ * 24 dp outer padding box and never gets hard-clipped into a rectangular shadow square by Popup window bounds.
+ */
+internal fun Modifier.softMenuShadow(
+    cornerRadius: Dp,
+    dark: Boolean,
+    blurRadius: Dp = 12.dp,
+    offsetY: Dp = 4.dp,
+): Modifier = this.drawWithCache {
+    val r = cornerRadius.toPx()
+    val blur = blurRadius.toPx()
+    val dy = offsetY.toPx()
+    val shadowColor = Color.Black.copy(alpha = if (dark) 0.34f else 0.11f).toArgb()
+    val frameworkPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = shadowColor
+        if (blur > 0f) {
+            maskFilter = android.graphics.BlurMaskFilter(blur, android.graphics.BlurMaskFilter.Blur.NORMAL)
+        }
+    }
+    onDrawBehind {
+        drawIntoCanvas { canvas ->
+            canvas.nativeCanvas.drawRoundRect(0f, dy, size.width, size.height + dy, r, r, frameworkPaint)
+        }
+    }
+}
 
 /**
  * AUDIT-H-FIX2: the dim behind a bubble's menu.

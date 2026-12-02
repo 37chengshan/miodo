@@ -2,6 +2,7 @@ package dev.pocketagent.appui.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -237,64 +238,85 @@ internal fun NameMenu(
     }
     val onPick = onLook
     val t = tint
-    val gap = with(LocalDensity.current) { Space.s.roundToPx() }
+    val density = LocalDensity.current
+    val gap = with(density) { Space.s.roundToPx() }
+    val shadowPad = 24.dp
+    val padPx = with(density) { shadowPad.roundToPx() }
     val shape = RoundedCornerShape(Radius.card)
+    val rimColor = if (t.dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
     MenuPopup(
         visible = visible,
         onDismissRequest = onDismiss,
+        reduceMotion = dev.pocketagent.appui.glass.rememberReducedMotion(),
         origin = TransformOrigin(.5f, 0f),
         positioner = positionedAt { anchor, _, _, popup ->
-            IntOffset(anchor.center.x - popup.width / 2, anchor.bottom + gap)
+            IntOffset(anchor.center.x - popup.width / 2, anchor.bottom + gap - padPx)
         },
     ) {
-        Column(
-            Modifier.width(220.dp)
-                .shadow(Elevation.floating, shape, ambientColor = Color.Black.copy(alpha = Elevation.floatingAlpha), spotColor = Color.Black.copy(alpha = Elevation.floatingAlpha))
-                .clip(shape)
-                .background(if (t.dark) t.card else t.card.copy(alpha = .97f))
-                .padding(vertical = 5.dp),
-        ) {
+        Box(Modifier.padding(shadowPad)) {
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                Modifier.width(228.dp)
+                    .softMenuShadow(Radius.card, t.dark)
+                    .clip(shape)
+                    .background(if (t.dark) t.card else t.card.copy(alpha = .97f))
+                    .border(0.5.dp, rimColor, shape)
+                    .padding(vertical = 5.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(Space.s).clip(CircleShape).background(status.second))
-                    Spacer(Modifier.width(Space.s))
-                    BasicText(status.first, style = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = FontWeight.SemiBold))
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(Space.s).clip(CircleShape).background(status.second))
+                        Spacer(Modifier.width(Space.s))
+                        BasicText(status.first, style = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = FontWeight.SemiBold))
+                    }
+                    BasicText(
+                        status.third,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote),
+                    )
                 }
-                BasicText(
-                    status.third,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote),
-                )
-            }
-            Box(Modifier.padding(horizontal = 18.dp).fillMaxWidth().height(0.5.dp).background(t.line))
-            BasicText(
-                stringResource(R.string.name_edit),
-                Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = rename).padding(horizontal = 18.dp, vertical = 11.dp),
-                style = TextStyle(color = t.label, fontSize = IosType.body),
-            )
-            Box {
-                var picking by remember { mutableStateOf(false) }
-                BasicText(
-                    stringResource(R.string.name_look),
-                    Modifier.fillMaxWidth().clickable(role = Role.Button) { picking = !picking }.padding(horizontal = 18.dp, vertical = 11.dp),
-                    style = TextStyle(color = t.label, fontSize = IosType.body),
-                )
-                if (picking) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = Space.xs)) {
-                        LOCALE_LOOKS.forEach { s ->
-                            val on = currentLook == s
-                            Row(
-                                Modifier.fillMaxWidth().clickable(role = Role.Button) { look.look = s; currentLook = s; onPick() }.padding(vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                PocketPicture(s, Space.xxl)
-                                BasicText(lookName(s, ctxApp), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.subheadline))
-                                if (on) GlyphIcon(Glyph.Check, t.blue, size = Space.l)
+                Box(Modifier.padding(horizontal = 18.dp).fillMaxWidth().height(0.5.dp).background(t.line))
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .clickable(role = Role.Button, onClick = rename)
+                        .padding(horizontal = 18.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    BasicText(stringResource(R.string.name_edit), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.body))
+                    GlyphIcon(Glyph.Pencil, t.secondaryLabel, size = IconSize.small, weight = IconStroke.regular)
+                }
+                Box(Modifier.padding(horizontal = 18.dp).fillMaxWidth().height(0.5.dp).background(t.line))
+                Box {
+                    var picking by remember { mutableStateOf(false) }
+                    Column(Modifier.fillMaxWidth()) {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .clickable(role = Role.Button) { picking = !picking }
+                                .padding(horizontal = 18.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            BasicText(stringResource(R.string.name_look), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.body))
+                            GlyphIcon(Glyph.Palette, t.secondaryLabel, size = IconSize.small, weight = IconStroke.regular)
+                        }
+                        if (picking) {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = Space.xs)) {
+                                LOCALE_LOOKS.forEach { s ->
+                                    val on = currentLook == s
+                                    Row(
+                                        Modifier.fillMaxWidth().clickable(role = Role.Button) { look.look = s; currentLook = s; onPick() }.padding(vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        PocketPicture(s, Space.xxl)
+                                        BasicText(lookName(s, ctxApp), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.subheadline))
+                                        if (on) GlyphIcon(Glyph.Check, t.blue, size = Space.l)
+                                    }
+                                }
                             }
                         }
                     }

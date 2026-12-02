@@ -14,6 +14,7 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -223,7 +224,7 @@ fun Composer(
                     if (reducedMotion) androidx.compose.animation.core.snap() else spring(.6f, 500f),
                     label = "plusTurn",
                 )
-                Box(Modifier.size(Space.x4).pressableScale(plusSource, shape = CircleShape).clip(CircleShape)
+                Box(Modifier.size(Space.x4).clip(CircleShape).pressableScale(plusSource, shape = CircleShape)
                     .clickable(plusSource, null, role = Role.Button) {
                         if (!menu) {
                             runMode = RunModePref.get(ctx)
@@ -499,29 +500,39 @@ private fun AttachmentTile(a: Attachment, remove: () -> Unit) {
 private fun RunModeMenu(open: Boolean, onDismiss: () -> Unit, pick: (dev.pocketagent.agent.RunMode) -> Unit) {
     val t = tint
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val gap = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.roundToPx() }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val gap = with(density) { 8.dp.roundToPx() }
+    val shadowPad = 24.dp
+    val padPx = with(density) { shadowPad.roundToPx() }
     val stored = remember(open) { RunModePref.get(ctx) }
+    val shape = RoundedCornerShape(Radius.card)
+    val rimColor = if (t.dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
     MenuPopup(
         visible = open,
         onDismissRequest = onDismiss,
         reduceMotion = rememberReducedMotion(),
         origin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f),
-        positioner = positionedAt { anchor, _, _, popup -> IntOffset((anchor.right - popup.width).coerceAtLeast(0), (anchor.top - popup.height - gap).coerceAtLeast(0)) },
+        positioner = positionedAt { anchor, _, _, popup ->
+            IntOffset((anchor.right - popup.width + padPx).coerceAtLeast(0), (anchor.top - popup.height + padPx - gap).coerceAtLeast(0))
+        },
     ) {
-        Column(Modifier.width(240.dp)
-            .shadow(18.dp, RoundedCornerShape(Radius.card), ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f))
-            .clip(RoundedCornerShape(Radius.card)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f)).padding(vertical = 6.dp)) {
-            BasicText(stringResource(R.string.run_once), Modifier.padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 4.dp),
-                style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
-            dev.pocketagent.agent.RunMode.entries.forEachIndexed { i, m ->
-                // feel: one body for the whole menu (it opens on the pop spring); each row is a slice of that one motion,
-                // the one nearest the button first, so the stagger comes from position, not from timers.
-                val row = rememberMenuRow(2 - i)
-                Row(Modifier.fillMaxWidth().graphicsLayer { alpha = row.value; translationY = (1f - row.value) * 8.dp.toPx() }
-                    .clickable(role = Role.Button) { pick(m) }.padding(horizontal = 18.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    BasicText(stringResource(runModeName(m)), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.body))
-                    if (m == stored) GlyphIcon(Glyph.Check, t.blue, size = IconSize.medium, weight = IconStroke.bold)
+        Box(Modifier.padding(shadowPad)) {
+            Column(Modifier.width(240.dp)
+                .softMenuShadow(Radius.card, t.dark)
+                .clip(shape).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f))
+                .border(0.5.dp, rimColor, shape).padding(vertical = 6.dp)) {
+                BasicText(stringResource(R.string.run_once), Modifier.padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 4.dp),
+                    style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+                dev.pocketagent.agent.RunMode.entries.forEachIndexed { i, m ->
+                    // feel: one body for the whole menu (it opens on the pop spring); each row is a slice of that one motion,
+                    // the one nearest the button first, so the stagger comes from position, not from timers.
+                    val row = rememberMenuRow(2 - i)
+                    Row(Modifier.fillMaxWidth().graphicsLayer { alpha = row.value; translationY = (1f - row.value) * 8.dp.toPx() }
+                        .clickable(role = Role.Button) { pick(m) }.padding(horizontal = 18.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        BasicText(stringResource(runModeName(m)), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.body))
+                        if (m == stored) GlyphIcon(Glyph.Check, t.blue, size = IconSize.medium, weight = IconStroke.bold)
+                    }
                 }
             }
         }
@@ -548,11 +559,14 @@ private fun PlusMenu(
     val density = androidx.compose.ui.platform.LocalDensity.current
     val gap = with(density) { 8.dp.roundToPx() }
     val edge = with(density) { 12.dp.roundToPx() }
-    val shadowPad = 18.dp
+    val shadowPad = 24.dp
     val padPx = with(density) { shadowPad.roundToPx() }
+    val shape = RoundedCornerShape(Radius.card)
+    val rimColor = if (t.dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
     MenuPopup(
         visible = menu,
         onDismissRequest = onDismiss,
+        reduceMotion = rememberReducedMotion(),
         origin = androidx.compose.ui.graphics.TransformOrigin(0f, 1f),
         positioner = positionedAt { anchor, window, _, popup ->
             val minX = edge - padPx
@@ -563,43 +577,63 @@ private fun PlusMenu(
             )
         },
     ) {
-        val shape = RoundedCornerShape(Radius.card)
         Box(Modifier.padding(shadowPad)) {
-        Column(Modifier.width(304.dp).shadow(18.dp, shape).clip(shape).background(t.card).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            val pickerRow = rememberMenuRow(2)
-            Row(Modifier.fillMaxWidth().graphicsLayer { alpha = pickerRow.value }, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(Triple(R.string.plus_photos, Glyph.Photo, photos), Triple(R.string.plus_camera, Glyph.Camera, camera),
-                    Triple(R.string.plus_files, Glyph.Document, files)).forEach { (label, icon, go) ->
-                    Column(Modifier.weight(1f).heightIn(min = 52.dp).clip(RoundedCornerShape(Radius.image))
-                        .background(t.line.copy(alpha = .35f)).clickable(enabled = canAdd, role = Role.Button, onClick = go)
-                        .padding(vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        GlyphIcon(icon, if (canAdd) t.label else t.tertiaryLabel, size = IconSize.medium)
-                        BasicText(stringResource(label), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+            Column(Modifier.width(304.dp).softMenuShadow(Radius.card, t.dark).clip(shape).background(t.card)
+                .border(0.5.dp, rimColor, shape).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val pickerRow = rememberMenuRow(2)
+                Row(Modifier.fillMaxWidth().graphicsLayer { alpha = pickerRow.value }, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(Triple(R.string.plus_photos, Glyph.Photo, photos), Triple(R.string.plus_camera, Glyph.Camera, camera),
+                        Triple(R.string.plus_files, Glyph.Document, files)).forEach { (label, icon, go) ->
+                        Column(Modifier.weight(1f).heightIn(min = 52.dp).clip(RoundedCornerShape(Radius.image))
+                            .background(t.line.copy(alpha = .35f)).clickable(enabled = canAdd, role = Role.Button, onClick = go)
+                            .padding(vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            GlyphIcon(icon, if (canAdd) t.label else t.tertiaryLabel, size = IconSize.medium)
+                            BasicText(stringResource(label), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+                        }
                     }
                 }
+                val modes = rememberMenuRow(1)
+                Column(Modifier.graphicsLayer { alpha = modes.value }, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    BasicText(stringResource(R.string.run_mode), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+                    PlusSegments(dev.pocketagent.agent.RunMode.entries, runMode, { stringResource(runModeName(it)) }, onMode)
+                    if (linkWarning != null) {
+                        val warnShape = RoundedCornerShape(Radius.image)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 40.dp)
+                                .clip(warnShape)
+                                .background(t.amberSoft)
+                                .border(0.5.dp, t.amberLine, warnShape)
+                                .clickable(role = Role.Button, onClick = onPair)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            GlyphIcon(Glyph.Link, t.amberInk, size = IconSize.small, weight = IconStroke.bold)
+                            BasicText(
+                                stringResource(linkWarning),
+                                Modifier.weight(1f),
+                                style = TextStyle(color = t.amberInk, fontSize = IosType.footnote, fontWeight = FontWeight.Medium),
+                            )
+                            GlyphIcon(Glyph.Chevron, t.amberInk, size = IconSize.micro, weight = IconStroke.bold)
+                        }
+                    }
+                }
+                val thinking = rememberMenuRow(0)
+                Column(Modifier.graphicsLayer { alpha = thinking.value }, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    BasicText(stringResource(R.string.plus_thinking), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+                    PlusSegments(dev.pocketagent.model.ThinkingDepth.entries, depth, { value ->
+                        stringResource(when (value) {
+                            dev.pocketagent.model.ThinkingDepth.Fast -> R.string.plus_fast
+                            dev.pocketagent.model.ThinkingDepth.Standard -> R.string.plus_standard
+                            dev.pocketagent.model.ThinkingDepth.Deep -> R.string.plus_deep
+                        })
+                    }, onDepth)
+                }
             }
-            val modes = rememberMenuRow(1)
-            Column(Modifier.graphicsLayer { alpha = modes.value }, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                BasicText(stringResource(R.string.run_mode), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
-                PlusSegments(dev.pocketagent.agent.RunMode.entries, runMode, { stringResource(runModeName(it)) }, onMode)
-                if (linkWarning != null) BasicText(stringResource(linkWarning), Modifier.fillMaxWidth()
-                    .clickable(role = Role.Button, onClick = onPair).padding(vertical = 8.dp),
-                    style = TextStyle(color = t.amberInk, fontSize = IosType.footnote))
-            }
-            val thinking = rememberMenuRow(0)
-            Column(Modifier.graphicsLayer { alpha = thinking.value }, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                BasicText(stringResource(R.string.plus_thinking), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
-                PlusSegments(dev.pocketagent.model.ThinkingDepth.entries, depth, { value ->
-                    stringResource(when (value) {
-                        dev.pocketagent.model.ThinkingDepth.Fast -> R.string.plus_fast
-                        dev.pocketagent.model.ThinkingDepth.Standard -> R.string.plus_standard
-                        dev.pocketagent.model.ThinkingDepth.Deep -> R.string.plus_deep
-                    })
-                }, onDepth)
-            }
-        }
         }
     }
 }
@@ -614,29 +648,38 @@ private fun BusySendMenu(
     hasQueue: Boolean,
 ) {
     val t = tint
-    val gap = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.roundToPx() }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val gap = with(density) { 8.dp.roundToPx() }
+    val shadowPad = 24.dp
+    val padPx = with(density) { shadowPad.roundToPx() }
     val shape = RoundedCornerShape(Radius.card)
+    val rimColor = if (t.dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
     MenuPopup(
         visible = open,
         onDismissRequest = onDismiss,
         reduceMotion = rememberReducedMotion(),
         origin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f),
-        positioner = positionedAt { anchor, _, _, popup -> IntOffset((anchor.right - popup.width).coerceAtLeast(0), (anchor.top - popup.height - gap).coerceAtLeast(0)) },
+        positioner = positionedAt { anchor, _, _, popup ->
+            IntOffset((anchor.right - popup.width + padPx).coerceAtLeast(0), (anchor.top - popup.height + padPx - gap).coerceAtLeast(0))
+        },
     ) {
-        Column(Modifier.width(200.dp)
-            .shadow(18.dp, shape, ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f))
-            .clip(shape).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f)).padding(vertical = 6.dp)) {
-            if (hasSteer) Row(
-                Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onSteerPick).padding(horizontal = 18.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                BasicText(stringResource(R.string.steer_label), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.body))
-            }
-            if (hasQueue) Row(
-                Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onQueuePick).padding(horizontal = 18.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                BasicText(stringResource(R.string.queue_label), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.body))
+        Box(Modifier.padding(shadowPad)) {
+            Column(Modifier.width(200.dp)
+                .softMenuShadow(Radius.card, t.dark)
+                .clip(shape).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f))
+                .border(0.5.dp, rimColor, shape).padding(vertical = 6.dp)) {
+                if (hasSteer) Row(
+                    Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onSteerPick).padding(horizontal = 18.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BasicText(stringResource(R.string.steer_label), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.body))
+                }
+                if (hasQueue) Row(
+                    Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onQueuePick).padding(horizontal = 18.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BasicText(stringResource(R.string.queue_label), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.body))
+                }
             }
         }
     }

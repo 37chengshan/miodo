@@ -221,8 +221,12 @@ fun NoticeStrips(notices: List<SessionNotice>, onDismiss: (Long) -> Unit, onPair
                             SessionNoticeAction.REVIEW_SENDS -> R.string.notice_review_sends to onReviewSends
                             else -> null
                         }
-                        if (go != null) BasicText(stringResource(go.first), Modifier.heightIn(min = 48.dp).clickable(enabled = !leaving, role = Role.Button, onClick = go.second).padding(horizontal = 8.dp, vertical = 14.dp),
-                            style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+                        if (go != null) dev.pocketagent.appui.ui.kit.MiodoActionPill(
+                            text = stringResource(go.first),
+                            onClick = go.second,
+                            tone = dev.pocketagent.appui.ui.kit.ActionPillTone.Tinted,
+                            enabled = !leaving,
+                        )
                         Box(Modifier.size(48.dp).clip(CircleShape).clickable(enabled = !leaving, role = Role.Button) { leave() }.semantics { contentDescription = close }, contentAlignment = Alignment.Center) {
                             GlyphIcon(Glyph.Cross, t.secondaryLabel, size = IconSize.micro)
                         }

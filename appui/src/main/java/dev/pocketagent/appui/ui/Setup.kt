@@ -678,9 +678,12 @@ fun Welcome(onDone: () -> Unit, openModel: () -> Unit) {
     val last = pager.currentPage == pages.size
     Column(Modifier.fillMaxSize().background(t.page).statusBarsPadding().navigationBarsPadding()) {
         Box(Modifier.fillMaxWidth().height(52.dp)) {
-            if (!last) BasicText(stringResource(R.string.names_skip), Modifier.align(Alignment.CenterEnd).padding(end = Space.s).clip(CircleShape)
-                .clickable(role = Role.Button, onClick = onDone).padding(horizontal = Space.m, vertical = 10.dp),
-                style = TextStyle(color = t.secondaryLabel, fontSize = IosType.body))
+            if (!last) dev.pocketagent.appui.ui.kit.MiodoActionPill(
+                text = stringResource(R.string.names_skip),
+                onClick = onDone,
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = Space.s),
+                tone = dev.pocketagent.appui.ui.kit.ActionPillTone.Neutral,
+            )
         }
         HorizontalPager(pager, Modifier.weight(1f)) { i ->
             if (i < pages.size) {

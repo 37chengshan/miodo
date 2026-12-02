@@ -187,12 +187,13 @@ internal fun Bubble(
                     .heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
                     style = TextStyle(color = tint.label, fontSize = IosType.body, lineHeight = IosType.body * 1.35f))
             }
-            Box(Modifier.align(Alignment.End).padding(8.dp).heightIn(min = Space.x4).clip(RoundedCornerShape(Radius.image))
-                .clickable(role = androidx.compose.ui.semantics.Role.Button) { selecting = false } // PressIndication ticks once
-                .padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-                BasicText(androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.select_text_done),
-                    style = TextStyle(color = tint.blue, fontSize = IosType.body))
-            }
+            dev.pocketagent.appui.ui.kit.MiodoButton(
+                text = androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.select_text_done),
+                onClick = { selecting = false },
+                modifier = Modifier.align(Alignment.End).padding(Space.m),
+                style = dev.pocketagent.appui.ui.kit.MiodoButtonStyle.Tinted,
+                shape = CircleShape,
+            )
         }
     }
     val actions = remember(text, onReply, onAskAgain, onEditAndResend, onSaveAsShortcut) {

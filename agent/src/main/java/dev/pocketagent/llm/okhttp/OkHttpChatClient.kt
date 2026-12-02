@@ -766,6 +766,7 @@ class OkHttpChatClient(
                                 }
                                 val rawReasoning = strictStringOrNull(delta, "reasoning", "chunk.delta")
                                     ?: strictStringOrNull(delta, "reasoning_content", "chunk.delta")
+                                    ?: decodeDeltaReasoningDetails(delta)
                                 if (!rawReasoning.isNullOrEmpty()) {
                                     progressDeadline = nextProgressDeadline()
                                     progressDeadlineNanos = progressDeadline
@@ -904,6 +905,20 @@ class OkHttpChatClient(
                 usage = usage,
                 attempts = attempt,
             )
+        }
+
+        private fun decodeDeltaReasoningDetails(delta: JSONObject): String? {
+            val details = strictArrayOrNull(delta, "reasoning_details", "chunk.delta") ?: return null
+            val sb = StringBuilder()
+            for (index in 0 until details.length()) {
+                val detail = details.opt(index) as? JSONObject ?: continue
+                val piece = strictStringOrNull(detail, "text", "chunk.delta.reasoning_details[$index]")
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: strictStringOrNull(detail, "summary", "chunk.delta.reasoning_details[$index]")
+                        ?.takeIf { it.isNotEmpty() }
+                if (piece != null) sb.append(piece)
+            }
+            return sb.toString().takeIf { it.isNotEmpty() }
         }
 
         private fun decodeReasoning(message: JSONObject): String? {

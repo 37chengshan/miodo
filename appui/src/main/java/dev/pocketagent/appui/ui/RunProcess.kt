@@ -159,45 +159,98 @@ internal fun RunProcess(view: ProcessView, running: Boolean, over: Boolean, open
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // U25: an ended card's "steps" is one of its action chips now, and the count is in its subtitle.
         if (over && (view.isEmpty || !open)) return@Column
-        val detail = view.latestTool?.takeIf { running && it.running }?.let { toolText(it) }
+        val tools = view.log.filterIsInstance<ProcessLog.Tool>()
+        val detail = if (tools.isEmpty()) view.latestTool?.takeIf { running && it.running }?.let { toolText(it) } else null
         StepRail(view.steps, tone, over = over, fold = running, detail = detail)
-        // Live tool stream while running: show all tool calls executed so far (and the currently running one) so the
-        // owner sees concrete progress step-by-step instead of an empty card until completion. Thoughts stay on
-        // TaskStatusLine above the card while running.
-        if (running && !over) {
-            val liveTools = view.log.filterIsInstance<ProcessLog.Tool>()
-            if (liveTools.isNotEmpty()) {
-                val t = tint
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    liveTools.forEachIndexed { i, item ->
-                        key("live-tool-$i-${item.at}") {
-                            BasicText(
-                                toolText(item),
-                                Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = TextStyle(
-                                    color = if (item.running) t.label else t.secondaryLabel,
-                                    fontSize = IosType.footnote,
-                                    fontWeight = if (item.running) FontWeight.Medium else FontWeight.Normal,
-                                ),
-                            )
-                        }
-                    }
-                }
-            }
+        if (running && !over && tools.isNotEmpty()) {
+            ToolActivityList(tools)
         }
         // The live thought is the conversation's status line above the card now (TaskStatusLine), not a second line in it.
-        if (over) Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            val t = tint
+        if (over) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             view.log.forEachIndexed { i, item ->
                 key(i) {
                     when (item) {
                         is ProcessLog.Thought -> if (item.text.isNotBlank()) ThoughtRow(item.text, item.startedAt, item.endedAt ?: item.startedAt, expandedByDefault = false, timed = item.timed)
-                        is ProcessLog.Tool -> BasicText(toolText(item), Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                            maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+                        is ProcessLog.Tool -> ToolActivityRow(item)
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolActivityList(tools: List<ProcessLog.Tool>) {
+    val t = tint
+    val shape = RoundedCornerShape(Radius.row)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(t.fill.copy(alpha = if (t.dark) 0.72f else 0.85f))
+            .border(0.5.dp, if (t.dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f), shape)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        tools.forEachIndexed { i, item ->
+            key(i) {
+                ToolActivityRow(item, compact = true)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolActivityRow(item: ProcessLog.Tool, compact: Boolean = false) {
+    val t = tint
+    val isRefused = item.res == R.string.run_ui_tool_refused || item.res == R.string.task_tool_refused
+    val isUncertain = item.res == R.string.run_ui_tool_uncertain || item.res == R.string.task_tool_uncertain || item.res == R.string.task_tool_needs_owner
+    val dotColor = when {
+        item.running -> t.blue
+        isRefused -> t.red
+        isUncertain -> t.amber
+        else -> t.green
+    }
+    val detail = toolHumanDetail(item)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = if (compact) 2.dp else 10.dp, vertical = if (compact) 2.dp else 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            Modifier
+                .size(16.dp)
+                .clip(CircleShape)
+                .background(dotColor.copy(alpha = if (item.running) 0.16f else 0.14f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            when {
+                item.running -> Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
+                isRefused -> GlyphIcon(Glyph.Cross, dotColor, size = 9.dp, weight = IconStroke.bold)
+                isUncertain -> Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
+                else -> GlyphIcon(Glyph.Check, dotColor, size = 9.dp, weight = IconStroke.bold)
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            BasicText(
+                toolText(item),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(
+                    color = if (item.running) t.label else t.secondaryLabel,
+                    fontSize = IosType.footnote,
+                    fontWeight = if (item.running) FontWeight.Medium else FontWeight.Normal,
+                ),
+            )
+            if (detail != null) {
+                BasicText(
+                    detail,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(color = t.tertiaryLabel, fontSize = IosType.caption),
+                )
             }
         }
     }
@@ -347,27 +400,36 @@ private fun StepMark(state: StepState?, tone: Tone, over: Boolean, inserted: Boo
 }
 
 /**
- * A tool row in words: the tool's name and what happened. The Mika card's summary is the call's raw JSON (arguments
- * or result), not something to read, so the row leaves it out (11-29 release walk: "Open app · done: {"ok":true…").
+ * A tool row in words: the tool's name and what happened. Raw JSON payloads are never shown directly
+ * (11-29 release walk: "Open app · done: {"ok":true…"); readable targets are surfaced separately via [toolHumanDetail].
  */
 @Composable
-private fun toolText(tool: ProcessLog.Tool): String = stringResource(tool.res, toolName(tool.args.firstOrNull().orEmpty()))
+internal fun toolText(tool: ProcessLog.Tool): String = stringResource(tool.res, toolName(tool.args.firstOrNull().orEmpty()))
+
+/** Extracts a clean, owner-readable detail (app/query/target) from a tool log entry, rejecting raw JSON noise. */
+internal fun toolHumanDetail(tool: ProcessLog.Tool): String? = sanitizeToolDetail(tool.args.getOrNull(1))
+
+internal fun sanitizeToolDetail(raw: String?): String? {
+    val s = raw?.replace('\n', ' ')?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    if (s.contains('{') || s.contains('}') || s.contains("\":")) return null
+    return if (s.length <= 56) s else s.take(56) + "…"
+}
 
 /** The model's tool names said in the owner's words (UIREVIEW3: "open_app · 已完成" read like a debug log). */
 @Composable
-private fun toolName(raw: String): String = stringResource(when {
-    raw in setOf("phone_launch_app", "open_app", "launch_app") -> R.string.tool_open_app
-    raw in setOf("tap", "click", "double_tap", "long_press", "phone_gesture", "phone_tap") -> R.string.tool_tap
-    raw in setOf("type_text", "input_text", "clear_text", "phone_type_text", "phone_clear_text") -> R.string.tool_type
+internal fun toolName(raw: String): String = stringResource(when {
+    raw in setOf("phone_launch_app", "phone_open_app", "open_app", "launch_app") -> R.string.tool_open_app
+    raw in setOf("tap", "click", "double_tap", "long_press", "phone_gesture", "phone_tap", "phone_click") -> R.string.tool_tap
+    raw in setOf("type_text", "input_text", "clear_text", "phone_type_text", "phone_input", "phone_clear_text") -> R.string.tool_type
     raw in setOf("swipe", "scroll", "phone_swipe", "phone_scroll") -> R.string.tool_swipe
     raw == "back" || raw == "phone_back" -> R.string.tool_back
-    raw == "home" -> R.string.tool_home
+    raw == "home" || raw == "phone_home" -> R.string.tool_home
     raw == "send" -> R.string.tool_send
     raw in setOf("wait", "phone_wait") -> R.string.tool_wait
-    raw in setOf("screenshot", "view_past_screens", "view_image", "phone_query", "phone_find", "phone_extract", "phone_collect", "phone_dialog", "phone_event",
+    raw in setOf("screenshot", "view_past_screens", "view_image", "phone_query", "phone_find", "phone_find_element", "phone_extract", "phone_collect", "phone_dialog", "phone_event",
         "phone_observe", "phone_list_elements", "phone_describe", "phone_find_visually", "phone_screenshot", "phone_dump_elements", "phone_read") -> R.string.tool_read
     raw in setOf("ask_user", "request_confirmation", "hand_to_user", "handle_obstacle") -> R.string.tool_ask
-    raw == "phone_open_link" || raw.startsWith("web_") -> R.string.tool_web
+    raw == "phone_open_link" || raw.startsWith("web_") || raw == "search_web" -> R.string.tool_web
     raw in setOf("phone_set_alarm", "phone_set_timer", "phone_show_alarms") -> R.string.tool_alarm
     "calendar" in raw -> R.string.tool_calendar
     raw == "phone_list_apps" -> R.string.tool_list_apps

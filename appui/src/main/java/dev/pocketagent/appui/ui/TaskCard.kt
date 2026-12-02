@@ -148,7 +148,7 @@ fun TaskCard(
     var timelineRunId by remember { mutableStateOf<String?>(null) }
 
     previewFrame?.let { f -> FramePreviewDialog(f) { previewFrame = null } }
-    timelineRunId?.let { rid -> RunTimelineSheet(runId = rid, onDismiss = { timelineRunId = null }) }
+    timelineRunId?.let { rid -> RunTimelineSheet(runId = rid, onDismiss = { timelineRunId = null }, projected = projected) }
 
     Column(
         Modifier.fillMaxWidth()
@@ -247,9 +247,7 @@ fun TaskCard(
         if (isOpen || over) RunProcess(process, running = blue, over = over, open = isOpen, tone = tone)
         val runId = projected?.runId
         if (over && isOpen && runId != null) {
-            BasicText(stringResource(R.string.task_view_timeline),
-                Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { timelineRunId = runId }.padding(vertical = 14.dp),
-                style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
+            CardActionChip(CardAct(Glyph.Clock, stringResource(R.string.task_view_timeline)) { timelineRunId = runId })
         }
         // U25 (tt 12-02): what to tap next shows on the folded card too, as icon + short word, one filled. The reason is
         // the subtitle above, said once.

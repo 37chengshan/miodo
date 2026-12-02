@@ -339,7 +339,7 @@ internal fun Conversation(
                         }
                         // U3: a thought left open while the run waits on the owner is not still thinking.
                         is Row.Thought -> if (ownerWait && row.endedAt == null) ThoughtRow(row.text, row.startedAt, row.startedAt, timed = false)
-                            else ThoughtRow(row.text, row.startedAt, row.endedAt)
+                            else ThoughtRow(row.text, row.startedAt, row.endedAt, liveStreamPreview = row.endedAt == null && row.text.isNotBlank())
                     }
                 }
             }
@@ -419,27 +419,47 @@ internal fun TaskStatusLine(
     // S5 (12-01): the model still reasons in English on some turns (13 of 21 in Chinese after the prompt fix). Live, a
     // thought not in the app's language says the step under way instead; its text stays under "thought for".
     val appLanguage = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language
+    val currentStepText = view.steps.firstOrNull { it.state == dev.pocketagent.agent.StepState.Current }?.text
     val foreign = thought != null && ThinkText.foreign(thought.text, appLanguage)
+    // Prevent a 1-3 word English prefix from flashing "Thinking" for 100ms before word 4 flips `foreign` to true.
+    val pendingForeignSample = thought != null && !foreign &&
+        appLanguage in setOf("zh", "ja", "ko") &&
+        currentStepText != null &&
+        !thought.text.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN } &&
+        thought.text.any { it in 'A'..'Z' || it in 'a'..'z' }
+    val showLiveThought = thought != null && !foreign && !pendingForeignSample
     val label = when {
         waits -> androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.needs_you)
         stallText != null -> stallText
-        thought != null && !foreign -> null
+        showLiveThought -> null
         // U1 (tt 11-30): the line stays up for the whole run and says the step under way while the model acts.
         // Returning nothing here took the line away every turn and the card under it jumped a row each time.
-        live -> view.steps.firstOrNull { it.state == dev.pocketagent.agent.StepState.Current }?.text
+        live -> currentStepText
         else -> null
     }
     val reasoning = (listOfNotNull(lead?.text) + view.log.filterIsInstance<ProcessLog.Thought>().map { it.text })
         .filter { it.isNotBlank() }.joinToString("\n\n")
     val mode = when {
-        waits || stallText != null -> DotMode.Waiting
-        thought != null -> DotMode.Thinking
+        waits -> DotMode.Waiting
+        // Slow/reconnecting network waits are still active runs, so keep the cube rotating smoothly instead of blinking in place.
+        stallText != null -> DotMode.Working
+        showLiveThought -> DotMode.Thinking
         label != null -> DotMode.Working
         else -> DotMode.Thinking
     }
     if (live) {
-        // Live: a thought counts from its own start; a step or a wait says no seconds.
-        ThoughtRow(thought?.text.orEmpty(), thought?.startedAt ?: start, null, timed = thought != null || label == null, liveLabel = label, liveMode = mode)
+        val activeThoughtText = thought?.text.orEmpty()
+        // Keep cumulative reasoning attached across tool turns so live thinking never flashes blank/collapses when a tool starts.
+        ThoughtRow(
+            text = reasoning.ifBlank { activeThoughtText },
+            startedAt = thought?.startedAt ?: start,
+            endedAt = null,
+            timed = showLiveThought || label == null,
+            liveLabel = label,
+            liveMode = mode,
+            liveStreamPreview = showLiveThought && activeThoughtText.isNotBlank(),
+            liveStreamText = thought?.text,
+        )
     } else {
         // U9 (tt 11-30): "thought for" is the time really spent thinking — the plan thought and each turn's — not the
         // whole run (it said 653 s for a run that thought for a fraction of that). Unknown: the line names no time.

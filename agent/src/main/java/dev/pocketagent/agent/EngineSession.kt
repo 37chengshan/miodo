@@ -2903,14 +2903,18 @@ class EngineSession(
         // The thought row exists from the first moment, even before any reasoning arrives: the UI
         // shows "thinking · Ns" from it, and it ends when planning ends (whatever the outcome).
         // Inserted after the user's line, so rows read "you said…" then "thinking…".
+        // Single-entry Mika bypasses the LLM planner and hands off to MikaRun in milliseconds.
+        // Skipping the placeholder planner Thought row avoids a ~30 ms blank "Thinking" flash before TaskStatusLine takes over.
+        val skipPlannerThought = activeEngine == EngineChoice.Mika && replayPlan == null && planner.bypassForSingleEntryMika
         mutable.update {
             it.copy(
                 rows = if (addUserRow) it.rows + Row.User(++seq, text, photos = options.attachments.filter { it.isImage }) else it.rows,
-                thinking = true, mood = Mood.Thinking, waiting = null,
+                thinking = !skipPlannerThought, mood = Mood.Thinking, waiting = null,
             )
         }
-        val thoughtId = ++seq
-        mutable.update { it.copy(rows = ThoughtRows.start(it.rows, thoughtId, clock())) }
+        val thoughtId = if (skipPlannerThought) null else (++seq).also { id ->
+            mutable.update { it.copy(rows = ThoughtRows.start(it.rows, id, clock())) }
+        }
         plannerJob?.cancel()
         val token = ++sendToken
         plannerJob = scope.launch {
@@ -2921,7 +2925,7 @@ class EngineSession(
             val fgsFail: (String) -> Unit = { why ->
                 beginRunExport(runId, text)
                 completeRunDiagnostic(runId, finalState = TaskState.Failed.name, endReason = why, startFailure = why)
-                mutable.update { it.copy(rows = ThoughtRows.end(it.rows, thoughtId, clock())) }
+                if (thoughtId != null) mutable.update { it.copy(rows = ThoughtRows.end(it.rows, thoughtId, clock())) }
                 failDispatch(
                     texts.text(TextKey.EngineUnreachable),
                     SessionNoticeKind.PLANNER_UNCONFIGURED,
@@ -2943,12 +2947,13 @@ class EngineSession(
                 AgentRunService.ForegroundAwait.Ready -> Unit
             }
             val buffer = ThoughtBuffer()
-            val thought = LiveThought(token, thoughtId, buffer)
-            liveThought = thought
+            if (thoughtId != null) {
+                liveThought = LiveThought(token, thoughtId, buffer)
+            }
             var flushJob: Job? = null
             val planLanguage = LlmPlanner.reasoningLanguage(appLanguage(context))
             val recent = ConversationHistory.recent(mutable.value.rows, noticeRowIds)
-            val useSingleEntryMika = activeEngine == EngineChoice.Mika && replayPlan == null && planner.bypassForSingleEntryMika
+            val useSingleEntryMika = skipPlannerThought
             val result = if (useSingleEntryMika) {
                 if (attachments.isNotEmpty()) {
                     prepareMikaAttachments(
@@ -3011,7 +3016,7 @@ class EngineSession(
                     // Called on the client's worker thread. The callback may arrive after Stop (it was
                     // already in flight); the token check drops it, and nothing is ever published for an
                     // ended row (ThoughtRows.withText refuses one anyway).
-                    if (token != sendToken) return@PlanContext
+                    if (token != sendToken || thoughtId == null) return@PlanContext
                     buffer.replace(snapshot)?.let { live -> updateThought(thoughtId, live) }
                     // A piece kept back by the throttle must appear even if no more reasoning arrives.
                     if (flushJob?.isActive != true) {
@@ -3036,7 +3041,7 @@ class EngineSession(
             flushJob?.cancel()
             // An older send (stopped, reset, replaced) must not finish, report, or start anything.
             if (token != sendToken) return@launch
-            finishThought(thoughtId, buffer)
+            if (thoughtId != null) finishThought(thoughtId, buffer)
             if (result.isFailure) {
                 val failure = result.exceptionOrNull()
                 // Cancellation is not a failure: stop() already ended the row and the mood.

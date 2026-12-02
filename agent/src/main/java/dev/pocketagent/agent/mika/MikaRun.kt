@@ -1144,6 +1144,7 @@ internal class MikaRun(
         val tool: String,
         val reason: String?,
         val actionText: String?,
+        val humanSummary: String,
     )
 
     private inner class EventBridge : RunSink {
@@ -1163,10 +1164,12 @@ internal class MikaRun(
                         }
                         val stepLlmMs = e.latencyMs + e.retryWaitMs
                         totalLlmMs += stepLlmMs
+                        val argsObj = runCatching { org.json.JSONObject(e.argsJson.orEmpty()) }.getOrNull()
+                        val humanSummary = humanToolSummary(argsObj)
                         runRecord.step(
                             index = e.step,
                             action = e.tool ?: "answer",
-                            target = e.model,
+                            target = humanSummary.ifBlank { e.model },
                             durationMs = stepLlmMs,
                             modelCall = dev.pocketagent.engine.RunRecord.ModelCall(
                                 model = e.model ?: "",
@@ -1178,9 +1181,7 @@ internal class MikaRun(
                             ),
                         )
                         e.tool?.let { name ->
-                            val callKey = e.toolCallId ?: name
-                            announceToolCall(callKey, name, e.atMs, summarise(e.argsJson.orEmpty()))
-                            val argsObj = runCatching { org.json.JSONObject(e.argsJson.orEmpty()) }.getOrNull()
+                            val callKey = e.toolCallId ?: "$name#${e.step}"
                             val reason = argsObj?.optString("reason")?.takeIf { it.isNotBlank() }
                             val actionText = buildString {
                                 listOf("text", "target", "element", "app", "packageName", "query", "url").forEach { key ->
@@ -1190,7 +1191,7 @@ internal class MikaRun(
                                     }
                                 }
                             }.takeIf { it.isNotBlank() }
-                            pendingCalls[callKey] = PendingCallMeta(tool = name, reason = reason, actionText = actionText)
+                            pendingCalls[callKey] = PendingCallMeta(tool = name, reason = reason, actionText = actionText, humanSummary = humanSummary)
                         }
                         if (e.step > 0) publishThought(e.step)
                     }
@@ -1203,15 +1204,17 @@ internal class MikaRun(
                         observeTrace.result(tool = e.tool, resultJson = e.resultJson)
                         totalActionWaitMs += e.durationMs
                         val toolOutcome = outcomeOf(e)
+                        val callKey = e.callId ?: "${e.tool}#${e.step}"
+                        val meta = pendingCalls.remove(callKey)
+                        val cleanSummary = meta?.humanSummary?.takeIf { it.isNotBlank() } ?: ""
                         runRecord.step(
                             index = e.step,
                             action = e.tool,
+                            target = cleanSummary.takeIf { it.isNotBlank() },
                             effect = toolOutcome.name.lowercase(),
                             durationMs = e.durationMs,
                         )
                         logTiming("mika-step run=${options.runId} step=${e.step} tool=${e.tool} llmMs=$totalLlmMs actionWaitMs=${e.durationMs} waitMs=${e.waitMs}")
-                        val callKey = e.callId ?: e.tool
-                        val meta = pendingCalls.remove(callKey) ?: pendingCalls.remove(e.tool)
                         // Advance the checklist ONLY from verified execution results and observed screen facts.
                         if (options.plan.isNotEmpty()) {
                             val resultObj = runCatching { org.json.JSONObject(e.resultJson) }.getOrNull()
@@ -1231,14 +1234,13 @@ internal class MikaRun(
                                 planIndex = next
                             }
                         }
-                        // Ensure TaskRunProjection always has a Running slot for this callId (e.g. secondary/batch
-                        // tool calls whose ModelReply carried only the primary call) so no real tool result is dropped.
-                        announceToolCall(callKey, e.tool, e.atMs)
+                        // A result can arrive for a batch child without a live start event.
+                        announceToolCall(callKey, e.tool, e.atMs, cleanSummary)
                         publish(
                             RunUiEvent.ToolCall(
                                 runId = options.runId, seq = nextSeq(), atMs = e.atMs,
                                 callId = callKey, name = e.tool,
-                                summary = summarise(e.resultJson),
+                                summary = cleanSummary.ifBlank { summarise(e.resultJson) },
                                 outcome = toolOutcome,
                             ),
                         )
@@ -1259,6 +1261,19 @@ internal class MikaRun(
             failed -> ToolOutcome.Refused
             else -> ToolOutcome.Committed
         }
+    }
+
+    private fun humanToolSummary(args: org.json.JSONObject?): String {
+        if (args == null) return ""
+        val keys = listOf("app", "text", "query", "target", "element", "label", "name", "url", "packageName", "package", "direction", "reason")
+        for (k in keys) {
+            val raw = args.optString(k).trim()
+            if (raw.isNotEmpty() && !raw.startsWith("{") && !raw.startsWith("[")) {
+                val clean = raw.replace('\n', ' ').trim()
+                return if (clean.length <= 48) clean else clean.take(48) + "…"
+            }
+        }
+        return ""
     }
 
     private fun summarise(json: String): String {

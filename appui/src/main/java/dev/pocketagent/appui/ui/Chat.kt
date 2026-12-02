@@ -746,14 +746,15 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     BasicText(stringResource(R.string.shortcut_forgotten_undo), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.footnote))
-                    BasicText(
-                        stringResource(R.string.shortcut_undo),
-                        Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                    dev.pocketagent.appui.ui.kit.MiodoActionPill(
+                        text = stringResource(R.string.shortcut_undo),
+                        icon = Glyph.Retry,
+                        tone = dev.pocketagent.appui.ui.kit.ActionPillTone.Tinted,
+                        onClick = {
                             store.unforget(undoKey)
                             shortcutsVersion++
                             forgottenUndoKey = null
-                        }.padding(horizontal = 8.dp, vertical = 4.dp),
-                        style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold),
+                        },
                     )
                 }
             }
@@ -816,8 +817,12 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 onError = { msg -> if (msg.isNotBlank()) pageNotice = msg },
             )
             if (onGalleryNext != null) {
-                BasicText(stringResource(R.string.gallery_next), Modifier.align(Alignment.CenterHorizontally).clickable { onGalleryNext() }.padding(8.dp),
-                    style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
+                dev.pocketagent.appui.ui.kit.MiodoActionPill(
+                    text = stringResource(R.string.gallery_next),
+                    onClick = onGalleryNext,
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                    tone = dev.pocketagent.appui.ui.kit.ActionPillTone.Tinted,
+                )
             }
         }
         if (naming) NamesCard(first = true, backdrop) { naming = false }

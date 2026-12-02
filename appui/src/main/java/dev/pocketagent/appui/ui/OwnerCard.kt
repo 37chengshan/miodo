@@ -202,17 +202,48 @@ internal fun ownerChoices(w: WaitingForOwner, handedOver: Boolean): Pair<List<Ac
 private fun MoreChoices(choices: List<Action>, onPick: (Action) -> Unit) {
     val t = tint
     var open by remember { mutableStateOf(false) }
-    val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
+    val density = LocalDensity.current
+    val gap = with(density) { 8.dp.roundToPx() }
+    val shadowPad = 24.dp
+    val padPx = with(density) { shadowPad.roundToPx() }
+    val rimColor = if (t.dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
     Box {
         CardActionChip(CardAct(Glyph.Menu, stringResource(R.string.owner_more)) { open = true })
-        MenuPopup(visible = open, onDismissRequest = { open = false }, origin = TransformOrigin(.5f, 1f),
-            positioner = positionedAt { anchor, window, _, popup -> IntOffset((anchor.right - popup.width).coerceIn(gap, (window.width - popup.width - gap).coerceAtLeast(gap)), (anchor.top - popup.height - gap).coerceAtLeast(0)) }) {
+        MenuPopup(
+            visible = open,
+            onDismissRequest = { open = false },
+            reduceMotion = dev.pocketagent.appui.glass.rememberReducedMotion(),
+            origin = TransformOrigin(.5f, 1f),
+            positioner = positionedAt { anchor, window, _, popup ->
+                val minX = gap - padPx
+                val maxX = (window.width - popup.width - gap + padPx).coerceAtLeast(minX)
+                IntOffset((anchor.right - popup.width + padPx).coerceIn(minX, maxX), (anchor.top - popup.height + padPx - gap).coerceAtLeast(0))
+            },
+        ) {
             val shape = RoundedCornerShape(Radius.card)
-            Column(Modifier.width(200.dp).shadow(18.dp, shape, ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f))
-                .clip(shape).background(if (t.dark) Color(0xFF2C2C2E) else Color.White).padding(vertical = 6.dp)) {
-                choices.forEach { a ->
-                    BasicText(stringResource(actionOf(a)), Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { open = false; onPick(a) }.padding(horizontal = 18.dp, vertical = 14.dp),
-                        style = TextStyle(color = if (a == Action.Cancel) t.red else t.label, fontSize = IosType.body))
+            Box(Modifier.padding(shadowPad)) {
+                Column(
+                    Modifier.width(204.dp)
+                        .softMenuShadow(Radius.card, t.dark)
+                        .clip(shape)
+                        .background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f))
+                        .border(0.5.dp, rimColor, shape)
+                        .padding(vertical = 4.dp),
+                ) {
+                    choices.forEachIndexed { i, a ->
+                        if (i > 0) Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(t.line))
+                        val ink = if (a == Action.Cancel) t.redInk else t.label
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .clickable(role = Role.Button) { open = false; onPick(a) }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            GlyphIcon(glyphOf(a), if (a == Action.Cancel) t.redInk else t.secondaryLabel, size = IconSize.small, weight = IconStroke.bold)
+                            BasicText(stringResource(actionOf(a)), Modifier.weight(1f), style = TextStyle(color = ink, fontSize = IosType.body))
+                        }
+                    }
                 }
             }
         }
@@ -277,11 +308,13 @@ internal fun ApprovalAskCard(
             HoldToAllowButton(stringResource(R.string.run_ui_approval_allow_hold), stringResource(R.string.run_ui_approval_allow),
                 t.solid, t.onSolid, Modifier.weight(1.35f), live && !expired, approval.requestId) { onDecide(true) }
         }
-        BasicText(
-            stringResource(R.string.run_ui_approval_cancel),
-            Modifier.heightIn(min = Space.x4).clip(CircleShape).clickable(role = Role.Button) { onCancel() }
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            style = TextStyle(color = t.red, fontSize = IosType.footnote, fontWeight = FontWeight.Medium),
+        dev.pocketagent.appui.ui.kit.MiodoButton(
+            text = stringResource(R.string.run_ui_approval_cancel),
+            onClick = onCancel,
+            modifier = Modifier.fillMaxWidth(),
+            style = dev.pocketagent.appui.ui.kit.MiodoButtonStyle.Destructive,
+            shape = CircleShape,
+            leadingIcon = Glyph.Cross,
         )
     }
 }

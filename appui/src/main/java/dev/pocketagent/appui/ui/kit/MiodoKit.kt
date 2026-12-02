@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -56,9 +57,9 @@ enum class MiodoButtonStyle {
     Tinted,
     /** Neutral secondary action (tertiary fill + primary label). */
     Gray,
-    /** Low-emphasis text-only action. */
+    /** Low-emphasis container action (soft neutral surface + accent ink). */
     Plain,
-    /** Destructive text/tinted action in semantic red. */
+    /** Destructive container action (soft red surface + semantic red ink). */
     Destructive,
 }
 
@@ -72,14 +73,15 @@ fun MiodoButton(
     shape: Shape = RoundedCornerShape(Radius.card),
     groundOverride: Color? = null,
     inkOverride: Color? = null,
+    leadingIcon: Glyph? = null,
 ) {
     val t = tint
-    val (defaultGround, defaultInk) = when (style) {
-        MiodoButtonStyle.Prominent -> t.solid to t.onSolid
-        MiodoButtonStyle.Tinted -> t.blueSoft to t.blueText
-        MiodoButtonStyle.Gray -> t.tertiaryFill to t.label
-        MiodoButtonStyle.Plain -> Color.Transparent to t.blueText
-        MiodoButtonStyle.Destructive -> Color.Transparent to t.red
+    val (defaultGround, defaultInk, borderColor) = when (style) {
+        MiodoButtonStyle.Prominent -> Triple(t.solid, t.onSolid, Color.Transparent)
+        MiodoButtonStyle.Tinted -> Triple(t.blueSoft, t.blueText, t.blue.copy(alpha = if (t.dark) 0.28f else 0.16f))
+        MiodoButtonStyle.Gray -> Triple(t.tertiaryFill, t.label, if (t.dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f))
+        MiodoButtonStyle.Plain -> Triple(t.tertiaryFill, t.blueText, if (t.dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f))
+        MiodoButtonStyle.Destructive -> Triple(t.redSoft, t.redInk, t.red.copy(alpha = if (t.dark) 0.30f else 0.18f))
     }
     val ground = groundOverride ?: defaultGround
     val ink = inkOverride ?: defaultInk
@@ -90,25 +92,100 @@ fun MiodoButton(
         else -> ground.copy(alpha = 0.4f)
     }
     val fg = if (enabled) ink else ink.copy(alpha = 0.55f)
+    val rim = if (groundOverride == null && borderColor != Color.Transparent) {
+        Modifier.border(0.5.dp, if (enabled) borderColor else borderColor.copy(alpha = 0.4f), shape)
+    } else Modifier
     Box(
         modifier
-            .heightIn(min = Space.x4)
+            .defaultMinSize(minWidth = Space.x4, minHeight = Space.x4)
             .pressableScale(source, shape = shape)
             .clip(shape)
             .background(bg)
+            .then(rim)
             .clickable(source, null, enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = Space.m, vertical = Space.s),
         contentAlignment = Alignment.Center,
     ) {
-        BasicText(
-            text = text,
-            style = TextStyle(
-                color = fg,
-                fontSize = IosType.body,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-            ),
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.xs),
+        ) {
+            if (leadingIcon != null) {
+                GlyphIcon(leadingIcon, fg, size = IconSize.small, weight = IconStroke.bold)
+            }
+            BasicText(
+                text = text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(
+                    color = fg,
+                    fontSize = IosType.body,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                ),
+            )
+        }
+    }
+}
+
+enum class ActionPillTone { Tinted, Neutral, Destructive, Warning }
+
+/**
+ * Compact capsule button with a guaranteed 48x48dp touch target wrapper and a distinct pill container
+ * (tinted/neutral/destructive fill + hairline border + optional icon), replacing bare text-only buttons
+ * in headers, banners, sheets, and cards.
+ */
+@Composable
+fun MiodoActionPill(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tone: ActionPillTone = ActionPillTone.Tinted,
+    icon: Glyph? = null,
+    enabled: Boolean = true,
+) {
+    val t = tint
+    val (fill, ink, border) = when (tone) {
+        ActionPillTone.Tinted -> Triple(t.blueSoft, t.blueText, t.blue.copy(alpha = if (t.dark) 0.28f else 0.16f))
+        ActionPillTone.Neutral -> Triple(t.tertiaryFill, t.label, if (t.dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.07f))
+        ActionPillTone.Destructive -> Triple(t.redSoft, t.redInk, t.red.copy(alpha = if (t.dark) 0.30f else 0.18f))
+        ActionPillTone.Warning -> Triple(t.amberSoft, t.amberInk, t.amberLine)
+    }
+    val source = remember { MutableInteractionSource() }
+    val bg = if (enabled) fill else fill.copy(alpha = 0.45f)
+    val fg = if (enabled) ink else ink.copy(alpha = 0.50f)
+    val rim = if (enabled) border else border.copy(alpha = 0.40f)
+    Box(
+        modifier
+            .defaultMinSize(minWidth = Space.x4, minHeight = Space.x4)
+            .clickable(source, null, enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            Modifier
+                .heightIn(min = 34.dp)
+                .pressableScale(source, shape = CircleShape)
+                .clip(CircleShape)
+                .background(bg)
+                .border(0.5.dp, rim, CircleShape)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (icon != null) {
+                GlyphIcon(icon, fg, size = IconSize.small, weight = IconStroke.bold)
+            }
+            BasicText(
+                text = text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(
+                    color = fg,
+                    fontSize = IosType.footnote,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+            )
+        }
     }
 }
 

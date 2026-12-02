@@ -99,6 +99,16 @@ internal object ThinkText {
         return if (open.length <= TAIL) open.ifBlank { null } else "…" + open.takeLast(TAIL)
     }
 
+    /**
+     * Live streaming tail that advances on every incoming reasoning delta rather than freezing on the previous
+     * finished sentence while a long new sentence is still streaming.
+     */
+    fun liveTail(text: String, maxChars: Int = 140): String? {
+        val compact = text.trim().replace(Regex("[ \t\r\n]+"), " ")
+        if (compact.isEmpty()) return null
+        return if (compact.length <= maxChars) compact else "…" + compact.takeLast(maxChars)
+    }
+
     /** Whole seconds, at least 1: a reply that took 0.4 s did not think for "0 seconds". */
     fun seconds(fromMs: Long, toMs: Long): Int = (((toMs - fromMs).coerceAtLeast(0) + 500) / 1000).toInt().coerceAtLeast(1)
 
@@ -142,6 +152,10 @@ fun ThoughtRow(
     liveMode: DotMode = DotMode.Thinking,
     /** Optional display mode override (single-line ticker / default expanded / compact steps only). */
     displayMode: ReasoningDisplayMode? = null,
+    /** When true during live task runs, shows a compact streaming preview tail below the header so reasoning deltas visibly flow in real time. */
+    liveStreamPreview: Boolean = false,
+    /** Optional current-turn streaming text for the live ticker/preview when [text] holds cumulative reasoning across turns. */
+    liveStreamText: String? = null,
 ) {
     val t = tint
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -187,6 +201,9 @@ fun ThoughtRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val style = TextStyle(color = t.secondaryLabel, fontSize = IosType.subheadline, fontFeatureSettings = "tnum")
+            val previewTail = if (live && liveStreamPreview && !panel && liveModePref != ReasoningDisplayMode.Compact) {
+                ThinkText.liveTail(liveStreamText ?: text, maxChars = 140)
+            } else null
             AnimatedContent(live, transitionSpec = {
                 if (reduced) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
                 else (fadeIn(Physics.quick()) togetherWith fadeOut(Physics.quick())).using(null)
@@ -196,7 +213,12 @@ fun ThoughtRow(
                     // tt 11-29 (Grok): no blue in the status line. The verb in grey under a neutral glint, the detail
                     // (step target / newest sentence) in reading ink, regular 15sp; a 16dp ink mark 8dp before it.
                     ThinkingDots(t.label, Modifier.padding(end = 8.dp), size = 18.dp, mode = liveMode)
-                    val streamDetail = if (liveLabel == null && liveModePref != ReasoningDisplayMode.Compact) ThinkText.latest(text) else null
+                    val activeStream = liveStreamText ?: text
+                    // When the dedicated live streaming preview below the header is showing, keep the header clean
+                    // (no duplicated sentence) so the streaming body owns the live text cleanly.
+                    val streamDetail = if (liveLabel == null && previewTail == null && liveModePref != ReasoningDisplayMode.Compact) {
+                        ThinkText.latest(activeStream)
+                    } else null
                     val (verb, detail) = StatusWords.split(liveLabel) ?: (stringResource(R.string.think_live) to streamDetail)
                     BasicText(verb, Modifier.shimmer(t.label), maxLines = 1, style = style.copy(color = t.secondaryLabel))
                     detail?.let { BasicText(it, Modifier.padding(start = 6.dp).weight(1f, fill = false), style = style.copy(color = t.label), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
@@ -213,6 +235,32 @@ fun ThoughtRow(
             }
         }
         val body = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 18.sp)
+        val streamPreview = if (live && liveStreamPreview && !panel && liveModePref != ReasoningDisplayMode.Compact) {
+            ThinkText.liveTail(liveStreamText ?: text, maxChars = 140)
+        } else null
+        if (streamPreview != null) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 10.dp, end = 12.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    Modifier
+                        .width(2.dp)
+                        .heightIn(min = 18.dp)
+                        .clip(RoundedCornerShape(1.dp))
+                        .background(t.line),
+                )
+                BasicText(
+                    streamPreview,
+                    Modifier.weight(1f),
+                    maxLines = 3,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    style = body,
+                )
+            }
+        }
         val reasoning: @Composable () -> Unit = {
             BasicText(text.trim(), Modifier.padding(start = 23.dp, end = 14.dp, bottom = 8.dp), style = body)
         }
@@ -235,8 +283,9 @@ fun ThoughtRow(
  */
 @Composable
 internal fun Modifier.shimmer(glint: Color): Modifier {
-    // Reduced motion: the word simply takes the band's colour.
-    if (rememberReducedMotion()) return this.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    val covered = dev.pocketagent.appui.glass.LocalCovered.current
+    // Reduced motion or covered: stop ambient infinite clock so hidden screens spend 0 frames.
+    if (rememberReducedMotion() || covered) return this.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         .drawWithCache { onDrawWithContent { drawContent(); drawRect(glint, blendMode = BlendMode.SrcAtop) } }
     val sweep = rememberInfiniteTransition(label = "shimmer").animateFloat(-0.4f, 1.4f,
         infiniteRepeatable(tween(1600, easing = LinearEasing), RepeatMode.Restart), label = "x") // ambient: a clock, not a response
