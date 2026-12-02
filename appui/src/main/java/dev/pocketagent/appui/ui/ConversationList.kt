@@ -404,6 +404,9 @@ internal fun TaskStatusLine(
         // whole run (it said 653 s for a run that thought for a fraction of that). Unknown: the line names no time.
         val leadMs = lead?.let { l -> l.endedAt?.let { (it - l.startedAt).coerceAtLeast(0) } }
         val thinkMs = listOfNotNull(leadMs, view.thinkMs).takeIf { it.isNotEmpty() }?.sum()
+        // U20 (12-02): with reasoning_effort=none a run has no reasoning and no thinking time. The ended line then said
+        // "Thinking" next to the still ball and read as a thinking ball that had frozen. Nothing to say, no line.
+        if (reasoning.isBlank() && thinkMs == null) return
         ThoughtRow(reasoning, 0L, thinkMs ?: 0L, timed = thinkMs != null)
     }
 }
