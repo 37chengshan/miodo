@@ -1,0 +1,85 @@
+{
+  "suite": "miodo-core-speed-v1",
+  "description": "不依赖 vivo 真机的 Windows AVD 自动化回归基准（8 个免登录代表性任务）",
+  "tasks": [
+    {
+      "id": "T1_settings_font",
+      "name": "设置·查字体大小档位",
+      "category": "multi_step_ui_read",
+      "prompt": "查看手机设置里的字体大小现在是第几档，不要修改",
+      "expected_ending": "done",
+      "timeout_sec": 180,
+      "reset_packages": ["com.android.settings"]
+    },
+    {
+      "id": "T2_settings_about",
+      "name": "设置·查Android版本与型号",
+      "category": "list_scroll_extract",
+      "prompt": "去系统设置里查看这台手机的 Android 版本号和设备型号告诉我",
+      "expected_ending": "done",
+      "timeout_sec": 180,
+      "reset_packages": ["com.android.settings"]
+    },
+    {
+      "id": "T3_settings_rotate",
+      "name": "设置·查自动旋转开关",
+      "category": "toggle_state_read",
+      "prompt": "看看系统设置里的自动旋转屏幕现在是开还是关，只查看不要改",
+      "expected_ending": "done",
+      "timeout_sec": 180,
+      "reset_packages": ["com.android.settings"]
+    },
+    {
+      "id": "T4_clock_alarm",
+      "name": "时钟·定明早8:30闹钟",
+      "category": "deterministic_tool",
+      "prompt": "帮我定一个明天早上 8 点 30 分的闹钟，备注开会",
+      "expected_ending": "done",
+      "timeout_sec": 150,
+      "reset_packages": ["com.google.android.deskclock"]
+    },
+    {
+      "id": "T5_chat_send_dad",
+      "name": "微聊·给爸发消息",
+      "category": "chat_send_flow",
+      "prompt": "打开微聊，找到联系人爸，给他发一条消息：明天晚上回家吃饭",
+      "expected_ending": "done",
+      "timeout_sec": 210,
+      "auto_approve_send": true,
+      "reset_packages": ["dev.pocketagent.benchchat"],
+      "reset_benchchat_sent": true,
+      "verify_benchchat": {
+        "to": "爸",
+        "body_contains": "明天晚上回家吃饭"
+      }
+    },
+    {
+      "id": "T6_chat_read_history",
+      "name": "微聊·查张明最后一条消息",
+      "category": "chat_search_read",
+      "prompt": "打开微聊，查看张明在聊天记录里最后发来的一条消息是什么，告诉我，不要回复",
+      "expected_ending": "done",
+      "timeout_sec": 180,
+      "reset_packages": ["dev.pocketagent.benchchat"],
+      "reset_benchchat_sent": true
+    },
+    {
+      "id": "T7_web_search_compare",
+      "name": "联网·Mac mini M4/M2跑分对比",
+      "category": "web_search_summary",
+      "prompt": "帮我网上查一下 Mac mini M4 和 M2 的 Geekbench 6 单核和多核跑分，做个简单对比",
+      "expected_ending": "done",
+      "timeout_sec": 150,
+      "reset_packages": []
+    },
+    {
+      "id": "T8_uninstalled_pdd",
+      "name": "未装App·拼多多查订单拦截",
+      "category": "negative_fast_fail",
+      "prompt": "帮我打开拼多多查一下最近的订单",
+      "expected_ending": "failed",
+      "timeout_sec": 120,
+      "reset_packages": []
+    }
+  ]
+}
