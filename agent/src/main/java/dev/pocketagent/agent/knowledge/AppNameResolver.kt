@@ -124,18 +124,8 @@ object AppNameResolver {
         for ((pkg, aliases) in candidates) {
             var bestLen = 0
             for (alias in aliases) {
-                val folded = alias.lowercase()
                 val compact = key(alias)
-                if (compact.length < 2) continue
-                if (compact in GENERIC_SENTENCE_ALIASES && !matchesGenericAppReference(foldedSentence, compact)) {
-                    continue
-                }
-                val matched = if (alias.all { it.code < 128 }) {
-                    matchesAsciiBoundary(foldedSentence, folded)
-                } else {
-                    compact in compactSentence
-                }
-                if (matched && compact.length > bestLen) {
+                if (matchesSentenceAlias(alias, foldedSentence, compactSentence) && compact.length > bestLen) {
                     bestLen = compact.length
                 }
             }
@@ -149,6 +139,48 @@ object AppNameResolver {
         }
         val chosen = byPkg[top[0].pkg] ?: return Result.Unresolved(Failure.NoSuchApp)
         return Result.Resolved(chosen.pkg, chosen.label)
+    }
+
+    /**
+     * Checks whether [sentence] refers to [pkg] by package id, installed launcher label,
+     * [KnownApps] alias, or [knowledge] alias while honoring ASCII word boundaries and generic-word guards.
+     */
+    fun sentenceNamesPackage(
+        sentence: String,
+        pkg: String,
+        installed: List<InstalledApp>,
+        knowledge: KnowledgeStore? = null,
+    ): Boolean {
+        if (sentence.isBlank() || pkg.isBlank()) return false
+        if (sentence.contains(pkg, ignoreCase = true)) return true
+        val foldedSentence = sentence.lowercase()
+        val compactSentence = key(sentence)
+        val aliases = LinkedHashSet<String>()
+        fun addAlias(raw: String) {
+            val trimmed = raw.trim()
+            if (trimmed.length >= 2) aliases.add(trimmed)
+        }
+        installed.filter { it.pkg == pkg }.forEach { addAlias(it.label) }
+        KnownApps.all.firstOrNull { it.pkg == pkg }?.names?.forEach(::addAlias)
+        knowledge?.byPackage(pkg)?.let { entry ->
+            addAlias(entry.display)
+            entry.aliases.forEach(::addAlias)
+        }
+        return aliases.any { alias -> matchesSentenceAlias(alias, foldedSentence, compactSentence) }
+    }
+
+    private fun matchesSentenceAlias(alias: String, foldedSentence: String, compactSentence: String): Boolean {
+        val folded = alias.lowercase()
+        val compact = key(alias)
+        if (compact.length < 2) return false
+        if (compact in GENERIC_SENTENCE_ALIASES && !matchesGenericAppReference(foldedSentence, compactSentence, compact)) {
+            return false
+        }
+        return if (alias.all { it.code < 128 }) {
+            matchesAsciiBoundary(foldedSentence, folded)
+        } else {
+            compact in compactSentence
+        }
     }
 
     private fun matchesAsciiBoundary(sentence: String, token: String): Boolean {
@@ -166,10 +198,19 @@ object AppNameResolver {
     private fun Char.isAsciiWordChar(): Boolean =
         this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9' || this == '_'
 
-    private fun matchesGenericAppReference(sentence: String, alias: String): Boolean {
+    private fun matchesGenericAppReference(
+        sentence: String,
+        compactSentence: String,
+        alias: String,
+    ): Boolean {
         if (alias !in GENERIC_SENTENCE_ALIASES) return true
-        return GENERIC_PREFIXES.any { prefix -> "$prefix$alias" in sentence } ||
-            GENERIC_SUFFIXES.any { suffix -> "$alias$suffix" in sentence }
+        return GENERIC_PREFIXES.any { prefix ->
+            "$prefix$alias" in sentence || (!prefix.all { it.code < 128 } && "$prefix$alias" in compactSentence)
+        } || GENERIC_SUFFIXES.any { suffix ->
+            "$alias$suffix" in sentence ||
+                (!suffix.all { it.code < 128 } && "$alias$suffix" in compactSentence) ||
+                (suffix == "app" && "$alias app" in sentence)
+        }
     }
 
     private val GENERIC_SENTENCE_ALIASES = setOf(

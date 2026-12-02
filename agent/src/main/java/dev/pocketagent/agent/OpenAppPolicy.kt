@@ -23,6 +23,7 @@ object OpenAppPolicy {
         subtaskPkgs: Set<String>,
         approved: AllowedApps?,
         ownerNamed: Boolean,
+        singleEntryDynamic: Boolean = false,
     ): Decision = when {
         pkg.isBlank() -> Decision.Refuse("blank_package")
         // The owner's card is the authorisation whenever it exists; a plan scope must not widen it.
@@ -30,6 +31,9 @@ object OpenAppPolicy {
         pkg == planPkg -> Decision.Allow
         pkg in subtaskPkgs -> Decision.Allow
         ownerNamed -> Decision.Allow
+        // Single-entry Mika runs bypass LlmPlanner, so tasks that imply an app without naming it (or
+        // multi-app flows) enter AgentLoop with an empty planPkg; allow dynamic launch of non-blocked apps.
+        singleEntryDynamic && planPkg.isBlank() && subtaskPkgs.isEmpty() -> Decision.Allow
         else -> Decision.Refuse("not_in_plan")
     }
 }

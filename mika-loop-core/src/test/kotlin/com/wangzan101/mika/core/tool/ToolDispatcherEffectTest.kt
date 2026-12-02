@@ -164,4 +164,39 @@ class ToolDispatcherEffectTest {
         toolDispatcher(s, visionEnabled = false).execute(call("phone_tap", """{"x":500,"y":500}"""))
         assertTrue("weak tree (<8 elements) should still capture frameGrid evidence", gridCalls >= 1)
     }
+
+    @Test fun visionEnabledAdequateTreeAlsoSkipsRedundantFrameGridCaptures() = runTest {
+        var gridCalls = 0
+        val rich = page("Settings", "Network", "Connected devices", "Apps", "Notifications", "Battery", "Storage", "Display & touch", "Sound")
+        val after = page("Display & touch", "Brightness", "Dark theme", "Display size and text", "Timeout", "Auto-rotate", "Colors", "Refresh rate", "Lock screen")
+        val s = object : ScreenPort by FakeScreen() {
+            var tapped = false
+            override suspend fun snapshot() = if (tapped) after else rich
+            override suspend fun peek() = if (tapped) after else rich
+            override suspend fun tapXY(x: Int, y: Int): ActionResult { tapped = true; return ActionResult.Ok() }
+            override suspend fun frameGrid(): com.wangzan101.mika.core.visual.FrameGrid? {
+                gridCalls++
+                return null
+            }
+        }
+        val r = toolDispatcher(s, visionEnabled = true).execute(call("phone_tap", """{"x":500,"y":500}"""))
+        assertEquals("done", r.content.kind())
+        assertEquals("adequate a11y tree should skip redundant frameGrid even when visionEnabled=true", 0, gridCalls)
+    }
+
+    @Test fun weakTreeStillUsesFrameGridEvidenceWhenVisionEnabled() = runTest {
+        var gridCalls = 0
+        val weak = page("微信")
+        val s = object : ScreenPort by FakeScreen() {
+            override suspend fun snapshot() = weak
+            override suspend fun peek() = weak
+            override suspend fun tapXY(x: Int, y: Int) = ActionResult.Ok()
+            override suspend fun frameGrid(): com.wangzan101.mika.core.visual.FrameGrid? {
+                gridCalls++
+                return null
+            }
+        }
+        toolDispatcher(s, visionEnabled = true).execute(call("phone_tap", """{"x":500,"y":500}"""))
+        assertTrue("weak tree (<8 elements) should still capture frameGrid when visionEnabled=true", gridCalls >= 1)
+    }
 }

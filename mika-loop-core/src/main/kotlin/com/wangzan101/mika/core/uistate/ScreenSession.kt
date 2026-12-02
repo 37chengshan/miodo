@@ -39,7 +39,7 @@ internal const val MAX_ELEMENTS = 200
 private const val MAX_CHAIN_DIFFS = 5
 /** 写操作后读屏前等界面稳定的上限。 */
 private const val INLINE_SETTLE_MS = 1500L
-/** 纯文本模式下，当无障碍树可读元素达到此数量时，判效果直接用控件树差异，避免每步前后白截 2 次全屏图。 */
+/** 当无障碍树可读元素达到此数量时，判效果直接用控件树差异，避免每步前后白截 2 次全屏图做 frameGrid。 */
 private const val ADEQUATE_TREE_ELEMENTS_NO_GRID = 8
 /** OCR 是读屏补充，不能无限期挡住下一次模型调用。 */
 private const val OCR_WAIT_MS = 2000L
@@ -363,7 +363,10 @@ internal class ScreenSession(
     suspend fun reprobe() {
         val p = pendingProbe ?: return
         stale = true
-        withTimeoutOrNull(EffectTuning.PROBE_MS) { p.before = peek(); p.frame = grid() }
+        withTimeoutOrNull(EffectTuning.PROBE_MS) {
+            p.before = peek()
+            p.frame = if (needsFrameGrid(p.before)) grid() else null
+        }
     }
 
     /** 刚为按描述找目标读的一屏:给模型的 snapshotId 和端口原样的一屏;被 [probe] 取走或作废前有效。 */
@@ -376,7 +379,6 @@ internal class ScreenSession(
      * 动作用的正是刚按描述读的那一屏([snapshotId] 对得上)就用它,不再读一次。
      */
     private fun needsFrameGrid(snapshot: ScreenSnapshot?): Boolean {
-        if (visionEnabled) return true
         val s = snapshot ?: return true
         return s.elements.count { it.meaningful } < ADEQUATE_TREE_ELEMENTS_NO_GRID
     }
