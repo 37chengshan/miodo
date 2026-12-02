@@ -58,6 +58,13 @@ class MikaEndingContractTest {
     }
 
     @Test
+    fun thePromptForbidsLeakingToolAndStepMechanicsIntoFinalReply() {
+        assertTrue("prompt must forbid mentioning tool calls in final reply: $prompt", prompt.contains("never mention internal mechanics"))
+        assertTrue("prompt must cover tool calls and execution steps: $prompt", prompt.contains("tool calls") && prompt.contains("execution steps"))
+        assertTrue("prompt must cover 'calling tools/steps has ended': $prompt", prompt.contains("calling tools/steps has ended"))
+    }
+
+    @Test
     fun mikaOffersNoSuccessToolAtAll() {
         // The fact the prompt is describing: the only ending tool is the failure one. If this ever changes, the
         // prompt above must change with it, which is why the assertion is here rather than in a comment.
