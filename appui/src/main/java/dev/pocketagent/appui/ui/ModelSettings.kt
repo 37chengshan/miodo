@@ -959,7 +959,11 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.group)).background(t.card).clickable(role = Role.Button) {
             confirmDelete = true
         }.padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
-            BasicText(stringResource(R.string.ma_delete), style = TextStyle(color = t.red, fontSize = IosType.body))
+            // Audit rule (tt 12-02): a destructive action is still a button, not red text floating on a card.
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                GlyphIcon(Glyph.Cross, t.red, size = IconSize.small, weight = IconStroke.regular)
+                BasicText(stringResource(R.string.ma_delete), style = TextStyle(color = t.red, fontSize = IosType.body))
+            }
         }
         if (confirmDelete) {
             ConfirmCard(

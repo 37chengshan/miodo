@@ -6275,8 +6275,11 @@ class EngineSession(
         // U17 (vivo 12-01): a run that ended is no longer making sound, so its "could not mute" strip goes with it.
         noticeFlow.update(NoticePanel::afterRunEnded)
         // U17: a handback on a card already says why on the card, with the open-app button next to it; the same
-        // sentence again as a strip under it read as a second failure.
-        val reasonOnCard = carded != null && result is dev.pocketagent.agent.display.LoopResult.HandedBack
+        // sentence again as a strip under it read as a second failure. A refused run with no timeline card still
+        // puts its reason on the row, so the row is the card here (measured 2026-12-02: engine-not-responding
+        // appeared twice).
+        val reasonOnCard = result is dev.pocketagent.agent.display.LoopResult.HandedBack &&
+            (carded != null || taskRowOf()?.reason?.isNotBlank() == true)
         if (result !is dev.pocketagent.agent.display.LoopResult.Done && !reasonOnCard) {
             // Keyed by the run: two tasks failing the same way are two things that happened (review of ebd83e2).
             notice(
