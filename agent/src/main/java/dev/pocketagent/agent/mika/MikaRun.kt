@@ -1110,11 +1110,13 @@ internal class MikaRun(
         val tool: String,
         val reason: String?,
         val actionText: String?,
+        val humanSummary: String,
     )
 
     private inner class EventBridge : RunSink {
         private var chargedStep = -1
         private val pendingCalls = mutableMapOf<String, PendingCallMeta>()
+        private val announcedCalls = mutableSetOf<String>()
         override fun event(e: RunEvent) {
             evidence.event(e)
             when (e) {
@@ -1129,10 +1131,12 @@ internal class MikaRun(
                         }
                         val stepLlmMs = e.latencyMs + e.retryWaitMs
                         totalLlmMs += stepLlmMs
+                        val argsObj = runCatching { org.json.JSONObject(e.argsJson.orEmpty()) }.getOrNull()
+                        val humanSummary = humanToolSummary(argsObj)
                         runRecord.step(
                             index = e.step,
                             action = e.tool ?: "answer",
-                            target = e.model,
+                            target = humanSummary.ifBlank { e.model },
                             durationMs = stepLlmMs,
                             modelCall = dev.pocketagent.engine.RunRecord.ModelCall(
                                 model = e.model ?: "",
@@ -1144,19 +1148,18 @@ internal class MikaRun(
                             ),
                         )
                         e.tool?.let { name ->
-                            val callKey = e.toolCallId ?: name
+                            val callKey = e.toolCallId ?: "${name}#${e.step}"
                             lastTool = "$callKey/$name"
+                            announcedCalls += callKey
                             // F5C item 4: the card pairs a result with its call by the call's id, so the running entry
                             // is keyed by the model's own call id (`toolCallId`). Keying it by the tool *name* was the
                             // defect: two `phone_tap` calls in a row are two calls, and the second overwrote the first's
                             // entry instead of opening its own. The name is still the entry's label; only the key is the id.
-                            // A reply with no id (an old producer, or a turn the provider did not number) falls back to
-                            // the name, where one entry per name is the old behaviour and still the only key available.
                             publish(
                                 RunUiEvent.ToolCall(
                                     runId = options.runId, seq = nextSeq(), atMs = e.atMs,
                                     callId = callKey, name = name,
-                                    summary = e.argsJson.orEmpty(), outcome = ToolOutcome.Running,
+                                    summary = humanSummary, outcome = ToolOutcome.Running,
                                 ),
                             )
                             // Show step 0 as Current once execution starts, but NEVER tick any step Done until a
@@ -1165,7 +1168,6 @@ internal class MikaRun(
                                 planShownRunning = true
                                 if (options.plan.isNotEmpty()) publish(RunUiEvent.Step(options.runId, nextSeq(), e.atMs, 0, StepUiState.Current))
                             }
-                            val argsObj = runCatching { org.json.JSONObject(e.argsJson.orEmpty()) }.getOrNull()
                             val reason = argsObj?.optString("reason")?.takeIf { it.isNotBlank() }
                             val actionText = buildString {
                                 listOf("text", "target", "element", "app", "packageName", "query", "url").forEach { key ->
@@ -1175,7 +1177,7 @@ internal class MikaRun(
                                     }
                                 }
                             }.takeIf { it.isNotBlank() }
-                            pendingCalls[callKey] = PendingCallMeta(tool = name, reason = reason, actionText = actionText)
+                            pendingCalls[callKey] = PendingCallMeta(tool = name, reason = reason, actionText = actionText, humanSummary = humanSummary)
                         }
                         if (e.step > 0) publishThought(e.step)
                     }
@@ -1188,15 +1190,17 @@ internal class MikaRun(
                         observeTrace.result(tool = e.tool, resultJson = e.resultJson)
                         totalActionWaitMs += e.durationMs
                         val toolOutcome = outcomeOf(e)
+                        val callKey = e.callId ?: "${e.tool}#${e.step}"
+                        val meta = pendingCalls.remove(callKey) ?: pendingCalls.remove(e.tool)
+                        val cleanSummary = meta?.humanSummary?.takeIf { it.isNotBlank() } ?: ""
                         runRecord.step(
                             index = e.step,
                             action = e.tool,
+                            target = cleanSummary.takeIf { it.isNotBlank() },
                             effect = toolOutcome.name.lowercase(),
                             durationMs = e.durationMs,
                         )
                         logTiming("mika-step run=${options.runId} step=${e.step} tool=${e.tool} llmMs=$totalLlmMs actionWaitMs=${e.durationMs} waitMs=${e.waitMs}")
-                        val callKey = e.callId ?: e.tool
-                        val meta = pendingCalls.remove(callKey) ?: pendingCalls.remove(e.tool)
                         // Advance the checklist ONLY from verified execution results and observed screen facts.
                         if (options.plan.isNotEmpty()) {
                             val resultObj = runCatching { org.json.JSONObject(e.resultJson) }.getOrNull()
@@ -1216,14 +1220,23 @@ internal class MikaRun(
                                 planIndex = next
                             }
                         }
-                        // The result's own callId is the model's id (Mika's ToolResult carries it). A result without one
-                        // — a batch child, an old record — cannot be paired by id; the tool name is then the only key
-                        // there is, and using it keeps such a result on the card instead of dropping it.
+                        // Ensure every executed tool call (including secondary calls in a multi-tool turn) opens a
+                        // slot in TaskRunProjection before closing it, so no process tool call is silently dropped.
+                        if (announcedCalls.add(callKey)) {
+                            publish(
+                                RunUiEvent.ToolCall(
+                                    runId = options.runId, seq = nextSeq(), atMs = e.atMs,
+                                    callId = callKey, name = e.tool,
+                                    summary = cleanSummary,
+                                    outcome = ToolOutcome.Running,
+                                ),
+                            )
+                        }
                         publish(
                             RunUiEvent.ToolCall(
                                 runId = options.runId, seq = nextSeq(), atMs = e.atMs,
                                 callId = callKey, name = e.tool,
-                                summary = summarise(e.resultJson),
+                                summary = cleanSummary.ifBlank { summarise(e.resultJson) },
                                 outcome = toolOutcome,
                             ),
                         )
@@ -1244,6 +1257,19 @@ internal class MikaRun(
             failed -> ToolOutcome.Refused
             else -> ToolOutcome.Committed
         }
+    }
+
+    private fun humanToolSummary(args: org.json.JSONObject?): String {
+        if (args == null) return ""
+        val keys = listOf("app", "text", "query", "target", "element", "label", "name", "url", "packageName", "package", "direction", "reason")
+        for (k in keys) {
+            val raw = args.optString(k).trim()
+            if (raw.isNotEmpty() && !raw.startsWith("{") && !raw.startsWith("[")) {
+                val clean = raw.replace('\n', ' ').trim()
+                return if (clean.length <= 48) clean else clean.take(48) + "…"
+            }
+        }
+        return ""
     }
 
     private fun summarise(json: String): String {
