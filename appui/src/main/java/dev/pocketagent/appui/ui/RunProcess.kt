@@ -228,9 +228,9 @@ private fun ToolActivityRow(item: ProcessLog.Tool, compact: Boolean = false) {
         ) {
             when {
                 item.running -> Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
-                isRefused -> GlyphIcon(Glyph.Cross, dotColor, size = 9.dp, weight = IconStroke.bold)
+                isRefused -> GlyphIcon(Glyph.Cross, dotColor, size = IconSize.nano, weight = IconStroke.bold)
                 isUncertain -> Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
-                else -> GlyphIcon(Glyph.Check, dotColor, size = 9.dp, weight = IconStroke.bold)
+                else -> GlyphIcon(Glyph.Check, dotColor, size = IconSize.nano, weight = IconStroke.bold)
             }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -367,7 +367,7 @@ private fun StepMark(state: StepState?, tone: Tone, over: Boolean, inserted: Boo
         when {
             state == StepState.Done && claimed -> Box(Modifier.fillMaxSize().clip(CircleShape)
                 .border(1.5.dp, t.secondaryLabel.copy(alpha = .55f), CircleShape), contentAlignment = Alignment.Center) {
-                GlyphIcon(Glyph.Check, t.secondaryLabel, size = if (inserted) 9.dp else IconSize.micro, weight = IconStroke.regular) }
+                GlyphIcon(Glyph.Check, t.secondaryLabel, size = if (inserted) IconSize.nano else IconSize.micro, weight = IconStroke.regular) }
             else -> when (state) {
             StepState.Done -> Box(Modifier.fillMaxSize().graphicsLayer { val s = 0.4f + 0.6f * k.value; scaleX = s; scaleY = s }
                 .clip(CircleShape).background(t.green).drawWithContent {
@@ -375,8 +375,8 @@ private fun StepMark(state: StepState?, tone: Tone, over: Boolean, inserted: Boo
                     val r = ((k.value - 0.35f) / 0.65f).coerceIn(0f, 1f)
                     clipRect(right = this.size.width * (0.2f + 0.8f * r)) { this@drawWithContent.drawContent() }
                 }, contentAlignment = Alignment.Center) {
-                GlyphIcon(Glyph.Check, Color.White, size = if (inserted) 10.dp else IconSize.micro, weight = IconStroke.bold) }
-            StepState.Failed -> Box(Modifier.fillMaxSize().clip(CircleShape).background(t.red), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, Color.White, size = 10.dp, weight = IconStroke.bold) }
+                GlyphIcon(Glyph.Check, Color.White, size = if (inserted) IconSize.nano else IconSize.micro, weight = IconStroke.bold) }
+            StepState.Failed -> Box(Modifier.fillMaxSize().clip(CircleShape).background(t.red), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, Color.White, size = IconSize.nano, weight = IconStroke.bold) }
             StepState.Current, StepState.Waiting -> if (over) GlyphIcon(Glyph.Stop, t.secondaryLabel, size = IconSize.micro, weight = IconStroke.bold)
             // One turning ball per turn (UIREVIEW3 P0): the status line above the card spins; the step under way
             // here breathes in ink, so the two no longer turn side by side.

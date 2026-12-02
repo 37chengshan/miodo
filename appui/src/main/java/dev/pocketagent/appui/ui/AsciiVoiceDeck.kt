@@ -1296,7 +1296,7 @@ fun VoiceStageMorphButton(
             ) { state ->
                 when (state) {
                     VoiceMorphButtonMode.Mic -> {
-                        GlyphIcon(Glyph.Mic, fg, size = 20.dp, weight = IconStroke.regular)
+                        GlyphIcon(Glyph.Mic, fg, size = IconSize.regular, weight = IconStroke.regular)
                     }
                     VoiceMorphButtonMode.Stop -> {
                         // Crisp rounded white stop square matching the exact 20% diameter ratio in tt-reference.mp4

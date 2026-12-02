@@ -177,7 +177,7 @@ private fun CameraCard(onClose: () -> Unit, onShot: (File, ImageBitmap?) -> Unit
                     .clip(CircleShape).background(Color.White).clickable(source, null, role = Role.Button) { takePhoto() }
                     .semantics { contentDescription = context.getString(R.string.plus_camera) })
                 Spacer(Modifier.weight(1f))
-                RoundKey(context.getString(R.string.plus_photos), { close { onAlbum() } }) { PhotosGlyph() }
+                RoundKey(context.getString(R.string.plus_photos), { close { onAlbum() } }) { GlyphIcon(Glyph.Photo, Color.White, size = IconSize.medium) }
             }
         }
     }
@@ -188,20 +188,6 @@ private fun RoundKey(label: String, onClick: () -> Unit, icon: @Composable () ->
     val source = remember { MutableInteractionSource() }
     Box(Modifier.size(Space.x4).pressableScale(source, shape = CircleShape).clip(CircleShape).background(Color.White.copy(alpha = 0.16f))
         .clickable(source, null, role = Role.Button, onClick = onClick).semantics { contentDescription = label }, contentAlignment = Alignment.Center) { icon() }
-}
-
-/** A small picture frame with a mountain, for "choose from photos". */
-@Composable
-private fun PhotosGlyph() {
-    androidx.compose.foundation.Canvas(Modifier.size(20.dp)) {
-        val s = 1.8.dp.toPx(); val w = size.width
-        val st = androidx.compose.ui.graphics.drawscope.Stroke(s, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)
-        drawRoundRect(Color.White, topLeft = androidx.compose.ui.geometry.Offset(w * .08f, w * .16f), size = androidx.compose.ui.geometry.Size(w * .84f, w * .68f),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * .14f), style = st)
-        val p = androidx.compose.ui.graphics.Path().apply { moveTo(w * .14f, w * .76f); lineTo(w * .40f, w * .48f); lineTo(w * .58f, w * .64f); lineTo(w * .70f, w * .54f); lineTo(w * .86f, w * .72f) }
-        drawPath(p, Color.White, style = st)
-        drawCircle(Color.White, w * .07f, androidx.compose.ui.geometry.Offset(w * .68f, w * .34f))
-    }
 }
 
 private fun hasCamera(context: Context) = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED

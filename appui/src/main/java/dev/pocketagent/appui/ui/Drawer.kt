@@ -508,7 +508,7 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
             if (searchQuery.isNotEmpty()) {
                 val clearCd = stringResource(R.string.drawer_search_clear)
                 Box(Modifier.size(24.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = clearCd) { searchQuery = "" }, contentAlignment = Alignment.Center) {
-                    GlyphIcon(Glyph.Cross, t.secondaryLabel, size = 10.dp)
+                    GlyphIcon(Glyph.Cross, t.secondaryLabel, size = IconSize.nano)
                 }
             }
         }
@@ -604,13 +604,13 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
                                             GlyphIcon(icon, if (destructive) t.redInk else t.secondaryLabel, size = IconSize.small, weight = IconStroke.regular)
                                         }
                                     }
-                                    DrawerMenuRow(stringResource(if (pinned) R.string.drawer_unpin else R.string.drawer_pin), Glyph.Sparkle, first = true) {
+                                    DrawerMenuRow(stringResource(if (pinned) R.string.drawer_unpin else R.string.drawer_pin), Glyph.Pin, first = true) {
                                         menu = false; chats.togglePin(c)
                                     }
                                     DrawerMenuRow(stringResource(R.string.drawer_rename), Glyph.Pencil) {
                                         menu = false; renamingChat = c
                                     }
-                                    DrawerMenuRow(stringResource(R.string.drawer_archive), Glyph.Layers) {
+                                    DrawerMenuRow(stringResource(R.string.drawer_archive), Glyph.Archive) {
                                         menu = false
                                         chats.archive(c)
                                         undoNotice = archivedMsg to { chats.undoArchive(c.id); undoNotice = null }

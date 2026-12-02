@@ -314,7 +314,7 @@ internal fun NameMenu(
                                     ) {
                                         PocketPicture(s, Space.xxl)
                                         BasicText(lookName(s, ctxApp), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.subheadline))
-                                        if (on) GlyphIcon(Glyph.Check, t.blue, size = Space.l)
+                                        if (on) GlyphIcon(Glyph.Check, t.blue, size = IconSize.compact)
                                     }
                                 }
                             }
