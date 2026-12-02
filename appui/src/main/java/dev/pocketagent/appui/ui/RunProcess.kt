@@ -204,9 +204,9 @@ private fun ToolActivityList(tools: List<ProcessLog.Tool>) {
 private fun ToolActivityRow(item: ProcessLog.Tool, compact: Boolean = false) {
     val t = tint
     val isFailed = item.res == R.string.run_ui_tool_refused || item.res == R.string.task_tool_refused ||
-        item.res == R.string.run_ui_tool_failed || item.res == R.string.run_ui_tool_target_missing ||
-        item.res == R.string.run_ui_tool_refresh_screen
-    val isUncertain = item.res == R.string.run_ui_tool_uncertain || item.res == R.string.task_tool_uncertain || item.res == R.string.task_tool_needs_owner
+        item.res == R.string.run_ui_tool_failed || item.res == R.string.run_ui_tool_target_missing
+    val isUncertain = item.res == R.string.run_ui_tool_uncertain || item.res == R.string.task_tool_uncertain ||
+        item.res == R.string.task_tool_needs_owner || item.res == R.string.run_ui_tool_refresh_screen
     val dotColor = when {
         item.running -> t.blue
         isFailed -> t.red
