@@ -197,4 +197,97 @@ class AsciiVoiceV2Test {
         // Resting Composer immediately returns once call ends!
         compose.onNode(hasSetTextAction()).assertExists()
     }
+
+    @Test
+    fun asciiStageSupportsPixelVariantChineseTextAndIdleStopThinkingModes() {
+        var mode by mutableStateOf(AsciiStageMode.Idle)
+        var variant by mutableStateOf(VoiceWaveVariant.Ascii)
+        var text by mutableStateOf("")
+        var clicks = 0
+
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(true), LocalCovered provides true) {
+                AsciiVoiceStage(
+                    mode = mode,
+                    level = { 0.72f },
+                    text = text,
+                    placeholder = ctx.getString(R.string.voice_stage_idle),
+                    statusBadge = {
+                        if (mode != AsciiStageMode.Idle) {
+                            VoiceStageBadge(
+                                dotColor = VoiceStagePalette.BadgeDotLive,
+                                text = if (mode == AsciiStageMode.Thinking) ctx.getString(R.string.voice_stage_thinking) else "0:03",
+                                pulsing = true,
+                            )
+                        }
+                    },
+                    trailingAction = {
+                        val btnMode = when (mode) {
+                            AsciiStageMode.Idle -> VoiceMorphButtonMode.Mic
+                            AsciiStageMode.Thinking -> VoiceMorphButtonMode.Thinking
+                            else -> VoiceMorphButtonMode.Stop
+                        }
+                        VoiceStageMorphButton(
+                            buttonMode = btnMode,
+                            label = ctx.getString(R.string.voice_bar_stop),
+                            onClick = { clicks++ },
+                        )
+                    },
+                    variant = variant,
+                )
+            }
+        }
+
+        // Idle mode displays placeholder and tappable >= 48dp circular mic button
+        compose.onNodeWithText(ctx.getString(R.string.voice_stage_idle)).assertExists()
+        compose.onNodeWithContentDescription(ctx.getString(R.string.voice_bar_stop)).performClick()
+        assertEquals(1, clicks)
+
+        // Switch to Listening with Chinese transcript and Variant B (Pixel)
+        mode = AsciiStageMode.Listening
+        variant = VoiceWaveVariant.Pixel
+        text = "帮我提醒明天上午给陈明打个电话"
+        compose.waitForIdle()
+        compose.onNodeWithTag("ascii_voice_live_text").assertExists()
+        compose.onNodeWithText("0:03").assertExists()
+
+        // Switch to Thinking -> keeps transcript and shows thinking badge
+        mode = AsciiStageMode.Thinking
+        compose.waitForIdle()
+        compose.onNodeWithText(ctx.getString(R.string.voice_stage_thinking)).assertExists()
+        compose.onNodeWithTag("ascii_voice_live_text").assertExists()
+    }
+
+    @Test
+    fun failedAsciiRecordingCardSettingsActionMeetsTouchTargetRule() {
+        var openedSettings = 0
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(true), LocalCovered provides true) {
+                AsciiRecordingCard(
+                    phase = BarPhase.Failed(reason = ctx.getString(R.string.voice_bar_no_mic), needsSettings = true),
+                    partialText = "",
+                    level = { 0f },
+                    onDelete = {},
+                    onStop = {},
+                    onSend = {},
+                    onSettings = { openedSettings++ },
+                )
+            }
+        }
+        val smallTargets = compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().filter {
+            val d = it.layoutInfo.density.density
+            it.size.width / d < 47.5f || it.size.height / d < 47.5f
+        }
+        assertTrue("failed state pill & close buttons must be >= 48dp: $smallTargets", smallTargets.isEmpty())
+        compose.onNodeWithContentDescription(ctx.getString(R.string.voice_bar_go_settings)).performClick()
+        assertEquals(1, openedSettings)
+    }
+
+    @Test
+    fun voiceUiStylePrefPersistsWaveVariant() {
+        VoiceUiStylePref.setWaveVariant(ctx, VoiceWaveVariant.Pixel)
+        assertEquals(VoiceWaveVariant.Pixel, VoiceUiStylePref.waveVariant(ctx))
+        VoiceUiStylePref.setWaveVariant(ctx, VoiceWaveVariant.Ascii)
+        assertEquals(VoiceWaveVariant.Ascii, VoiceUiStylePref.waveVariant(ctx))
+    }
 }

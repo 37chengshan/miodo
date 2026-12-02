@@ -39,6 +39,9 @@
         </receiver>
         <activity android:name="dev.pocketagent.appui.VoiceCallPreviewActivity" android:exported="true"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <activity android:name="dev.pocketagent.appui.AsciiVoicePreviewActivity" android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
         <!-- VD-MB-S3 acceptance: the inbox has to be placed on a virtual display, and the platform refuses a
              cross-display start of a non-exported activity. Debug-only and DUMP-gated; release keeps
              exported="false" from the main manifest. -->

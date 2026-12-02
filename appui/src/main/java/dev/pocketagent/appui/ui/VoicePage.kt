@@ -45,6 +45,7 @@ import kotlinx.coroutines.withContext
  */
 object VoiceUiStylePref {
     const val KEY_ASCII_INLINE = "voice_ui_ascii_inline"
+    const val KEY_WAVE_VARIANT = "voice_ui_wave_variant"
 
     fun isAsciiInlineEnabled(context: Context): Boolean =
         context.applicationContext
@@ -56,6 +57,21 @@ object VoiceUiStylePref {
             .getSharedPreferences(VoiceSettings.PREFS, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_ASCII_INLINE, enabled)
+            .apply()
+    }
+
+    fun waveVariant(context: Context): VoiceWaveVariant =
+        VoiceWaveVariant.fromWire(
+            context.applicationContext
+                .getSharedPreferences(VoiceSettings.PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_WAVE_VARIANT, VoiceWaveVariant.Ascii.wire),
+        )
+
+    fun setWaveVariant(context: Context, variant: VoiceWaveVariant) {
+        context.applicationContext
+            .getSharedPreferences(VoiceSettings.PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_WAVE_VARIANT, variant.wire)
             .apply()
     }
 }
@@ -151,6 +167,7 @@ internal fun VoicePage(onBack: () -> Unit) {
     var hasKey by remember { mutableStateOf(prefs.hasOwnKey) }
     var saved by remember { mutableStateOf(false) }
     var asciiInline by remember { mutableStateOf(VoiceUiStylePref.isAsciiInlineEnabled(ctx)) }
+    var waveVariant by remember { mutableStateOf(VoiceUiStylePref.waveVariant(ctx)) }
     var sub by remember { mutableStateOf(VoiceSub.Form) }
     val scope = rememberCoroutineScope()
     val changed = { saved = false }
@@ -173,11 +190,16 @@ internal fun VoicePage(onBack: () -> Unit) {
                 hasKey = hasKey,
                 saved = saved,
                 asciiInline = asciiInline,
+                waveVariant = waveVariant,
                 onBack = onBack,
                 onMode = { m -> mode = m; s.mode = m },
                 onAsciiInline = { next ->
                     asciiInline = next
                     VoiceUiStylePref.setAsciiInlineEnabled(ctx, next)
+                },
+                onWaveVariant = { next ->
+                    waveVariant = next
+                    VoiceUiStylePref.setWaveVariant(ctx, next)
                 },
                 onUrl = { url = it; changed() },
                 onModel = { model = it; changed() },
@@ -208,9 +230,11 @@ private fun VoiceForm(
     hasKey: Boolean,
     saved: Boolean,
     asciiInline: Boolean,
+    waveVariant: VoiceWaveVariant,
     onBack: () -> Unit,
     onMode: (VoiceMode) -> Unit,
     onAsciiInline: (Boolean) -> Unit,
+    onWaveVariant: (VoiceWaveVariant) -> Unit,
     onUrl: (String) -> Unit,
     onModel: (String) -> Unit,
     onKey: (String) -> Unit,
@@ -318,6 +342,25 @@ private fun VoiceForm(
                 trailing = if (!asciiInline) ({ GlyphIcon(Glyph.Check, t.blueText, size = IconSize.medium, weight = IconStroke.bold) }) else null,
                 onClick = { onAsciiInline(false) },
             )
+        }
+        if (asciiInline) {
+            Section(stringResource(R.string.voice_wave_variant)) {
+                SettingRow(
+                    stringResource(R.string.voice_wave_variant_ascii),
+                    sub = stringResource(R.string.voice_wave_variant_ascii_sub),
+                    chevron = false,
+                    trailing = if (waveVariant == VoiceWaveVariant.Ascii) ({ GlyphIcon(Glyph.Check, t.blueText, size = IconSize.medium, weight = IconStroke.bold) }) else null,
+                    onClick = { onWaveVariant(VoiceWaveVariant.Ascii) },
+                )
+                SettingRow(
+                    stringResource(R.string.voice_wave_variant_pixel),
+                    sub = stringResource(R.string.voice_wave_variant_pixel_sub),
+                    chevron = false,
+                    last = true,
+                    trailing = if (waveVariant == VoiceWaveVariant.Pixel) ({ GlyphIcon(Glyph.Check, t.blueText, size = IconSize.medium, weight = IconStroke.bold) }) else null,
+                    onClick = { onWaveVariant(VoiceWaveVariant.Pixel) },
+                )
+            }
         }
         Spacer(Modifier.height(24.dp))
     }

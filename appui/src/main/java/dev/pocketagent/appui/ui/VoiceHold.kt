@@ -339,6 +339,7 @@ object VoiceHoldOverlay {
         onSend: (String) -> Unit,
         onKeep: (String) -> Unit = {},
         onError: (String) -> Unit = {},
+        variant: VoiceWaveVariant = VoiceWaveVariant.Ascii,
     ) {
         if (!controller.active) return
         Popup(
@@ -361,6 +362,7 @@ object VoiceHoldOverlay {
                 amplitude = controller.amplitude,
                 elapsedMs = controller.elapsedMs,
                 transcribing = controller.transcribing,
+                variant = variant,
             )
         }
     }
@@ -374,29 +376,30 @@ object VoiceHoldOverlay {
         amplitude: Float = 0.5f,
         elapsedMs: Long = 0L,
         transcribing: Boolean = false,
+        variant: VoiceWaveVariant = VoiceWaveVariant.Ascii,
     ) {
         if (!active) return
         val t = tint
         val reduce = rememberReducedMotion()
-        val bubbleBg by animateColorAsState(
+        val borderTint by animateColorAsState(
             when (outcome) {
-                VoiceSwipeOutcome.CancelLeft -> t.redSoft
-                VoiceSwipeOutcome.SendRight -> t.blueSoft
-                else -> t.card
+                VoiceSwipeOutcome.CancelLeft -> Color(0xFFFF6961)
+                VoiceSwipeOutcome.SendRight -> Color(0xFF64D2FF)
+                else -> VoiceStagePalette.CardBorder
             },
             Physics.quick(),
-            label = "vh-bg",
+            label = "vh-border",
         )
         val waveInk = when (outcome) {
-            VoiceSwipeOutcome.CancelLeft -> t.redInk
-            VoiceSwipeOutcome.SendRight -> t.blueText
-            else -> t.label
+            VoiceSwipeOutcome.CancelLeft -> Color(0xFFFF6961)
+            VoiceSwipeOutcome.SendRight -> Color(0xFF70D7FF)
+            else -> VoiceStagePalette.WaveInk
         }
 
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = if (t.dark) 0.56f else 0.26f))))
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = if (t.dark) 0.56f else 0.30f))))
                 .navigationBarsPadding()
                 .padding(horizontal = Space.l, vertical = Space.x3),
             contentAlignment = Alignment.BottomCenter,
@@ -443,13 +446,13 @@ object VoiceHoldOverlay {
                     else -> R.string.voice_hold_hint_draft
                 }
                 val sec = (elapsedMs / 1000L).toInt().coerceAtLeast(0)
+                val stageShape = RoundedCornerShape(VoiceStagePalette.CardCorner)
                 Box(
                     Modifier
                         .fillMaxWidth()
                         .graphicsLayer { scaleX = scale; scaleY = scale }
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(bubbleBg)
-                        .border(0.5.dp, t.line.copy(alpha = 0.5f), RoundedCornerShape(24.dp))
+                        .clip(stageShape)
+                        .border(1.dp, borderTint, stageShape)
                         .semantics { liveRegion = LiveRegionMode.Polite },
                 ) {
                     AsciiVoiceStage(
@@ -470,14 +473,16 @@ object VoiceHoldOverlay {
                         },
                         trailingAction = {
                             VoiceStageMorphButton(
-                                thinking = transcribing,
+                                buttonMode = if (transcribing) VoiceMorphButtonMode.Thinking else VoiceMorphButtonMode.Stop,
                                 label = stringResource(R.string.voice_hold_send),
                                 onClick = { onRelease(VoiceSwipeOutcome.SendRight, liveTranscript) },
                                 enabled = !transcribing,
                             )
                         },
                         waveTintOverride = waveInk,
-                        minHeight = 132.dp,
+                        minHeight = 180.dp,
+                        variant = variant,
+                        useCharcoalSurface = true,
                     )
                 }
             }

@@ -136,6 +136,8 @@ fun Composer(
     onVoiceHoldGesture: (() -> Unit)? = null,
     /** V2 Variant A: inline ASCII mountain wave + particle-to-text decode card (true by default). */
     useAsciiVoiceCard: Boolean = true,
+    /** Wave texture variant: Variant A (ASCII mountain, default) or Variant B (rounded pixel matrix). */
+    voiceWaveVariant: VoiceWaveVariant = VoiceWaveVariant.Ascii,
     /** 方案一: active full-duplex voice conversation bound inline inside the Composer capsule without covering chat. */
     inlineCall: InlineVoiceCallBinding? = null,
 ) {
@@ -415,16 +417,30 @@ fun Composer(
                 }
             }
         }
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = COMPOSER_FIELD_INSET)
+        val useDarkVoiceStage = inlineCall != null || (barPhase != null && useAsciiVoiceCard)
+        val stageShape = RoundedCornerShape(VoiceStagePalette.CardCorner)
+        val containerChrome = if (useDarkVoiceStage) {
+            Modifier
+                .shadow(
+                    elevation = 14.dp,
+                    shape = stageShape,
+                    ambientColor = Color.Black.copy(alpha = 0.28f),
+                    spotColor = Color.Black.copy(alpha = 0.32f),
+                )
+        } else {
+            Modifier
                 // Clear glass (tt 11-28): no animateContentSize on outer capsule so IME insets never fight spring height.
                 .liquidGlass(backdrop, sheet, film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false, lensHeight = Chrome.softLensHeight, lensAmount = Chrome.softLensAmount)
                 .chromeEdge(sheet) // tt 11-28: no edge light for now (flowingEdge kept for a later redesign)
+                .padding(horizontal = 2.dp)
+        }
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = COMPOSER_FIELD_INSET)
+                .then(containerChrome)
                 // AUDIT C1: the whole capsule is the text field's target. The plus and send consume their own taps,
                 // so only the rest of the glass gets here; a gesture, not a clickable, so no extra a11y node.
                 // Not while the recording bar or inline voice call holds the field: a tap there must not pull the keyboard up (UIAUDIT P0-7).
-                .pointerInput(!voiceStageOpen) { if (!voiceStageOpen) detectTapGestures { runCatching { field.requestFocus() }; keyboard?.show() } }
-                .padding(horizontal = 2.dp),
+                .pointerInput(!voiceStageOpen) { if (!voiceStageOpen) detectTapGestures { runCatching { field.requestFocus() }; keyboard?.show() } },
         ) {
             // Avoid snapping to 0f on first frame so VoiceBar/Composer toggle never flashes blank white.
             val barOpen = voiceStageOpen
@@ -447,6 +463,7 @@ fun Composer(
             if (inlineCall != null) {
                 InlineVoiceCallCard(
                     binding = inlineCall,
+                    variant = voiceWaveVariant,
                     modifier = Modifier.fillMaxWidth(),
                 )
             } else if (barPhase != null) {
@@ -464,6 +481,7 @@ fun Composer(
                         onStop = { voiceBar.stop(send = false) },
                         onSend = { voiceBar.stop(send = true) },
                         onSettings = { voiceBar.openMicSettings() },
+                        variant = voiceWaveVariant,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 } else {

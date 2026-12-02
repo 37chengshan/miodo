@@ -13,6 +13,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -83,6 +84,7 @@ fun AsciiRecordingCard(
     onSend: () -> Unit,
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    variant: VoiceWaveVariant = VoiceWaveVariant.Ascii,
 ) {
     val t = tint
     val barLabel = stringResource(R.string.voice_bar)
@@ -97,7 +99,7 @@ fun AsciiRecordingCard(
                 placeholder = stringResource(R.string.voice_stage_listening),
                 statusBadge = {
                     VoiceStageBadge(
-                        dotColor = t.label,
+                        dotColor = VoiceStagePalette.BadgeDotLive,
                         text = barClock(phase.elapsedMs),
                         pulsing = true,
                         modifier = Modifier.clearAndSetSemantics { contentDescription = elapsedA11y },
@@ -107,42 +109,46 @@ fun AsciiRecordingCard(
                     BarAction(
                         glyph = Glyph.Cross,
                         label = stringResource(R.string.voice_bar_delete),
-                        ground = Color.Transparent,
-                        ink = t.secondaryLabel,
-                        size = 34.dp,
+                        ground = VoiceStagePalette.SubButtonFill,
+                        ink = VoiceStagePalette.SubButtonIcon,
+                        size = 36.dp,
+                        borderColor = VoiceStagePalette.SubButtonBorder,
                         onClick = onDelete,
                     )
                 },
                 trailingAction = {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         BarAction(
                             glyph = Glyph.ArrowUp,
                             label = stringResource(R.string.voice_bar_send),
-                            ground = Color.Transparent,
-                            ink = t.secondaryLabel,
-                            size = 34.dp,
+                            ground = VoiceStagePalette.SubButtonFill,
+                            ink = VoiceStagePalette.SubButtonIcon,
+                            size = 36.dp,
+                            borderColor = VoiceStagePalette.SubButtonBorder,
                             onClick = onSend,
                         )
                         VoiceStageMorphButton(
-                            thinking = false,
+                            buttonMode = VoiceMorphButtonMode.Stop,
                             label = stringResource(R.string.voice_bar_stop),
                             onClick = onStop,
                         )
                     }
                 },
                 modifier = modifier.semantics { contentDescription = barLabel },
-                minHeight = 134.dp,
+                minHeight = 184.dp,
+                variant = variant,
+                useCharcoalSurface = true,
             )
         }
         BarPhase.Transcribing -> {
             AsciiVoiceStage(
                 mode = AsciiStageMode.Thinking,
-                level = { 0.22f },
+                level = { 0.24f },
                 text = partialText,
                 placeholder = stringResource(R.string.voice_bar_recognising),
                 statusBadge = {
                     VoiceStageBadge(
-                        dotColor = t.secondaryLabel,
+                        dotColor = VoiceStagePalette.BadgeDotThinking,
                         text = stringResource(R.string.voice_stage_thinking),
                         pulsing = true,
                         livePolite = true,
@@ -152,61 +158,65 @@ fun AsciiRecordingCard(
                     BarAction(
                         glyph = Glyph.Cross,
                         label = stringResource(R.string.voice_bar_close),
-                        ground = Color.Transparent,
-                        ink = t.secondaryLabel,
-                        size = 34.dp,
+                        ground = VoiceStagePalette.SubButtonFill,
+                        ink = VoiceStagePalette.SubButtonIcon,
+                        size = 36.dp,
+                        borderColor = VoiceStagePalette.SubButtonBorder,
                         onClick = onDelete,
                     )
                 },
                 trailingAction = {
                     VoiceStageMorphButton(
-                        thinking = true,
+                        buttonMode = VoiceMorphButtonMode.Thinking,
                         label = stringResource(R.string.voice_bar_recognising),
                         onClick = {},
                         enabled = false,
                     )
                 },
                 modifier = modifier.semantics { contentDescription = barLabel },
-                minHeight = 134.dp,
+                minHeight = 184.dp,
+                variant = variant,
+                useCharcoalSurface = true,
             )
         }
         is BarPhase.Failed -> {
+            val shape = RoundedCornerShape(VoiceStagePalette.CardCorner)
             Row(
                 modifier
                     .fillMaxWidth()
-                    .heightIn(min = 52.dp)
-                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .clip(shape)
+                    .background(VoiceStagePalette.CardBackground)
+                    .border(0.75.dp, VoiceStagePalette.CardBorder, shape)
+                    .heightIn(min = 76.dp)
+                    .padding(horizontal = 12.dp, vertical = 12.dp)
                     .semantics(mergeDescendants = true) { contentDescription = barLabel },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Space.s),
             ) {
                 BarAction(
-                    Glyph.Cross,
-                    stringResource(R.string.voice_bar_close),
-                    Color.Transparent,
-                    t.secondaryLabel,
-                    36.dp,
+                    glyph = Glyph.Cross,
+                    label = stringResource(R.string.voice_bar_close),
+                    ground = VoiceStagePalette.SubButtonFill,
+                    ink = VoiceStagePalette.SubButtonIcon,
+                    size = 36.dp,
+                    borderColor = VoiceStagePalette.SubButtonBorder,
                     enabled = true,
                     onClick = onDelete,
                 )
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     BasicText(
                         phase.reason,
                         Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                        style = TextStyle(color = t.redInk, fontSize = IosType.footnote, fontWeight = FontWeight.Medium),
+                        style = TextStyle(color = Color(0xFFFF6961), fontSize = IosType.footnote, fontWeight = FontWeight.Medium),
                     )
                     if (phase.needsSettings) {
-                        Box(
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .clickable(role = Role.Button, onClick = onSettings),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            BasicText(
-                                stringResource(R.string.voice_bar_go_settings),
-                                style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold),
-                            )
-                        }
+                        VoiceSettingsPillButton(
+                            label = stringResource(R.string.voice_bar_go_settings),
+                            ground = VoiceStagePalette.ButtonFill,
+                            ink = VoiceStagePalette.ButtonIcon,
+                            border = VoiceStagePalette.ButtonBorder,
+                            onClick = onSettings,
+                        )
                     }
                 }
             }
@@ -279,10 +289,12 @@ fun RecordingBar(
                         style = TextStyle(color = t.redInk, fontSize = IosType.footnote, fontWeight = FontWeight.Medium),
                     )
                     if (phase.needsSettings) {
-                        BasicText(
-                            stringResource(R.string.voice_bar_go_settings),
-                            Modifier.clickable(role = Role.Button, onClick = onSettings),
-                            style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold),
+                        VoiceSettingsPillButton(
+                            label = stringResource(R.string.voice_bar_go_settings),
+                            ground = t.blueSoft,
+                            ink = t.blueText,
+                            border = t.blue.copy(alpha = 0.24f),
+                            onClick = onSettings,
                         )
                     }
                 }
@@ -324,7 +336,53 @@ private fun Wave(scale: Float, modifier: Modifier, level: () -> Float) {
 }
 
 @Composable
-internal fun BarAction(glyph: Glyph, label: String, ground: Color, ink: Color, size: androidx.compose.ui.unit.Dp, enabled: Boolean = true, onClick: () -> Unit) {
+private fun VoiceSettingsPillButton(
+    label: String,
+    ground: Color,
+    ink: Color,
+    border: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val source = remember { MutableInteractionSource() }
+    Box(
+        modifier
+            .heightIn(min = 48.dp)
+            .clip(CircleShape)
+            .clickable(source, null, role = Role.Button, onClickLabel = label, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Row(
+            Modifier
+                .pressableScale(source, shape = CircleShape)
+                .clip(CircleShape)
+                .background(ground)
+                .border(0.5.dp, border, CircleShape)
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            GlyphIcon(Glyph.Gear, ink, size = IconSize.small, weight = IconStroke.bold)
+            BasicText(
+                label,
+                style = TextStyle(color = ink, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun BarAction(
+    glyph: Glyph,
+    label: String,
+    ground: Color,
+    ink: Color,
+    size: androidx.compose.ui.unit.Dp,
+    enabled: Boolean = true,
+    borderColor: Color? = null,
+    onClick: () -> Unit,
+) {
     val t = tint
     val source = remember { MutableInteractionSource() }
     Box(
@@ -334,7 +392,12 @@ internal fun BarAction(glyph: Glyph, label: String, ground: Color, ink: Color, s
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.size(size).pressableScale(source, shape = CircleShape).clip(CircleShape).background(if (enabled) ground else t.tertiaryFill),
+            Modifier
+                .size(size)
+                .pressableScale(source, shape = CircleShape)
+                .clip(CircleShape)
+                .background(if (enabled) ground else t.tertiaryFill)
+                .then(if (borderColor != null && enabled) Modifier.border(0.5.dp, borderColor, CircleShape) else Modifier),
             contentAlignment = Alignment.Center,
         ) {
             GlyphIcon(glyph, if (enabled) ink else t.tertiaryLabel, size = size * 0.46f, weight = IconStroke.bold)

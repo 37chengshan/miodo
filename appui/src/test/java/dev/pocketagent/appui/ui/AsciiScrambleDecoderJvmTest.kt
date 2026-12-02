@@ -70,4 +70,44 @@ class AsciiScrambleDecoderJvmTest {
         assertTrue("dense glyph '$dense' comes from dense core", dense in "@#%WMB8&$")
         assertTrue("mist glyph '$mist' comes from outer crest", mist in ":;~-.,/\\|()[]{}")
     }
+
+    @Test
+    fun tokenizeForStreamSplitsEnglishByWordAndChineseByCharacterWithClosingPunct() {
+        val enTokens = AsciiScrambleDecoder.tokenizeForStream("Remind me to call Maya")
+        assertEquals(listOf("Remind", " me", " to", " call", " Maya"), enTokens)
+
+        val zhTokens = AsciiScrambleDecoder.tokenizeForStream("帮我提醒，明天开会。")
+        assertEquals(listOf("帮", "我", "提", "醒，", "明", "天", "开", "会。"), zhTokens)
+
+        val mixed = AsciiScrambleDecoder.tokenizeForStream("打开 Slack 发给 Maya")
+        assertEquals(listOf("打", "开", " Slack", " 发", "给", " Maya"), mixed)
+    }
+
+    @Test
+    fun chineseMidDecodeUsesFullWidthGlyphsAndNeverChangesCharLength() {
+        val raw = "明天上午给陈明打电话"
+        val mid = AsciiScrambleDecoder.buildDecodedAnnotatedString(
+            rawText = raw,
+            settledPrefixLen = 4,
+            revealProgress = 0.25f,
+            tickSeed = 9,
+            primaryColor = Color.White,
+            scrambleColor = Color.Gray,
+        )
+        assertEquals(raw.length, mid.length)
+        assertTrue(mid.text.startsWith("明天上午"))
+        // Unsettled CJK tail should only use full-width glyphs or original CJK chars to prevent horizontal line jitter
+        for (i in 4 until mid.length) {
+            val ch = mid.text[i]
+            assertTrue("unexpected narrow char '$ch' at $i", ch.code >= 0x2500)
+        }
+    }
+
+    @Test
+    fun voiceWaveVariantRoundTripsWireValuesAndDefaultsToAscii() {
+        assertEquals(VoiceWaveVariant.Ascii, VoiceWaveVariant.fromWire("ascii"))
+        assertEquals(VoiceWaveVariant.Pixel, VoiceWaveVariant.fromWire("pixel"))
+        assertEquals(VoiceWaveVariant.Ascii, VoiceWaveVariant.fromWire(null))
+        assertEquals(VoiceWaveVariant.Ascii, VoiceWaveVariant.fromWire("unknown"))
+    }
 }
