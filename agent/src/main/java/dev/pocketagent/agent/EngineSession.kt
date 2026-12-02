@@ -4103,7 +4103,10 @@ class EngineSession(
             }
             val mikaVision = runCatching {
                 val access = dev.pocketagent.agent.vision.visionAccessFor(snapshots, snapshot)
-                dev.pocketagent.agent.mika.capabilities.MikaVisionFactory.build(access::resolve)
+                dev.pocketagent.agent.mika.capabilities.MikaVisionFactory.build(
+                    resolve = access::resolve,
+                    onLog = { line -> Log.i("M0C", line) },
+                )
             }.getOrNull()
             val mikaVisionEnabled = runCatching {
                 dev.pocketagent.agent.vision.VisionPref.enabled(context)

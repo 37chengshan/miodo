@@ -263,4 +263,103 @@ class EcoVisionRequestTest {
         assertFalse("Anthropic does not stream and must keep stream=false", captured.single().stream)
         assertEquals(VisionAsk.DEFAULT_TIMEOUT_MS, captured.single().timeoutMs)
     }
+
+    @Test
+    fun visionClientUsesDedicatedTimeoutsAndRecoversHalfOpenFirstByteStall() {
+        assertTrue(
+            "Vision first-byte budget must exceed the old 20 s ceiling",
+            ProviderClients.VISION_FIRST_BYTE_TIMEOUT_MS > 20_000L,
+        )
+        assertTrue(
+            "Vision idle budget must be >= first-byte budget so watchdog never preempts TTFB as idle",
+            ProviderClients.VISION_IDLE_TIMEOUT_MS >= ProviderClients.VISION_FIRST_BYTE_TIMEOUT_MS,
+        )
+        assertTrue(
+            "VisionAsk whole-call ceiling must leave room for 1 half-open reconnect retry",
+            VisionAsk.DEFAULT_TIMEOUT_MS >= ProviderClients.VISION_FIRST_BYTE_TIMEOUT_MS + 15_000L,
+        )
+
+        // Attempt 1 stalls before headers beyond firstByteTimeoutMs; attempt 2 answers promptly.
+        server.enqueue(
+            sseOk("never-reached").setHeadersDelay(600, java.util.concurrent.TimeUnit.MILLISECONDS),
+        )
+        server.enqueue(sseOk("recovered-after-first-byte-stall"))
+
+        val settings = ModelSettings(
+            provider = Providers.CUSTOM,
+            baseUrl = server.url("/v1").toString().trimEnd('/'),
+            model = "deepseek-v4.1-flash-eco",
+            vision = true,
+        )
+        val client = ProviderClients.createForVision(
+            settings = settings,
+            apiKey = PlannerCredential("test-key"),
+            maxTokens = VisionAsk.MAX_TOKENS,
+            firstByteTimeoutMs = 150L,
+            idleTimeoutMs = 250L,
+        )
+        val ask = VisionAsk(
+            client = client,
+            model = settings.model,
+            timeoutMs = 5_000L,
+            stream = true,
+        )
+
+        val answer = ask.ask("Describe screen", "Check slider", fakeJpeg())
+        assertEquals("recovered-after-first-byte-stall", answer)
+        assertEquals("first-byte stall should trigger 1 reconnect retry", 2, server.requestCount)
+    }
+
+    @Test
+    fun mikaVisionFactoryLogsSuccessAndTimeoutDiagnostics() = runBlocking {
+        val logs = mutableListOf<String>()
+        server.enqueue(sseOk("slider at step 2"))
+        val settings = ModelSettings(
+            provider = Providers.CUSTOM,
+            baseUrl = server.url("/v1").toString().trimEnd('/'),
+            model = "deepseek-v4.1-flash-eco",
+            vision = true,
+        )
+        val access = VisionAccess(
+            planner = { ModelPair(settings, PlannerCredential("secret-do-not-log")) },
+            create = { s, k ->
+                ProviderClients.createForVision(
+                    settings = s,
+                    apiKey = k,
+                    maxTokens = VisionAsk.MAX_TOKENS,
+                    firstByteTimeoutMs = 120L,
+                    idleTimeoutMs = 200L,
+                )
+            },
+            timeoutMs = 2_000L,
+        )
+        val service = MikaVisionFactory.build(
+            resolve = access::resolve,
+            ops = VisionImageOps(RecordingImageOps()),
+            onLog = { logs += it },
+        )!!
+
+        val okAnswer = service.ask("Describe", "Check slider", listOf(fakeJpeg()))
+        assertEquals("slider at step 2", okAnswer)
+        assertEquals(1, logs.size)
+        assertTrue(logs[0].contains("vision-call model=custom/deepseek-v4.1-flash-eco ok=true"))
+        assertTrue(logs[0].contains("chars=16"))
+        assertFalse(logs[0].contains("secret-do-not-log"))
+
+        // Enqueue 2 stalled attempts so initial + 1 reconnect both time out cleanly.
+        server.enqueue(sseOk("late1").setHeadersDelay(600, java.util.concurrent.TimeUnit.MILLISECONDS))
+        server.enqueue(sseOk("late2").setHeadersDelay(600, java.util.concurrent.TimeUnit.MILLISECONDS))
+        var caught: Throwable? = null
+        try {
+            service.ask("Describe", "Check slider", listOf(fakeJpeg()))
+        } catch (e: Throwable) {
+            caught = e
+        }
+        assertTrue("expected Timeout, got $caught", caught is dev.pocketagent.llm.LlmError.Timeout)
+        assertEquals(3, server.requestCount)
+        assertEquals(2, logs.size)
+        assertTrue(logs[1].contains("ok=false"))
+        assertTrue(logs[1].contains("err=Timeout(first-byte)"))
+        assertFalse(logs[1].contains("secret-do-not-log"))
+    }
 }

@@ -116,8 +116,8 @@ class VisionAsk(
         /** Plenty for one box or one yes/no. */
         const val MAX_TOKENS = 512
 
-        /** Per call ceiling; streaming + `reasoning_effort: "none"` normally answers in 4-6 s, 35 s covers spikes. */
-        const val DEFAULT_TIMEOUT_MS = 35_000L
+        /** Whole-call ceiling; 25 s first-byte budget + 1 half-open reconnect retry still fits within 45 s. */
+        const val DEFAULT_TIMEOUT_MS = 45_000L
 
         fun request(
             prompt: String,
