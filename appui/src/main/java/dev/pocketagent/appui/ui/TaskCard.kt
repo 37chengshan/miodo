@@ -229,7 +229,9 @@ fun TaskCard(
                     }
                 }
             }
-            if (over) EndMark(task.state, animate = wasActive && !reduce)
+            // U22 (12-02): the mark follows the projected state — a Done card rendered with the row's stale Running
+            // state drew the grey stop square, which read as a stop button on a finished task.
+            if (over) EndMark(state, animate = wasActive && !reduce)
             else if (waits) Box(Modifier.size(10.dp).clip(CircleShape).background(t.amber).semantics { contentDescription = needsYouCd })
         }
         // VD result (tt 2026-11-18): the last frame the agent saw, and a way to inspect it or open the app.
