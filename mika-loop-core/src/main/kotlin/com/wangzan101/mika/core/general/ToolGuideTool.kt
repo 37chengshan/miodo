@@ -126,6 +126,9 @@ internal object LoadToolGuide : AgentTool {
     override val label = "加载工具说明"
     override val risk = Risk.Read
 
+    override fun available(ctx: ToolContext): Boolean =
+        ctx.config.compactContext && (ctx.config.deferredTools.isNotEmpty() || ctx.config.extraGuides.isNotEmpty())
+
     override fun offered(ctx: ToolContext): Boolean =
         ctx.config.compactContext && ctx.deferredCatalog != null
 
