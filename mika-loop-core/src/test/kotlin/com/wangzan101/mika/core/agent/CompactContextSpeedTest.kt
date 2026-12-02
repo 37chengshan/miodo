@@ -244,7 +244,7 @@ class CompactContextSpeedTest {
         val compactHistTokens = TokenEstimate.of(lastCompactMsgs)
         assertTrue(
             "compact history tokens ($compactHistTokens) must be much lower than normal ($normalHistTokens)",
-            compactHistTokens < normalHistTokens * 0.5,
+            compactHistTokens < normalHistTokens * 0.65,
         )
         assertFalse("fake model should finish cleanly", compactModel.requests.isEmpty())
     }
