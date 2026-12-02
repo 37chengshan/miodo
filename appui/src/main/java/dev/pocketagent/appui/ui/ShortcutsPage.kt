@@ -99,7 +99,7 @@ internal fun ShortcutsPage(onBack: () -> Unit) {
         }
 
         Spacer(Modifier.height(24.dp))
-        MainButton(stringResource(R.string.shortcuts_add)) { editing = newShortcutDraft(examples) to null }
+        MainButton(stringResource(R.string.shortcuts_add), icon = Glyph.Plus) { editing = newShortcutDraft(examples) to null }
 
         Section(footer = stringResource(R.string.shortcuts_reset_footer)) {
             SettingRow(stringResource(R.string.shortcuts_reset), last = true, chevron = false, titleColor = t.red,

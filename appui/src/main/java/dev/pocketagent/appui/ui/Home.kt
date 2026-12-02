@@ -185,6 +185,9 @@ private object AppIconCache {
     }
 }
 
+/** The brand callers pass when they know nothing about the app. */
+const val UNKNOWN_APP_BRAND = 0xFF0177FDL
+
 /** The app's own icon when installed; otherwise a brand-coloured tile with its first letter. */
 @Composable
 fun AppIcon(pkg: String, name: String, brand: Long, size: Dp, modifier: Modifier = Modifier) {
@@ -208,6 +211,11 @@ fun AppIcon(pkg: String, name: String, brand: Long, size: Dp, modifier: Modifier
     // M05: a Settings task whose icon cannot be read gets a gear, not the first letter of "设置" on a brand tile.
     else if (isSettingsPackage(pkg)) Box(modifier.size(size).clip(shape).background(Color(0xFF8E8E93)), contentAlignment = Alignment.Center) {
         GlyphIcon(Glyph.Gear, Color.White, size = size * 0.6f)
+    }
+    // An app that is not installed and has no name or brand of its own (the default blue) gets a neutral Lucide window,
+    // not a blank blue square.
+    else if (name.isBlank() || brand == UNKNOWN_APP_BRAND) Box(modifier.size(size).clip(shape).background(tint.tertiaryFill), contentAlignment = Alignment.Center) {
+        GlyphIcon(Glyph.AppWindow, tint.secondaryLabel, size = size * 0.6f)
     }
     else Box(modifier.size(size).clip(shape).background(Color(brand)), contentAlignment = Alignment.Center) {
         // F9: the letter is sized to the tile, not to the text scale — at 2x font a caption-sized letter overflowed the
@@ -522,6 +530,7 @@ fun TaskFillDialog(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 MiodoButton(
                     text = androidx.compose.ui.res.stringResource(R.string.shortcut_fill_cancel),
+                    leadingIcon = dev.pocketagent.appui.ui.Glyph.Cross,
                     onClick = onDismiss,
                     modifier = Modifier.weight(1f),
                     groundOverride = t.tertiaryFill,
@@ -530,6 +539,7 @@ fun TaskFillDialog(
                 if (onFillAndSend != null) {
                     MiodoButton(
                         text = androidx.compose.ui.res.stringResource(R.string.shortcut_fill_insert),
+                        leadingIcon = dev.pocketagent.appui.ui.Glyph.Plus,
                         onClick = { insertHandler(ShortcutTemplate.fill(template, values)) },
                         modifier = Modifier.weight(1f),
                         enabled = allFilled,
@@ -538,6 +548,7 @@ fun TaskFillDialog(
                     )
                     MiodoButton(
                         text = androidx.compose.ui.res.stringResource(R.string.shortcut_fill_confirm),
+                        leadingIcon = dev.pocketagent.appui.ui.Glyph.Check,
                         onClick = { onFillAndSend(ShortcutTemplate.fill(template, values)) },
                         modifier = Modifier.weight(1.2f),
                         enabled = allFilled,
@@ -545,6 +556,7 @@ fun TaskFillDialog(
                 } else {
                     MiodoButton(
                         text = androidx.compose.ui.res.stringResource(R.string.shortcut_fill_confirm),
+                        leadingIcon = dev.pocketagent.appui.ui.Glyph.Check,
                         onClick = { insertHandler(ShortcutTemplate.fill(template, values)) },
                         modifier = Modifier.weight(1.2f),
                         enabled = allFilled,

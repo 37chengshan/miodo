@@ -329,7 +329,7 @@ private fun ApprovalButton(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    MiodoButton(text = text, onClick = onClick, modifier = modifier, enabled = enabled, groundOverride = ground, inkOverride = ink)
+    MiodoButton(text = text, onClick = onClick, modifier = modifier, enabled = enabled, groundOverride = ground, inkOverride = ink, leadingIcon = Glyph.Cross)
 }
 
 @Composable

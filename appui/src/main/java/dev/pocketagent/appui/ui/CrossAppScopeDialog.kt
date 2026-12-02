@@ -76,6 +76,7 @@ internal fun CrossAppScopeDialog(
             }
             dev.pocketagent.appui.ui.kit.MiodoButton(
                 text = stringResource(R.string.cancel),
+                leadingIcon = dev.pocketagent.appui.ui.Glyph.Cross,
                 onClick = deny,
                 modifier = Modifier.fillMaxWidth(),
                 style = dev.pocketagent.appui.ui.kit.MiodoButtonStyle.Gray,

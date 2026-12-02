@@ -189,6 +189,7 @@ internal fun Bubble(
             }
             dev.pocketagent.appui.ui.kit.MiodoButton(
                 text = androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.select_text_done),
+                leadingIcon = dev.pocketagent.appui.ui.Glyph.Check,
                 onClick = { selecting = false },
                 modifier = Modifier.align(Alignment.End).padding(Space.m),
                 style = dev.pocketagent.appui.ui.kit.MiodoButtonStyle.Tinted,

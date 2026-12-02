@@ -137,6 +137,9 @@ internal object ThinkText {
      * Live streaming tail that advances on every incoming reasoning delta rather than freezing on the previous
      * finished sentence while a long new sentence is still streaming.
      */
+    /** How many sentences have ended: the one-line live preview rolls each time this grows. */
+    fun sentenceCount(text: String): Int = text.count { it in enders }
+
     fun liveTail(text: String, maxChars: Int = 140): String? {
         val compact = text.trim().replace(Regex("[ \t\r\n]+"), " ")
         if (compact.isEmpty()) return null
@@ -320,8 +323,10 @@ fun ThoughtRow(
             }
         }
         val body = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 18.sp)
+        // tt 12-02 (Grok): the live preview is one line; each new sentence rolls up into it and replaces the last.
+        val streamSource = liveStreamText ?: text
         val streamPreview = if (live && liveStreamPreview && !panel && liveModePref != ReasoningDisplayMode.Compact) {
-            ThinkText.liveTail(liveStreamText ?: text, maxChars = 140)
+            ThinkText.latest(streamSource)
         } else null
         if (streamPreview != null) {
             Row(
@@ -337,13 +342,24 @@ fun ThoughtRow(
                         .clip(RoundedCornerShape(1.dp))
                         .background(t.line),
                 )
-                BasicText(
-                    streamPreview,
-                    Modifier.weight(1f),
-                    maxLines = 3,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    style = body,
-                )
+                AnimatedContent(
+                    targetState = streamPreview,
+                    modifier = Modifier.weight(1f).clipToBounds(),
+                    contentKey = { ThinkText.sentenceCount(streamSource) },
+                    transitionSpec = {
+                        if (reduced) EnterTransition.None togetherWith ExitTransition.None
+                        else (slideInVertically(tween(240, easing = FastOutSlowInEasing)) { h -> h } + fadeIn(tween(210, easing = FastOutSlowInEasing))) togetherWith
+                            (slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { h -> -h } + fadeOut(tween(170, easing = FastOutSlowInEasing)))
+                    },
+                    label = "think-preview-roll",
+                ) { line ->
+                    BasicText(
+                        line,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        style = body,
+                    )
+                }
             }
         }
         val reasoning: @Composable () -> Unit = {

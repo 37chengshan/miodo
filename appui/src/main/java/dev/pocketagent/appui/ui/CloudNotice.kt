@@ -93,6 +93,7 @@ fun CloudNoticeCard(onContinue: () -> Unit, onUseOnDevice: () -> Unit, onCancel:
             // Continue (the cloud service) is the big one; switching is a clearly framed tinted button, not bare text.
             dev.pocketagent.appui.ui.kit.MiodoButton(
                 text = stringResource(R.string.cloud_notice_continue),
+                leadingIcon = dev.pocketagent.appui.ui.Glyph.Play,
                 onClick = onContinue,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
                 style = dev.pocketagent.appui.ui.kit.MiodoButtonStyle.Prominent,
@@ -101,6 +102,7 @@ fun CloudNoticeCard(onContinue: () -> Unit, onUseOnDevice: () -> Unit, onCancel:
             Spacer(Modifier.height(8.dp))
             dev.pocketagent.appui.ui.kit.MiodoButton(
                 text = stringResource(R.string.cloud_notice_on_device),
+                leadingIcon = dev.pocketagent.appui.ui.Glyph.Screen,
                 onClick = onUseOnDevice,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
                 style = dev.pocketagent.appui.ui.kit.MiodoButtonStyle.Tinted,

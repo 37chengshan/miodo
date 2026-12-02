@@ -247,6 +247,17 @@ internal fun vdLink(): VdLink.Link = VdLink.links.collectAsState(VdLink.link).va
 /** Ticked means true right now: a pairing that is not connected has no tick. [link] is read by the caller, once and always. */
 internal fun needOk(n: Need, missing: List<Need>, link: VdLink.Link): Boolean = n !in missing && (n != Need.Pairing || link == VdLink.Link.Up)
 
+/** The one filled "go fix it" capsule: the word and a Lucide chevron, never the word alone. */
+@Composable
+internal fun GoChip(text: String, modifier: Modifier = Modifier, fontSize: androidx.compose.ui.unit.TextUnit = IosType.footnote) {
+    val t = tint
+    Row(modifier.heightIn(min = 32.dp).clip(CircleShape).background(t.solid).padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        BasicText(text, style = TextStyle(color = t.onSolid, fontSize = fontSize, fontWeight = FontWeight.SemiBold))
+        GlyphIcon(Glyph.Chevron, t.onSolid, size = IconSize.small, weight = IconStroke.bold)
+    }
+}
+
 internal fun needFix(n: Need, link: VdLink.Link): Int = if (n == Need.Pairing && link == VdLink.Link.Down) R.string.mode_reconnect else R.string.need_fix
 
 @Composable
@@ -272,8 +283,7 @@ fun NeedRows(missing: List<Need>, fix: (Need) -> Unit, items: List<Need> = check
                     GlyphIcon(Glyph.Check, t.green, size = IconSize.small, weight = IconStroke.bold)
                     BasicText(stringResource(R.string.setup_item_enabled), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
                 } else if (i == next) {
-                    BasicText(stringResource(needFix(n, link)), Modifier.padding(start = 8.dp).clip(CircleShape).background(t.solid)
-                        .padding(horizontal = 14.dp, vertical = 7.dp), style = TextStyle(color = t.onSolid, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+                    GoChip(stringResource(needFix(n, link)), Modifier.padding(start = 8.dp), IosType.subheadline)
                 }
             },
             onClick = if (actionable) ({ fix(n) }) else null)
@@ -345,6 +355,7 @@ private fun SetupCheckCard(state: dev.pocketagent.m0c.selfcheck.SetupCheckState,
     MainButton(
         stringResource(if (state.ended) R.string.setup_check_again else R.string.setup_check_run),
         enabled = !running,
+        icon = if (state.ended) Glyph.Retry else Glyph.Play,
     ) { run() }
 }
 
@@ -395,6 +406,7 @@ private fun FullCheckCard() {
     val running = phase == dev.pocketagent.selfcheck.SelfCheckState.Phase.Running
     MainButton(
         stringResource(if (running) R.string.setup_full_stop else if (ran) R.string.setup_check_again else R.string.setup_full_run),
+        icon = if (running) Glyph.Stop else if (ran) Glyph.Retry else Glyph.Play,
     ) { if (running) session.cancel() else session.start() }
 }
 
@@ -651,7 +663,10 @@ fun IssueNotice(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = M
             BasicText(stringResource(if (fixed) R.string.issue_fixed else when (need) {
                 Need.Network -> R.string.issue_network; Need.Accessibility -> R.string.issue_access; Need.Model -> R.string.issue_model; else -> R.string.issue_unlock }),
                 Modifier.weight(1f), style = TextStyle(color = ink, fontSize = IosType.subheadline, lineHeight = 18.sp))
-            if (!fixed) BasicText(stringResource(R.string.need_fix), Modifier.padding(start = Space.s), style = TextStyle(color = ink, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+            if (!fixed) {
+                BasicText(stringResource(R.string.need_fix), Modifier.padding(start = Space.s), style = TextStyle(color = ink, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+                GlyphIcon(Glyph.Chevron, ink, Modifier.padding(start = 2.dp), size = IconSize.small, weight = IconStroke.bold)
+            }
         }
     }
 }
@@ -729,7 +744,7 @@ fun Welcome(onDone: () -> Unit, openModel: () -> Unit) {
                 Box(Modifier.height(7.dp).width((7 + 11 * on).dp).clip(CircleShape).background(if (on > .5f) t.label else t.tertiaryLabel))
             }
         }
-        MainButton(stringResource(if (last) R.string.welcome_start else R.string.welcome_next), Modifier.padding(horizontal = Space.xxl).padding(bottom = Space.m)) {
+        MainButton(stringResource(if (last) R.string.welcome_start else R.string.welcome_next), Modifier.padding(horizontal = Space.xxl).padding(bottom = Space.m), icon = if (last) Glyph.Check else Glyph.Chevron) {
             if (last) onDone() else if (!pager.isScrollInProgress) scope.launch { pager.animateScrollToPage(pager.currentPage + 1, animationSpec = Physics.page()) } // P1-8: a double tap does not skip a page
         }
     }
