@@ -16,7 +16,7 @@ object DisplayReads {
     /**
      * When a real application window is already on the display with 0 accessibility elements (e.g. WeChat on a
      * virtual display), wait only a brief layout window on the first read before handing off to OCR fallback, and
-     * short-circuit almost immediately on subsequent reads for that same package.
+     * short-circuit almost immediately on subsequent reads of that same window.
      */
     const val EMPTY_TREE_FIRST_WAIT_MS: Long = 700L
     const val EMPTY_TREE_KNOWN_WAIT_MS: Long = 100L
@@ -31,12 +31,13 @@ object DisplayReads {
     }
 
     /**
-     * Maximum time to wait for accessibility nodes when a real app window is already present on the display with
-     * `elements.isEmpty()`. Unlike a genuinely empty display (cold start / transition, which keeps [fullCeilingMs]),
-     * a self-drawn app window like WeChat will stay at 0 elements for the whole 8 s ceiling on every single step.
+     * Early OCR is enabled for WeChat's measured empty virtual-display tree. Other packages and windowless
+     * transitions use the full layout grace period.
      */
-    fun emptyTreeCeilingMs(knownEmptyPkg: Boolean, fullCeilingMs: Long): Long =
-        minOf(fullCeilingMs, if (knownEmptyPkg) EMPTY_TREE_KNOWN_WAIT_MS else EMPTY_TREE_FIRST_WAIT_MS)
+    fun emptyTreeCeilingMs(pkg: String, knownEmptyWindow: Boolean, fullCeilingMs: Long): Long? =
+        if (pkg == "com.tencent.mm") {
+            minOf(fullCeilingMs, if (knownEmptyWindow) EMPTY_TREE_KNOWN_WAIT_MS else EMPTY_TREE_FIRST_WAIT_MS)
+        } else null
 
     /**
      * The action for an empty capture.

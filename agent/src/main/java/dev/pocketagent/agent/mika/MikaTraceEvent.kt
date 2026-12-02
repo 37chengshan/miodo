@@ -29,7 +29,10 @@ data class MikaTraceEvent(
     val error: String?,
     val httpAttempts: Int,
     val imageCount: Int = 0,
-)
+) {
+    /** Summary for logcat. Provider error details belong in the redacted trace. */
+    internal val errorKind: String? get() = error?.substringBefore(':')
+}
 
 /** One assistant tool call as the model emitted it. `argumentsJson` is raw model text, never re-encoded. */
 data class MikaToolCall(val id: String, val name: String, val argumentsJson: String)

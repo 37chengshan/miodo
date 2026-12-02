@@ -445,50 +445,32 @@ internal class MikaRun(
         )
     }
 
-    /**
-     * Live tool-call & thought handoff right when the model finishes responding (BEFORE the tool runs).
-     *
-     * `AgentLoop` defers `RunEvent.ModelReply` until after tool execution completes (so it can redact password fields),
-     * which previously caused `ToolOutcome.Running` and `ToolOutcome.Committed` to arrive 0.1 ms apart after the tool
-     * had already finished. Announcing each call here lets the UI show live Running tool rows immediately and stops the
-     * thinking timer as soon as the model hands off to action.
-     */
+    /** Stops this attempt's thinking timer and preserves the complete reasoning returned by the model. */
     fun onModelTurnCompleted(event: MikaTraceEvent) {
-        if (stopping.get() || event.error != null) return
-        val atMs = options.clock()
-        val bufferedEmpty = synchronized(thoughtBuffer) { thoughtBuffer.isEmpty() }
-        if (bufferedEmpty && !event.reasoning.isNullOrBlank()) {
-            publishReasoningPiece(event.reasoning)
-        }
-        closeThought(atMs)
-        event.toolCalls.forEach { tc ->
-            val callKey = tc.id.ifBlank { tc.name }
-            if (announcedToolCalls.add(callKey)) {
-                lastTool = "$callKey/${tc.name}"
-                publish(
-                    RunUiEvent.ToolCall(
-                        runId = options.runId,
-                        seq = nextSeq(),
-                        atMs = atMs,
-                        callId = callKey,
-                        name = tc.name,
-                        summary = summarise(tc.argumentsJson),
-                        outcome = ToolOutcome.Running,
-                    ),
-                )
-                if (!planShownRunning) {
-                    planShownRunning = true
-                    if (options.plan.isNotEmpty()) {
-                        publish(RunUiEvent.Step(options.runId, nextSeq(), atMs, 0, StepUiState.Current))
-                    }
-                }
-            }
+        if (event.runId == options.runId && !stopping.get()) {
+            closeThought(options.clock(), event.reasoning)
         }
     }
 
-    private fun closeThought(atMs: Long) {
-        val text = synchronized(thoughtBuffer) { thoughtBuffer.toString().also { thoughtBuffer.setLength(0) } }
+    private fun closeThought(atMs: Long, finalText: String? = null) {
+        val text = synchronized(thoughtBuffer) {
+            val complete = finalText?.takeIf { it.isNotBlank() } ?: thoughtBuffer.toString()
+            thoughtBuffer.setLength(0)
+            complete
+        }
         if (text.isNotEmpty()) publish(RunUiEvent.Thought(runId = options.runId, seq = nextSeq(), atMs = atMs, text = text, done = true))
+    }
+
+    private fun announceToolCall(callId: String, name: String, atMs: Long, summary: String = "") {
+        if (!announcedToolCalls.add(callId)) return
+        lastTool = "$callId/$name"
+        publish(RunUiEvent.ToolCall(options.runId, nextSeq(), atMs, callId, name, summary, ToolOutcome.Running))
+        if (!planShownRunning) {
+            planShownRunning = true
+            if (options.plan.isNotEmpty()) {
+                publish(RunUiEvent.Step(options.runId, nextSeq(), atMs, 0, StepUiState.Current))
+            }
+        }
     }
 
     private fun logTiming(line: String) {
@@ -810,6 +792,7 @@ internal class MikaRun(
             basePrompt = basePromptWithApps(missingTarget),
             knowledge = resolvedKnowledge,
             extraKnowledgePackages = listOfNotNull(options.pkg.takeIf { it.isNotBlank() }),
+            onToolStarted = { callId, name -> announceToolCall(callId, name, options.clock()) },
             skills = resolvedSkills,
             memory = options.memoryStore,
             verifier = resolvedVerifier,
@@ -1196,25 +1179,7 @@ internal class MikaRun(
                         )
                         e.tool?.let { name ->
                             val callKey = e.toolCallId ?: name
-                            lastTool = "$callKey/$name"
-                            // F5C item 4: the card pairs a result with its call by the call's id, so the running entry
-                            // is keyed by the model's own call id (`toolCallId`). Skip duplicate Running emission when
-                            // [onModelTurnCompleted] already announced this call before execution started.
-                            if (announcedToolCalls.add(callKey)) {
-                                publish(
-                                    RunUiEvent.ToolCall(
-                                        runId = options.runId, seq = nextSeq(), atMs = e.atMs,
-                                        callId = callKey, name = name,
-                                        summary = summarise(e.argsJson.orEmpty()), outcome = ToolOutcome.Running,
-                                    ),
-                                )
-                            }
-                            // Show step 0 as Current once execution starts, but NEVER tick any step Done until a
-                            // ToolResult confirms the action actually succeeded with real screen progress.
-                            if (!planShownRunning) {
-                                planShownRunning = true
-                                if (options.plan.isNotEmpty()) publish(RunUiEvent.Step(options.runId, nextSeq(), e.atMs, 0, StepUiState.Current))
-                            }
+                            announceToolCall(callKey, name, e.atMs, summarise(e.argsJson.orEmpty()))
                             val argsObj = runCatching { org.json.JSONObject(e.argsJson.orEmpty()) }.getOrNull()
                             val reason = argsObj?.optString("reason")?.takeIf { it.isNotBlank() }
                             val actionText = buildString {
@@ -1268,15 +1233,7 @@ internal class MikaRun(
                         }
                         // Ensure TaskRunProjection always has a Running slot for this callId (e.g. secondary/batch
                         // tool calls whose ModelReply carried only the primary call) so no real tool result is dropped.
-                        if (announcedToolCalls.add(callKey)) {
-                            publish(
-                                RunUiEvent.ToolCall(
-                                    runId = options.runId, seq = nextSeq(), atMs = e.atMs,
-                                    callId = callKey, name = e.tool,
-                                    summary = "", outcome = ToolOutcome.Running,
-                                ),
-                            )
-                        }
+                        announceToolCall(callKey, e.tool, e.atMs)
                         publish(
                             RunUiEvent.ToolCall(
                                 runId = options.runId, seq = nextSeq(), atMs = e.atMs,

@@ -1218,7 +1218,9 @@ internal class GateScreenPort(
         val at = record(key, alias, kind, ActionStatus.DISPATCHED, null, read.id)
         // The gate may refuse for any of its own reasons; the loop only ever sees a typed result.
         media.invalidateFrameCache()
-        val result: FlowResult = runCatching { engine.submit(request) }.getOrElse {
+        val result: FlowResult = runCatching {
+            engine.submit(request, retryingTap = kind == "tap_fallback")
+        }.getOrElse {
             synchronized(actions) { if (at < actions.size) actions.removeAt(at) }
             return null to refuse(alias, kind, "gate_error", read.id)
         }

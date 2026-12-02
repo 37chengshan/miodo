@@ -64,14 +64,15 @@ class DisplayReadsTest {
     }
 
     @Test
-    fun emptyTreeWindowShortCircuitsFastAndKnownEmptyPackageEvenFaster() {
+    fun weChatEmptyTreeWindowShortCircuitsFastAndKnownWindowEvenFaster() {
+        val weChat = "com.tencent.mm"
         assertEquals(
             DisplayReads.EMPTY_TREE_FIRST_WAIT_MS,
-            DisplayReads.emptyTreeCeilingMs(knownEmptyPkg = false, fullCeilingMs = 8_000L),
+            DisplayReads.emptyTreeCeilingMs(weChat, knownEmptyWindow = false, fullCeilingMs = 8_000L),
         )
         assertEquals(
             DisplayReads.EMPTY_TREE_KNOWN_WAIT_MS,
-            DisplayReads.emptyTreeCeilingMs(knownEmptyPkg = true, fullCeilingMs = 8_000L),
+            DisplayReads.emptyTreeCeilingMs(weChat, knownEmptyWindow = true, fullCeilingMs = 8_000L),
         )
         assertTrue(
             "first empty-tree wait must be <= 1s so OCR takes over rapidly",
@@ -84,7 +85,14 @@ class DisplayReadsTest {
         assertEquals(
             "never exceeds caller ceiling",
             50L,
-            DisplayReads.emptyTreeCeilingMs(knownEmptyPkg = true, fullCeilingMs = 50L),
+            DisplayReads.emptyTreeCeilingMs(weChat, knownEmptyWindow = true, fullCeilingMs = 50L),
         )
+    }
+
+    @Test
+    fun normalAppKeepsFullLayoutGraceEvenIfTheWindowWasEmptyBefore() {
+        val settings = "com.android.settings"
+        assertEquals(null, DisplayReads.emptyTreeCeilingMs(settings, knownEmptyWindow = false, fullCeilingMs = 8_000L))
+        assertEquals(null, DisplayReads.emptyTreeCeilingMs(settings, knownEmptyWindow = true, fullCeilingMs = 8_000L))
     }
 }

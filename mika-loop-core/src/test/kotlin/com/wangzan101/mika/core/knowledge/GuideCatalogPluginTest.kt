@@ -66,6 +66,19 @@ class GuideCatalogPluginTest {
         assertEquals(KnowledgeIndex.SKILL, v.info.kind)
     }
 
+    @Test fun hostKnowledgePreservesBundledBodiesAndSurvivesPluginComposition() {
+        val builtin = bundled.items.first { it.kind == KnowledgeIndex.APP }
+        val newRow = IndexEntry(kind = KnowledgeIndex.APP, name = "host-example", display = "Host example", description = "Example")
+        val extra = GuideCatalog.withExtraEntries(
+            bundled,
+            listOf(newRow, newRow.copy(name = builtin.name)),
+            mapOf("app:host-example" to "Host body", "app:${builtin.name}" to "Unexpected replacement"),
+        )
+        val composed = GuideCatalog.withPlugins(extra, FakePlugins(emptyList()))
+        assertEquals(bundled.fullText(builtin), composed.fullText(builtin))
+        assertTrue((composed.view("app:host-example") as GuideView.Found).content.endsWith("Host body"))
+    }
+
     @Test fun pluginSkillCannotReadOutsideItsFiles() {
         val c = catalog(feishu)
         val v = c.view("plugin:com.example.feishu/feishu", "settings.json") as GuideView.Failed

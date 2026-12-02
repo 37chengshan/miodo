@@ -11,6 +11,20 @@ class LaunchWaysTest {
     private val lines = mutableListOf<String>()
 
     @Test
+    fun mainDisplayRefusalSuppressesShellRelaunch() {
+        val lines = mutableListOf<String>()
+        val outcome = LaunchWays.run(
+            displayId = 9,
+            appOptions = { false },
+            shellAmStart = { throw AssertionError("do not relaunch onto the owner's display") },
+            mayTryShell = { false },
+            log = { lines += it },
+        )
+        assertFalse(outcome.launched)
+        assertEquals(listOf("way=app_options display=9 result=refused"), lines)
+    }
+
+    @Test
     fun theAppOptionsWayIsTriedFirstAndSuccessStopsThere() {
         var shells = 0
         val outcome = LaunchWays.run(

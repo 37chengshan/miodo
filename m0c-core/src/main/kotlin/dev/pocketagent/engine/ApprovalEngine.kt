@@ -152,7 +152,8 @@ class ApprovalEngine(
     fun latestStampForRun(): dev.pocketagent.contracts.ObservationStamp? =
         (rawObservationBackend as? dev.pocketagent.contracts.DisplayObservationBackend)?.currentStamp()
 
-    fun submit(request: ActionRequest): FlowResult {
+    /** A coordinate retry of a semantic click may only hit the same ordinary control. */
+    fun submit(request: ActionRequest, retryingTap: Boolean = false): FlowResult {
         require(request.observationGeneration >= 0) { "observationGeneration must be >= 0" }
         journal.record(
             taskId = taskId,
@@ -212,6 +213,9 @@ class ApprovalEngine(
             unknownAsSafe = mutations.unknownSemanticsAsSafe,
             anyHitLabelMakesSafe = mutations.anyHitLabelMakesSafe,
         )
+        if (retryingTap && (reason != SensitivityReason.NONE || !matchesTapRetryTarget(request, candidateTarget))) {
+            return reject(request.actionId, "target_identity_changed", approval = null)
+        }
         // A credential field is refused outright, before any approval exists to be granted.
         // There is deliberately no branch here that turns this into an approval request: the
         // owner's "yes" must not be able to make the agent type their password.
@@ -219,7 +223,7 @@ class ApprovalEngine(
             return reject(request.actionId, "sensitive_field", approval = null)
         }
         if (reason == SensitivityReason.NONE) {
-            return dispatchWithoutApproval(request, observation)
+            return dispatchWithoutApproval(request, observation, retryingTap)
         }
 
         // A system intent has no element: the whole reason it is sensitive is what it would do, not what is on
@@ -419,7 +423,18 @@ class ApprovalEngine(
             ),
         )
 
-    private fun dispatchWithoutApproval(request: ActionRequest, observation: Observation): FlowResult {
+    private fun matchesTapRetryTarget(request: ActionRequest, element: Element?): Boolean =
+        request.params is ActionParams.TapAt && element != null &&
+            element.visible && element.enabled && element.actionable &&
+            element.ref == request.target.ref && element.pkg == request.target.pkg &&
+            element.windowId == request.target.windowId && element.role == request.target.role &&
+            (element.label ?: element.value) == request.target.label
+
+    private fun dispatchWithoutApproval(
+        request: ActionRequest,
+        observation: Observation,
+        retryingTap: Boolean,
+    ): FlowResult {
         val captured = TaskOwnership(taskId, epoch)
         fun verifyNonSensitive(fresh: Observation): EnqueueRevalidation {
             if (stopBlocks()) {
@@ -449,9 +464,14 @@ class ApprovalEngine(
             // A system intent has no element to re-check, and that is not a gap: what could change under it is the
             // task's ownership of the screen, which the foreground check above already covers. The event it posts
             // is whatever the owner approved, and that was fixed when the card was shown.
-            if (!ObservationFacts.actsOnTheWindow(request.params) &&
-                ObservationFacts.observedTarget(request, fresh) == null
-            ) {
+            val freshTarget = ObservationFacts.observedTarget(request, fresh)
+            if (retryingTap && !matchesTapRetryTarget(request, freshTarget)) {
+                return EnqueueRevalidation.Cancel(
+                    ActionResult(ActionStatus.NOT_DISPATCHED, "target_identity_changed"),
+                    Stage.REJECTED,
+                )
+            }
+            if (!ObservationFacts.actsOnTheWindow(request.params) && freshTarget == null) {
                 return EnqueueRevalidation.Cancel(
                     ActionResult(ActionStatus.UNKNOWN, "target_unobservable_at_commit"),
                     Stage.NEEDS_RECONCILE,

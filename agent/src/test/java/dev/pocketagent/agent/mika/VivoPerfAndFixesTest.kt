@@ -361,6 +361,38 @@ class VivoPerfAndFixesTest {
     }
 
     @Test
+    fun jdCoordinateRetryRefusesNewControlOverAnUnchangedSearchBox() = runBlocking {
+        val pkg = "com.jingdong.app.mall"
+        val search = el("$pkg:id/search_box", "搜索商品", Bounds(100, 120, 980, 230), pkg = pkg)
+        val home = listOf(
+            search,
+            el("$pkg:id/home", "首页", Bounds(0, 2200, 216, 2380), pkg = pkg),
+            el("$pkg:id/cart", "购物车", Bounds(432, 2200, 648, 2380), pkg = pkg),
+        )
+        for (label in listOf("提交订单", "活动")) {
+            val world = TapWorld(obs(pkg, home), pkg) { _, w ->
+                val overlayingButton = el("$pkg:id/new_button", label, Bounds(350, 140, 500, 200), pkg = pkg)
+                w.current = obs(pkg, home + overlayingButton, gen = 2L)
+                ActionResult(ActionStatus.COMPLETED, "accessibility_click")
+            }
+            val port = GateScreenPort(
+                engine = world.engine,
+                displayId = display,
+                packageName = pkg,
+                runId = "run-jd-tap-retry-guard",
+                clock = { world.wall },
+                observe = { world.current },
+                latestStamp = { null },
+            )
+            port.snapshot()
+
+            assertTrue(port.tapXY(420, 175) is com.wangzan101.mika.core.uistate.ActionResult.Failed)
+            assertEquals(listOf(ActionParams.Tap), world.prepared.map { it.params })
+            assertTrue("A fallback must not request approval for the new control", world.approvals.isEmpty())
+        }
+    }
+
+    @Test
     fun sensitiveTapNeverFallsBackToCoordinateTapAt() = runBlocking {
         val pkg = "com.jingdong.app.mall"
         val screen = obs(
@@ -437,83 +469,104 @@ class VivoPerfAndFixesTest {
     }
 
     @Test
-    fun streamingThoughtsAndPreExecutionToolCallReachLedgerImmediately() {
+    fun completeThoughtAndOnlyTheSelectedToolReachLedgerBeforeExecution() = runBlocking {
+        val runId = "run-stream-ui"
         val pkg = "com.dianping.v1"
+        val launcher = "com.google.android.apps.nexuslauncher"
         val screen = obs(pkg, listOf(el("$pkg:id/search", "搜索", Bounds(40, 100, 900, 200), pkg = pkg)))
-        val world = TapWorld(screen, pkg) { _, _ -> ActionResult(ActionStatus.COMPLETED, "ok") }
+        val world = TapWorld(obs(launcher, listOf(el("dianping", "大众点评", Bounds(40, 100, 900, 200), pkg = launcher))), pkg) { _, _ ->
+            ActionResult(ActionStatus.COMPLETED, "ok")
+        }
         val ledger = TaskRunLedger()
         var nowMs = 1_000L
-        val dummyModel = object : ChatModel {
-            override val name: String = "deepseek-v4.1-flash-eco"
-            override val capabilities: Capabilities = MIKA_CAPABILITIES
-            override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
-                ModelReply(parts = listOf(Part.Text("done")), stopReason = StopReason.EndTurn, usage = null)
+        var called = false
+        var runningObserved = false
+        lateinit var run: MikaRun
+        val model = object : ChatModel {
+            override val name = "deepseek-v4.1-flash-eco"
+            override val capabilities = MIKA_CAPABILITIES
+
+            override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
+                if (called) {
+                    val launch = messages.flatMap { it.parts }.filterIsInstance<Part.ToolResult>()
+                        .first { it.callId == "tc_1" }
+                    assertFalse("Launch tool failed: ${launch.content}", launch.isError)
+                    return ModelReply(listOf(Part.Text("已打开大众点评。")), StopReason.EndTurn, null)
+                }
+                called = true
+                nowMs = 1_100L
+                run.publishReasoningPiece("先打开")
+                val streamed = requireNotNull(ledger.card(1L)).thoughts.single()
+                assertEquals("先打开", streamed.text)
+                assertFalse(streamed.done)
+
+                nowMs = 1_500L
+                val first = MikaToolCall("tc_1", "phone_launch_app", """{"package":"$pkg"}""")
+                val parallel = MikaToolCall("tc_2", "phone_type", """{"text":"private-test-value"}""")
+                run.onModelTurnCompleted(
+                    MikaTraceEvent(
+                        runId = runId,
+                        turn = 1,
+                        phase = "step",
+                        attempt = 1,
+                        model = name,
+                        firstTokenMs = 120L,
+                        durationMs = 400L,
+                        reasoning = "先打开大众点评搜索。",
+                        reply = null,
+                        toolCalls = listOf(first, parallel),
+                        callIds = listOf(first.id, parallel.id),
+                        usage = null,
+                        error = null,
+                        httpAttempts = 1,
+                    ),
+                )
+                assertTrue(requireNotNull(ledger.card(1L)).tools.isEmpty())
+                return ModelReply(
+                    listOf(first, parallel).map { Part.ToolCall(it.id, it.name, it.argumentsJson) },
+                    StopReason.ToolUse,
+                    null,
+                )
+            }
         }
-        val run = MikaRun(
+        run = MikaRun(
             options = MikaRun.Options(
-                runId = "run-stream-ui",
-                goal = "搜索附近美食",
-                app = "大众点评",
-                pkg = pkg,
+                runId = runId,
+                goal = "打开大众点评",
+                app = "",
+                pkg = "",
                 mode = "Auto",
                 displayId = display,
                 approvals = "",
                 taskRowId = 1L,
-                model = dummyModel,
+                model = model,
                 capabilities = MIKA_CAPABILITIES,
                 engine = world.engine,
                 observe = { world.current },
                 bindsTo = { true },
                 clock = { nowMs },
+                installedApps = listOf(pkg to "大众点评"),
+                launchApp = { launched, _ ->
+                    assertEquals(pkg, launched)
+                    val card = requireNotNull(ledger.card(1L))
+                    assertEquals("先打开大众点评搜索。", card.thoughts.single().text)
+                    assertTrue(card.thoughts.single().done)
+                    assertEquals(1, card.tools.size)
+                    val tool = card.tools.single()
+                    assertEquals("tc_1", tool.callId)
+                    assertEquals(ToolOutcome.Running, tool.outcome)
+                    assertEquals("", tool.summary)
+                    runningObserved = true
+                    world.current = screen.copy(generation = 2L)
+                    true
+                },
             ),
             ledger = ledger,
         )
-        ledger.publish(
-            dev.pocketagent.agent.runui.RunUiEvent.Started(
-                runId = "run-stream-ui",
-                seq = 0L,
-                atMs = nowMs,
-                taskRowId = 1L,
-                title = "搜索附近美食",
-                app = "大众点评",
-                plan = listOf("打开大众点评"),
-            ),
-        )
-
-        nowMs = 1_100L
-        run.publishReasoningPiece("先打开")
-        nowMs = 1_200L
-        run.publishReasoningPiece("大众点评搜索。")
-        val midCard = ledger.card(1L)!!
-        assertEquals(1, midCard.thoughts.size)
-        assertEquals("先打开大众点评搜索。", midCard.thoughts.single().text)
-        assertFalse("live thought remains open while streaming", midCard.thoughts.single().done)
-
-        nowMs = 1_500L
-        run.onModelTurnCompleted(
-            MikaTraceEvent(
-                runId = "run-stream-ui",
-                turn = 1,
-                phase = "step",
-                attempt = 1,
-                model = "deepseek-v4.1-flash-eco",
-                firstTokenMs = 120L,
-                durationMs = 400L,
-                reasoning = "先打开大众点评搜索。",
-                reply = null,
-                toolCalls = listOf(MikaToolCall("tc_1", "phone_launch_app", """{"packageName":"com.dianping.v1"}""")),
-                callIds = listOf("tc_1"),
-                usage = null,
-                error = null,
-                httpAttempts = 1,
-                imageCount = 0,
-            ),
-        )
-        val afterTurnCard = ledger.card(1L)!!
-        assertTrue("thought closes as soon as model hands off to tool", afterTurnCard.thoughts.single().done)
-        assertEquals(1, afterTurnCard.tools.size)
-        assertEquals("tc_1", afterTurnCard.tools.single().callId)
-        assertEquals("phone_launch_app", afterTurnCard.tools.single().name)
-        assertEquals(ToolOutcome.Running, afterTurnCard.tools.single().outcome)
+        run.runInline()
+        assertTrue("Launch must see a running tool row before it executes", runningObserved)
+        val card = requireNotNull(ledger.card(1L))
+        assertEquals(listOf("tc_1"), card.tools.map { it.callId })
+        assertEquals(ToolOutcome.Committed, card.tools.single().outcome)
     }
 }

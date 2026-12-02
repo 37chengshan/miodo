@@ -53,10 +53,13 @@ class MikaTraceErrorDetailTest {
         return trace to { file.readText() }
     }
 
-    private fun call(trace: ModelTrace, failure: LlmError) = runBlocking {
+    private fun call(trace: ModelTrace, failure: LlmError, onEvent: (MikaTraceEvent) -> Unit = {}) = runBlocking {
         val model = MikaChatModel(
             client = Failing(failure), name = "fake", caps = capabilities, streams = true,
-            onEvent = { trace.mika("call", it) },
+            onEvent = {
+                onEvent(it)
+                trace.mika("call", it)
+            },
         )
         runCatching {
             model.complete(
@@ -103,7 +106,9 @@ class MikaTraceErrorDetailTest {
         // A provider can echo a key back inside an error; the row must never carry it.
         val (trace, read) = traceFor()
         trace.redactCredential("synthetic-token-001")
-        call(trace, LlmError.Malformed("rejected Authorization: Bearer synthetic-token-001"))
+        call(trace, LlmError.Malformed("rejected Authorization: Bearer synthetic-token-001")) {
+            assertEquals("BadResponse", it.errorKind)
+        }
         val raw = read()
         assertFalse("the credential must not reach the trace: $raw", raw.contains("synthetic-token-001"))
         // `Authorization:` is itself a credential field, so the scrubber eats the label too; what must survive is

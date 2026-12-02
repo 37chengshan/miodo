@@ -196,6 +196,8 @@ class AgentLoop(
     private val stages: TaskStages? = null,
     /** Host-resolved target package names whose AppKnowledge should be injected at start even when text matching misses. */
     private val extraKnowledgePackages: List<String> = emptyList(),
+    /** Live UI notification for the call the loop selected, without its arguments. */
+    private val onToolStarted: (id: String, name: String) -> Unit = { _, _ -> },
 ) {
     init {
         require(maxSteps > 0) { "maxSteps must be positive" }
@@ -696,6 +698,7 @@ class AgentLoop(
                 stages.planIfNeeded(latestWords, intentJudge ?: model)
             }
             trace?.toolStarted(step, first.name, first.id, now())
+            onToolStarted(first.id, first.name)
             val args = parseArgs(first.argsJson)
 
             // 用户刚同意的那一步要单独做:批里的步不带同意,混进去会被关卡拦下,同意也可能被别的步用掉或作废

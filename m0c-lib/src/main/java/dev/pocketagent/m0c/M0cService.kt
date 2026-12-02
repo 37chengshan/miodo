@@ -42,6 +42,7 @@ import dev.pocketagent.engine.Mutations
 import dev.pocketagent.engine.ServiceFlight
 import dev.pocketagent.engine.TaskState
 import dev.pocketagent.m0c.display.ArmPolicy
+import dev.pocketagent.m0c.display.OemLaunchLanding
 import dev.pocketagent.journal.JsonlJournalStore
 import org.json.JSONArray
 import org.json.JSONObject
@@ -95,8 +96,6 @@ class M0cService : AccessibilityService() {
 
         const val LANDING_DEADLINE_MS = 8_000L
         private const val OEM_PROMPT_GRACE_MS = 10_000L
-        private const val PULL_BACK_RETRIES = 3
-        private const val PULL_BACK_RETRY_MS = 120L
 
         /** One read of the front window costs a dump; 250 ms turns eight of them into a patient wait. */
         const val LANDING_POLL_MS = 250L
@@ -2834,27 +2833,21 @@ class M0cService : AccessibilityService() {
         pkg: String,
     ): Landing {
         val deadline = System.currentTimeMillis() + LANDING_DEADLINE_MS
-        var sawMain = false
         while (System.currentTimeMillis() < deadline) {
             val roots = listRootTasks()
-            if (roots != null) {
-                if (roots.any { it.displayId == display && it.pkg == pkg }) return Landing.Visible
-                if (roots.any { it.displayId == MAIN_DISPLAY_ID && it.pkg == pkg }) {
-                    sawMain = true
-                }
-            }
-            if (frontPackageOnDisplay(display) == pkg) return Landing.Visible
+            if (roots?.any { it.displayId == display && it.pkg == pkg } == true) return Landing.Visible
+            if (launchForegroundPackage(display) == pkg) return Landing.Visible
+            if (launchForegroundPackage(MAIN_DISPLAY_ID) == pkg) return Landing.OnMain
             val dump = runCatching { transport.exec("dumpsys activity activities", 4_000) }.getOrNull()
             if (dump != null) {
                 val here = dev.pocketagent.m0c.display.MainScreenUse.frontOnMain(dump, display)
                 if (here == pkg) return Landing.Visible
                 val owner = dev.pocketagent.m0c.display.MainScreenUse.frontOnMain(dump, MAIN_DISPLAY_ID)
-                if (owner == pkg) sawMain = true
+                if (owner == pkg) return Landing.OnMain
             }
-            if (sawMain) return Landing.OnMain
             Thread.sleep(LANDING_POLL_MS)
         }
-        return if (sawMain) Landing.OnMain else Landing.Unknown
+        return Landing.Unknown
     }
 
     /**
@@ -2988,15 +2981,15 @@ class M0cService : AccessibilityService() {
      * V-04 / H17: the app's own `ActivityOptions.setLaunchDisplayId` attempt.
      *
      * The measured OriginOS failure was a background start that was refused here, or accepted and then landed the
-     * task on display 0. This method only asks the platform; the caller proves the landing
-     * ([waitForTaskOnDisplay]) and falls back to the lease shell before it reports a blocked launch. A throw is
-     * a refusal, not a crash: on most Android versions an app uid may not set another display at all.
+     * task on display 0. A successful start must be followed by proof of landing on the requested display.
      */
-    fun startActivityOnTaskDisplayFromApp(
+    fun launchOnTaskDisplayFromApp(
         pkg: String,
         activity: String,
         display: Int,
         cold: Boolean = false,
+        timeoutMs: Long = LANDING_DEADLINE_MS,
+        pullBackIfLandedOnMain: Boolean = false,
     ): Boolean {
         lastLaunchRefusal = null
         if (display == MAIN_DISPLAY_ID) {
@@ -3009,6 +3002,13 @@ class M0cService : AccessibilityService() {
             Log.w(TAG, "launch-app-options refused display=$display reason=no_lease")
             return false
         }
+        val initialRoots = listRootTasks()
+        val initialFront = launchForegroundPackage(MAIN_DISPLAY_ID)
+        if (pkg != packageName && initialFront == pkg) {
+            lastLaunchRefusal = LAUNCH_IN_USE_ON_MAIN
+            return false
+        }
+        val landing = OemLaunchLanding(packageName, pkg, initialFront, initialRoots)
         val intent = android.content.Intent(android.content.Intent.ACTION_MAIN)
             .setClassName(pkg, activity)
             .addFlags(
@@ -3019,120 +3019,84 @@ class M0cService : AccessibilityService() {
         val options = android.app.ActivityOptions.makeBasic().apply {
             setLaunchDisplayId(display)
         }
-        return runCatching {
-            startActivity(intent, options.toBundle())
-            Log.i(TAG, "launch-app-options display=$display pkg=$pkg accepted")
-            true
-        }.getOrElse { e ->
+        runCatching { startActivity(intent, options.toBundle()) }.getOrElse { e ->
             lastLaunchRefusal = "app_options_refused"
             Log.w(TAG, "launch-app-options display=$display pkg=$pkg refused ${e.javaClass.simpleName}")
-            false
+            return false
         }
+        Log.i(TAG, "launch-app-options display=$display pkg=$pkg accepted")
+        return waitForTaskOnDisplay(display, pkg, timeoutMs, pullBackIfLandedOnMain, landing)
     }
 
-    /**
-     * Checks whether [pkg] is currently the foreground app on the owner's main display before we launch it, so we can
-     * distinguish "owner was already using this app" from "our own launch got bounced to main by an OEM jump prompt".
-     */
-    fun isPackageFrontOnMain(pkg: String): Boolean {
-        if (pkg.isBlank() || pkg == packageName) return false
-        val front = frontPackageOnDisplay(MAIN_DISPLAY_ID)
-        if (front != null) return front == pkg
-        val display = taskDisplayId()
-        val transport = displayLeases[display]?.transport ?: return false
-        val ownerFront = runCatching { transport.exec("dumpsys activity activities", 4_000) }
-            .getOrNull()
-            ?.let { dev.pocketagent.m0c.display.MainScreenUse.frontOnMain(it, MAIN_DISPLAY_ID) }
-        return ownerFront == pkg
-    }
-
-    /** Brings Miodo back to the foreground on the owner's main display after pulling an escaped target back to VD. */
-    fun bringOwnAppToMainForeground(): Boolean {
-        val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return false
-        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        return runCatching {
-            val options = android.app.ActivityOptions.makeBasic().apply {
-                setLaunchDisplayId(MAIN_DISPLAY_ID)
+    /** Reads the focused window, including our own UI and the OEM prompt, without waiting for an app tree. */
+    private fun launchForegroundPackage(display: Int): String? = onMain {
+        windowsForDisplay(display)
+            .filter {
+                it.displayId == display && (display != MAIN_DISPLAY_ID || it.isFocused || it.isActive) &&
+                    (it.type == AccessibilityWindowInfo.TYPE_APPLICATION || it.type == AccessibilityWindowInfo.TYPE_SYSTEM)
             }
-            startActivity(intent, options.toBundle())
-            Log.i(TAG, "bring-own-to-main ok pkg=$packageName")
-            true
-        }.getOrElse { e ->
-            Log.w(TAG, "bring-own-to-main failed ${e.javaClass.simpleName}")
-            false
-        }
+            .maxByOrNull { it.layer }
+            ?.let { runCatching { it.root?.packageName?.toString() }.getOrNull() }
     }
 
-    /**
-     * Waits until the launched package has a root task on [display], or proves it is on the owner's screen.
-     *
-     * This is the landing proof for the app-options way. When [pullBackIfLandedOnMain] is true (the app was NOT on
-     * main before this launch, and OEM jump prompts/singleTask bounced our launch to display 0), it immediately pulls
-     * the task back onto [display] and restores Miodo to the main display instead of failing with `landed_on_main`.
-     */
-    fun waitForTaskOnDisplay(
+    private fun waitForTaskOnDisplay(
         display: Int,
         pkg: String,
-        timeoutMs: Long = LANDING_DEADLINE_MS,
-        pullBackIfLandedOnMain: Boolean = false,
+        timeoutMs: Long,
+        pullBackIfLandedOnMain: Boolean,
+        landing: OemLaunchLanding,
     ): Boolean {
-        if (display == MAIN_DISPLAY_ID) return false
-        var deadline = System.currentTimeMillis() + timeoutMs
-        var extendedForOemPrompt = false
-        while (System.currentTimeMillis() < deadline) {
+        var deadline = android.os.SystemClock.elapsedRealtime() + timeoutMs
+        var sawPrompt = false
+        do {
+            val mainFront = launchForegroundPackage(MAIN_DISPLAY_ID)
+            if (landing.observe(mainFront)) {
+                sawPrompt = true
+                deadline = maxOf(deadline, android.os.SystemClock.elapsedRealtime() + OEM_PROMPT_GRACE_MS)
+                Log.i(TAG, "launch-oem-prompt display=$display pkg=$pkg prompt=$mainFront")
+            }
             val roots = listRootTasks()
-            if (roots != null) {
-                if (roots.any { it.displayId == display && it.pkg == pkg }) return true
-                if (roots.any { it.displayId == MAIN_DISPLAY_ID && it.pkg == pkg }) {
-                    if (pullBackIfLandedOnMain) {
-                        escapedSingleTaskPackages.add(pkg)
-                        if (pullBackEscapedTask(display, pkg)) {
-                            bringOwnAppToMainForeground()
-                            lastLaunchRefusal = null
-                            Log.i(TAG, "launch landing display=$display pkg=$pkg result=pulled_back_from_main")
-                            return true
-                        }
-                    }
-                    lastLaunchRefusal = "landed_on_main"
-                    Log.w(TAG, "launch landing display=$display pkg=$pkg result=main")
+            if (roots?.any { it.displayId == display && it.pkg == pkg } == true ||
+                launchForegroundPackage(display) == pkg
+            ) return true
+
+            if (pkg != packageName && mainFront == pkg && roots != null) {
+                // Recheck current foreground after the task listing. An owner switch must win over a pending move.
+                val currentFront = launchForegroundPackage(MAIN_DISPLAY_ID)
+                landing.observe(currentFront)
+                val escaped = landing.escapedTask(currentFront, roots)
+                if (escaped == null) {
+                    lastLaunchRefusal = if (currentFront == pkg) LAUNCH_IN_USE_ON_MAIN else "main_foreground_changed"
                     return false
                 }
-            } else if (frontPackageOnDisplay(display) == pkg) {
-                return true
-            }
-            if (!extendedForOemPrompt) {
-                val mainFront = frontPackageOnDisplay(MAIN_DISPLAY_ID)
-                if (mainFront != null && isOemJumpPromptPackage(mainFront)) {
-                    extendedForOemPrompt = true
-                    deadline = maxOf(deadline, System.currentTimeMillis() + OEM_PROMPT_GRACE_MS)
-                    Log.i(TAG, "launch-oem-prompt display=$display pkg=$pkg prompt=$mainFront extendingWaitMs=$OEM_PROMPT_GRACE_MS")
+                if (pullBackIfLandedOnMain) {
+                    val move = moveTask(escaped.id, display) { currentRoots ->
+                        val front = launchForegroundPackage(MAIN_DISPLAY_ID)
+                        landing.observe(front)
+                        landing.escapedTask(front, currentRoots)?.id == escaped.id
+                    }
+                    if (move.ok) {
+                        Log.i(TAG, "launch landing display=$display pkg=$pkg result=pulled_back_from_main")
+                        return true
+                    }
+                    if (move.error == "main_foreground_changed") {
+                        lastLaunchRefusal = move.error
+                        return false
+                    }
                 }
+                lastLaunchRefusal = "landed_on_main"
+                return false
             }
             Thread.sleep(LANDING_POLL_MS)
-        }
-        val front = frontPackageOnDisplay(display)
-        if (front == pkg) return true
-        if (pullBackIfLandedOnMain) {
-            val roots = listRootTasks()
-            if (roots?.any { it.displayId == MAIN_DISPLAY_ID && it.pkg == pkg } == true) {
-                escapedSingleTaskPackages.add(pkg)
-                if (pullBackEscapedTask(display, pkg)) {
-                    bringOwnAppToMainForeground()
-                    lastLaunchRefusal = null
-                    Log.i(TAG, "launch landing display=$display pkg=$pkg result=pulled_back_from_main")
-                    return true
-                }
-            }
-        }
-        lastLaunchRefusal = if (front == null) "landing_unknown" else "landed_elsewhere"
-        Log.w(TAG, "launch landing display=$display pkg=$pkg result=missing front=$front")
+        } while (android.os.SystemClock.elapsedRealtime() < deadline)
+        lastLaunchRefusal = if (sawPrompt) "oem_prompt_unresolved" else "landing_unknown"
         return false
     }
 
-    private fun isOemJumpPromptPackage(pkg: String): Boolean =
-        pkg == "com.vivo.appfilter" ||
-            pkg == "com.vivo.permissioncontroller" ||
-            pkg == "com.android.permissioncontroller"
+    fun mayRetryTaskDisplayLaunch(): Boolean =
+        lastLaunchRefusal !in setOf(
+            LAUNCH_IN_USE_ON_MAIN, "landed_on_main", "oem_prompt_unresolved", "main_foreground_changed",
+        )
 
     /** The lease shell's `am start --display <id> -n <component>`, without the atms helper ahead of it. */
     fun launchOnTaskDisplayShell(
@@ -3140,7 +3104,6 @@ class M0cService : AccessibilityService() {
         activity: String,
         display: Int,
         expectedLeaseId: String? = null,
-        skipInUseOnMainCheck: Boolean = false,
         pullBackIfLandedOnMain: Boolean = true,
     ): Boolean = launchOnTaskDisplay(
         pkg = pkg,
@@ -3148,7 +3111,6 @@ class M0cService : AccessibilityService() {
         display = display,
         expectedLeaseId = expectedLeaseId,
         viaAtms = false,
-        skipInUseOnMainCheck = skipInUseOnMainCheck,
         pullBackIfLandedOnMain = pullBackIfLandedOnMain,
     )
 
@@ -3167,8 +3129,6 @@ class M0cService : AccessibilityService() {
         expectedLeaseId: String? = null,
         /** True keeps the old atms-helper-then-shell order; false runs the lease shell's `am start` directly. */
         viaAtms: Boolean = true,
-        /** True when the caller already verified [pkg] was NOT on main before our own earlier launch attempt. */
-        skipInUseOnMainCheck: Boolean = false,
         /** Whether an escaped landing on main should be pulled back to [display] automatically. */
         pullBackIfLandedOnMain: Boolean = true,
     ): Boolean {
@@ -3199,23 +3159,18 @@ class M0cService : AccessibilityService() {
         // The owner using this app in front of them is not a launch to interrupt (Mika inUseOnMainScreen).
         // Asked of the owner's display's focused window — a field that means what it says — rather than of the
         // order of a task list, which AOSP has printed both ways.
-        if (!skipInUseOnMainCheck) {
-            val ownerFront = runCatching { transport.exec("dumpsys activity activities", 8_000) }
-                .getOrNull()
-                ?.let { dev.pocketagent.m0c.display.MainScreenUse.frontOnMain(it, MAIN_DISPLAY_ID) }
-            // Our own package is always "in use" on main while the owner watches it (the self-check page, the chat); a
-            // launch of our own target/inbox into its own task on the virtual display does not take it away from them.
-            // vivo 11-29: the full self-check failed APP_LAUNCH with in_use_on_main for exactly this reason.
-            if (pkg != packageName && dev.pocketagent.m0c.display.MainScreenUse.judge(ownerFront, pkg) ==
-                dev.pocketagent.m0c.display.MainScreenUse.Verdict.IN_USE
-            ) {
-                lastLaunchRefusal = LAUNCH_IN_USE_ON_MAIN
-                Log.i(TAG, "launch-refused display=$display pkg=$pkg reason=in_use_on_main")
-                recorder.record("launch-refused", mapOf("display" to display, "reason" to "in_use_on_main"))
-                return false
-            }
+        val ownerFront = launchForegroundPackage(MAIN_DISPLAY_ID) ?: runCatching {
+            transport.exec("dumpsys activity activities", 8_000)
+        }.getOrNull()?.let { dev.pocketagent.m0c.display.MainScreenUse.frontOnMain(it, MAIN_DISPLAY_ID) }
+        if (pkg != packageName && dev.pocketagent.m0c.display.MainScreenUse.judge(ownerFront, pkg) ==
+            dev.pocketagent.m0c.display.MainScreenUse.Verdict.IN_USE
+        ) {
+            lastLaunchRefusal = LAUNCH_IN_USE_ON_MAIN
+            Log.i(TAG, "launch-refused display=$display pkg=$pkg reason=in_use_on_main")
+            recorder.record("launch-refused", mapOf("display" to display, "reason" to "in_use_on_main"))
+            return false
         }
-        if ((pkg in escapedSingleTaskPackages || skipInUseOnMainCheck) && pullBackIfLandedOnMain) {
+        if (pkg in escapedSingleTaskPackages && pullBackIfLandedOnMain) {
             val pulledExisting = runCatching {
                 val roots = listRootTasks() ?: return@runCatching false
                 val existing = dev.pocketagent.m0c.display.SingleTaskEscape.findTaskToPull(roots, pkg, display)
@@ -3223,7 +3178,6 @@ class M0cService : AccessibilityService() {
                 moveTask(existing.id, display).ok
             }.getOrDefault(false)
             if (pulledExisting) {
-                bringOwnAppToMainForeground()
                 Log.i(TAG, "launch display=$display via=pull-existing pkg=$pkg")
                 recorder.record("launch", mapOf("display" to display, "via" to "pull-existing"))
                 return true
@@ -3261,12 +3215,11 @@ class M0cService : AccessibilityService() {
                         Landing.OnMain -> {
                             escapedSingleTaskPackages.add(pkg)
                             if (pullBackIfLandedOnMain && pullBackEscapedTask(display, pkg)) {
-                                bringOwnAppToMainForeground()
                                 Log.i(TAG, "launch display=$display pulled back singleTask from main pkg=$pkg")
                                 recorder.record("launch", mapOf("display" to display, "via" to "atms", "landing" to "pulled_back"))
                                 return true
                             }
-                            lastLaunchRefusal = "landed_on_main"
+                            lastLaunchRefusal = if (pullBackIfLandedOnMain) "landed_on_main" else LAUNCH_IN_USE_ON_MAIN
                             Log.w(TAG, "launch display=$display atms landed on the owner's screen and pull-back failed")
                             recorder.record("launch-refused", mapOf("display" to display, "reason" to "landed_on_main"))
                             return false
@@ -3301,35 +3254,30 @@ class M0cService : AccessibilityService() {
             recorder.record("launch-refused", mapOf("display" to display, "reason" to "shell_refused"))
             return false
         }
-        if (pollLanding(transport, display, pkg) == Landing.OnMain) {
-            escapedSingleTaskPackages.add(pkg)
-            if (pullBackIfLandedOnMain && pullBackEscapedTask(display, pkg)) {
-                bringOwnAppToMainForeground()
-                Log.i(TAG, "launch display=$display shell launch pulled back singleTask from main pkg=$pkg")
-                return true
+        return when (pollLanding(transport, display, pkg)) {
+            Landing.Visible -> true
+            Landing.OnMain -> {
+                escapedSingleTaskPackages.add(pkg)
+                if (pullBackIfLandedOnMain && pullBackEscapedTask(display, pkg)) {
+                    Log.i(TAG, "launch display=$display shell launch pulled back singleTask from main pkg=$pkg")
+                    return true
+                }
+                lastLaunchRefusal = if (pullBackIfLandedOnMain) "landed_on_main" else LAUNCH_IN_USE_ON_MAIN
+                recorder.record("launch-refused", mapOf("display" to display, "reason" to "landed_on_main"))
+                false
             }
-            lastLaunchRefusal = "landed_on_main"
-            recorder.record("launch-refused", mapOf("display" to display, "reason" to "landed_on_main"))
-            return false
+            Landing.Unknown -> {
+                lastLaunchRefusal = "landing_unknown"
+                false
+            }
         }
-        return true
     }
 
     private fun pullBackEscapedTask(display: Int, pkg: String): Boolean {
-        for (attempt in 0 until PULL_BACK_RETRIES) {
-            val roots = listRootTasks()
-            if (roots != null) {
-                if (roots.any { it.displayId == display && it.pkg == pkg }) return true
-                val escaped = dev.pocketagent.m0c.display.SingleTaskEscape.findEscapedOnMain(roots, pkg, MAIN_DISPLAY_ID)
-                if (escaped != null && moveTask(escaped.id, display).ok) {
-                    return true
-                }
-            }
-            if (attempt < PULL_BACK_RETRIES - 1) {
-                Thread.sleep(PULL_BACK_RETRY_MS)
-            }
-        }
-        return false
+        val roots = listRootTasks() ?: return false
+        val escaped = dev.pocketagent.m0c.display.SingleTaskEscape.findEscapedOnMain(roots, pkg, MAIN_DISPLAY_ID)
+            ?: return false
+        return moveTask(escaped.id, display).ok
     }
 
     /** Resolves secondary/twin user profile id (e.g. vivo clone user 999) when [pkg] is installed there. */
@@ -3381,8 +3329,20 @@ class M0cService : AccessibilityService() {
             ?: displayLeases[taskDisplayId()]?.leaseId?.let { devicesByLease[it] }
             ?: taskDevice
 
-    fun moveTask(rootTaskId: Int, toDisplayId: Int): dev.pocketagent.m0c.display.TaskMove.MoveOutcome {
+    fun moveTask(rootTaskId: Int, toDisplayId: Int): dev.pocketagent.m0c.display.TaskMove.MoveOutcome =
+        moveTask(rootTaskId, toDisplayId, canMove = null)
+
+    private fun moveTask(
+        rootTaskId: Int,
+        toDisplayId: Int,
+        canMove: ((List<dev.pocketagent.m0c.display.TaskMove.RootTask>?) -> Boolean)?,
+    ): dev.pocketagent.m0c.display.TaskMove.MoveOutcome {
         val currentRoots = listRootTasks()
+        if (canMove?.invoke(currentRoots) == false) {
+            return dev.pocketagent.m0c.display.TaskMove.MoveOutcome(
+                rootTaskId, toDisplayId, refused = true, verified = false, error = "main_foreground_changed",
+            )
+        }
         if (toDisplayId == MAIN_DISPLAY_ID) {
             val targetTask = currentRoots?.firstOrNull { it.id == rootTaskId }
             if (targetTask?.pkg != null) {

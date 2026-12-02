@@ -324,21 +324,22 @@ class GuideCatalog private constructor(
             extraBodies: Map<String, String>,
         ): GuideCatalog {
             val existing = bundled.rows.mapTo(HashSet()) { it.kind to it.name }
-            val added = extraRows.filter { (it.kind to it.name) !in existing }
+            val added = extraRows.filter { existing.add(it.kind to it.name) }
             if (added.isEmpty()) return bundled
+            val addedKeys = added.mapTo(HashSet()) { "${it.kind}:${it.name}" }
             return GuideCatalog(
                 loader = bundled.loader,
                 rows = bundled.rows + added,
                 personal = bundled.personal,
                 rewrite = bundled.rewrite,
                 plugins = bundled.plugins,
-                extraBodies = bundled.extraBodies + extraBodies,
+                extraBodies = bundled.extraBodies + extraBodies.filterKeys { it in addedKeys },
             )
         }
 
         /** 只有内置目录 + 插件技能(测试或不带个人技能的场景)。 */
         fun withPlugins(bundled: GuideCatalog, plugins: PluginSkills): GuideCatalog =
-            GuideCatalog(bundled.loader, bundled.rows, null, { it }, plugins)
+            GuideCatalog(bundled.loader, bundled.rows, null, { it }, plugins, bundled.extraBodies)
 
         private fun info(e: IndexEntry) = GuideInfo(
             kind = e.kind, name = e.name, display = e.display, description = e.description,

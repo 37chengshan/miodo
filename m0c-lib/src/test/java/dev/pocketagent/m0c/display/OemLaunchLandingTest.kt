@@ -1,0 +1,59 @@
+package dev.pocketagent.m0c.display
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class OemLaunchLandingTest {
+    private val own = "dev.pocketagent.appui.proto"
+    private val target = "com.jingdong.app.mall"
+    private val prompt = "com.vivo.appfilter"
+    private val escaped = TaskMove.RootTask(81, 0, target)
+
+    @Test
+    fun newlyEscapedTaskCanBeMovedAfterVivoJumpPrompt() {
+        val landing = OemLaunchLanding(own, target, own, emptyList())
+        assertTrue(landing.observe(prompt))
+        assertFalse(landing.observe(prompt))
+        landing.observe(target)
+        assertEquals(escaped, landing.escapedTask(target, listOf(escaped)))
+    }
+
+    @Test
+    fun ownerSwitchToLauncherDuringPromptPreventsPullBack() {
+        val landing = OemLaunchLanding(own, target, own, emptyList())
+        landing.observe(prompt)
+        landing.observe("com.bbk.launcher2")
+        landing.observe(target)
+        assertNull(landing.escapedTask(target, listOf(escaped)))
+    }
+
+    @Test
+    fun taskThatDisappearsOrLosesForegroundBeforeMoveDoesNotQualify() {
+        val landing = OemLaunchLanding(own, target, own, emptyList())
+        landing.observe(prompt)
+        landing.observe(target)
+        assertEquals(escaped, landing.escapedTask(target, listOf(escaped)))
+        assertNull(landing.escapedTask(target, emptyList()))
+        assertNull(landing.escapedTask("com.bbk.launcher2", listOf(escaped)))
+    }
+
+    @Test
+    fun existingMainTaskAndUnverifiedLandingCannotBeMoved() {
+        val existing = OemLaunchLanding(own, target, own, listOf(escaped))
+        existing.observe(prompt)
+        existing.observe(target)
+        assertNull(existing.escapedTask(target, listOf(escaped)))
+
+        val noPrompt = OemLaunchLanding(own, target, own, emptyList())
+        noPrompt.observe(target)
+        assertNull(noPrompt.escapedTask(target, listOf(escaped)))
+
+        val unknownRoots = OemLaunchLanding(own, target, own, null)
+        unknownRoots.observe(prompt)
+        unknownRoots.observe(target)
+        assertNull(unknownRoots.escapedTask(target, listOf(escaped)))
+    }
+}

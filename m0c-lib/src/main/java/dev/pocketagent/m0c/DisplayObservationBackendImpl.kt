@@ -114,12 +114,7 @@ class DisplayObservationBackend(
     /** b16: the "this display is gone" line is worth saying once, not once per read. */
     @Volatile private var goneLogged = false
 
-    /**
-     * Packages already observed on this display with a real application window and 0 accessibility elements across
-     * the initial layout grace window (e.g. WeChat on virtual displays). Subsequent reads short-circuit in <=100ms
-     * so OCR fallback takes over immediately instead of stalling 8s on every openApp/peek/snapshot.
-     */
-    private val knownEmptyTreePackages = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var knownEmptyTreeWindowId: Int? = null
 
     override fun observe(taskId: String, epoch: Long): Observation {
         if (closed) return empty(taskId, epoch)
@@ -196,23 +191,24 @@ class DisplayObservationBackend(
         // and the run reported "I cannot read the screen" while the page was already up. The window set is
         // rebuilt during a display transition, so "no windows this instant" means "ask again", and only running
         // out of time means the display is really gone.
-        var emptyWindowSinceMs: Long? = null
-        var emptyWindowPkg: String? = null
+        var emptyWindowSinceMs = 0L
+        var emptyWindowId: Int? = null
+        var earlyOcrWindow: CapturedWindow? = null
         while ((captured.isEmpty() || captured.lastOrNull()?.elements.isNullOrEmpty()) &&
             System.currentTimeMillis() < deadline
         ) {
             val topWindow = captured.lastOrNull()
-            if (topWindow != null && topWindow.elements.isEmpty()) {
-                val nowMs = System.currentTimeMillis()
-                if (emptyWindowPkg != topWindow.pkg || emptyWindowSinceMs == null) {
-                    emptyWindowPkg = topWindow.pkg
-                    emptyWindowSinceMs = nowMs
-                }
-                val knownEmpty = topWindow.pkg in knownEmptyTreePackages
-                val limitMs = dev.pocketagent.m0c.display.DisplayReads.emptyTreeCeilingMs(knownEmpty, timeoutMillis)
-                val waitedMs = (nowMs - emptyWindowSinceMs).coerceAtLeast(0L)
-                if (waitedMs >= limitMs) {
-                    knownEmptyTreePackages.add(topWindow.pkg)
+            if (topWindow?.windowId != knownEmptyTreeWindowId) knownEmptyTreeWindowId = null
+            if (topWindow?.windowId != emptyWindowId) {
+                emptyWindowId = topWindow?.windowId
+                emptyWindowSinceMs = android.os.SystemClock.elapsedRealtime()
+            }
+            if (topWindow != null) {
+                val knownEmpty = topWindow.windowId == knownEmptyTreeWindowId
+                val limitMs = dev.pocketagent.m0c.display.DisplayReads.emptyTreeCeilingMs(topWindow.pkg, knownEmpty, timeoutMillis)
+                val waitedMs = android.os.SystemClock.elapsedRealtime() - emptyWindowSinceMs
+                if (limitMs != null && waitedMs >= limitMs) {
+                    earlyOcrWindow = topWindow
                     android.util.Log.i(
                         "M0C",
                         "vd-observe display=$displayId empty_tree_short_circuit pkg=${topWindow.pkg} " +
@@ -220,9 +216,6 @@ class DisplayObservationBackend(
                     )
                     break
                 }
-            } else {
-                emptyWindowSinceMs = null
-                emptyWindowPkg = null
             }
             // An empty capture has two causes with the same answer — ask again — and the device showed both:
             // the window set is being rebuilt, or a window is on the display but its `root` has not been handed
@@ -230,6 +223,7 @@ class DisplayObservationBackend(
             Thread.sleep(50)
             captured = service.tryCaptureAppWindowsOn(displayId)
         }
+        knownEmptyTreeWindowId = earlyOcrWindow?.windowId
         // No window at all *after waiting the whole ceiling* means the display is gone, is empty, or the lease
         // died — all "not observable". This is now the only way to reach it.
         //
@@ -296,7 +290,7 @@ class DisplayObservationBackend(
             )
         }
         val picked = dev.pocketagent.engine.ActiveWindowChoice.choose(facts)
-        val active = picked?.let { p -> captured.firstOrNull { it.windowId == p.windowId } }
+        val active = earlyOcrWindow ?: picked?.let { p -> captured.firstOrNull { it.windowId == p.windowId } }
         if (active == null) {
             stamp = null
             return empty(taskId, epoch)
@@ -310,11 +304,6 @@ class DisplayObservationBackend(
         // B1: what covers the page (the same app's tooltip or popup above it) is read with the page.
         val elements = (active.elements + dev.pocketagent.engine.ActiveWindowChoice.sameAppAbove(captured, active) { it.pkg }
             .flatMap { it.elements }).map { it.copy(displayId = displayId) }
-        if (elements.isNotEmpty()) {
-            knownEmptyTreePackages.remove(active.pkg)
-        } else {
-            knownEmptyTreePackages.add(active.pkg)
-        }
         android.util.Log.i(
             "M0C",
             "vd-observe display=$displayId chosen=${active.pkg}/${active.windowId} elements=${elements.size} " +

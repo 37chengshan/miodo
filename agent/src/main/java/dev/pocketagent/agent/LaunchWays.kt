@@ -46,10 +46,12 @@ object LaunchWays {
         displayId: Int,
         appOptions: () -> Boolean,
         shellAmStart: () -> Boolean,
+        mayTryShell: () -> Boolean = { true },
         log: (String) -> Unit,
     ): Outcome {
         val first = attempt(Way.AppOptions, displayId, appOptions, log)
         if (first.ok) return Outcome(true, listOf(first))
+        if (!mayTryShell()) return Outcome(false, listOf(first))
         val second = attempt(Way.ShellAmStart, displayId, shellAmStart, log)
         return Outcome(second.ok, listOf(first, second))
     }

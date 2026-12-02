@@ -4113,7 +4113,7 @@ class EngineSession(
                             "images=${event.imageCount} firstMs=${event.firstTokenMs ?: -1} ms=${event.durationMs} " +
                             "in=${event.usage?.inputTokens ?: 0} out=${event.usage?.outputTokens ?: 0} " +
                             "reasonTok=${event.usage?.reasoningTokens ?: 0} calls=${event.toolCalls.size} " +
-                            "err=${event.error ?: "none"}",
+                            "err=${event.errorKind ?: "none"}",
                     )
                     // U13 (12-02): a turn that calls a tool or fails has only narration ("I'll open it first"), not
                     // the run's answer. Leaving it in the chat put that sentence under the card for the whole run.
@@ -7679,34 +7679,26 @@ class EngineSession(
         cold: Boolean,
     ): Boolean {
         val policy = readMainDisplayFallbackPolicy()
-        val wasOnMainBeforeLaunch = pkg != context.packageName && service.isPackageFrontOnMain(pkg)
-        val allowPullBack = !wasOnMainBeforeLaunch && policy == MainDisplayFallbackPolicy.PullBackToVirtual
         val outcome = LaunchWays.run(
             displayId = display,
             appOptions = {
-                service.startActivityOnTaskDisplayFromApp(pkg, activity, display, cold) &&
-                    service.waitForTaskOnDisplay(
-                        display = display,
-                        pkg = pkg,
-                        timeoutMs = APP_OPTIONS_LANDING_MS,
-                        pullBackIfLandedOnMain = allowPullBack,
-                    )
+                service.launchOnTaskDisplayFromApp(
+                    pkg = pkg,
+                    activity = activity,
+                    display = display,
+                    cold = cold,
+                    timeoutMs = APP_OPTIONS_LANDING_MS,
+                    pullBackIfLandedOnMain = policy == MainDisplayFallbackPolicy.PullBackToVirtual,
+                )
             },
+            mayTryShell = service::mayRetryTaskDisplayLaunch,
             shellAmStart = {
-                // If our own appOptions launch bounced the app onto main (it was not on main before), do not
-                // misclassify it as owner-in-use; pull it back onto the virtual display or honour foreground policy.
                 service.launchOnTaskDisplayShell(
                     pkg = pkg,
                     activity = activity,
                     display = display,
-                    skipInUseOnMainCheck = !wasOnMainBeforeLaunch,
-                    pullBackIfLandedOnMain = allowPullBack,
-                ) &&
-                    service.waitForTaskOnDisplay(
-                        display = display,
-                        pkg = pkg,
-                        pullBackIfLandedOnMain = allowPullBack,
-                    )
+                    pullBackIfLandedOnMain = false,
+                )
             },
             log = { line -> Log.i("MiodoLaunch", line) },
         )
@@ -7714,7 +7706,7 @@ class EngineSession(
             "MiodoLaunch",
             "launch display=$display pkg=$pkg launched=${outcome.launched} " +
                 "way=${outcome.successfulWay?.wire ?: "none"} refusal=${service.launchRefusal() ?: "none"} " +
-                "policy=${policy.name} wasOnMain=$wasOnMainBeforeLaunch",
+                "policy=${policy.name}",
         )
         return outcome.launched
     }
@@ -7787,6 +7779,7 @@ class EngineSession(
                             }
                             refusal == "landed_on_main" &&
                                 activeEngine == EngineChoice.Mika &&
+                                expectedDisplay == null &&
                                 preferredRunMode() != RunMode.VirtualOnly &&
                                 readMainDisplayFallbackPolicy() == MainDisplayFallbackPolicy.ContinueInForeground -> {
                                 Log.i(
@@ -7820,20 +7813,16 @@ class EngineSession(
                     LaunchAttempt.Refused(p.pkg, LaunchAttempt.Cause.DISPLAY_UNRESOLVED, decision.reason.name)
                 }
             }
-            if (confirm) {
+            if (confirm && attempt is LaunchAttempt.Launched) {
                 // Event/state-driven front check instead of fixed 600ms sleep: exit as soon as target is front.
                 val deadlineMs = System.currentTimeMillis() + 600L
-                var front = runCatching { engine()?.frontPackageOnDisplay(display) }.getOrNull()
+                var front = runCatching { engine()?.frontPackageOnDisplay(attempt.displayId) }.getOrNull()
                 while (front != p.pkg && System.currentTimeMillis() < deadlineMs) {
                     val remaining = (deadlineMs - System.currentTimeMillis()).coerceAtLeast(1L)
                     Thread.sleep(minOf(40L, remaining))
-                    front = runCatching { engine()?.frontPackageOnDisplay(display) }.getOrNull()
+                    front = runCatching { engine()?.frontPackageOnDisplay(attempt.displayId) }.getOrNull()
                 }
-                if (attempt is LaunchAttempt.Launched && front != null) {
-                    attempt.copy(verified = front == p.pkg)
-                } else {
-                    attempt
-                }
+                attempt.copy(verified = front == p.pkg)
             } else {
                 attempt
             }
