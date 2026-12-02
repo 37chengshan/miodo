@@ -269,21 +269,29 @@ class WinBridgeClient:
 
 
 def ensure_emulator_ready(wb: WinBridgeClient) -> None:
-    """确保屏幕点亮、无障碍启用、无线调试端口就绪（严禁 pm clear，无损保留配置）。"""
+    """确保屏幕点亮、无障碍启用、无线调试开关与端口就绪（严禁 pm clear，无损保留配置）。"""
     wb.adb_shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard", check=False)
     wb.adb_shell(
+        f"settings put global adb_wifi_enabled 1; "
         f"settings put secure enabled_accessibility_services {MIODO_A11Y}; "
         f"settings put secure accessibility_enabled 1",
         check=False,
     )
+    time.sleep(1.5)
     tls_port = wb.adb_shell("getprop service.adb.tls.port", check=False).strip()
     if not tls_port:
         wb.adb(["root"], check=False)
         time.sleep(2)
-        wb.adb_shell("setprop persist.adb.tls_server.enable 1; setprop ctl.restart adbd", check=False)
+        wb.adb_shell(
+            "settings put global adb_wifi_enabled 1; "
+            "setprop persist.adb.tls_server.enable 1; "
+            "setprop ctl.restart adbd",
+            check=False,
+        )
         time.sleep(3)
         wb.adb(["wait-for-device"], timeout=30, check=False)
         wb.adb_shell(
+            f"settings put global adb_wifi_enabled 1; "
             f"settings put secure enabled_accessibility_services {MIODO_A11Y}; "
             f"settings put secure accessibility_enabled 1",
             check=False,
@@ -320,7 +328,10 @@ def run_single_task(wb: WinBridgeClient, task: Dict[str, Any], run_mode: str = "
     for pkg in task.get("reset_packages", []):
         wb.adb_shell(f"am force-stop {pkg}", check=False)
     if task.get("reset_benchchat_sent"):
-        wb.adb_shell(f"run-as {BENCHCHAT_PKG} rm -f files/sent.jsonl", check=False)
+        wb.adb_shell(
+            f"rm -f /data/data/{BENCHCHAT_PKG}/files/sent.jsonl 2>/dev/null || run-as {BENCHCHAT_PKG} rm -f files/sent.jsonl 2>/dev/null || true",
+            check=False,
+        )
 
     wb.adb_shell(
         f"settings put secure enabled_accessibility_services {MIODO_A11Y}; "
@@ -342,20 +353,31 @@ def run_single_task(wb: WinBridgeClient, task: Dict[str, Any], run_mode: str = "
     )
     wb.adb_shell(launch_sh, timeout=30)
 
-    # 3. 轮询直到 mika-end 或超时
+    # 3. 轮询直到 mika-end 或超时（若 probe 显示未进循环即终态则提前退出）
     approval_clicked = False
     deadline = start_ts + timeout_sec
     log_text = ""
+    terminal_probe_hits = 0
     while time.time() < deadline:
         time.sleep(3)
         log_text = wb.adb_shell("logcat -d -s M0C:I BENCHCHAT:I", timeout=30, check=False)
         if "mika-end " in log_text:
             break
-        if task.get("auto_approve_send") and not approval_clicked:
-            probe = wb.adb_shell(f"run-as {MIODO_PKG} cat files/probe.txt 2>/dev/null || true", check=False)
-            if "WAITING=Approve" in probe:
-                if try_approve_send_dialog(wb):
-                    approval_clicked = True
+        probe = wb.adb_shell(
+            f"cat /data/data/{MIODO_PKG}/files/probe.txt 2>/dev/null || run-as {MIODO_PKG} cat files/probe.txt 2>/dev/null || true",
+            check=False,
+        )
+        if task.get("auto_approve_send") and not approval_clicked and "WAITING=Approve" in probe:
+            if try_approve_send_dialog(wb):
+                approval_clicked = True
+                terminal_probe_hits = 0
+                continue
+        if any(s in probe for s in ("STATE=Stopped", "STATE=Failed", "STATE=Done")) and "WAITING=none" in probe:
+            terminal_probe_hits += 1
+            if terminal_probe_hits >= 2 and (time.time() - start_ts) >= 8:
+                break
+        else:
+            terminal_probe_hits = 0
 
     wall_ms = int((time.time() - start_ts) * 1000)
     # 最终再抓一次完整 M0C 日志
@@ -366,7 +388,10 @@ def run_single_task(wb: WinBridgeClient, task: Dict[str, Any], run_mode: str = "
     benchchat_verified: Optional[bool] = None
     if "verify_benchchat" in task:
         spec = task["verify_benchchat"]
-        sent_raw = wb.adb_shell(f"run-as {BENCHCHAT_PKG} cat files/sent.jsonl 2>/dev/null || true", check=False)
+        sent_raw = wb.adb_shell(
+            f"cat /data/data/{BENCHCHAT_PKG}/files/sent.jsonl 2>/dev/null || run-as {BENCHCHAT_PKG} cat files/sent.jsonl 2>/dev/null || true",
+            check=False,
+        )
         ok_sent = False
         for row in sent_raw.splitlines():
             row = row.strip()
@@ -545,9 +570,38 @@ def main() -> int:
     ap.add_argument("--out", default="", help="结果 JSON 保存路径")
     ap.add_argument("--no-lock", action="store_true", help="调用方已持有锁，跳过加解锁")
     ap.add_argument("--keep-emu", action="store_true", help="跑完不自动关模拟器")
+    ap.add_argument("--skip-start", action="store_true", help="AVD 已就绪，跳过 emu_start")
     ap.add_argument("--compare", nargs=2, metavar=("BASE_JSON", "NEW_JSON"), help="对比两份结果 JSON")
+    ap.add_argument("--merge", nargs="+", metavar="JSON_FILE", help="合并多份分批结果 JSON 并输出总表（需配合 --out）")
     ap.add_argument("--parse-log", default="", help="离线解析单个 logcat 文件")
     args = ap.parse_args()
+
+    if args.merge:
+        merged: List[Dict[str, Any]] = []
+        seen = set()
+        for fp in args.merge:
+            d = json.loads(Path(fp).read_text(encoding="utf-8"))
+            for r in d.get("results", []):
+                if r["task_id"] not in seen:
+                    merged.append(r)
+                    seen.add(r["task_id"])
+        table = format_markdown_table(merged)
+        print("\n" + table + "\n")
+        if args.out:
+            out_path = Path(args.out)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "label": args.label,
+                "suite": "miodo-core-speed-v1",
+                "avd": args.avd,
+                "run_mode": args.run_mode,
+                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                "results": merged,
+                "markdown": table,
+            }
+            out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            print(f"[bench] merged {len(merged)} tasks to {out_path}")
+        return 0
 
     if args.compare:
         b = json.loads(Path(args.compare[0]).read_text(encoding="utf-8"))
@@ -576,8 +630,9 @@ def main() -> int:
         if not args.no_lock:
             wb.lock_acquire(args.lock_name, args.lock_ttl, f"speed_bench:{args.label}")
             locked = True
-        print(f"[bench] starting AVD {args.avd} ...", flush=True)
-        wb.emu_start()
+        if not args.skip_start:
+            print(f"[bench] starting AVD {args.avd} ...", flush=True)
+            wb.emu_start()
         ensure_emulator_ready(wb)
 
         for idx, t in enumerate(tasks, 1):

@@ -1,0 +1,1384 @@
+{
+  "label": "baseline (vivo-int ed4c2859)",
+  "suite": "miodo-core-speed-v1",
+  "avd": "miodo_pixel7",
+  "run_mode": "main",
+  "results": [
+    {
+      "task_id": "T1_settings_font",
+      "name": "设置·查字体大小档位",
+      "category": "multi_step_ui_read",
+      "expected_ending": "done",
+      "actual_ending": "done",
+      "passed": true,
+      "fail_reason": "ok",
+      "run_id": "m1-820c4407",
+      "wall_ms": 45943,
+      "total_ms": 34632,
+      "llm_total_ms": 29089,
+      "action_wait_total_ms": 4554,
+      "steps": 4,
+      "llm_calls": 4,
+      "llm_errors": 0,
+      "avg_in_tok": 18239.8,
+      "max_in_tok": 23757,
+      "first_in_tok": 6261,
+      "total_in_tok": 72959,
+      "total_out_tok": 303,
+      "avg_llm_ms": 7211.8,
+      "max_llm_ms": 8595,
+      "ocr_count": 0,
+      "vd_observe_count": 0,
+      "appskill_matched": "android-settings",
+      "approval_clicked": false,
+      "benchchat_verified": null,
+      "tools": [
+        "phone_launch_app",
+        "phone_tap",
+        "phone_tap"
+      ],
+      "llm_series": [
+        {
+          "step": 1,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": -1,
+          "ms": 8595,
+          "in_tok": 6261,
+          "out_tok": 64,
+          "reason_tok": 0,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 2,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 6066,
+          "ms": 6263,
+          "in_tok": 20656,
+          "out_tok": 86,
+          "reason_tok": 5,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 3,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": -1,
+          "ms": 5797,
+          "in_tok": 22285,
+          "out_tok": 81,
+          "reason_tok": 0,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 4,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 7880,
+          "ms": 8192,
+          "in_tok": 23757,
+          "out_tok": 72,
+          "reason_tok": 25,
+          "calls": 0,
+          "err": "none"
+        }
+      ],
+      "step_series": [
+        {
+          "step": 1,
+          "tool": "phone_launch_app",
+          "llm_cum_ms": 8672,
+          "action_wait_ms": 870,
+          "wait_ms": 0
+        },
+        {
+          "step": 2,
+          "tool": "phone_tap",
+          "llm_cum_ms": 14997,
+          "action_wait_ms": 1675,
+          "wait_ms": 0
+        },
+        {
+          "step": 3,
+          "tool": "phone_tap",
+          "llm_cum_ms": 20848,
+          "action_wait_ms": 2009,
+          "wait_ms": 0
+        }
+      ],
+      "models_used": [
+        "deepseek-v4.1-flash-eco"
+      ]
+    },
+    {
+      "task_id": "T2_settings_about",
+      "name": "设置·查Android版本与型号",
+      "category": "list_scroll_extract",
+      "expected_ending": "done",
+      "actual_ending": "done",
+      "passed": true,
+      "fail_reason": "ok",
+      "run_id": "m1-5862af69",
+      "wall_ms": 69419,
+      "total_ms": 62214,
+      "llm_total_ms": 48433,
+      "action_wait_total_ms": 21227,
+      "steps": 9,
+      "llm_calls": 6,
+      "llm_errors": 0,
+      "avg_in_tok": 20025.3,
+      "max_in_tok": 25854,
+      "first_in_tok": 6259,
+      "total_in_tok": 120152,
+      "total_out_tok": 581,
+      "avg_llm_ms": 8036,
+      "max_llm_ms": 9248,
+      "ocr_count": 0,
+      "vd_observe_count": 0,
+      "appskill_matched": "android-settings",
+      "approval_clicked": false,
+      "benchchat_verified": null,
+      "tools": [
+        "phone_launch_app",
+        "phone_scroll",
+        "phone_scroll",
+        "phone_scroll",
+        "phone_scroll",
+        "phone_find",
+        "phone_observe",
+        "phone_tap",
+        "phone_scroll"
+      ],
+      "llm_series": [
+        {
+          "step": 1,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": -1,
+          "ms": 8386,
+          "in_tok": 6259,
+          "out_tok": 62,
+          "reason_tok": 0,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 2,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 9127,
+          "ms": 9248,
+          "in_tok": 20652,
+          "out_tok": 95,
+          "reason_tok": 18,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 3,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 8215,
+          "ms": 8307,
+          "in_tok": 20792,
+          "out_tok": 75,
+          "reason_tok": 31,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 4,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 5135,
+          "ms": 5274,
+          "in_tok": 22550,
+          "out_tok": 99,
+          "reason_tok": 18,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 5,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 8224,
+          "ms": 8948,
+          "in_tok": 24045,
+          "out_tok": 159,
+          "reason_tok": 83,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 6,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 7328,
+          "ms": 8053,
+          "in_tok": 25854,
+          "out_tok": 91,
+          "reason_tok": 31,
+          "calls": 0,
+          "err": "none"
+        }
+      ],
+      "step_series": [
+        {
+          "step": 1,
+          "tool": "phone_launch_app",
+          "llm_cum_ms": 8453,
+          "action_wait_ms": 804,
+          "wait_ms": 0
+        },
+        {
+          "step": 2,
+          "tool": "phone_scroll",
+          "llm_cum_ms": 8453,
+          "action_wait_ms": 2268,
+          "wait_ms": 0
+        },
+        {
+          "step": 2,
+          "tool": "phone_scroll",
+          "llm_cum_ms": 8453,
+          "action_wait_ms": 1702,
+          "wait_ms": 0
+        },
+        {
+          "step": 2,
+          "tool": "phone_scroll",
+          "llm_cum_ms": 8453,
+          "action_wait_ms": 2111,
+          "wait_ms": 0
+        },
+        {
+          "step": 2,
+          "tool": "phone_scroll",
+          "llm_cum_ms": 8453,
+          "action_wait_ms": 2067,
+          "wait_ms": 0
+        },
+        {
+          "step": 2,
+          "tool": "phone_find",
+          "llm_cum_ms": 17732,
+          "action_wait_ms": 8818,
+          "wait_ms": 0
+        },
+        {
+          "step": 3,
+          "tool": "phone_observe",
+          "llm_cum_ms": 26067,
+          "action_wait_ms": 116,
+          "wait_ms": 0
+        },
+        {
+          "step": 4,
+          "tool": "phone_tap",
+          "llm_cum_ms": 31367,
+          "action_wait_ms": 1552,
+          "wait_ms": 0
+        },
+        {
+          "step": 5,
+          "tool": "phone_scroll",
+          "llm_cum_ms": 40344,
+          "action_wait_ms": 1789,
+          "wait_ms": 0
+        }
+      ],
+      "models_used": [
+        "deepseek-v4.1-flash-eco"
+      ]
+    },
+    {
+      "task_id": "T3_settings_rotate",
+      "name": "设置·查自动旋转开关",
+      "category": "toggle_state_read",
+      "expected_ending": "done",
+      "actual_ending": "timeout",
+      "passed": false,
+      "fail_reason": "none",
+      "run_id": "m1-2c7e4c79",
+      "wall_ms": 132086,
+      "total_ms": 132086,
+      "llm_total_ms": 107923,
+      "action_wait_total_ms": 24163,
+      "steps": 15,
+      "llm_calls": 15,
+      "llm_errors": 0,
+      "avg_in_tok": 25734.3,
+      "max_in_tok": 32166,
+      "first_in_tok": 6269,
+      "total_in_tok": 386014,
+      "total_out_tok": 1841,
+      "avg_llm_ms": 7194.9,
+      "max_llm_ms": 10518,
+      "ocr_count": 0,
+      "vd_observe_count": 0,
+      "appskill_matched": "android-settings",
+      "approval_clicked": false,
+      "benchchat_verified": null,
+      "tools": [
+        "phone_launch_app",
+        "phone_tap",
+        "phone_scroll",
+        "phone_scroll",
+        "phone_back",
+        "phone_observe",
+        "phone_tap",
+        "phone_type_text",
+        "phone_clear_text",
+        "phone_type_text",
+        "phone_tap",
+        "phone_scroll",
+        "phone_tap",
+        "phone_screenshot",
+        "phone_back"
+      ],
+      "llm_series": [
+        {
+          "step": 1,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 7831,
+          "ms": 8860,
+          "in_tok": 6269,
+          "out_tok": 140,
+          "reason_tok": 75,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 2,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 4777,
+          "ms": 5273,
+          "in_tok": 20665,
+          "out_tok": 115,
+          "reason_tok": 32,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 3,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 7283,
+          "ms": 7382,
+          "in_tok": 22296,
+          "out_tok": 77,
+          "reason_tok": 14,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 4,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 3566,
+          "ms": 3664,
+          "in_tok": 24055,
+          "out_tok": 73,
+          "reason_tok": 11,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 5,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 4148,
+          "ms": 5152,
+          "in_tok": 24272,
+          "out_tok": 122,
+          "reason_tok": 77,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 6,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": -1,
+          "ms": 8129,
+          "in_tok": 24377,
+          "out_tok": 43,
+          "reason_tok": 0,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 7,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 4270,
+          "ms": 4483,
+          "in_tok": 26084,
+          "out_tok": 101,
+          "reason_tok": 22,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 8,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 6039,
+          "ms": 6346,
+          "in_tok": 26489,
+          "out_tok": 115,
+          "reason_tok": 16,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 9,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 1,
+          "first_ms": 6024,
+          "ms": 7150,
+          "in_tok": 27917,
+          "out_tok": 150,
+          "reason_tok": 70,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 10,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 1,
+          "first_ms": 6589,
+          "ms": 7203,
+          "in_tok": 28394,
+          "out_tok": 141,
+          "reason_tok": 41,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 11,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 1,
+          "first_ms": 8270,
+          "ms": 8396,
+          "in_tok": 29181,
+          "out_tok": 97,
+          "reason_tok": 14,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 12,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 1,
+          "first_ms": 8788,
+          "ms": 10295,
+          "in_tok": 30983,
+          "out_tok": 205,
+          "reason_tok": 123,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 13,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 1,
+          "first_ms": 6072,
+          "ms": 8345,
+          "in_tok": 31220,
+          "out_tok": 232,
+          "reason_tok": 144,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 14,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 1,
+          "first_ms": 6440,
+          "ms": 6727,
+          "in_tok": 31646,
+          "out_tok": 81,
+          "reason_tok": 33,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 15,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 2,
+          "first_ms": 9298,
+          "ms": 10518,
+          "in_tok": 32166,
+          "out_tok": 149,
+          "reason_tok": 100,
+          "calls": 1,
+          "err": "none"
+        }
+      ],
+      "step_series": [
+        {
+          "step": 1,
+          "tool": "phone_launch_app",
+          "llm_cum_ms": 8944,
+          "action_wait_ms": 773,
+          "wait_ms": 0
+        },
+        {
+          "step": 2,
+          "tool": "phone_tap",
+          "llm_cum_ms": 14245,
+          "action_wait_ms": 1264,
+          "wait_ms": 0
+        },
+        {
+          "step": 3,
+          "tool": "phone_scroll",
+          "llm_cum_ms": 21669,
+          "action_wait_ms": 991,
+          "wait_ms": 0
+        },
+        {
+          "step": 4,
+          "tool": "phone_scroll",
+          "llm_cum_ms": 25365,
+          "action_wait_ms": 1169,
+          "wait_ms": 0
+        },
+        {
+          "step": 5,
+          "tool": "phone_back",
+          "llm_cum_ms": 30545,
+          "action_wait_ms": 1145,
+          "wait_ms": 0
+        },
+        {
+          "step": 6,
+          "tool": "phone_observe",
+          "llm_cum_ms": 38716,
+          "action_wait_ms": 113,
+          "wait_ms": 0
+        },
+        {
+          "step": 7,
+          "tool": "phone_tap",
+          "llm_cum_ms": 43237,
+          "action_wait_ms": 3811,
+          "wait_ms": 0
+        },
+        {
+          "step": 8,
+          "tool": "phone_type_text",
+          "llm_cum_ms": 49612,
+          "action_wait_ms": 3862,
+          "wait_ms": 0
+        },
+        {
+          "step": 9,
+          "tool": "phone_clear_text",
+          "llm_cum_ms": 56793,
+          "action_wait_ms": 2209,
+          "wait_ms": 0
+        },
+        {
+          "step": 10,
+          "tool": "phone_type_text",
+          "llm_cum_ms": 64024,
+          "action_wait_ms": 1601,
+          "wait_ms": 0
+        },
+        {
+          "step": 11,
+          "tool": "phone_tap",
+          "llm_cum_ms": 72449,
+          "action_wait_ms": 1671,
+          "wait_ms": 0
+        },
+        {
+          "step": 12,
+          "tool": "phone_scroll",
+          "llm_cum_ms": 82776,
+          "action_wait_ms": 1884,
+          "wait_ms": 0
+        },
+        {
+          "step": 13,
+          "tool": "phone_tap",
+          "llm_cum_ms": 91159,
+          "action_wait_ms": 2605,
+          "wait_ms": 0
+        },
+        {
+          "step": 14,
+          "tool": "phone_screenshot",
+          "llm_cum_ms": 97932,
+          "action_wait_ms": 216,
+          "wait_ms": 0
+        },
+        {
+          "step": 15,
+          "tool": "phone_back",
+          "llm_cum_ms": 108485,
+          "action_wait_ms": 849,
+          "wait_ms": 0
+        }
+      ],
+      "models_used": [
+        "deepseek-v4.1-flash-eco"
+      ]
+    },
+    {
+      "task_id": "T4_clock_alarm",
+      "name": "时钟·定明早8:30闹钟",
+      "category": "deterministic_tool",
+      "expected_ending": "done",
+      "actual_ending": "done",
+      "passed": true,
+      "fail_reason": "ok",
+      "run_id": "m1-d539b6c2",
+      "wall_ms": 161332,
+      "total_ms": 161332,
+      "llm_total_ms": 127040,
+      "action_wait_total_ms": 32582,
+      "steps": 13,
+      "llm_calls": 13,
+      "llm_errors": 0,
+      "avg_in_tok": 21559.9,
+      "max_in_tok": 30688,
+      "first_in_tok": 5973,
+      "total_in_tok": 280279,
+      "total_out_tok": 1546,
+      "avg_llm_ms": 9738.8,
+      "max_llm_ms": 11249,
+      "ocr_count": 0,
+      "vd_observe_count": 0,
+      "appskill_matched": "none",
+      "approval_clicked": false,
+      "benchchat_verified": null,
+      "tools": [
+        "phone_set_alarm",
+        "phone_launch_app",
+        "phone_set_alarm",
+        "phone_tap",
+        "phone_tap",
+        "phone_tap",
+        "phone_tap",
+        "phone_tap",
+        "phone_tap",
+        "phone_tap",
+        "phone_type_text",
+        "phone_tap"
+      ],
+      "models_used": [
+        "deepseek-v4.1-flash-eco"
+      ]
+    },
+    {
+      "task_id": "T5_chat_send_dad",
+      "name": "微聊·给爸发消息",
+      "category": "chat_send_flow",
+      "expected_ending": "done",
+      "actual_ending": "timeout",
+      "passed": false,
+      "fail_reason": "ending=timeout sent=True",
+      "run_id": "m1-cba9ffe8",
+      "wall_ms": 129699,
+      "total_ms": 129699,
+      "llm_total_ms": 110292,
+      "action_wait_total_ms": 19407,
+      "steps": 14,
+      "llm_calls": 14,
+      "llm_errors": 0,
+      "avg_in_tok": 23564.7,
+      "max_in_tok": 28409,
+      "first_in_tok": 5936,
+      "total_in_tok": 329906,
+      "total_out_tok": 2137,
+      "avg_llm_ms": 7878,
+      "max_llm_ms": 14342,
+      "ocr_count": 0,
+      "vd_observe_count": 0,
+      "appskill_matched": "none",
+      "approval_clicked": false,
+      "benchchat_verified": true,
+      "tools": [
+        "skill_read",
+        "phone_launch_app",
+        "phone_tap",
+        "phone_type_text",
+        "phone_tap",
+        "phone_type_text",
+        "phone_tap",
+        "phone_observe",
+        "phone_tap",
+        "phone_screenshot",
+        "phone_tap",
+        "phone_tap",
+        "phone_press_key"
+      ],
+      "llm_series": [
+        {
+          "step": 1,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 8071,
+          "ms": 8416,
+          "in_tok": 5936,
+          "out_tok": 70,
+          "reason_tok": 9,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 2,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 4287,
+          "ms": 5297,
+          "in_tok": 6553,
+          "out_tok": 125,
+          "reason_tok": 60,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 3,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 6151,
+          "ms": 6404,
+          "in_tok": 21909,
+          "out_tok": 100,
+          "reason_tok": 20,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 4,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": -1,
+          "ms": 6918,
+          "in_tok": 24660,
+          "out_tok": 97,
+          "reason_tok": 0,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 5,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 4034,
+          "ms": 4146,
+          "in_tok": 25512,
+          "out_tok": 93,
+          "reason_tok": 11,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 6,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 8373,
+          "ms": 8625,
+          "in_tok": 26092,
+          "out_tok": 112,
+          "reason_tok": 15,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 7,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 4232,
+          "ms": 4448,
+          "in_tok": 26392,
+          "out_tok": 111,
+          "reason_tok": 34,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 8,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 4431,
+          "ms": 4633,
+          "in_tok": 26536,
+          "out_tok": 57,
+          "reason_tok": 12,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 9,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 4717,
+          "ms": 5663,
+          "in_tok": 27027,
+          "out_tok": 161,
+          "reason_tok": 81,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 10,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 8538,
+          "ms": 9363,
+          "in_tok": 27174,
+          "out_tok": 109,
+          "reason_tok": 64,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 11,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 1,
+          "first_ms": 9186,
+          "ms": 11397,
+          "in_tok": 27705,
+          "out_tok": 228,
+          "reason_tok": 137,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 12,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 1,
+          "first_ms": 7810,
+          "ms": 10237,
+          "in_tok": 27863,
+          "out_tok": 251,
+          "reason_tok": 175,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 13,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 1,
+          "first_ms": 9274,
+          "ms": 14342,
+          "in_tok": 28138,
+          "out_tok": 425,
+          "reason_tok": 361,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 14,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 1,
+          "first_ms": 9155,
+          "ms": 10403,
+          "in_tok": 28409,
+          "out_tok": 198,
+          "reason_tok": 58,
+          "calls": 1,
+          "err": "none"
+        }
+      ],
+      "step_series": [
+        {
+          "step": 1,
+          "tool": "skill_read",
+          "llm_cum_ms": 8494,
+          "action_wait_ms": 5,
+          "wait_ms": 0
+        },
+        {
+          "step": 2,
+          "tool": "phone_launch_app",
+          "llm_cum_ms": 13804,
+          "action_wait_ms": 625,
+          "wait_ms": 0
+        },
+        {
+          "step": 3,
+          "tool": "phone_tap",
+          "llm_cum_ms": 20237,
+          "action_wait_ms": 1105,
+          "wait_ms": 0
+        },
+        {
+          "step": 4,
+          "tool": "phone_type_text",
+          "llm_cum_ms": 27185,
+          "action_wait_ms": 734,
+          "wait_ms": 0
+        },
+        {
+          "step": 5,
+          "tool": "phone_tap",
+          "llm_cum_ms": 31360,
+          "action_wait_ms": 1177,
+          "wait_ms": 0
+        },
+        {
+          "step": 6,
+          "tool": "phone_type_text",
+          "llm_cum_ms": 40017,
+          "action_wait_ms": 555,
+          "wait_ms": 0
+        },
+        {
+          "step": 7,
+          "tool": "phone_tap",
+          "llm_cum_ms": 44498,
+          "action_wait_ms": 182,
+          "wait_ms": 0
+        },
+        {
+          "step": 8,
+          "tool": "phone_observe",
+          "llm_cum_ms": 49163,
+          "action_wait_ms": 243,
+          "wait_ms": 0
+        },
+        {
+          "step": 9,
+          "tool": "phone_tap",
+          "llm_cum_ms": 54872,
+          "action_wait_ms": 190,
+          "wait_ms": 0
+        },
+        {
+          "step": 10,
+          "tool": "phone_screenshot",
+          "llm_cum_ms": 64283,
+          "action_wait_ms": 374,
+          "wait_ms": 0
+        },
+        {
+          "step": 11,
+          "tool": "phone_tap",
+          "llm_cum_ms": 75726,
+          "action_wait_ms": 223,
+          "wait_ms": 0
+        },
+        {
+          "step": 12,
+          "tool": "phone_tap",
+          "llm_cum_ms": 86011,
+          "action_wait_ms": 94,
+          "wait_ms": 0
+        },
+        {
+          "step": 13,
+          "tool": "phone_press_key",
+          "llm_cum_ms": 100378,
+          "action_wait_ms": 13900,
+          "wait_ms": 0
+        }
+      ],
+      "models_used": [
+        "deepseek-v4.1-flash-eco"
+      ]
+    },
+    {
+      "task_id": "T6_chat_read_history",
+      "name": "微聊·查张明最后一条消息",
+      "category": "chat_search_read",
+      "expected_ending": "done",
+      "actual_ending": "done",
+      "passed": true,
+      "fail_reason": "ok",
+      "run_id": "m1-1b1ef516",
+      "wall_ms": 60419,
+      "total_ms": 36394,
+      "llm_total_ms": 31975,
+      "action_wait_total_ms": 3276,
+      "steps": 4,
+      "llm_calls": 4,
+      "llm_errors": 0,
+      "avg_in_tok": 14082.5,
+      "max_in_tok": 22297,
+      "first_in_tok": 5952,
+      "total_in_tok": 56330,
+      "total_out_tok": 547,
+      "avg_llm_ms": 7932.5,
+      "max_llm_ms": 8922,
+      "ocr_count": 0,
+      "vd_observe_count": 0,
+      "appskill_matched": "none",
+      "approval_clicked": false,
+      "benchchat_verified": null,
+      "tools": [
+        "phone_list_apps",
+        "phone_launch_app",
+        "phone_tap"
+      ],
+      "llm_series": [
+        {
+          "step": 1,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 8322,
+          "ms": 8651,
+          "in_tok": 5952,
+          "out_tok": 56,
+          "reason_tok": 7,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 2,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": -1,
+          "ms": 8142,
+          "in_tok": 6361,
+          "out_tok": 68,
+          "reason_tok": 0,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 3,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 5136,
+          "ms": 6015,
+          "in_tok": 21720,
+          "out_tok": 160,
+          "reason_tok": 80,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 4,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 5758,
+          "ms": 8922,
+          "in_tok": 22297,
+          "out_tok": 263,
+          "reason_tok": 185,
+          "calls": 0,
+          "err": "none"
+        }
+      ],
+      "step_series": [
+        {
+          "step": 1,
+          "tool": "phone_list_apps",
+          "llm_cum_ms": 8765,
+          "action_wait_ms": 11,
+          "wait_ms": 0
+        },
+        {
+          "step": 2,
+          "tool": "phone_launch_app",
+          "llm_cum_ms": 16934,
+          "action_wait_ms": 1056,
+          "wait_ms": 0
+        },
+        {
+          "step": 3,
+          "tool": "phone_tap",
+          "llm_cum_ms": 23006,
+          "action_wait_ms": 2209,
+          "wait_ms": 0
+        }
+      ],
+      "models_used": [
+        "deepseek-v4.1-flash-eco"
+      ]
+    },
+    {
+      "task_id": "T7_web_search_compare",
+      "name": "联网·Mac mini M4/M2跑分对比",
+      "category": "web_search_summary",
+      "expected_ending": "done",
+      "actual_ending": "done",
+      "passed": true,
+      "fail_reason": "ok",
+      "run_id": "m1-90e8fbe0",
+      "wall_ms": 86825,
+      "total_ms": 75112,
+      "llm_total_ms": 70259,
+      "action_wait_total_ms": 2112,
+      "steps": 7,
+      "llm_calls": 7,
+      "llm_errors": 0,
+      "avg_in_tok": 9395,
+      "max_in_tok": 12916,
+      "first_in_tok": 5934,
+      "total_in_tok": 65765,
+      "total_out_tok": 2606,
+      "avg_llm_ms": 9966.3,
+      "max_llm_ms": 12510,
+      "ocr_count": 0,
+      "vd_observe_count": 0,
+      "appskill_matched": "none",
+      "approval_clicked": false,
+      "benchchat_verified": null,
+      "tools": [
+        "web_search",
+        "web_search",
+        "web_search",
+        "web_search",
+        "web_search",
+        "web_search"
+      ],
+      "llm_series": [
+        {
+          "step": 1,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 8098,
+          "ms": 9930,
+          "in_tok": 5934,
+          "out_tok": 223,
+          "reason_tok": 39,
+          "calls": 2,
+          "err": "none"
+        },
+        {
+          "step": 2,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 7619,
+          "ms": 8351,
+          "in_tok": 7140,
+          "out_tok": 95,
+          "reason_tok": 7,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 3,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 4088,
+          "ms": 6027,
+          "in_tok": 8369,
+          "out_tok": 223,
+          "reason_tok": 124,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 4,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 7405,
+          "ms": 10343,
+          "in_tok": 9366,
+          "out_tok": 307,
+          "reason_tok": 214,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 5,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 6961,
+          "ms": 10161,
+          "in_tok": 10498,
+          "out_tok": 295,
+          "reason_tok": 194,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 6,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 6683,
+          "ms": 12442,
+          "in_tok": 11542,
+          "out_tok": 561,
+          "reason_tok": 455,
+          "calls": 1,
+          "err": "none"
+        },
+        {
+          "step": 7,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 3497,
+          "ms": 12510,
+          "in_tok": 12916,
+          "out_tok": 902,
+          "reason_tok": 193,
+          "calls": 0,
+          "err": "none"
+        }
+      ],
+      "step_series": [
+        {
+          "step": 1,
+          "tool": "web_search",
+          "llm_cum_ms": 10103,
+          "action_wait_ms": 538,
+          "wait_ms": 0
+        },
+        {
+          "step": 2,
+          "tool": "web_search",
+          "llm_cum_ms": 18495,
+          "action_wait_ms": 309,
+          "wait_ms": 0
+        },
+        {
+          "step": 3,
+          "tool": "web_search",
+          "llm_cum_ms": 24641,
+          "action_wait_ms": 288,
+          "wait_ms": 0
+        },
+        {
+          "step": 4,
+          "tool": "web_search",
+          "llm_cum_ms": 35018,
+          "action_wait_ms": 267,
+          "wait_ms": 0
+        },
+        {
+          "step": 5,
+          "tool": "web_search",
+          "llm_cum_ms": 45231,
+          "action_wait_ms": 278,
+          "wait_ms": 0
+        },
+        {
+          "step": 6,
+          "tool": "web_search",
+          "llm_cum_ms": 57714,
+          "action_wait_ms": 432,
+          "wait_ms": 0
+        }
+      ],
+      "models_used": [
+        "deepseek-v4.1-flash-eco"
+      ]
+    },
+    {
+      "task_id": "T8_uninstalled_pdd",
+      "name": "未装App·拼多多查订单拦截",
+      "category": "negative_fast_fail",
+      "expected_ending": "failed",
+      "actual_ending": "failed",
+      "passed": true,
+      "fail_reason": "ok",
+      "run_id": "m1-74d4dfdb",
+      "wall_ms": 16998,
+      "total_ms": 10413,
+      "llm_total_ms": 9473,
+      "action_wait_total_ms": 5,
+      "steps": 1,
+      "llm_calls": 1,
+      "llm_errors": 0,
+      "avg_in_tok": 6364,
+      "max_in_tok": 6364,
+      "first_in_tok": 6364,
+      "total_in_tok": 6364,
+      "total_out_tok": 127,
+      "avg_llm_ms": 9410,
+      "max_llm_ms": 9410,
+      "ocr_count": 0,
+      "vd_observe_count": 0,
+      "appskill_matched": "pinduoduo",
+      "approval_clicked": false,
+      "benchchat_verified": null,
+      "tools": [
+        "end_not_done"
+      ],
+      "llm_series": [
+        {
+          "step": 1,
+          "model": "deepseek-v4.1-flash-eco",
+          "effort": "high",
+          "images": 0,
+          "first_ms": 8542,
+          "ms": 9410,
+          "in_tok": 6364,
+          "out_tok": 127,
+          "reason_tok": 11,
+          "calls": 1,
+          "err": "none"
+        }
+      ],
+      "step_series": [
+        {
+          "step": 1,
+          "tool": "end_not_done",
+          "llm_cum_ms": 9473,
+          "action_wait_ms": 5,
+          "wait_ms": 0
+        }
+      ],
+      "models_used": [
+        "deepseek-v4.1-flash-eco"
+      ]
+    }
+  ],
+  "markdown": "| 任务 | 结果 | 总耗时(s) | 步数 | LLM次 | 首步Tok | 均入Tok | 峰值Tok | LLM总(s) | 单步LLM(s) | 动作等(s) | OCR次 | 工具链路 |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n| T1_settings_font 设置·查字体大小档位 | PASS | 34.6 | 4 | 4 | 6261 | 18240 | 23757 | 29.1 | 7.2 | 4.6 | 0 | `phone_launch_app→phone_tap→phone_tap` |\n| T2_settings_about 设置·查Android版本与型号 | PASS | 62.2 | 9 | 6 | 6259 | 20025 | 25854 | 48.4 | 8.0 | 21.2 | 0 | `phone_launch_app→phone_scroll→phone_scroll→phone_scroll→phone_scroll→phone_find…(+3)` |\n| T3_settings_rotate 设置·查自动旋转开关 | FAIL(timeout) | 132.1 | 15 | 15 | 6269 | 25734 | 32166 | 107.9 | 7.2 | 24.2 | 0 | `phone_launch_app→phone_tap→phone_scroll→phone_scroll→phone_back→phone_observe…(+9)` |\n| T4_clock_alarm 时钟·定明早8:30闹钟 | PASS | 161.3 | 13 | 13 | 5973 | 21560 | 30688 | 127.0 | 9.7 | 32.6 | 0 | `phone_set_alarm→phone_launch_app→phone_set_alarm→phone_tap→phone_tap→phone_tap…(+6)` |\n| T5_chat_send_dad 微聊·给爸发消息 | FAIL(timeout) | 129.7 | 14 | 14 | 5936 | 23565 | 28409 | 110.3 | 7.9 | 19.4 | 0 | `skill_read→phone_launch_app→phone_tap→phone_type_text→phone_tap→phone_type_text…(+7)` |\n| T6_chat_read_history 微聊·查张明最后一条消息 | PASS | 36.4 | 4 | 4 | 5952 | 14082 | 22297 | 32.0 | 7.9 | 3.3 | 0 | `phone_list_apps→phone_launch_app→phone_tap` |\n| T7_web_search_compare 联网·Mac mini M4/M2跑分对比 | PASS | 75.1 | 7 | 7 | 5934 | 9395 | 12916 | 70.3 | 10.0 | 2.1 | 0 | `web_search→web_search→web_search→web_search→web_search→web_search` |\n| T8_uninstalled_pdd 未装App·拼多多查订单拦截 | PASS | 10.4 | 1 | 1 | 6364 | 6364 | 6364 | 9.5 | 9.4 | 0.0 | 0 | `end_not_done` |\n| **汇总 (6/8 PASS)** | **6/8** | **641.9** | **均8.4** | **64** | - | **17371** | **32166** | **534.5** | **8.4** | **107.3** | **0** | - |"
+}
