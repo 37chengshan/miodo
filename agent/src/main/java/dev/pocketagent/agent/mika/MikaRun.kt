@@ -1350,7 +1350,8 @@ internal class MikaRun(
         )
     }
 
-    private fun answerOf(state: MikaTaskState): String? = (state as? MikaTaskState.Succeeded)?.answer
+    private fun answerOf(state: MikaTaskState): String? =
+        (state as? MikaTaskState.Succeeded)?.answer?.let(FinalAnswerSanitizer::sanitize)
 
     private fun reasonOf(state: MikaTaskState): String? = when (state) {
         is MikaTaskState.Failed -> state.reason
@@ -1507,7 +1508,10 @@ internal const val MIKA_BASE_PROMPT =
         "While the task needs another step, call exactly one tool. " +
         "When you have the answer, reply to the owner in plain text with no tool call — that reply is what " +
         "finishes the task and is shown as its result. Do not call end_not_done to report a finished task: " +
-        "it means the task could not be done."
+        "it means the task could not be done. " +
+        "In your final reply to the owner, speak only about the requested result and visible facts in natural language; " +
+        "never mention internal mechanics such as tool calls, tools, execution steps, step counts, internal tool names, " +
+        "or that calling tools/steps has ended."
 
 /**
  * D6/C1: the tool-facing screen port. The gated action path is the delegate's own V-28 `systemAction` — exactly one
