@@ -1,9 +1,13 @@
 package com.wangzan101.mika.core.agent
 
 import com.wangzan101.mika.core.assembly.toolDispatcher
+import com.wangzan101.mika.core.model.Capabilities
+import com.wangzan101.mika.core.model.ChatModel
+import com.wangzan101.mika.core.model.Message
 import com.wangzan101.mika.core.model.ModelReply
 import com.wangzan101.mika.core.model.Part
 import com.wangzan101.mika.core.model.StopReason
+import com.wangzan101.mika.core.model.ToolSpec
 import com.wangzan101.mika.core.tool.FakeScreen
 import com.wangzan101.mika.core.uistate.ScreenJson
 import com.wangzan101.mika.core.uistate.ScreenSnapshot
@@ -12,8 +16,6 @@ import com.wangzan101.mika.core.uistate.UiTreeJson
 import com.wangzan101.mika.core.uistate.UiTreeNode
 import com.wangzan101.mika.core.uistate.UiWindowTree
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
@@ -21,13 +23,59 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 速度与 Token 压缩（compactContext）核心回归单测。 */
+/** 速度、Token 压缩（compactContext）与按需工具加载（load_tool_guide）核心回归单测。 */
 class CompactContextSpeedTest {
 
     private var seq = 0
     private fun call(name: String, args: String = "{}") = Part.ToolCall("cc${++seq}", name, args)
     private fun tools(c: Part.ToolCall) = ModelReply(listOf(c), StopReason.ToolUse, null)
     private fun finish() = com.wangzan101.mika.core.testing.answerReply("done")
+
+    private fun uiEl(
+        ref: String,
+        role: String,
+        name: String,
+        bounds: List<Int>,
+        clickable: Boolean = false,
+        resourceId: String? = null,
+        hint: Boolean = false,
+    ) = UiElement(
+        ref = ref,
+        role = role,
+        name = name,
+        centerX = (bounds[0] + bounds[2]) / 2,
+        centerY = (bounds[1] + bounds[3]) / 2,
+        bounds = bounds,
+        resourceId = resourceId,
+        clickable = clickable,
+        editable = false,
+        scrollable = false,
+        hint = hint,
+    )
+
+    private class RecordingModel(vararg script: ModelReply) : ChatModel {
+        override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 128_000, reasoning = false)
+        private val queue = ArrayDeque(script.toList())
+        val systems = mutableListOf<String>()
+        val requests = mutableListOf<List<Message>>()
+        val toolDefs = mutableListOf<List<ToolSpec>>()
+
+        override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
+            systems += system
+            requests += messages
+            toolDefs += tools
+            return queue.removeFirst()
+        }
+    }
+
+    private fun screenWith(snap: ScreenSnapshot): FakeScreen = object : FakeScreen() {
+        override suspend fun snapshot(): ScreenSnapshot {
+            snapshots++
+            return snap.copy(snapshotId = "snap$snapshots")
+        }
+
+        override suspend fun peek(): ScreenSnapshot = snap.copy(snapshotId = "peek")
+    }
 
     @Test
     fun speedFlagsParseAndDescribeCompactContext() {
@@ -41,7 +89,7 @@ class CompactContextSpeedTest {
     @Test
     fun compactElementTablePacksMixedOptionalKeysIntoOneSlimTable() {
         val elems = (1..25).map { i ->
-            UiElement(
+            uiEl(
                 ref = "@e$i",
                 role = if (i % 2 == 0) "button" else "text",
                 name = "条目 $i 详情",
@@ -51,7 +99,7 @@ class CompactContextSpeedTest {
                 hint = i == 1,
             )
         }
-        val snap = ScreenSnapshot("p1", "com.demo", 1080, 2400, elems)
+        val snap = ScreenSnapshot("p1", "com.demo", elems, 1080, 2400)
         val rawObj = buildJsonObject {
             put("ok", true)
             put("snapshotId", "p1")
@@ -72,24 +120,27 @@ class CompactContextSpeedTest {
 
     @Test
     fun compactWindowsPrunesWrapperContainersAndKeepsInteractiveNodes() {
+        val b = listOf(0, 0, 999, 999)
         val deepTree = UiWindowTree(
             id = 1, type = "app", layer = 0, title = "Home", packageName = "com.demo", active = true, focused = true,
             nodes = listOf(
                 UiTreeNode(
                     role = "container",
+                    bounds = b,
                     children = listOf(
                         UiTreeNode(
                             role = "container",
+                            bounds = b,
                             children = listOf(
-                                UiTreeNode(role = "container"), // 纯空壳：应删掉
-                                UiTreeNode(role = "button", ref = "@e1", clickable = true),
+                                UiTreeNode(role = "container", bounds = b), // 纯空壳：应删掉
+                                UiTreeNode(role = "button", bounds = listOf(10, 10, 200, 100), ref = "@e1", clickable = true),
                             ),
                         ),
                     ),
                 ),
             ),
         )
-        val snap = ScreenSnapshot("p1", "com.demo", 1080, 2400, emptyList(), windows = listOf(deepTree))
+        val snap = ScreenSnapshot("p1", "com.demo", emptyList(), 1080, 2400, windows = listOf(deepTree))
         val full = UiTreeJson.windows(snap).toString()
         val compact = UiTreeJson.compactWindows(snap).toString()
         assertTrue("interactive node @e1 must remain: $compact", "\"@e1\"" in compact)
@@ -121,11 +172,11 @@ class CompactContextSpeedTest {
     @Test
     fun compactContextSlashesPromptAndRollingPrunesOldScreens() = runTest {
         val elems = (1..20).map { i ->
-            UiElement("@e$i", "button", "按钮 $i", listOf(20, i * 80, 900, i * 80 + 60), clickable = true)
+            uiEl("@e$i", "button", "按钮 $i", listOf(20, i * 80, 900, i * 80 + 60), clickable = true)
         }
-        val snap = ScreenSnapshot("p1", "com.demo", 1080, 2400, elems)
+        val snap = ScreenSnapshot("p1", "com.demo", elems, 1080, 2400)
 
-        val normalModel = FakeModel(
+        val normalModel = RecordingModel(
             tools(call("phone_launch_app", """{"package":"com.demo"}""")),
             tools(call("phone_observe")),
             tools(call("phone_observe")),
@@ -135,12 +186,12 @@ class CompactContextSpeedTest {
         )
         AgentLoop(
             normalModel,
-            toolDispatcher(FakeScreen(snap), inlineScreen = true, adaptiveVision = true, compactContext = false),
+            toolDispatcher(screenWith(snap), inlineScreen = true, adaptiveVision = true, compactContext = false),
             "BASE",
             flags = SpeedFlags(inlineScreen = true, adaptiveVision = true, tablesAtBirth = true, compactContext = false),
         ).run("查看 com.demo")
 
-        val compactModel = FakeModel(
+        val compactModel = RecordingModel(
             tools(call("phone_launch_app", """{"package":"com.demo"}""")),
             tools(call("phone_observe")),
             tools(call("phone_observe")),
@@ -150,7 +201,7 @@ class CompactContextSpeedTest {
         )
         AgentLoop(
             compactModel,
-            toolDispatcher(FakeScreen(snap), inlineScreen = true, adaptiveVision = true, compactContext = true),
+            toolDispatcher(screenWith(snap), inlineScreen = true, adaptiveVision = true, compactContext = true),
             "BASE",
             flags = SpeedFlags(inlineScreen = true, adaptiveVision = true, tablesAtBirth = true, compactContext = true),
         ).run("查看 com.demo")
@@ -162,11 +213,11 @@ class CompactContextSpeedTest {
             compactLastSys.length < normalLastSys.length * 0.5,
         )
 
-        val normalToolChars = normalModel.toolDefs.last().sumOf { it.description.length }
-        val compactToolChars = compactModel.toolDefs.last().sumOf { it.description.length }
+        val normalToolChars = normalModel.toolDefs.last().sumOf { it.description.length + it.parametersJsonSchema.length }
+        val compactToolChars = compactModel.toolDefs.last().sumOf { it.description.length + it.parametersJsonSchema.length }
         assertTrue(
-            "compact tool descriptions ($compactToolChars) must be significantly shorter than normal ($normalToolChars)",
-            compactToolChars < normalToolChars * 0.65,
+            "compact tool specs ($compactToolChars) must be significantly shorter than normal ($normalToolChars)",
+            compactToolChars < normalToolChars * 0.7,
         )
 
         val lastCompactMsgs = compactModel.requests.last()
@@ -187,15 +238,15 @@ class CompactContextSpeedTest {
     @Test
     fun deferredToolsLoadOnDemandViaLoadToolGuide() = runTest {
         val deferred = setOf("phone_query", "phone_find", "phone_long_press")
-        val snap = ScreenSnapshot("p1", "com.demo", 1080, 2400, listOf(UiElement("@e1", "button", "OK", listOf(10, 10, 200, 100), clickable = true)))
+        val snap = ScreenSnapshot("p1", "com.demo", listOf(uiEl("@e1", "button", "OK", listOf(10, 10, 200, 100), clickable = true)), 1080, 2400)
         val td = toolDispatcher(
-            FakeScreen(snap),
+            screenWith(snap),
             inlineScreen = true,
             adaptiveVision = true,
             compactContext = true,
             deferredTools = deferred,
         )
-        val model = FakeModel(
+        val model = RecordingModel(
             tools(call("phone_launch_app", """{"package":"com.demo"}""")),
             tools(call("load_tool_guide", """{"topic":"advanced_read,guide:phone_full"}""")),
             finish(),
