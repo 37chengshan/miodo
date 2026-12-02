@@ -415,7 +415,10 @@ class RealCallController(
             }
             val read = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { frames.read(buffer) }
             if (read <= 0) {
-                if (frames.exhausted) break
+                // A read that was already in flight when a pause or mute closed the source reports "exhausted"
+                // against the *stopped* source; that is not the source ending, and treating it as terminal
+                // would kill the pump permanently (the capture could never resume).
+                if (frames.exhausted && !policyPaused && !mutedNow) break
                 kotlinx.coroutines.delay(FILTER_POLL_MS) // clock: filter poll
                 continue
             }
