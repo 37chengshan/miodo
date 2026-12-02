@@ -81,6 +81,8 @@ internal object LucideIcons {
         Glyph.Sliders to "sliders-horizontal",
         Glyph.Pin to "pin",
         Glyph.Archive to "archive",
+        Glyph.Wrench to "wrench",
+        Glyph.AppWindow to "app-window",
     )
 
     private val icons: Map<Glyph, List<Primitive>> = mapOf(
@@ -131,5 +133,7 @@ internal object LucideIcons {
         Glyph.Sliders to listOf(P("M10 5H3"), P("M12 19H3"), P("M14 3v4"), P("M16 17v4"), P("M21 12h-9"), P("M21 19h-5"), P("M21 5h-7"), P("M8 10v4"), P("M8 12H3")), // sliders-horizontal
         Glyph.Pin to listOf(P("M12 17v5"), P("M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z")), // pin
         Glyph.Archive to listOf(R(2f, 3f, 20f, 5f, 1f), P("M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"), P("M10 12h4")), // archive
+        Glyph.Wrench to listOf(P("M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z")), // wrench
+        Glyph.AppWindow to listOf(R(2f, 4f, 20f, 16f, 2f), P("M10 4v4"), P("M2 8h20"), P("M6 4v4")), // app-window
     )
 }

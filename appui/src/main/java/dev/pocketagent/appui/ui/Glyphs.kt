@@ -77,6 +77,10 @@ enum class Glyph {
     Pin,
     /** An archive box: archive conversation. */
     Archive,
+    /** A wrench: fix what is missing. */
+    Wrench,
+    /** A plain app window: an app whose own icon is unavailable. */
+    AppWindow,
 }
 
 @Composable
