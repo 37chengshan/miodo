@@ -170,6 +170,10 @@ fun toolDispatcher(
     disabledTools: Set<String> = emptySet(),
     /** 紧凑上下文模式：精简能力说明、工具描述与屏幕序列化。 */
     compactContext: Boolean = false,
+    /** 延迟加载的工具名集合：首轮不发完整 schema，模型调用 load_tool_guide 按需加载。 */
+    deferredTools: Set<String> = emptySet(),
+    /** 供 load_tool_guide 按需加载的额外长规则。 */
+    extraGuides: List<com.wangzan101.mika.core.general.OnDemandGuide> = emptyList(),
 ): ToolDispatcher {
     val screenshotStore = sandbox?.takeIf {
         it.status() !is com.wangzan101.mika.core.cap.sandbox.SandboxStatus.Unsupported &&
@@ -178,7 +182,8 @@ fun toolDispatcher(
     }?.let { com.wangzan101.mika.core.cap.sandbox.WorkspaceScreenshots(it, workspace) }
     val config = ToolConfig(visionEnabled, skills, recordFrames, vision, inlineScreen, adaptiveVision, memory, profile, utterances, conversationId,
         imageOps, scheduleTrigger, scheduleAdmin, runSpec, childHost, userScreens, personalSkills, selfConfig, runRecords, webSearch, self, selfOperate,
-        screenshotStore?.let { store -> { path, png -> store.save(path, png) } }, taskMemory = taskMemory, notices = notices, compactContext = compactContext)
+        screenshotStore?.let { store -> { path, png -> store.save(path, png) } }, taskMemory = taskMemory, notices = notices, compactContext = compactContext,
+        deferredTools = deferredTools, extraGuides = extraGuides)
     val providers: List<CapabilityProvider> = listOf(
         object : CapabilityProvider {
             override val id = PHONE

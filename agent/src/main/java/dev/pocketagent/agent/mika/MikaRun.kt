@@ -707,23 +707,40 @@ internal class MikaRun(
                 add("share_file")
             }
             if (compact) {
-                addAll(COMPACT_DISABLED_TOOLS)
-                if (!needsAlarmTools) {
-                    add("phone_set_alarm")
-                    add("phone_set_timer")
-                    add("phone_show_alarms")
-                }
-                if (!needsCalendarTools) {
-                    add("phone_add_calendar_event")
-                }
-                if (!needsSkillCatalogTools) {
-                    add("skill_search")
-                    add("skill_read")
-                    add("knowledge_search")
-                    add("knowledge_read")
-                }
+                addAll(COMPACT_HARD_DISABLED_TOOLS)
             }
         }
+        val effectiveDeferredTools = if (!compact) emptySet() else buildSet {
+            addAll(COMPACT_DEFERRED_TOOLS)
+            if (!needsAlarmTools) {
+                add("phone_set_alarm")
+                add("phone_set_timer")
+                add("phone_show_alarms")
+            }
+            if (!needsCalendarTools) {
+                add("phone_add_calendar_event")
+            }
+            if (!needsSkillCatalogTools) {
+                add("skill_search")
+                add("skill_read")
+                add("skill_save")
+                add("knowledge_search")
+                add("knowledge_read")
+            }
+            removeAll(effectiveDisabledTools)
+        }
+        val extraGuides = if (!compact) emptyList() else listOf(
+            com.wangzan101.mika.core.general.OnDemandGuide(
+                id = "guide:summary_table",
+                summary = "4-section mobile portrait comparison table template for prices, benchmarks, and 12306 train schedules",
+                content = { StructuredSummaryPrompt.SUMMARY_TEMPLATE_GUIDANCE.trim() },
+            ),
+            com.wangzan101.mika.core.general.OnDemandGuide(
+                id = "guide:slider_scale",
+                summary = "1-based slider/font/display scale counting rules",
+                content = { StructuredSummaryPrompt.SCALE_AND_POSITION_GUIDANCE.trim() },
+            ),
+        )
         val tools = toolDispatcher(
             dispatchScreen,
             visionEnabled = resolvedVisionEnabled,
@@ -739,6 +756,8 @@ internal class MikaRun(
             runRecords = options.runRecords,
             webSearch = options.webSearch,
             compactContext = compact,
+            deferredTools = effectiveDeferredTools,
+            extraGuides = extraGuides,
         )
         // C5: one learning sink per run over the session's route store, composed with the card/evidence bridge so
         // both see the same events. The matcher is only built for a replay-enabled run; record-only runs do not
@@ -1583,28 +1602,40 @@ internal class MikaRun(
             "spawn_agent",
         )
 
-        /** 紧凑上下文模式下隐藏的冗余/低频/易绕路工具，把工具定义从 45+ 个压到 ~15 个核心工具。 */
-        internal val COMPACT_DISABLED_TOOLS: Set<String> = setOf(
+        /** 紧凑模式下硬禁用的极少用/易引起首步空等的工具。 */
+        internal val COMPACT_HARD_DISABLED_TOOLS: Set<String> = setOf(
             "wait",
+            "phone_event",
+            "phone_run",
+            "phone_app_after_task",
+            "phone_share_audio",
+            "phone_share_image",
+        )
+
+        /**
+         * 按需延迟加载的工具池（类 Claude Code `defer_loading`）：
+         * 首轮仅在 On-Demand 目录里占 1 行索引（不发完整 JSON schema），模型调用 `load_tool_guide` 后动态展开；
+         * 即使模型直接按名调用也会自动激活执行，零能力损失。
+         */
+        internal val COMPACT_DEFERRED_TOOLS: Set<String> = setOf(
+            "phone_long_press",
+            "phone_swipe",
+            "phone_clear_text",
+            "phone_press_key",
+            "phone_gesture",
+            "phone_share_text",
             "phone_query",
             "phone_find",
             "phone_extract",
             "phone_collect",
-            "phone_wait",
-            "phone_event",
             "phone_dialog",
-            "phone_gesture",
-            "phone_run",
+            "phone_wait",
             "phone_diagnose",
             "phone_list_elements",
-            "phone_app_after_task",
-            "phone_share_audio",
-            "phone_share_image",
             "view_past_screens",
-            "skill_save",
+            "memory_search",
             "memory_save",
             "memory_edit",
-            "memory_search",
             "history_read",
         )
 

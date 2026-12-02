@@ -183,4 +183,40 @@ class CompactContextSpeedTest {
         )
         assertFalse("fake model should finish cleanly", compactModel.requests.isEmpty())
     }
+
+    @Test
+    fun deferredToolsLoadOnDemandViaLoadToolGuide() = runTest {
+        val deferred = setOf("phone_query", "phone_find", "phone_long_press")
+        val snap = ScreenSnapshot("p1", "com.demo", 1080, 2400, listOf(UiElement("@e1", "button", "OK", listOf(10, 10, 200, 100), clickable = true)))
+        val td = toolDispatcher(
+            FakeScreen(snap),
+            inlineScreen = true,
+            adaptiveVision = true,
+            compactContext = true,
+            deferredTools = deferred,
+        )
+        val model = FakeModel(
+            tools(call("phone_launch_app", """{"package":"com.demo"}""")),
+            tools(call("load_tool_guide", """{"topic":"advanced_read,guide:phone_full"}""")),
+            finish(),
+        )
+        AgentLoop(
+            model,
+            td,
+            "BASE",
+            flags = SpeedFlags(inlineScreen = true, adaptiveVision = true, tablesAtBirth = true, compactContext = true),
+        ).run("查看 com.demo")
+
+        val step1Tools = model.toolDefs[0].map { it.name }.toSet()
+        val step2Tools = model.toolDefs[1].map { it.name }.toSet()
+        val step3Tools = model.toolDefs[2].map { it.name }.toSet()
+        assertTrue("load_tool_guide must be offered in compact deferred mode", "load_tool_guide" in step1Tools)
+        assertFalse("deferred phone_query must be withheld initially", "phone_query" in step2Tools)
+        assertTrue("load_tool_guide must dynamically activate phone_query on next turn", "phone_query" in step3Tools)
+        assertTrue("load_tool_guide must dynamically activate phone_find on next turn", "phone_find" in step3Tools)
+        assertFalse("unrequested phone_long_press stays deferred", "phone_long_press" in step3Tools)
+        assertTrue("system prompt includes On-Demand index", "load_tool_guide" in model.systems[0] && "advanced_read" in model.systems[0])
+        val guideResult = model.requests[2].flatMap { it.parts }.filterIsInstance<Part.ToolResult>().last().content
+        assertTrue("load_tool_guide returns full guide body", "guide:phone_full" in guideResult && "### phone_query" in guideResult)
+    }
 }

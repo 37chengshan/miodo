@@ -83,6 +83,30 @@ class ToolDispatcher internal constructor(
 
     /** 本任务已展开的能力组(按展开的先后)。 */
     private val opened = linkedSetOf<String>()
+    /** 本任务中已通过 load_tool_guide 或直接调用激活的延迟工具。 */
+    private val loadedDeferred = linkedSetOf<String>()
+
+    init {
+        if (config.compactContext && (config.deferredTools.isNotEmpty() || config.extraGuides.isNotEmpty())) {
+            val deferred = config.deferredTools
+            val groups = com.wangzan101.mika.core.general.DeferredCatalog.DEFAULT_GROUPS.mapNotNull { g ->
+                val kept = g.tools.filterTo(LinkedHashSet()) { it in deferred }
+                if (kept.isEmpty()) null else g.copy(tools = kept)
+            }
+            val guides = com.wangzan101.mika.core.general.DeferredCatalog.DEFAULT_GUIDES + config.extraGuides
+            ctx.deferredCatalog = com.wangzan101.mika.core.general.DeferredCatalog(
+                groups = groups,
+                guides = guides,
+                activate = { names ->
+                    val added = linkedSetOf<String>()
+                    names.forEach { n -> if (n in deferred && loadedDeferred.add(n)) added += n }
+                    added
+                },
+                activeDeferred = { loadedDeferred.toSet() },
+                describeTool = { name -> registry.declared(name)?.def(ctx)?.description },
+            )
+        }
+    }
     /** 本任务真的用过的能力组(调过组里的工具;单用就够的入口不算):下一轮开局据此预先展开。 */
     private val usedGroups = linkedSetOf<String>()
 
@@ -114,10 +138,12 @@ class ToolDispatcher internal constructor(
      * 此刻发给模型的工具:一直都在的、展开了的组(全文),收着的组只给入口(短说明),顺序固定(见 [ToolGroups])。
      * [screenExtra] 是循环自己另给的、随有屏幕的组一起出现的定义(一次多步)。[all] 时当每组都展开了。
      */
-    fun offeredNow(screenExtra: List<ToolSpec> = emptyList(), all: Boolean = false): List<ToolSpec> =
-        registry.layered(if (all) folding.toSet() + ToolGroups.SCREENS else openSet(), if (screenGroups.isEmpty()) emptyMap() else mapOf(ToolGroups.SCREENS to screenExtra)).let {
+    fun offeredNow(screenExtra: List<ToolSpec> = emptyList(), all: Boolean = false): List<ToolSpec> {
+        val hidden = if (all) emptySet() else (ctx.config.deferredTools - loadedDeferred)
+        return registry.layered(if (all) folding.toSet() + ToolGroups.SCREENS else openSet(), if (screenGroups.isEmpty()) emptyMap() else mapOf(ToolGroups.SCREENS to screenExtra), hidden = hidden).let {
             if (screenGroups.isEmpty()) it + screenExtra else it
         }
+    }
 
     /** 改名前的工具名 → 现在的名字;读旧的个人技能、做法时用,调用旧名时提示新名。 */
     val legacy = LegacyNames(ctx.tools, formerPrefix, renamed, retired, moved)
@@ -154,7 +180,11 @@ class ToolDispatcher internal constructor(
         val openScreens = capabilities.filter { it.family != null && (open == null || it.id in open) }
             .count { c -> offered.any { n -> ctx.tools[n]?.capability == c.id } }
         val env = PromptEnv(offered, inlineScreen, screens, open, openScreens, compact = ctx.config.compactContext)
-        return sections.flatMap { it.sections(env) }
+        val base = sections.flatMap { it.sections(env) }
+        val index = if (!all && ctx.config.compactContext) {
+            ctx.deferredCatalog?.renderIndex(registry.offeredNames())?.takeIf { it.isNotEmpty() }
+        } else null
+        return if (index == null) base else base + index
     }
 
     /** 不动屏幕的工具的守卫(本任务一份);没有为 null。 */
@@ -234,6 +264,7 @@ class ToolDispatcher internal constructor(
     private suspend fun dispatch(call: Part.ToolCall, step: Int?, sub: SubActions?): ToolExecution {
         surfaces.skip()
         val tool = registry[call.name] ?: return unknown(call.name, parseArgs(call.argsJson))
+        if (call.name in ctx.config.deferredTools) loadedDeferred += call.name
         // 收着的组里的工具(入口,或模型凭记忆调了没给它看的)照常执行;它那一组就此展开,结果里说一句,下一次调用起看得到整组
         val group = groupOf(tool)
         if (group != null && group != ToolGroups.SCREENS && tool.entry != Entry.Alone) usedGroups += group

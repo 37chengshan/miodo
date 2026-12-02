@@ -58,6 +58,10 @@ internal class ToolConfig(
     val notices: com.wangzan101.mika.core.proactive.NoticeSource? = null,
     /** 紧凑上下文模式：精简屏幕输出与能力提示词。 */
     val compactContext: Boolean = false,
+    /** 延迟加载的工具名集合：首轮不发完整 schema，模型调用 load_tool_guide 或直接调用时动态激活。 */
+    val deferredTools: Set<String> = emptySet(),
+    /** 供 load_tool_guide 按需加载的额外长规则（如宿主汇总表格模板、滑块规范）。 */
+    val extraGuides: List<com.wangzan101.mika.core.general.OnDemandGuide> = emptyList(),
 )
 
 /** 一个任务里按规矩不收的记忆写入,到这么多条为止不计入连续失败;再多就照常计(见 [ToolContext.noteMemoryRefusal])。 */
@@ -83,6 +87,9 @@ internal class ToolContext(
     operator fun <T : Any> get(key: CapabilityKey<T>): T? = parts[key] as T?
 
     operator fun <T : Any> set(key: CapabilityKey<T>, value: T) { parts[key] = value }
+
+    /** 按需加载工具与长规则的目录（开启 compactContext 且配置了延迟工具/规则时由 ToolDispatcher 注入）。 */
+    var deferredCatalog: com.wangzan101.mika.core.general.DeferredCatalog? = null
 
     /** 最近一次被拒的付款申报;接管付款时补上模型没写的商品和金额。 */
     var refusedPay: ConfirmationRequest? = null

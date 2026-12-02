@@ -34,8 +34,12 @@ internal class ToolRegistry(private val ctx: ToolContext, all: List<AgentTool>, 
     /** 本任务提供的全部工具(每组都展开、全文)。 */
     fun definitions(): List<ToolSpec> = frozen.map { it.full }
 
-    /** 此刻发给模型的工具:只展开 [expanded] 里的组(见 [ToolGroups.layout])。 */
-    fun layered(expanded: Set<String>, extra: Map<String, List<ToolSpec>>): List<ToolSpec> = ToolGroups.layout(frozen, expanded, extra)
+    /** 此刻发给模型的工具:只展开 [expanded] 里的组(见 [ToolGroups.layout]),并隐藏尚未按需激活的 [hidden] 延迟工具。 */
+    fun layered(expanded: Set<String>, extra: Map<String, List<ToolSpec>>, hidden: Set<String> = emptySet()): List<ToolSpec> =
+        ToolGroups.layout(if (hidden.isEmpty()) frozen else frozen.filter { it.full.name !in hidden }, expanded, extra)
+
+    /** 本任务已登记可供暴露（含延迟池内）的工具名集合。 */
+    fun offeredNames(): Set<String> = frozen.mapTo(LinkedHashSet()) { it.full.name }
 
     /** 组 [group] 里有发给模型的入口工具。 */
     fun hasEntry(group: String): Boolean = frozen.any { it.group == group && it.entry != null }
