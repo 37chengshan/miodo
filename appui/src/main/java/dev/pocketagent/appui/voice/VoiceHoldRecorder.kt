@@ -20,12 +20,6 @@ import kotlinx.coroutines.withContext
 
 /**
  * Exclusive press-and-hold voice recorder exposed to M6 (`VoiceHold` overlay).
- *
- * Coordinates [MicOwner] lease acquisition/release with [Recorder] capture and ASR transcription:
- * - Acquires a [MicOwner.Lease] synchronously in [start] (`MicOwner.Feature.Bar` by default so
- *   both [VoiceBar] and [CallSession] stay mutually exclusive with press-and-hold).
- * - Releases the [MicOwner.Lease] immediately once PCM capture stops (before network ASR runs) or
- *   on [cancel]/[release], so a slow cloud ASR never blocks a subsequent voice call.
  */
 class VoiceHoldRecorder(
     private val context: Context,
@@ -73,21 +67,20 @@ class VoiceHoldRecorder(
     private val jobs = mutableListOf<Job>()
     private var timeoutJob: Job? = null
 
-    /** Current microphone owner snapshot for M6 UI availability/busy checks. */
     val currentMicOwner: MicOwner.Feature? get() = micOwner.current
 
-    /** True while this recorder holds an active [MicOwner.Lease]. */
     val micHeld: Boolean get() = synchronized(lock) { activeLease != null }
 
-    /** True when the microphone is free to start a press-and-hold recording. */
     fun canStart(): Boolean = synchronized(lock) {
         activeLease == null && micOwner.availableTo(feature)
     }
 
-    /**
-     * Synchronously checks permission, acquires [MicOwner] lease, and starts recording.
-     * Returns false and publishes [State.Failed] if permission is missing, mic is busy, or audio HAL fails.
-     */
+    /** Non-destructive snapshot of the active recording for live streaming transcription. */
+    fun snapshot(maxSamples: Int = Int.MAX_VALUE): ShortArray {
+        val recorder = synchronized(lock) { activeRecorder } ?: return ShortArray(0)
+        return runCatching { recorder.snapshot(maxSamples) }.getOrDefault(ShortArray(0))
+    }
+
     fun start(): Boolean {
         synchronized(lock) {
             if (activeLease != null) return true
@@ -139,10 +132,6 @@ class VoiceHoldRecorder(
         }
     }
 
-    /**
-     * Stops capture, releases the [MicOwner] lease immediately, and runs ASR transcription.
-     * Returns [Result.success] with non-blank transcript, or [Result.failure] on empty/error audio.
-     */
     suspend fun stopAndTranscribe(): Result<String> {
         val callerJob = kotlin.coroutines.coroutineContext[Job]
         val (lease, recorder) = synchronized(lock) {
@@ -188,7 +177,6 @@ class VoiceHoldRecorder(
         }
     }
 
-    /** Cancels capture, discards audio, releases [MicOwner] lease, and resets to [State.Idle]. */
     fun cancel() {
         val (lease, recorder) = synchronized(lock) {
             val l = activeLease
@@ -214,7 +202,6 @@ class VoiceHoldRecorder(
         }
     }
 
-    /** Resets terminal [State.Done] or [State.Failed] back to [State.Idle]. */
     fun reset() {
         synchronized(lock) {
             if (activeLease == null && _state.value !is State.Recording && _state.value !is State.Transcribing) {
@@ -225,7 +212,6 @@ class VoiceHoldRecorder(
         }
     }
 
-    /** Alias for [cancel] for Compose `DisposableEffect` cleanup. */
     fun release() = cancel()
 
     companion object {

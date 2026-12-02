@@ -39,6 +39,27 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/**
+ * Preference controlling whether Voice Input & Voice Conversation use the new Variant A ASCII inline card
+ * (default `true` in the refactored branch) or fall back to the classic compact bar & full-screen panel.
+ */
+object VoiceUiStylePref {
+    const val KEY_ASCII_INLINE = "voice_ui_ascii_inline"
+
+    fun isAsciiInlineEnabled(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(VoiceSettings.PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_ASCII_INLINE, true)
+
+    fun setAsciiInlineEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(VoiceSettings.PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_ASCII_INLINE, enabled)
+            .apply()
+    }
+}
+
 /** Voice settings on this phone: mode/provider/address/model in prefs, the key in the secret store (`asr`). */
 class VoicePrefs(context: Context) {
     private val app = context.applicationContext
@@ -106,7 +127,6 @@ private fun voiceNoteOf(id: String) = when (id) {
     else -> R.string.voice_note_custom
 }
 
-/** The provider default shows as the grey hint, so a stored default reads back as an empty field. */
 private fun shownVoiceUrl(spec: AsrProviderSpec, saved: String): String =
     if (runCatching { AsrProviders.normalize(spec, "") }.getOrNull() == saved) "" else saved
 
@@ -130,6 +150,7 @@ internal fun VoicePage(onBack: () -> Unit) {
     var key by remember { mutableStateOf("") }
     var hasKey by remember { mutableStateOf(prefs.hasOwnKey) }
     var saved by remember { mutableStateOf(false) }
+    var asciiInline by remember { mutableStateOf(VoiceUiStylePref.isAsciiInlineEnabled(ctx)) }
     var sub by remember { mutableStateOf(VoiceSub.Form) }
     val scope = rememberCoroutineScope()
     val changed = { saved = false }
@@ -143,9 +164,24 @@ internal fun VoicePage(onBack: () -> Unit) {
                 provider = spec.id; changed(); sub = VoiceSub.Form
             }
             VoiceSub.Form -> VoiceForm(
-                prefs, mode, provider, url, model, key, hasKey, saved, onBack,
+                prefs = prefs,
+                mode = mode,
+                provider = provider,
+                url = url,
+                model = model,
+                key = key,
+                hasKey = hasKey,
+                saved = saved,
+                asciiInline = asciiInline,
+                onBack = onBack,
                 onMode = { m -> mode = m; s.mode = m },
-                onUrl = { url = it; changed() }, onModel = { model = it; changed() }, onKey = { key = it; changed() },
+                onAsciiInline = { next ->
+                    asciiInline = next
+                    VoiceUiStylePref.setAsciiInlineEnabled(ctx, next)
+                },
+                onUrl = { url = it; changed() },
+                onModel = { model = it; changed() },
+                onKey = { key = it; changed() },
                 openProvider = { sub = VoiceSub.Provider },
                 onSave = {
                     val typed = key.ifBlank { null }
@@ -163,9 +199,24 @@ internal fun VoicePage(onBack: () -> Unit) {
 
 @Composable
 private fun VoiceForm(
-    prefs: VoicePrefs, mode: VoiceMode, provider: String, url: String, model: String, key: String, hasKey: Boolean, saved: Boolean,
-    onBack: () -> Unit, onMode: (VoiceMode) -> Unit, onUrl: (String) -> Unit, onModel: (String) -> Unit, onKey: (String) -> Unit,
-    openProvider: () -> Unit, onSave: () -> Unit, onForget: () -> Unit,
+    prefs: VoicePrefs,
+    mode: VoiceMode,
+    provider: String,
+    url: String,
+    model: String,
+    key: String,
+    hasKey: Boolean,
+    saved: Boolean,
+    asciiInline: Boolean,
+    onBack: () -> Unit,
+    onMode: (VoiceMode) -> Unit,
+    onAsciiInline: (Boolean) -> Unit,
+    onUrl: (String) -> Unit,
+    onModel: (String) -> Unit,
+    onKey: (String) -> Unit,
+    openProvider: () -> Unit,
+    onSave: () -> Unit,
+    onForget: () -> Unit,
 ) {
     val t = tint
     val ctx = LocalContext.current
@@ -179,7 +230,6 @@ private fun VoiceForm(
         } == true) ||
             modelState.accounts.any { it.providerId == Providers.DEEPSEEK && modelState.keyPresent[it.id] == true }
         )
-    // Reads the keystore / ModelHub state: off the main thread for legacy fallback.
     val legacyShares by produceState(false, spec.id) { value = withContext(Dispatchers.IO) { prefs.sharesChatKey(spec) } }
     val shares = hubSharesDeepSeek || legacyShares
     val download by VoiceModelDownload.of(ctx).progress.collectAsState()
@@ -188,7 +238,6 @@ private fun VoiceForm(
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
 
     GroupedPage(stringResource(R.string.settings_voice), onBack) {
-        // Where it listens: one tap applies, like a system setting.
         Section(stringResource(R.string.voice_mode)) {
             ModeRow(VoiceMode.Auto, R.string.voice_auto_sub, mode, onMode)
             ModeRow(VoiceMode.Cloud, R.string.voice_cloud_sub, mode, onMode)
@@ -201,15 +250,20 @@ private fun VoiceForm(
             Section(stringResource(R.string.voice_service)) {
                 SettingRow(stringResource(R.string.mdl_provider), value = voiceProviderName(spec), onClick = openProvider)
                 FieldRow(stringResource(R.string.model_url), url, onUrl, hint = spec.defaultBaseUrl, keyboard = KeyboardType.Uri, last = spec.defaultModel == null)
-                // DeepSeek's endpoint takes no model field; asking for one would only confuse.
                 if (spec.defaultModel != null) FieldRow(stringResource(R.string.model_name), model, onModel, hint = spec.defaultModel.orEmpty(), last = true)
             }
             if (endpoint != null) Footer(stringResource(R.string.voice_request_to, endpoint))
             else Footer(stringResource(R.string.mdl_bad_address), t.red)
             Section {
-                FieldRow(stringResource(R.string.model_key), key, onKey,
+                FieldRow(
+                    stringResource(R.string.model_key),
+                    key,
+                    onKey,
                     hint = stringResource(when { hasKey -> R.string.model_key_saved; shares -> R.string.voice_key_shared_hint; else -> R.string.model_key_hint }),
-                    secret = true, last = true, keyboard = KeyboardType.Password)
+                    secret = true,
+                    last = true,
+                    keyboard = KeyboardType.Password,
+                )
             }
             when {
                 keyProblem != null -> Footer(keyProblemText(keyProblem), t.red)
@@ -219,8 +273,13 @@ private fun VoiceForm(
             Spacer(Modifier.height(20.dp))
             MainButton(stringResource(if (saved) R.string.model_saved else R.string.save), enabled = !saved && endpoint != null && keyProblem == null) { focus.clearFocus(); onSave() }
             if (hasKey) Section {
-                SettingRow(stringResource(if (forgetArmed) R.string.mdl_forget_confirm else R.string.model_forget), titleColor = t.red,
-                    chevron = false, last = true, onClick = { if (forgetArmed) { forgetArmed = false; onForget() } else forgetArmed = true })
+                SettingRow(
+                    stringResource(if (forgetArmed) R.string.mdl_forget_confirm else R.string.model_forget),
+                    titleColor = t.red,
+                    chevron = false,
+                    last = true,
+                    onClick = { if (forgetArmed) { forgetArmed = false; onForget() } else forgetArmed = true },
+                )
             }
         }
 
@@ -232,10 +291,33 @@ private fun VoiceForm(
             if (installed) {
                 var deleteArmed by remember { mutableStateOf(false) }
                 Section {
-                    SettingRow(stringResource(if (deleteArmed) R.string.voice_delete_confirm else R.string.voice_delete), titleColor = t.red,
-                        chevron = false, last = true, onClick = { if (deleteArmed) { deleteArmed = false; VoiceModelDownload.delete(ctx) } else deleteArmed = true })
+                    SettingRow(
+                        stringResource(if (deleteArmed) R.string.voice_delete_confirm else R.string.voice_delete),
+                        titleColor = t.red,
+                        chevron = false,
+                        last = true,
+                        onClick = { if (deleteArmed) { deleteArmed = false; VoiceModelDownload.delete(ctx) } else deleteArmed = true },
+                    )
                 }
             }
+        }
+
+        Section(stringResource(R.string.voice_ui_style)) {
+            SettingRow(
+                stringResource(R.string.voice_ui_style_ascii),
+                sub = stringResource(R.string.voice_ui_style_ascii_sub),
+                chevron = false,
+                trailing = if (asciiInline) ({ GlyphIcon(Glyph.Check, t.blueText, size = IconSize.medium, weight = IconStroke.bold) }) else null,
+                onClick = { onAsciiInline(true) },
+            )
+            SettingRow(
+                stringResource(R.string.voice_ui_style_classic),
+                sub = stringResource(R.string.voice_ui_style_classic_sub),
+                chevron = false,
+                last = true,
+                trailing = if (!asciiInline) ({ GlyphIcon(Glyph.Check, t.blueText, size = IconSize.medium, weight = IconStroke.bold) }) else null,
+                onClick = { onAsciiInline(false) },
+            )
         }
         Spacer(Modifier.height(24.dp))
     }
@@ -244,12 +326,16 @@ private fun VoiceForm(
 @Composable
 private fun ModeRow(m: VoiceMode, sub: Int, current: VoiceMode, onMode: (VoiceMode) -> Unit, last: Boolean = false) {
     val t = tint
-    SettingRow(voiceModeName(m), sub = stringResource(sub), chevron = false, last = last,
+    SettingRow(
+        voiceModeName(m),
+        sub = stringResource(sub),
+        chevron = false,
+        last = last,
         trailing = if (m == current) ({ GlyphIcon(Glyph.Check, t.blueText, size = IconSize.medium, weight = IconStroke.bold) }) else null,
-        onClick = { onMode(m) })
+        onClick = { onMode(m) },
+    )
 }
 
-/** One row for the on-device model in all its states: get it, watch it come, or see it is here. */
 @Composable
 private fun LocalModelRow(state: DownloadState, installed: Boolean, start: () -> Unit, cancel: () -> Unit) {
     val t = tint
@@ -269,14 +355,18 @@ private fun LocalModelRow(state: DownloadState, installed: Boolean, start: () ->
                 }
                 SmallTinted(stringResource(R.string.cancel), cancel)
             }
-            // A real progress line, not a spinner: only the download phase has a fraction worth showing.
             val shown by animateFloatAsState(if (state.phase == DownloadPhase.Downloading) state.fraction.coerceIn(0f, 1f) else 1f, Physics.quick(), label = "dl")
             Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(t.tertiaryFill)) {
                 Box(Modifier.fillMaxWidth(shown).fillMaxHeight().clip(CircleShape).background(t.blue))
             }
         }
-        else -> SettingRow(stringResource(R.string.voice_model_name), sub = size, chevron = false, last = true,
-            trailing = { SmallTinted(stringResource(if (state.phase == DownloadPhase.Failed) R.string.mdl_retry else R.string.voice_download), start) })
+        else -> SettingRow(
+            stringResource(R.string.voice_model_name),
+            sub = size,
+            chevron = false,
+            last = true,
+            trailing = { SmallTinted(stringResource(if (state.phase == DownloadPhase.Failed) R.string.mdl_retry else R.string.voice_download), start) },
+        )
     }
 }
 
@@ -286,9 +376,14 @@ private fun VoiceProviderPicker(current: String, onBack: () -> Unit, onPick: (As
     GroupedPage(stringResource(R.string.mdl_provider), onBack) {
         Section {
             AsrProviders.all.forEachIndexed { i, s ->
-                SettingRow(voiceProviderName(s), sub = stringResource(voiceNoteOf(s.id)), chevron = false, last = i == AsrProviders.all.lastIndex,
+                SettingRow(
+                    voiceProviderName(s),
+                    sub = stringResource(voiceNoteOf(s.id)),
+                    chevron = false,
+                    last = i == AsrProviders.all.lastIndex,
                     trailing = if (s.id == current) ({ GlyphIcon(Glyph.Check, t.blueText, size = IconSize.medium, weight = IconStroke.bold) }) else null,
-                    onClick = { onPick(s) })
+                    onClick = { onPick(s) },
+                )
             }
         }
     }

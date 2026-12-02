@@ -205,6 +205,11 @@ class VoiceConversation(
     /** Samples collected in the sentence being listened to, for a live "we hear you" bar. */
     fun heardSampleCount(): Int = session.liveSamples()
 
+    /** Non-destructive PCM snapshot of the active utterance for live streaming partial recognition. */
+    fun liveSnapshot(maxSamples: Int = Int.MAX_VALUE): ShortArray = synchronized(lock) {
+        if (_ended.value != null || muted) ShortArray(0) else session.liveSnapshot(maxSamples)
+    }
+
     /**
      * Makes [playback] the sentence being spoken without going through a turn.
      *

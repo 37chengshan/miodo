@@ -134,6 +134,10 @@ fun Composer(
     onQueue: ((String) -> Unit)? = null,
     /** F19: long-press microphone gesture hook for push-to-talk / VoiceHold overlay. */
     onVoiceHoldGesture: (() -> Unit)? = null,
+    /** V2 Variant A: inline ASCII mountain wave + particle-to-text decode card (true by default). */
+    useAsciiVoiceCard: Boolean = true,
+    /** 方案一: active full-duplex voice conversation bound inline inside the Composer capsule without covering chat. */
+    inlineCall: InlineVoiceCallBinding? = null,
 ) {
     val t = tint
     val ctx = LocalContext.current
@@ -195,6 +199,7 @@ fun Composer(
         // VOICE-UI2 #1: while the bar is open the field becomes the bar in place — same sheet, same height, so the
         // messages above never jump.
         val barPhase = voiceBar?.phase
+        val voiceStageOpen = inlineCall != null || barPhase != null
         // tt 11-28 (Figma A, as GPT's box) + tt 11-29 "对话框为什么这么大" (Muse / ChatGPT): one 48 dp pill while empty or one
         // line, focused or not; only when the text wraps does the button row move under it, as in ChatGPT. Once grown it
         // stays grown until the draft is empty, so the wider field cannot flip it back and forth between two layouts.
@@ -202,7 +207,7 @@ fun Composer(
         var grown by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) } // UIREVIEW a1-2: a rotated two-line draft keeps its layout
         // An emptied draft also forgets its line count: the last layout's 2 would otherwise grow the next first letter.
         LaunchedEffect(lines, draft.isEmpty()) { if (draft.isEmpty()) { grown = false; lines = 1 } else if (lines >= 2) grown = true }
-        val expanded = barPhase == null && grown
+        val expanded = !voiceStageOpen && grown
         val canSend = draft.isNotBlank() || attachments.isNotEmpty()
         // FIX1 #9: the primary action becomes Send once there is something to send, and dictation must not
         // disappear with it — otherwise typing a word first makes the microphone unreachable, and a second take
@@ -383,12 +388,12 @@ fun Composer(
                 .chromeEdge(sheet) // tt 11-28: no edge light for now (flowingEdge kept for a later redesign)
                 // AUDIT C1: the whole capsule is the text field's target. The plus and send consume their own taps,
                 // so only the rest of the glass gets here; a gesture, not a clickable, so no extra a11y node.
-                // Not while the recording bar holds the field: a tap there must not pull the keyboard over the take (UIAUDIT P0-7).
-                .pointerInput(barPhase == null) { if (barPhase == null) detectTapGestures { runCatching { field.requestFocus() }; keyboard?.show() } }
+                // Not while the recording bar or inline voice call holds the field: a tap there must not pull the keyboard up (UIAUDIT P0-7).
+                .pointerInput(!voiceStageOpen) { if (!voiceStageOpen) detectTapGestures { runCatching { field.requestFocus() }; keyboard?.show() } }
                 .padding(horizontal = 2.dp),
         ) {
             // Avoid snapping to 0f on first frame so VoiceBar/Composer toggle never flashes blank white.
-            val barOpen = barPhase != null
+            val barOpen = voiceStageOpen
             var prevBarOpen by remember { mutableStateOf(barOpen) }
             val swapAlpha = remember { Animatable(1f) }
             LaunchedEffect(barOpen) {
@@ -400,16 +405,43 @@ fun Composer(
                     }
                 }
             }
-            Column(Modifier.fillMaxWidth().graphicsLayer { alpha = swapAlpha.value }) { // a Column: the two rows stack, not overlap
-            if (barPhase != null) {
-                RecordingBar(
-                    phase = barPhase,
-                    onDelete = { voiceBar?.delete { restored -> onDraft(restored) } },
-                    onStop = { voiceBar?.stop(send = false) },
-                    onSend = { voiceBar?.stop(send = true) },
-                    onSettings = { voiceBar?.openMicSettings() },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            Column(
+                Modifier.fillMaxWidth()
+                    .then(if (voiceStageOpen && !reducedMotion) Modifier.animateContentSize(Physics.fold()) else Modifier)
+                    .graphicsLayer { alpha = swapAlpha.value },
+            ) { // a Column: the two rows stack, not overlap
+            if (inlineCall != null) {
+                InlineVoiceCallCard(
+                    binding = inlineCall,
+                    modifier = Modifier.fillMaxWidth(),
                 )
+            } else if (barPhase != null) {
+                if (useAsciiVoiceCard) {
+                    val shownPartial = if (voiceBar.partialText.isNotBlank()) {
+                        mergeDraft(draft, voiceBar.partialText)
+                    } else {
+                        draft
+                    }
+                    AsciiRecordingCard(
+                        phase = barPhase,
+                        partialText = shownPartial,
+                        level = { voiceBar.currentLevel() },
+                        onDelete = { voiceBar.delete { restored -> onDraft(restored) } },
+                        onStop = { voiceBar.stop(send = false) },
+                        onSend = { voiceBar.stop(send = true) },
+                        onSettings = { voiceBar.openMicSettings() },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    RecordingBar(
+                        phase = barPhase,
+                        onDelete = { voiceBar?.delete { restored -> onDraft(restored) } },
+                        onStop = { voiceBar?.stop(send = false) },
+                        onSend = { voiceBar?.stop(send = true) },
+                        onSettings = { voiceBar?.openMicSettings() },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    )
+                }
             } else {
                 Row(
                     Modifier.fillMaxWidth(),

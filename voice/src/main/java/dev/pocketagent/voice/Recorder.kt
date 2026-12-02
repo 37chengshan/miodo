@@ -36,6 +36,12 @@ interface Recorder {
 
     /** Ends the capture and discards it. */
     fun cancel()
+
+    /**
+     * Non-destructive snapshot of the most recent [maxSamples] captured so far while recording is active.
+     * Default returns empty so test stubs need not implement it unless testing live streaming ASR.
+     */
+    fun snapshot(maxSamples: Int = Int.MAX_VALUE): ShortArray = ShortArray(0)
 }
 
 /** The 120 s / 8 MiB rules, as plain functions so they are testable without a device. */
@@ -75,6 +81,7 @@ class AudioRecordRecorder(
     override val autoStopped: StateFlow<Boolean> = _autoStopped.asStateFlow()
 
     private val lock = Any()
+    private val bufferLock = Any()
     private var engine: AudioRecord? = null
     private var worker: Thread? = null
     private var samples: ShortArray = ShortArray(0)
@@ -95,8 +102,10 @@ class AudioRecordRecorder(
             record.release()
             return false
         }
-        samples = ShortArray(CHUNK * 256)
-        captured = 0
+        synchronized(bufferLock) {
+            samples = ShortArray(CHUNK * 256)
+            captured = 0
+        }
         stopRequested = false
         cancelled = false
         _level.value = 0f
@@ -123,36 +132,45 @@ class AudioRecordRecorder(
         val chunk = ShortArray(CHUNK)
         var smoothed = 0f
         try {
-            while (!stopRequested && !RecordingCap.reached(captured)) {
+            while (!stopRequested && !RecordingCap.reached(capturedSamples())) {
                 val read = record.read(chunk, 0, chunk.size)
                 if (read <= 0) break
                 if (cancelled) break
-                append(chunk, read)
+                val total = append(chunk, read)
                 smoothed = RecordingCap.smooth(smoothed, RecordingCap.level(chunk))
                 _level.value = smoothed
-                _elapsed.value = captured * 1000L / Wav.RATE
+                _elapsed.value = total * 1000L / Wav.RATE
             }
         } catch (e: Exception) {
             // A revoked microphone or a device hiccup ends the take; stop() still returns what we have.
         } finally {
             _level.value = 0f
             _recording.value = false
-            if (!stopRequested && RecordingCap.reached(captured) && !cancelled) _autoStopped.value = true
+            if (!stopRequested && RecordingCap.reached(capturedSamples()) && !cancelled) _autoStopped.value = true
         }
     }
 
-    private fun append(chunk: ShortArray, read: Int) {
+    private fun capturedSamples(): Int = synchronized(bufferLock) { captured }
+
+    private fun append(chunk: ShortArray, read: Int): Int = synchronized(bufferLock) {
         val limit = AsrLimits.MAX_SAMPLES + CHUNK
         val take = minOf(read, limit - captured)
-        if (take <= 0) return
+        if (take <= 0) return@synchronized captured
         val needed = captured + take
         if (needed > samples.size) {
-            val grown = samples.copyOf(minOf(maxOf(needed, samples.size * 2), limit))
-            grown.copyInto(samples)
-            samples = grown
+            samples = samples.copyOf(minOf(maxOf(needed, samples.size * 2), limit))
         }
         chunk.copyInto(samples, captured, 0, take)
         captured = needed
+        captured
+    }
+
+    override fun snapshot(maxSamples: Int): ShortArray = synchronized(bufferLock) {
+        if (cancelled || captured <= 0 || maxSamples <= 0) return@synchronized ShortArray(0)
+        val safeEnd = minOf(captured, samples.size)
+        val take = minOf(safeEnd, maxSamples)
+        val from = (safeEnd - take).coerceAtLeast(0)
+        samples.copyOfRange(from, from + take)
     }
 
     override fun stop(): ShortArray = synchronized(lock) {
@@ -172,9 +190,12 @@ class AudioRecordRecorder(
         engine = null
         _recording.value = false
         _level.value = 0f
-        val result = samples.copyOf(captured)
-        samples = ShortArray(0)
-        captured = 0
+        val result = synchronized(bufferLock) {
+            val out = samples.copyOf(captured)
+            samples = ShortArray(0)
+            captured = 0
+            out
+        }
         if (cancelled) ShortArray(0) else result
     }
 
@@ -194,8 +215,10 @@ class AudioRecordRecorder(
             runCatching { record.release() }
         }
         engine = null
-        samples = ShortArray(0)
-        captured = 0
+        synchronized(bufferLock) {
+            samples = ShortArray(0)
+            captured = 0
+        }
         _recording.value = false
         _level.value = 0f
         _elapsed.value = 0L
@@ -268,6 +291,16 @@ class WavFileRecorder(private val file: File) : Recorder {
         worker = thread
         thread.start()
         return true
+    }
+
+    override fun snapshot(maxSamples: Int): ShortArray {
+        val current = samples
+        if (cancelled || current.isEmpty() || maxSamples <= 0) return ShortArray(0)
+        val played = ((_elapsed.value * Wav.RATE) / 1000L).toInt().coerceIn(0, current.size)
+        if (played <= 0) return ShortArray(0)
+        val take = minOf(played, maxSamples)
+        val from = (played - take).coerceAtLeast(0)
+        return current.copyOfRange(from, from + take)
     }
 
     override fun stop(): ShortArray {

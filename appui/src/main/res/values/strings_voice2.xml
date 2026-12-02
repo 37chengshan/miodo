@@ -45,4 +45,12 @@
     <string name="cloud_notice_on_device">改用本机识别</string>
     <string name="voice_call_no_mic">我拿不到麦克风，没法语音对话。可以在系统设置里给喵办开麦克风权限。</string>
     <string name="voice_call_failed">语音对话没能开起来，再点一次试试？</string>
+    <string name="voice_stage_listening">正在聆听…</string>
+    <string name="voice_stage_thinking">思考中</string>
+    <string name="voice_ui_style">语音动效与卡片形态</string>
+    <string name="voice_ui_style_ascii">字符声浪内联卡片</string>
+    <string name="voice_ui_style_ascii_sub">字符山形声浪微粒汇聚成字，语音对话在底部卡片内进行、不遮挡聊天</string>
+    <string name="voice_ui_style_classic">经典录音条与全屏通话</string>
+    <string name="voice_ui_style_classic_sub">紧凑单行录音条与全屏吉祥物语音面板</string>
+    <string name="call_barge_in">打断并说话</string>
 </resources>

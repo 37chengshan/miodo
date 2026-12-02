@@ -173,4 +173,7 @@ class DuplexSession(
 
     /** The current sentence so far, for a live "we hear you" bar. Null when nothing is collecting. */
     fun liveSamples(): Int = segmenter.collectedSamples
+
+    /** Non-destructive PCM snapshot of the utterance currently being spoken, for live streaming captions. */
+    fun liveSnapshot(maxSamples: Int = Int.MAX_VALUE): ShortArray = segmenter.snapshot(maxSamples)
 }

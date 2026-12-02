@@ -447,6 +447,49 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     }
     // AUDIT-H #5: where the audio goes, asked once.
     val voiceSettings = remember { dev.pocketagent.voice.VoiceSettings(dev.pocketagent.secrets.PrefsKeyValueStore(ctx.applicationContext.getSharedPreferences(dev.pocketagent.voice.VoiceSettings.PREFS, android.content.Context.MODE_PRIVATE))) }
+    var asciiVoiceUi by remember(ctx) { mutableStateOf(VoiceUiStylePref.isAsciiInlineEnabled(ctx)) }
+    DisposableEffect(ctx) {
+        val vPrefs = ctx.applicationContext.getSharedPreferences(dev.pocketagent.voice.VoiceSettings.PREFS, android.content.Context.MODE_PRIVATE)
+        val vListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == VoiceUiStylePref.KEY_ASCII_INLINE) {
+                asciiVoiceUi = VoiceUiStylePref.isAsciiInlineEnabled(ctx)
+            }
+        }
+        vPrefs.registerOnSharedPreferenceChangeListener(vListener)
+        onDispose { vPrefs.unregisterOnSharedPreferenceChangeListener(vListener) }
+    }
+    val liveCall = callController
+    val callStartedAtMs = remember(liveCall) { System.currentTimeMillis() }
+    val activeAudioRoute by call.audioRoute.collectAsState()
+    val availableRoutes by call.availableAudioRoutes.collectAsState()
+    val activeCallState: CallUi? = if (liveCall != null) {
+        val st by liveCall.state.collectAsState()
+        st
+    } else null
+    val activeCallMuted: Boolean = if (liveCall != null) {
+        val mf = (liveCall as? FakeCallController)?.muted ?: (liveCall as? dev.pocketagent.appui.voice.RealCallController)?.muted
+        val mv by (mf?.collectAsState() ?: remember { mutableStateOf(false) })
+        mv
+    } else false
+    val inlineCallBinding: InlineVoiceCallBinding? = if (asciiVoiceUi && liveCall != null && activeCallState != null) {
+        remember(liveCall, activeCallState, activeCallMuted, callStartedAtMs, activeAudioRoute, availableRoutes) {
+            InlineVoiceCallBinding(
+                state = activeCallState,
+                level = { liveCall.level() },
+                muted = activeCallMuted,
+                startedAtMs = callStartedAtMs,
+                audioRoute = activeAudioRoute,
+                availableRoutes = availableRoutes,
+                onToggleMute = { liveCall.mute() },
+                onEnd = { endCall() },
+                onRetryOrResume = {
+                    (liveCall as? dev.pocketagent.appui.voice.RealCallController)?.resumeNextTurn() ?: liveCall.retry()
+                },
+                onBargeIn = { liveCall.bargeIn() },
+                onSelectAudioRoute = { route -> call.setAudioRoute(route) },
+            )
+        }
+    } else null
     val cloudNotice = remember { CloudNoticePrefs(ctx.applicationContext) }
     var cloudAsking by remember { mutableStateOf(false) }
     // FIX1 #2/#5: leaving, rotating or going to the background ends capture and the call, and releases the lease
@@ -650,14 +693,12 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         // AUDIT C2 + IME union: sits FIELD_LIFT above the gesture bar at rest, and flush above the keyboard when IME opens (no double gap).
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(bottomStackInsets).onGloballyPositioned { composerH = it.size.height }) {
             // The card keeps what it showed while it leaves (ui.waiting is already null by then).
+            val inlineConfirmWaiting = (activeCallState as? CallUi.Confirm)?.approve?.takeIf { asciiVoiceUi && liveCall != null }
+            val effectiveWaiting: Waiting? = ui.waiting ?: inlineConfirmWaiting
             var shownWaiting by remember { mutableStateOf<Waiting?>(null) }
-            if (ui.waiting != null) shownWaiting = ui.waiting
-            // BCD-D D2: the card slid in behind the field but its height was there from the first frame, so the
-            // field jumped up by ~200 dp instead of moving. It now takes its height from nothing and gives it back
-            // the same way (motion-recipes §7: a fold has no transform equivalent, so height is the one layout
-            // property that moves, and it is kept short).
+            if (effectiveWaiting != null) shownWaiting = effectiveWaiting
             AnimatedVisibility(
-                ui.waiting != null,
+                effectiveWaiting != null,
                 enter = expandVertically(Physics.fold(), expandFrom = Alignment.Bottom) + fadeIn(Physics.quick()),
                 exit = shrinkVertically(Physics.fold(), shrinkTowards = Alignment.Bottom) + fadeOut(Physics.quick()),
             ) {
@@ -665,9 +706,21 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                     when (val w = shownWaiting) {
                         is Waiting.Approve -> ApprovalCard(
                             w,
-                            deny = { if ((session.state.value.waiting as? Waiting.Approve)?.requestId == w.requestId) session.deny() },
-                            allow = { if ((session.state.value.waiting as? Waiting.Approve)?.requestId == w.requestId) session.allow() },
-                            enabled = w.requestId == (ui.waiting as? Waiting.Approve)?.requestId,
+                            deny = {
+                                if (asciiVoiceUi && liveCall != null && (activeCallState as? CallUi.Confirm)?.approve?.requestId == w.requestId) {
+                                    liveCall.deny()
+                                } else if ((session.state.value.waiting as? Waiting.Approve)?.requestId == w.requestId) {
+                                    session.deny()
+                                }
+                            },
+                            allow = {
+                                if (asciiVoiceUi && liveCall != null && (activeCallState as? CallUi.Confirm)?.approve?.requestId == w.requestId) {
+                                    liveCall.allow()
+                                } else if ((session.state.value.waiting as? Waiting.Approve)?.requestId == w.requestId) {
+                                    session.allow()
+                                }
+                            },
+                            enabled = w.requestId == (effectiveWaiting as? Waiting.Approve)?.requestId,
                         )
                         Waiting.Handoff -> HandoffCard(session::dismissHandoff)
                         null -> {}
@@ -781,16 +834,13 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                         }
                     },
                     voiceBar = voiceBar,
-                    // Its own entry, never the same control: this one opens a full spoken call (VOICE-UI2 #2).
                     onVoiceCall = {
-                        // FIX1 #1: the decision is synchronous and here, not in a later effect. A queued tap that runs
-                        // after the bar took the microphone is refused rather than starting a silent call.
-                        // Android's permission is asked first; CallSession takes the lease synchronously in start().
                         if (!dev.pocketagent.appui.voice.CallSession.hasPermission(ctx)) callMicAsk.launch(android.Manifest.permission.RECORD_AUDIO)
                         else call.start()
                     },
-                    // Disabled, saying why, only while the bar really holds the microphone.
                     voiceCallBusy = if (dev.pocketagent.appui.voice.MicOwner.shared.current == dev.pocketagent.appui.voice.MicOwner.Feature.Bar) stringResource(R.string.voice_call_busy) else null,
+                    useAsciiVoiceCard = asciiVoiceUi,
+                    inlineCall = inlineCallBinding,
                 )
             }
             VoiceHoldOverlay(
@@ -835,10 +885,9 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 needsYou = tk.state == dev.pocketagent.agent.TaskState.NeedsYou || ui.waiting != null,
             )
         }
-        if (liveOn && !viewerOpen && callController == null && liveStatus != null) FloatingLive(
+        if (liveOn && !viewerOpen && (callController == null || asciiVoiceUi) && liveStatus != null) FloatingLive(
             liveFrame, liveStream, liveStatus, onOpen = { viewerOpen = true },
             topInset = with(density) { (barBottom + if (missing.isEmpty()) 0 else issueH).toDp() } + 4.dp,
-            // The field rides on the keyboard, and the window above it: over the field it covered Send and Stop.
             bottomInset = with(density) { (composerH + bottomStackInsets.getBottom(density)).toDp() },
             compact = imeUp,
         )
@@ -856,20 +905,14 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             },
             onCancel = { cloudAsking = false },
         )
-        val live = callController
+        val live = liveCall
         var callMinimized by remember(live) { mutableStateOf(false) }
-        val callStartedAtMs = remember(live) { System.currentTimeMillis() }
-        val activeAudioRoute by call.audioRoute.collectAsState()
-        val availableRoutes by call.availableAudioRoutes.collectAsState()
-        if (live != null) {
-            val callState by live.state.collectAsState()
-            val mutedFlow = (live as? FakeCallController)?.muted ?: (live as? dev.pocketagent.appui.voice.RealCallController)?.muted
-            val muted by mutedFlow?.collectAsState() ?: remember { mutableStateOf(false) }
+        if (!asciiVoiceUi && live != null && activeCallState != null) {
             if (callMinimized) {
                 VoiceCallMinimizedBar(
-                    state = callState,
+                    state = activeCallState,
                     startedAtMs = callStartedAtMs,
-                    muted = muted,
+                    muted = activeCallMuted,
                     onRestore = { callMinimized = false },
                     onToggleMute = { live.mute() },
                     onEnd = { endCall() },
@@ -881,9 +924,9 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             } else {
                 BackHandler { callMinimized = true }
                 VoiceCallPanel(
-                    state = callState,
+                    state = activeCallState,
                     level = { live.level() },
-                    muted = muted,
+                    muted = activeCallMuted,
                     onMute = { live.mute() },
                     onEnd = { endCall() },
                     onAllow = { live.allow() },
@@ -912,11 +955,13 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 onDecline = { session.denyCrossApp(it) },
             )
         }
-        // A completed turn stays on screen (its result and its live-region announcement need to be readable);
-        // only Back or the red button dismisses it. A *failed* turn has nothing left to read.
-        LaunchedEffect(callController) {
+        LaunchedEffect(callController, asciiVoiceUi) {
             val c = callController ?: return@LaunchedEffect
-            c.state.collect { if (it is CallUi.Finished && it.line.isBlank()) endCall() }
+            c.state.collect {
+                if (it is CallUi.Finished && (it.line.isBlank() || (asciiVoiceUi && it.line == "对话已结束。"))) {
+                    endCall()
+                }
+            }
         }
         LaunchedEffect(live != null) {
             if (live != null) {

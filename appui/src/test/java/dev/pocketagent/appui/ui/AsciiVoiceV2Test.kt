@@ -1,0 +1,196 @@
+package dev.pocketagent.appui.ui
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import dev.pocketagent.appui.R
+import dev.pocketagent.appui.glass.Shaders
+import dev.pocketagent.appui.voice.CallAudioRoute
+import dev.pocketagent.appui.voice.MicOwner
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "en-w411dp-h891dp-xxhdpi")
+class AsciiVoiceV2Test {
+    @get:Rule val compose = createComposeRule()
+    private val ctx: android.content.Context = androidx.test.core.app.ApplicationProvider.getApplicationContext()
+
+    @Before
+    fun setUp() {
+        Shaders.enabled = false
+        MicOwner.shared.clear()
+    }
+
+    @After
+    fun tearDown() {
+        MicOwner.shared.clear()
+    }
+
+    @Test
+    fun scrambleDecoderPreservesPrefixAndConvergesCleanlyToFinalText() {
+        val raw = "Remind me to call Maya"
+        val mid = AsciiScrambleDecoder.buildDecodedAnnotatedString(
+            rawText = raw,
+            settledPrefixLen = 10, // "Remind me "
+            revealProgress = 0.25f,
+            tickSeed = 7,
+            primaryColor = Color.White,
+            scrambleColor = Color.Gray,
+        )
+        assertEquals(raw.length, mid.length)
+        assertTrue("settled prefix never scrambles", mid.text.startsWith("Remind me "))
+
+        val settled = AsciiScrambleDecoder.buildDecodedAnnotatedString(
+            rawText = raw,
+            settledPrefixLen = 10,
+            revealProgress = 1.0f,
+            tickSeed = 7,
+            primaryColor = Color.White,
+            scrambleColor = Color.Gray,
+        )
+        assertEquals(raw, settled.text)
+    }
+
+    @Test
+    fun mountainEnvelopePeaksNearCenterAndFadesAtSkirts() {
+        val center = AsciiScrambleDecoder.mountainEnvelope(u = 0f, energy = 0.85f, phaseRad = 1.0f)
+        val edge = AsciiScrambleDecoder.mountainEnvelope(u = 0.98f, energy = 0.85f, phaseRad = 1.0f)
+        assertTrue("center ($center) should stand well above outer skirt ($edge)", center > 0.45f && edge < 0.05f)
+    }
+
+    @Test
+    fun asciiRecordingCardTransitionsFromListeningToThinkingAndMeetsTouchTargetRule() {
+        var phase by mutableStateOf<BarPhase>(BarPhase.Recording(elapsedMs = 4_000L, level = 0.65f))
+        var stopped = 0
+        var deleted = 0
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(true)) {
+                AsciiRecordingCard(
+                    phase = phase,
+                    partialText = "Remind me to call Maya",
+                    level = { 0.65f },
+                    onDelete = { deleted++ },
+                    onStop = { stopped++ },
+                    onSend = {},
+                    onSettings = {},
+                )
+            }
+        }
+        compose.onNodeWithTag("ascii_voice_live_text").assertExists()
+        val smallTargets = compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().filter {
+            val d = it.layoutInfo.density.density
+            it.size.width / d < 47.5f || it.size.height / d < 47.5f
+        }
+        assertTrue("all clickable controls must be >= 48dp: $smallTargets", smallTargets.isEmpty())
+
+        compose.onNodeWithContentDescription(ctx.getString(R.string.voice_bar_stop)).performClick()
+        assertEquals(1, stopped)
+
+        phase = BarPhase.Transcribing
+        compose.waitForIdle()
+        compose.onNodeWithText(ctx.getString(R.string.voice_stage_thinking)).assertExists()
+        compose.onNodeWithTag("ascii_voice_live_text").assertExists()
+
+        compose.onNodeWithContentDescription(ctx.getString(R.string.voice_bar_close)).performClick()
+        assertEquals(1, deleted)
+    }
+
+    @Test
+    fun inlineVoiceCallCardRendersInsideComposerWithoutBreakingRestingComposer() {
+        var callState by mutableStateOf<CallUi?>(null)
+        var muted by mutableStateOf(false)
+        var route by mutableStateOf(CallAudioRoute.Speaker)
+        var ended = 0
+        var bargedIn = 0
+
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalTint provides Tint(true),
+                LocalNames provides rememberNames(),
+            ) {
+                val binding = callState?.let { st ->
+                    InlineVoiceCallBinding(
+                        state = st,
+                        level = { 0.5f },
+                        muted = muted,
+                        startedAtMs = 1_000L,
+                        audioRoute = route,
+                        availableRoutes = setOf(CallAudioRoute.Earpiece, CallAudioRoute.Speaker),
+                        onToggleMute = { muted = !muted },
+                        onEnd = { ended++; callState = null },
+                        onRetryOrResume = { callState = CallUi.Listening() },
+                        onBargeIn = { bargedIn++; callState = CallUi.Listening() },
+                        onSelectAudioRoute = { route = it },
+                    )
+                }
+                Composer(
+                    draft = "",
+                    onDraft = {},
+                    busy = false,
+                    backdrop = rememberLayerBackdrop(),
+                    attachments = emptyList(),
+                    onAttach = {},
+                    onRemove = {},
+                    send = {},
+                    stop = {},
+                    talk = {},
+                    onVoiceCall = { callState = CallUi.Listening("Book a quiet table") },
+                    inlineCall = binding,
+                )
+            }
+        }
+
+        // Resting state: normal text field + mic + voice call button
+        compose.onNode(hasSetTextAction()).assertExists()
+        compose.onNodeWithContentDescription(ctx.getString(R.string.cd_voice_call)).performClick()
+        compose.waitForIdle()
+
+        // Active inline voice call (方案一): inline card replaces field in-place, shows live speech
+        compose.onNodeWithTag("inline_voice_call_card").assertExists()
+        compose.onNodeWithTag("ascii_voice_live_text").assertExists()
+
+        // Transition to Speaking -> echo of what you said stays visible & barge-in works
+        callState = CallUi.Speaking("Sure, checking tables by the river.")
+        compose.waitForIdle()
+        compose.onNodeWithText("“Book a quiet table”").assertExists()
+        compose.onNodeWithContentDescription(ctx.getString(R.string.call_barge_in)).performClick()
+        assertEquals(1, bargedIn)
+
+        // Route cycling & mute & end all work with >= 48dp touch targets
+        val smallTargets = compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().filter {
+            val d = it.layoutInfo.density.density
+            it.size.width / d < 47.5f || it.size.height / d < 47.5f
+        }
+        assertTrue("all inline call controls must be >= 48dp: $smallTargets", smallTargets.isEmpty())
+
+        compose.onNodeWithContentDescription(ctx.getString(R.string.call_route_speaker)).performClick()
+        compose.waitForIdle()
+        assertEquals(CallAudioRoute.Earpiece, route)
+
+        compose.onNodeWithContentDescription(ctx.getString(R.string.call_end)).performClick()
+        compose.waitForIdle()
+        assertEquals(1, ended)
+        // Resting Composer immediately returns once call ends!
+        compose.onNode(hasSetTextAction()).assertExists()
+    }
+}
