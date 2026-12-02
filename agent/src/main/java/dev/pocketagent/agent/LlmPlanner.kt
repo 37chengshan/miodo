@@ -161,6 +161,7 @@ class LlmPlanner(
      * the same reason as [today]. The phone-backed instance supplies them; a test supplies its own or none.
      */
     private val installedCandidates: () -> List<String> = { emptyList() },
+    private val monotonicMs: () -> Long = { System.nanoTime() / 1_000_000L },
     private val createClient: (ModelSettings, dev.pocketagent.secrets.PlannerCredential) -> ChatClient =
         { settings, key -> ProviderClients.create(settings, key) },
 ) : Planner {
@@ -246,7 +247,7 @@ class LlmPlanner(
         private const val ASK_AGAIN_WITHIN_MS = 30_000L
 
         /** Bounded repair retries when the planner returns invalid or incomplete JSON. */
-        const val MAX_JSON_REPAIR_RETRIES = 2
+        const val MAX_JSON_REPAIR_RETRIES = 1
 
         /**
          * The model's instructions, in one place and deliberately not a string resource: see [ModelPrompts].
@@ -360,7 +361,9 @@ class LlmPlanner(
             stream = streaming,
         )
         var deliveredLive = false
-        val pace = ReplyPace()
+        val pace = ReplyPace(monotonicMs)
+        val planBudgetMs = if (request.stream) STREAM_TIMEOUT_MS else WHOLE_TIMEOUT_MS
+        val remainingMs = { planBudgetMs - pace.elapsed() }
         // What this request has written so far, for the answer field's visible text (C1). Appended on the transport's
         // worker thread and read by nobody else until the turn finishes, so no lock is needed.
         val replySoFar = StringBuilder()
@@ -396,7 +399,7 @@ class LlmPlanner(
         }
         val ask: (ChatRequest) -> AttemptedTurn = { req ->
             try {
-                planWithFailover(chain, providerList, snapshots, main, usageBase, client, req, listener, trace)
+                planWithFailover(chain, providerList, snapshots, main, usageBase, client, req, listener, trace, remainingMs)
             } catch (e: LlmError) {
                 dev.pocketagent.agent.display.DisplayPlanningView.logger("plan-failed kind=${e.javaClass.simpleName} ${pace.line()}")
                 throw e
@@ -409,16 +412,21 @@ class LlmPlanner(
             if (!mayAsk || pace.elapsed() >= ASK_AGAIN_WITHIN_MS) throw e
             ask(req)
         }
-        // A reply that never came, or came with invalid/incomplete JSON, gets bounded repair retries unless the owner
-        // has waited long already.
-        var currentRequest = request
+        var repairRequest: ChatRequest? = null
+        var repairSource: AttemptedTurn? = null
         var lastParseError: PlannerUnavailable? = null
         for (repairAttempt in 0..MAX_JSON_REPAIR_RETRIES) {
             deliveredLive = false
             replySoFar.setLength(0)
             lastVisible = null
             lastThought = null
-            val outcome = dispatchOnce(currentRequest)
+            val source = repairSource
+            val outcome = if (source == null) {
+                dispatchOnce(request)
+            } else {
+                val adjusted = checkNotNull(repairRequest)
+                source.copy(turn = startOn(source.client, adjusted, listener, trace, source.who, usageBase, remainingMs))
+            }
             val turn = outcome.turn
             // P1-3: a model that answered *is* a working model — **the one that answered**, which after a failover is the
             // backup. Marking the snapshot's main here made a 429 on main look like "main is proven" while the entry that
@@ -434,7 +442,7 @@ class LlmPlanner(
             } catch (e: PlannerUnavailable) {
                 lastParseError = e
                 val mayRepair = repairAttempt < MAX_JSON_REPAIR_RETRIES &&
-                    pace.elapsed() < ASK_AGAIN_WITHIN_MS &&
+                    remainingMs() > 0 &&
                     PlannerJson.isRetryableParseFailure(e)
                 if (!mayRepair) throw e
                 dev.pocketagent.agent.display.DisplayPlanningView.logger(
@@ -453,7 +461,8 @@ class LlmPlanner(
                     }
                     add(Message.User(listOf(Part.Text(repairPrompt))))
                 }
-                currentRequest = request.copy(messages = repairMessages)
+                repairRequest = outcome.request.copy(messages = repairMessages)
+                repairSource = outcome
                 continue
             }
             val repairTag = if (repairAttempt > 0) " repair=$repairAttempt" else ""
@@ -497,6 +506,7 @@ class LlmPlanner(
         request: ChatRequest,
         listener: TurnListener,
         trace: ModelTrace?,
+        remainingMs: () -> Long,
     ): AttemptedTurn {
         val carriesImages = request.messages.filterIsInstance<dev.pocketagent.llm.Message.User>().any { message ->
             message.parts.any { it is dev.pocketagent.llm.Part.Image }
@@ -505,14 +515,15 @@ class LlmPlanner(
         // The single-provider path has no chain: the request the caller already built (snapshot settings and key) is
         // the one attempt, and it is attributed to the binding that built it.
         if (chain == null && providerList == null) {
-            return AttemptedTurn(startOn(firstClient, request, listener, trace, mainAttempt, usageBase), mainAttempt)
+            val turn = startOn(firstClient, request, listener, trace, mainAttempt, usageBase, remainingMs)
+            return AttemptedTurn(turn, mainAttempt, firstClient, request)
         }
         if (chain != null) {
             return planWithSnapshotChain(
-                chain, snapshots, mainAttempt, usageBase, firstClient, request, listener, trace, carriesImages,
+                chain, snapshots, mainAttempt, usageBase, firstClient, request, listener, trace, carriesImages, remainingMs,
             )
         }
-        return planWithProviderList(providerList!!, mainAttempt, usageBase, firstClient, request, listener, trace)
+        return planWithProviderList(providerList!!, mainAttempt, usageBase, firstClient, request, listener, trace, remainingMs)
     }
 
     /**
@@ -536,6 +547,7 @@ class LlmPlanner(
         trace: ModelTrace?,
         /** True when the request carries a picture; a text-only chain member must be skipped, never sent one. */
         carriesImages: Boolean,
+        remainingMs: () -> Long,
     ): AttemptedTurn {
         // Start where the task already is: a task that failed over to slot 1 must not re-fail on main next step.
         val start = chain.indexOfFirst { it.fingerprint() == preferredBinding }.let { if (it < 0) 0 else it }
@@ -570,9 +582,9 @@ class LlmPlanner(
                 who = AttemptWho(binding.accountId, binding.providerId, binding.modelId, "fallback", binding)
             }
             try {
-                val turn = startOn(client, request, listener, trace, who, usageBase)
+                val turn = startOn(client, request, listener, trace, who, usageBase, remainingMs)
                 preferredBinding = binding.fingerprint()
-                return AttemptedTurn(turn, who)
+                return AttemptedTurn(turn, who, client, request)
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
                 if (dev.pocketagent.model.ProviderFailover.decideForFailure(t) !=
@@ -614,6 +626,7 @@ class LlmPlanner(
         request: ChatRequest,
         listener: TurnListener,
         trace: ModelTrace?,
+        remainingMs: () -> Long,
     ): AttemptedTurn {
         val attempted = mutableSetOf<String>()
         // Start where the task already is, not at the top of the list: a provider that just failed must not be
@@ -662,9 +675,9 @@ class LlmPlanner(
                 )
             }
             try {
-                val turn = startOn(client, request, listener, trace, who, usageBase)
+                val turn = startOn(client, request, listener, trace, who, usageBase, remainingMs)
                 current?.let { preferred = it }
-                return AttemptedTurn(turn, who)
+                return AttemptedTurn(turn, who, client, request)
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
                 val decision = dev.pocketagent.model.ProviderFailover.decideForFailure(t)
@@ -701,8 +714,11 @@ class LlmPlanner(
         who: AttemptWho,
         /** The run coordinates from plan start, so a settings edit cannot move the entry to another configuration. */
         usageBase: dev.pocketagent.agent.usage.UsageWho?,
+        remainingMs: () -> Long,
     ): dev.pocketagent.llm.Turn {
-        val asked = request.copy(timeoutMs = if (request.stream) STREAM_TIMEOUT_MS else WHOLE_TIMEOUT_MS)
+        val remaining = remainingMs()
+        if (remaining <= 0L) throw LlmError.Timeout()
+        val asked = request.copy(timeoutMs = minOf(remaining, if (request.stream) STREAM_TIMEOUT_MS else WHOLE_TIMEOUT_MS))
         val attempt = trace?.begin("planner", asked)
         val progress = object : TurnListener {
             override fun onReasoning(piece: String) { attempt?.onReasoning(piece); listener.onReasoning(piece) }
@@ -850,6 +866,8 @@ class LlmPlanner(
     private data class AttemptedTurn(
         val turn: dev.pocketagent.llm.Turn,
         val who: AttemptWho,
+        val client: ChatClient,
+        val request: ChatRequest,
     )
 
     /** The last switch, for the run record. Null when this plan never switched. */
