@@ -188,6 +188,9 @@ enum class TextKey {
     /** H8/H18: the app's process is gone (no application window on the task's display). Names the app. */
     ReasonAppClosed,
 
+    /** Repeated launch failures or startup crashes prevented the target app from opening. Names the app. */
+    ReasonAppLaunchFailed,
+
     /** H8/H18, V-17: a window with zero nodes, or taps on an unchanged empty screen. Names the app. */
     ReasonEmptyTree,
 

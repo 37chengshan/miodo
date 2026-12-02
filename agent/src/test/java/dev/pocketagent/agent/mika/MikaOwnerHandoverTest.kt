@@ -169,4 +169,110 @@ class MikaOwnerHandoverTest {
         )
         assertEquals(null, ending.hostEnding)
     }
+
+    @Test
+    fun handledWhenOwnerAlreadyCompletedGoalConcludesDoneWithoutResending() = runBlocking {
+        val loginScreen = Observation(
+            taskId = "t", epoch = 1, capturedAt = 1_000, generation = 1, displayId = display,
+            windows = listOf(Window(pkg, WindowType.APPLICATION, windowId = 9, displayId = display)),
+            elements = listOf(
+                Element(
+                    ref = "n1", role = ElementRole.BUTTON, label = "请先登录", pkg = pkg, windowId = 9,
+                    bounds = Bounds(0, 0, 900, 100), displayId = display,
+                ),
+            ),
+        )
+        val alreadySentScreen = Observation(
+            taskId = "t", epoch = 1, capturedAt = 2_000, generation = 2, displayId = display,
+            windows = listOf(Window(pkg, WindowType.APPLICATION, windowId = 9, displayId = display)),
+            elements = listOf(
+                Element(
+                    ref = "n2", role = ElementRole.TEXT, label = "已发送：晚上七点见", pkg = pkg, windowId = 9,
+                    bounds = Bounds(0, 0, 900, 100), displayId = display,
+                ),
+                Element(
+                    ref = "n3", role = ElementRole.BUTTON, label = "发送", pkg = pkg, windowId = 9,
+                    bounds = Bounds(700, 1800, 900, 1900), displayId = display,
+                ),
+            ),
+        )
+        val world = MikaCardLedgerTest().world().apply { current = loginScreen }
+        val wait = object : WaitForOwner {
+            override suspend fun await(reason: HumanReason?, question: String?, timeoutMs: Long): OwnerAnswer =
+                OwnerAnswer.Handled
+
+            override suspend fun takeOver(reason: HumanReason?, detail: String?, timeoutMs: Long): OwnerAnswer {
+                // Simulate the owner signing in AND manually sending the message before tapping "I'm done".
+                world.current = alreadySentScreen
+                return OwnerAnswer.Handled
+            }
+        }
+        val dispatchedTools = mutableListOf<String>()
+        var handBackResultContent: String? = null
+        val model = object : ChatModel {
+            override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 8_000, reasoning = false)
+            private var turn = 0
+
+            override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
+                turn++
+                val toolResults = messages.flatMap { it.parts.filterIsInstance<Part.ToolResult>() }
+                toolResults.lastOrNull { it.callId == "call-hand" }?.let { handBackResultContent = it.content }
+                return when (turn) {
+                    1 -> {
+                        dispatchedTools += "phone_launch_app"
+                        ModelReply(
+                            listOf(Part.ToolCall("call-open", "phone_launch_app", """{"package":"$pkg"}""")),
+                            StopReason.ToolUse,
+                            null,
+                        )
+                    }
+                    2 -> {
+                        dispatchedTools += "phone_observe"
+                        ModelReply(listOf(Part.ToolCall("call-read-1", "phone_observe", "{}")), StopReason.ToolUse, null)
+                    }
+                    3 -> {
+                        dispatchedTools += "hand_to_user"
+                        ModelReply(
+                            listOf(Part.ToolCall("call-hand", "hand_to_user", """{"reason":"login","message":"请先登录"}""")),
+                            StopReason.ToolUse,
+                            null,
+                        )
+                    }
+                    4 -> {
+                        // Model follows OWNER_HANDLED_NOTE: inspects the current screen first instead of sending blindly.
+                        dispatchedTools += "phone_observe"
+                        ModelReply(listOf(Part.ToolCall("call-read-2", "phone_observe", "{}")), StopReason.ToolUse, null)
+                    }
+                    else -> {
+                        // Current screen already shows "已发送：晚上七点见", so conclude directly as done.
+                        val latestObserve = toolResults.lastOrNull { it.callId == "call-read-2" }?.content.orEmpty()
+                        assertTrue("the second observe reads the already-sent state", "已发送：晚上七点见" in latestObserve)
+                        ModelReply(listOf(Part.Text("消息已发送完成，无需重复发送。")), StopReason.EndTurn, null)
+                    }
+                }
+            }
+        }
+
+        val run = MikaRun(options(world, model, wait), TaskRunLedger())
+        val ending = run.runInline()
+
+        val handBackJson = handBackResultContent ?: error("hand_to_user tool result was not delivered to the model")
+        assertTrue("hand_to_user succeeds on Handled", """"outcome":"complete"""" in handBackJson)
+        assertTrue("OWNER_HANDLED_NOTE reaches the model", MikaRun.OWNER_HANDLED_NOTE in handBackJson)
+        assertTrue("note warns against resending/submitting/ordering", "do not send, submit, or place an order again" in handBackJson)
+        assertEquals(
+            "run ends cleanly as Succeeded",
+            "消息已发送完成，无需重复发送。",
+            (ending.status as MikaTaskState.Succeeded).answer,
+        )
+        assertEquals(null, ending.hostEnding)
+        val mutatingTools = dispatchedTools.filterNot { it in setOf("phone_launch_app", "phone_observe", "hand_to_user") }
+        assertTrue("no send/tap/type tool is triggered after owner already finished: $mutatingTools", mutatingTools.isEmpty())
+        assertTrue("no ActionRequest reaches the execution engine: ${world.prepared}", world.prepared.isEmpty())
+        assertTrue(
+            "FinishedMyself stays in agent code even though UI no longer shows it",
+            dev.pocketagent.agent.WaitingForOwner.Action.FinishedMyself in
+                dev.pocketagent.agent.WaitingForOwner.actionsFor(dev.pocketagent.agent.WaitingForOwner.Kind.Login),
+        )
+    }
 }

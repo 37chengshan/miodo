@@ -198,4 +198,39 @@ class AppNameResolverTest {
             ),
         )
     }
+
+    @Test
+    fun missingKnownAppIsDetectedForActionSentencesWithoutAffectingPureChat() {
+        val partialPhone = listOf(
+            AppNameResolver.InstalledApp("com.android.settings", "Settings"),
+            AppNameResolver.InstalledApp("com.MobileTicket", "铁路12306"),
+        )
+        assertEquals(
+            "com.tencent.mm" to "微信",
+            AppNameResolver.resolveMissingFromSentence("打开微信，找到联系人「爸」，给他发一条消息", partialPhone),
+        )
+        assertEquals(
+            "com.xunmeng.pinduoduo" to "拼多多",
+            AppNameResolver.resolveMissingFromSentence("打开拼多多，查看我最近的订单", partialPhone),
+        )
+        assertEquals(
+            "com.jingdong.app.mall" to "京东",
+            AppNameResolver.resolveMissingFromSentence("打开京东，搜索 Mac mini M4 和 Mac mini M6", partialPhone),
+        )
+        // Installed app must NOT be flagged as missing.
+        assertEquals(
+            null,
+            AppNameResolver.resolveMissingFromSentence("用12306查明天上海到沈阳的高铁", partialPhone),
+        )
+        // Pure Q&A mentioning an uninstalled app without action/launch cue must NOT be flagged as missing.
+        assertEquals(
+            null,
+            AppNameResolver.resolveMissingFromSentence("微信的创始人是谁？", partialPhone),
+        )
+        // Multi-app comparison without single target must NOT be flagged as missing.
+        assertEquals(
+            null,
+            AppNameResolver.resolveMissingFromSentence("比较京东和拼多多的商业模式", partialPhone),
+        )
+    }
 }

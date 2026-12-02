@@ -288,6 +288,7 @@
     <string name="agent_reason_display_lost">the virtual screen was disconnected</string>
     <string name="agent_launch_blocked_by_system">the system blocked %1$s from opening on the hidden screen</string>
     <string name="agent_reason_app_closed">the system closed %1$s</string>
+    <string name="agent_reason_app_launch_failed">%1$s failed to start or crashed repeatedly, so the task stopped</string>
     <string name="agent_reason_empty_tree">%1$s draws its own screen and has no readable controls, so the task cannot go on</string>
     <string name="agent_reason_we_chat_tree">I cannot read the %1$s screen: this page has no readable controls and its picture had no recognized text. Wait for it to settle, or open it in the floating window first.</string>
     <string name="agent_reason_owner_skipped">you skipped the question, so I stopped here</string>

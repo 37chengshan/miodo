@@ -69,6 +69,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.ReasonDisplayLost -> R.string.agent_reason_display_lost
         TextKey.LaunchBlockedBySystem -> R.string.agent_launch_blocked_by_system
         TextKey.ReasonAppClosed -> R.string.agent_reason_app_closed
+        TextKey.ReasonAppLaunchFailed -> R.string.agent_reason_app_launch_failed
         TextKey.ReasonEmptyTree -> R.string.agent_reason_empty_tree
         TextKey.ReasonWeChatTree -> R.string.agent_reason_we_chat_tree
         TextKey.ReasonOwnerSkipped -> R.string.agent_reason_owner_skipped

@@ -298,6 +298,10 @@ internal class MikaRun(
         val intentJudge: com.wangzan101.mika.core.model.ChatModel? = null,
         /** B6: keyless web search backend exposing Mika's `web_search` tool for live benchmark/spec lookups. */
         val webSearch: com.wangzan101.mika.core.search.WebSearch? = null,
+        /** True when the host's upfront launch of [pkg] failed or crashed before entering the loop. */
+        val initialLaunchFailed: Boolean = false,
+        /** Optional pre-resolved uninstalled target app `(pkg, displayName)` from the user sentence. */
+        val missingTargetApp: Pair<String, String>? = null,
     )
 
     /** What a finished run tells the session. [status] is the loop's own ending, not a sentence. */
@@ -564,6 +568,7 @@ internal class MikaRun(
             defaultSmsPackage = options.defaultSmsPackage,
             dismissPopups = true,
             onSafeFrame = { safeFrameCount++ },
+            initialLaunchFailedPkg = options.pkg.takeIf { options.initialLaunchFailed && it.isNotBlank() },
         )
         holder[0] = port
         return port
@@ -736,10 +741,20 @@ internal class MikaRun(
             visionModel = null,
             ops = dev.pocketagent.agent.mika.capabilities.AndroidImageOps,
         )
+        val installedForMissing = options.listApps().ifEmpty { options.installedApps }
+            .map { (pkg, label) -> dev.pocketagent.agent.knowledge.AppNameResolver.InstalledApp(pkg, label) }
+        val missingTarget = options.missingTargetApp ?: if (options.pkg.isBlank() && installedForMissing.isNotEmpty()) {
+            dev.pocketagent.agent.knowledge.AppNameResolver.resolveMissingFromSentence(
+                sentence = options.goal,
+                installed = installedForMissing,
+            )
+        } else {
+            null
+        }
         val loop = AgentLoop(
             model = options.model,
             tools = tools,
-            basePrompt = basePromptWithApps(),
+            basePrompt = basePromptWithApps(missingTarget),
             knowledge = resolvedKnowledge,
             skills = resolvedSkills,
             memory = options.memoryStore,
@@ -809,16 +824,29 @@ internal class MikaRun(
                     ),
                     inbox,
                 )
+                // Unify missing-app endings: if the task targeted an app that is not installed and never interacted
+                // with any installed app, a plain-text reply (forgetting to call end_not_done) still ends as Failed
+                // with the model's clear explanation rather than falsely succeeding as Done.
+                val normalized = if (result is MikaTaskState.Succeeded &&
+                    (port.lastUnresolvedNotInstalledPkg != null || missingTarget != null) &&
+                    !port.anyAppInteractionSucceeded
+                ) {
+                    val fallbackReason = missingTarget?.let { "${it.second} (${it.first}) is not installed on this phone" }
+                        ?: "Target app (${port.lastUnresolvedNotInstalledPkg}) is not installed on this phone"
+                    MikaTaskState.Failed(result.answer.trim().ifBlank { fallbackReason }, FailKind.GaveUp)
+                } else {
+                    result
+                }
                 // Mika's last-step conclusion deliberately skips beforeAccept; it still cannot turn a missing
                 // persisted SMS draft into Done when its step budget is exhausted.
-                val receipt = if (result is MikaTaskState.Succeeded) {
-                    sendSettlement.verdict(LoopResult.Done(result.answer), options.expectsSend)
+                val receipt = if (normalized is MikaTaskState.Succeeded) {
+                    sendSettlement.verdict(LoopResult.Done(normalized.answer), options.expectsSend)
                 } else null
-                if (result is MikaTaskState.Succeeded && smsDraft?.check() is com.wangzan101.mika.core.agent.BeforeAccept.Continue) {
+                if (normalized is MikaTaskState.Succeeded && smsDraft?.check() is com.wangzan101.mika.core.agent.BeforeAccept.Continue) {
                     MikaTaskState.Failed("sms_draft_not_saved", FailKind.Guard)
                 } else if (receipt is LoopResult.HandedBack) {
                     MikaTaskState.Failed(receipt.detail ?: SendSettled.UNCONFIRMED, FailKind.Guard)
-                } else result
+                } else normalized
             } catch (e: CancellationException) {
                 ownerWatcher?.cancel()
                 // A host fact carried as cancellation is not the owner's Stop: it has its own ending and reason.
@@ -866,12 +894,22 @@ internal class MikaRun(
      * cannot deny an app that is on the phone. It is the same rendered list (`installedAppLines`), one heading, and
      * no cap: a truncated list is what made the model say Taobao was not installed.
      */
-    private fun basePromptWithApps(): String {
+    private fun basePromptWithApps(missingTarget: Pair<String, String>? = null): String {
         val apps = options.installedApps
-        val launchHint = options.pkg.takeIf { it.isNotBlank() }?.let { pkg ->
-            val label = options.app.ifBlank { pkg }
-            "\n\nTarget app note: $label ($pkg) has already been launched in front by the host. Start by inspecting the current screen (phone_observe / phone_list_elements) instead of calling phone_launch_app again unless you need a different app."
-        }.orEmpty()
+        val launchHint = when {
+            options.pkg.isNotBlank() && options.initialLaunchFailed -> {
+                val label = options.app.ifBlank { options.pkg }
+                "\n\nTarget app note: The host attempted to launch $label (${options.pkg}) before the loop, but it did not stay in front (it may have crashed on startup). Try phone_launch_app at most 1-2 times; if it still fails to open, immediately call end_not_done with a clear reason in the user's language."
+            }
+            options.pkg.isNotBlank() -> {
+                val label = options.app.ifBlank { options.pkg }
+                "\n\nTarget app note: $label (${options.pkg}) has already been launched in front by the host. Start by inspecting the current screen (phone_observe / phone_list_elements) instead of calling phone_launch_app again unless you need a different app."
+            }
+            missingTarget != null -> {
+                "\n\nMissing target app note: The requested app ${missingTarget.second} (${missingTarget.first}) is NOT installed on this phone. Do NOT call phone_launch_app or phone_list_apps and do NOT reply with plain text as if done; immediately call end_not_done with a clear explanation in the user's language stating that the app is not installed."
+            }
+            else -> ""
+        }
         val summaryGuidance = StructuredSummaryPrompt.forRun(hasWebSearch = options.webSearch != null)
         return buildString {
             append(MIKA_BASE_PROMPT)
@@ -1040,7 +1078,7 @@ internal class MikaRun(
             after?.let(handledUnchanged::recordSuccess)
         }
         return when (answer) {
-            OwnerAnswer.Handled -> HandBack(HandBackOutcome.complete)
+            OwnerAnswer.Handled -> HandBack(HandBackOutcome.complete, note = OWNER_HANDLED_NOTE)
             OwnerAnswer.FinishedMyself -> HandBack(HandBackOutcome.complete, userFinished = true)
             OwnerAnswer.Skipped -> HandBack(HandBackOutcome.skipped)
             is OwnerAnswer.Said -> HandBack(HandBackOutcome.complete, note = answer.text)
@@ -1461,6 +1499,17 @@ internal class MikaRun(
             "phone_calendar_bulk_insert",
             "spawn_agent",
         )
+        /**
+         * U25: the UI merges "Handled" and "I finished it myself" into a single "I'm done" button that sends
+         * [OwnerAnswer.Handled]. Because the owner may have completed the entire goal manually (for example,
+         * signed in and sent the message or placed the order), instruct the model to inspect the current screen
+         * first and conclude as done without repeating any send/submit/order action if the goal is already met.
+         */
+        const val OWNER_HANDLED_NOTE =
+            "The owner says they have taken care of it. Inspect the current screen first: " +
+                "if the task goal is already achieved, conclude directly as done in plain text with no tool call " +
+                "(do not send, submit, or place an order again); otherwise continue from the current screen."
+
         /** F3: what the model is told when "handled it" left the screen exactly where the refused step found it. */
         const val OWNER_HANDLED_UNCHANGED =
             "The owner says they handled it, but the screen has not changed: the same step will be refused again. " +

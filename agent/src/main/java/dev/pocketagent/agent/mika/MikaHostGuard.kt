@@ -26,6 +26,9 @@ internal enum class MikaHostEnding {
     /** The display exists but no application window does: the target's process is gone. */
     AppClosed,
 
+    /** Repeated attempts to launch the target app failed or crashed before reaching the foreground. */
+    AppLaunchFailed,
+
     /** There is a window but not one node in it: a self-drawn app (WeChat) gives the accessibility tree nothing. */
     EmptyTree,
 
