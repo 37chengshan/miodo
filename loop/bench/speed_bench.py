@@ -299,12 +299,14 @@ def ensure_emulator_ready(wb: WinBridgeClient) -> None:
 
 
 def try_approve_send_dialog(wb: WinBridgeClient) -> bool:
-    """当 T5 弹出 miodo 发送前安全确认卡片时，用 uiautomator 找确认按钮并点击/长按。"""
+    """当 T5 弹出 miodo 发送前安全确认卡片时，切到 miodo 前台并用 uiautomator 批准（按钮或回答框）。"""
+    wb.adb_shell(f"am start -n {MIODO_PKG}/{MIODO_ACT} --ez skipWelcome true", check=False)
+    time.sleep(1.5)
     xml = wb.adb_shell("uiautomator dump /sdcard/bench_ui.xml >/dev/null 2>&1 && cat /sdcard/bench_ui.xml", check=False)
     if not xml:
         return False
-    hold_labels = r"(?:按住批准|按住允许)"
-    tap_labels = r"(?:批准这一次|允许并解锁|确认发送|允许发送|发送|确认|允许|Continue|Allow|Confirm|Approve)"
+    hold_labels = r"(?:按住批准|按住允许|Hold to Allow|Hold to Approve)"
+    tap_labels = r"(?:批准这一次|允许并解锁|确认发送|允许发送|Allow and unlock|Allow once|Approve|Allow|Confirm|Continue)"
     for labels, hold in ((hold_labels, True), (tap_labels, False)):
         patterns = [
             rf'(?:text|content-desc)="{labels}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',
@@ -320,13 +322,41 @@ def try_approve_send_dialog(wb: WinBridgeClient) -> bool:
                 else:
                     wb.adb_shell(f"input tap {cx} {cy}", check=False)
                 return True
+    # 若为回复式确认（owner_answer_hint），点击输入框回复 yes 并发送
+    ans_labels = r"(?:Type your answer|输入你的回答|输入回复)"
+    for pat in (
+        rf'text="{ans_labels}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',
+        rf'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"[^>]*?text="{ans_labels}"',
+    ):
+        m = re.search(pat, xml)
+        if m:
+            x1, y1, x2, y2 = map(int, m.groups())
+            cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+            wb.adb_shell(f"input tap {cx} {cy}", check=False)
+            time.sleep(0.5)
+            wb.adb_shell("input text yes", check=False)
+            time.sleep(0.5)
+            # 优先点发送图标（输入框右侧），否则发回车
+            xml2 = wb.adb_shell("uiautomator dump /sdcard/bench_ui2.xml >/dev/null 2>&1 && cat /sdcard/bench_ui2.xml", check=False)
+            send_m = re.search(
+                r'(?:text|content-desc)="(?:Send|发送|Submit|提交)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',
+                xml2 or "",
+            )
+            if send_m:
+                sx1, sy1, sx2, sy2 = map(int, send_m.groups())
+                wb.adb_shell(f"input tap {(sx1 + sx2) // 2} {(sy1 + sy2) // 2}", check=False)
+            else:
+                wb.adb_shell("input keyevent KEYCODE_ENTER", check=False)
+            return True
     return False
 
 
-def run_single_task(wb: WinBridgeClient, task: Dict[str, Any], run_mode: str = "auto") -> TaskResult:
+def run_single_task(wb: WinBridgeClient, task: Dict[str, Any], run_mode: str = "auto", max_task_sec: int = 0) -> TaskResult:
     tid = task["id"]
     prompt = task["prompt"]
     timeout_sec = int(task.get("timeout_sec", 180))
+    if max_task_sec > 0:
+        timeout_sec = min(timeout_sec, max_task_sec)
 
     # 1. 清理目标 App 状态（严禁 pm clear miodo）
     wb.adb_shell(f"am force-stop {MIODO_PKG}", check=False)
@@ -372,14 +402,7 @@ def run_single_task(wb: WinBridgeClient, task: Dict[str, Any], run_mode: str = "
             f"cat /data/data/{MIODO_PKG}/files/probe.txt 2>/dev/null || run-as {MIODO_PKG} cat files/probe.txt 2>/dev/null || true",
             check=False,
         )
-        if task.get("auto_approve_send") and not approval_clicked and "WAITING=Approve" in probe:
-            if try_approve_send_dialog(wb):
-                approval_clicked = True
-                terminal_probe_hits = 0
-                continue
-            # 主屏模式下确认卡在 miodo 自身窗口里，将其切回前台再点击确认按钮
-            wb.adb_shell(f"am start -n {MIODO_PKG}/{MIODO_ACT} --ez skipWelcome true", check=False)
-            time.sleep(1.5)
+        if task.get("auto_approve_send") and not approval_clicked and ("WAITING=Approve" in probe or "mika-owner-confirm" in log_text):
             if try_approve_send_dialog(wb):
                 approval_clicked = True
                 terminal_probe_hits = 0
@@ -583,6 +606,7 @@ def main() -> int:
     ap.add_argument("--no-lock", action="store_true", help="调用方已持有锁，跳过加解锁")
     ap.add_argument("--keep-emu", action="store_true", help="跑完不自动关模拟器")
     ap.add_argument("--skip-start", action="store_true", help="AVD 已就绪，跳过 emu_start")
+    ap.add_argument("--max-task-sec", type=int, default=0, help="可选单任务最大等待秒数上限（0 表示按 tasks.json）")
     ap.add_argument("--compare", nargs=2, metavar=("BASE_JSON", "NEW_JSON"), help="对比两份结果 JSON")
     ap.add_argument("--merge", nargs="+", metavar="JSON_FILE", help="合并多份分批结果 JSON 并输出总表（需配合 --out）")
     ap.add_argument("--parse-log", default="", help="离线解析单个 logcat 文件")
@@ -649,7 +673,7 @@ def main() -> int:
 
         for idx, t in enumerate(tasks, 1):
             print(f"[bench] ({idx}/{len(tasks)}) running {t['id']} ({t['name']}) ...", flush=True)
-            res = run_single_task(wb, t, run_mode=args.run_mode)
+            res = run_single_task(wb, t, run_mode=args.run_mode, max_task_sec=args.max_task_sec)
             d = asdict(res)
             results.append(d)
             print(
