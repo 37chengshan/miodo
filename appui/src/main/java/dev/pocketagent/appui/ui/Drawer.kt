@@ -21,10 +21,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -43,6 +45,7 @@ import dev.pocketagent.appui.glass.LocalCovered
 import dev.pocketagent.appui.glass.rememberReducedMotion
 import kotlinx.coroutines.CoroutineStart
 import dev.pocketagent.appui.R
+import kotlin.math.roundToInt
 import dev.pocketagent.appui.mascot.MascotState
 import dev.pocketagent.appui.ui.kit.MiodoEmptyState
 import dev.pocketagent.agent.AgentSession
@@ -52,6 +55,9 @@ import dev.pocketagent.agent.history.MemoryChatStorage
 import dev.pocketagent.agent.history.StoredChat
 import kotlinx.coroutines.launch
 import java.util.Calendar
+
+/** Pre-allocated corner shapes (0..28 dp) so DrawerHost's graphicsLayer never allocates per animation frame. */
+private val DRAWER_CARD_SHAPES = Array(29) { RoundedCornerShape(it.dp) }
 
 /*
  * The conversations drawer (merged spec #9, written from the behaviour, not ported): the list lies under
@@ -354,6 +360,13 @@ fun DrawerHost(
         // inside it that it is off screen: its pictures then hold one frame instead of decoding, and its glass
         // stops watching for a finger. Progress is a draw-time value here, never read while composing the panel.
         val panelShowing by remember(open, reduce) { derivedStateOf { open || (!reduce && p.value > 0.001f) } }
+        val focusManager = LocalFocusManager.current
+        var wasPanelShowing by remember { mutableStateOf(panelShowing) }
+        // U11: closing the drawer releases focus from its search field so the keyboard never lingers on home.
+        LaunchedEffect(panelShowing) {
+            if (!panelShowing && wasPanelShowing) runCatching { focusManager.clearFocus() }
+            wasPanelShowing = panelShowing
+        }
         val coveredAbove = LocalCovered.current
         val panelOnTop = reduce && open
         val dismissLabel = stringResource(R.string.cd_back)
@@ -362,7 +375,8 @@ fun DrawerHost(
             Modifier.fillMaxSize().zIndex(if (panelOnTop) 1f else 0f).then(drag).graphicsLayer {
                 alpha = if (reduce) { if (open) 1f else 0f } else p.value.coerceIn(0f, 1f)
                 translationX = if (reduce) 0f else -(1f - p.value) * 24.dp.toPx()
-            }.then(if (!panelShowing) Modifier.clearAndSetSemantics { } else Modifier),
+            }.focusProperties { canFocus = panelShowing }
+                .then(if (!panelShowing) Modifier.clearAndSetSemantics { } else Modifier),
         ) {
             if (panelOnTop) Box(
                 Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.24f))
@@ -373,16 +387,21 @@ fun DrawerHost(
         Box(
             Modifier.fillMaxSize()
                 .graphicsLayer {
-                    val k = if (reduce) 0f else p.value
+                    val k = if (reduce) 0f else p.value.coerceIn(0f, 1f)
                     translationX = reach * k
                     val s = 1f - 0.06f * k; scaleX = s; scaleY = s
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
-                    shape = RoundedCornerShape((28 * k.coerceAtLeast(0f)).dp); clip = k > 0f
+                    val r = (28f * k).roundToInt().coerceIn(0, 28)
+                    shape = DRAWER_CARD_SHAPES[r]; clip = r > 0
                 }
                 .then(if (panelOnTop) Modifier.semantics { hideFromAccessibility() } else Modifier)
                 .then(drag),
         ) {
-            CompositionLocalProvider(LocalCovered provides (coveredAbove || panelOnTop)) { content() }
+            // Pause background animations (marquee, mascot) while the chat card is slid aside under the drawer.
+            val chatCovered by remember(open, reduce, coveredAbove, panelOnTop) {
+                derivedStateOf { coveredAbove || panelOnTop || (!reduce && (open || p.value > 0.02f)) }
+            }
+            CompositionLocalProvider(LocalCovered provides chatCovered) { content() }
             val handle by remember(open, reduce) { derivedStateOf { !reduce && (open || p.value > 0.01f) } }
             if (handle) {
                 // P1-8: the progress is read only while drawing, so the drag does not recompose this every frame.
@@ -426,19 +445,21 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
     }
     val sessionBusy = dev.pocketagent.appui.SessionHolder.session?.busy == true
     val activeRunningId = if (sessionBusy) chats.current else null
-    val sections = remember(chats.list.toList(), searchQuery, chats.pinnedIds.toSet(), chats.archivedIds.toSet(), activeRunningId, today, yesterday, earlier, activeLabel, pinnedLabel) {
-        drawerSectionedChats(
-            chats = chats.list.toList(),
-            query = searchQuery,
-            pinnedIds = chats.pinnedIds.toSet(),
-            archivedIds = chats.archivedIds.toSet(),
-            activeRunningChatId = activeRunningId,
-            activeLabel = activeLabel,
-            pinnedLabel = pinnedLabel,
-            todayLabel = today,
-            yesterdayLabel = yesterday,
-            earlierLabel = earlier,
-        )
+    val sections by remember(chats, searchQuery, activeRunningId, today, yesterday, earlier, activeLabel, pinnedLabel) {
+        derivedStateOf {
+            drawerSectionedChats(
+                chats = chats.list.toList(),
+                query = searchQuery,
+                pinnedIds = chats.pinnedIds.toSet(),
+                archivedIds = chats.archivedIds.toSet(),
+                activeRunningChatId = activeRunningId,
+                activeLabel = activeLabel,
+                pinnedLabel = pinnedLabel,
+                todayLabel = today,
+                yesterdayLabel = yesterday,
+                earlierLabel = earlier,
+            )
+        }
     }
     renamingChat?.let { target ->
         var draftTitle by remember(target.id) { mutableStateOf(target.title) }

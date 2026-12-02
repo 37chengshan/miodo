@@ -57,6 +57,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.foundation.border
 import java.time.LocalTime
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.ceil
 
 /*
@@ -171,14 +174,37 @@ fun shortcuts(lang: String): List<Shortcut> = if (lang.startsWith("zh")) listOf(
 internal fun isSettingsPackage(pkg: String): Boolean =
     pkg == "com.android.settings" || pkg.endsWith(".settings") && (pkg.startsWith("com.vivo") || pkg.startsWith("com.iqoo") || pkg.startsWith("com.miui") || pkg.startsWith("com.coloros") || pkg.startsWith("com.oplus") || pkg.startsWith("com.huawei") || pkg.startsWith("com.samsung"))
 
+private class CachedIcon(val bitmap: ImageBitmap?)
+
+private object AppIconCache {
+    private val cache = ConcurrentHashMap<String, CachedIcon>()
+    fun get(key: String): CachedIcon? = cache[key]
+    fun put(key: String, bitmap: ImageBitmap?): ImageBitmap? {
+        cache[key] = CachedIcon(bitmap)
+        return bitmap
+    }
+}
+
 /** The app's own icon when installed; otherwise a brand-coloured tile with its first letter. */
 @Composable
 fun AppIcon(pkg: String, name: String, brand: Long, size: Dp, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
-    val px = with(LocalDensity.current) { size.roundToPx() }
-    val icon = remember(pkg) { runCatching<Drawable> { ctx.packageManager.getApplicationIcon(pkg) }.getOrNull()?.toBitmap(px, px)?.asImageBitmap() }
+    val px = with(LocalDensity.current) { size.roundToPx() }.coerceAtLeast(1)
+    val cacheKey = "$pkg@$px"
+    val cached = remember(cacheKey) { AppIconCache.get(cacheKey) }
+    var icon by remember(cacheKey) { mutableStateOf(cached?.bitmap) }
+    // Motion fix: load & rasterise installed app icons off Main and share them across marquee copies,
+    // eliminating the 100-160 ms main-thread PackageManager stall when returning to home (new_chat).
+    LaunchedEffect(cacheKey) {
+        if (cached != null) return@LaunchedEffect
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching<Drawable> { ctx.packageManager.getApplicationIcon(pkg) }
+                .getOrNull()?.toBitmap(px, px)?.asImageBitmap()
+        }
+        icon = AppIconCache.put(cacheKey, loaded)
+    }
     val shape = RoundedCornerShape(size * 0.225f)
-    if (icon != null) Image(BitmapPainter(icon), null, modifier.size(size).clip(shape))
+    if (icon != null) Image(BitmapPainter(icon!!), null, modifier.size(size).clip(shape))
     // M05: a Settings task whose icon cannot be read gets a gear, not the first letter of "设置" on a brand tile.
     else if (isSettingsPackage(pkg)) Box(modifier.size(size).clip(shape).background(Color(0xFF8E8E93)), contentAlignment = Alignment.Center) {
         GlyphIcon(Glyph.Gear, Color.White, size = size * 0.6f)

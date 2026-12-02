@@ -88,8 +88,8 @@ object Physics {
     fun <T> rise(threshold: T? = null) = spring(0.91f, 241f, threshold)
     /** instant, 6 Hz · ζ 1: the caret gliding to a tapped spot: there in about 150 ms. */
     fun <T> instant(threshold: T? = null) = spring(1f, 1421f, threshold)
-    /** drawer & sheet settle: snappy low-overshoot spring matching Poki's tactile glide. */
-    fun <T> drawer(threshold: T? = null) = spring(0.86f, 380f, threshold)
+    /** drawer & sheet settle: critically damped (ζ = 1) so full-screen cards never overshoot past 0 or 1. */
+    fun <T> drawer(threshold: T? = null) = spring(1f, 420f, threshold)
     /** floating sheets, approval cards, and modal popovers. */
     fun <T> sheet(threshold: T? = null) = spring(0.86f, 380f, threshold)
     /** edge-snapping spring for floating capsule/ball dock transitions. */
