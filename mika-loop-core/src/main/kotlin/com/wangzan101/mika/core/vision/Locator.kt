@@ -10,6 +10,9 @@ import com.wangzan101.mika.core.uistate.TreeAdequacy
 import com.wangzan101.mika.core.uistate.TreeQuality
 import com.wangzan101.mika.core.uistate.UiElement
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.math.roundToInt
@@ -82,11 +85,21 @@ private val DESCRIBE_PROMPT: String by lazy { Prompts.role("describe") }
  * 否则让视觉模型框出来,再核对名字、画红框复看确认。找到的点登记进 [registry]。
  * 受保护的页面(系统防截屏)的画面一律不交给视觉模型。
  */
-class Locator(private val screen: ScreenPort, private val vision: VisionService, private val registry: LocateRegistry, family: ScreenFamily) {
+class Locator(
+    private val screen: ScreenPort,
+    private val vision: VisionService,
+    private val registry: LocateRegistry,
+    family: ScreenFamily,
+    private val timeoutMs: Long = 38_000L,
+) {
     private val m = LocateMessages(family)
     private class Box(val l: Int, val t: Int, val r: Int, val b: Int, val seen: String?)
 
-    suspend fun locate(target: String, text: String?): LocateResult {
+    suspend fun locate(target: String, text: String?): LocateResult =
+        withTimeoutOrNull(timeoutMs) { locateWithinBudget(target, text) }
+            ?: LocateResult.NotFound("vision_timeout", "Visual location timed out. ${m.notFoundNext}")
+
+    private suspend fun locateWithinBudget(target: String, text: String?): LocateResult {
         val first = capture().let { it as? Shot.Ok ?: return (it as Shot.Missing).asNotFound() }
         val elements = if (text != null) readElements() else null
         val second = capture().let { it as? Shot.Ok ?: return (it as Shot.Missing).asNotFound() }
@@ -97,6 +110,7 @@ class Locator(private val screen: ScreenPort, private val vision: VisionService,
             if (hit != null) {
                 val b = hit.bounds
                 val x = mid(b[0], b[2]); val y = mid(b[1], b[3])
+                currentCoroutineContext().ensureActive()
                 val (ref, sid) = registry.put(x, y, second.hash)
                 return LocateResult.Found(ref, sid, x, y, intArrayOf(b[0], b[1], b[2], b[3]), null, "elements", null)
             }
@@ -165,6 +179,7 @@ class Locator(private val screen: ScreenPort, private val vision: VisionService,
             if (!again) return LocateResult.NotFound("unverified_grounding", m.uncorroborated)
         }
 
+        currentCoroutineContext().ensureActive()
         val (ref, sid) = registry.put(x, y, shot.hash)
         if (visionOnly) return LocateResult.Found(ref, sid, x, y, boxArr, box.seen, "vision", m.visionOnly, unverified = true)
         return LocateResult.Found(ref, sid, x, y, boxArr, box.seen, "vision", m.checkSeen.takeUnless { nameChecked && box.seen != null })
