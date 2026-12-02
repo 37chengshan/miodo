@@ -236,7 +236,8 @@ object HelperProtocol {
     const val FRAME_B64_COMMAND: String = "frameb64"
 
     /** Request a timestamped frame, waking an idle display if its last buffer predates the cutoff. */
-    fun freshFrameCommand(minCapturedAtMs: Long): String = "$FRAME_B64_COMMAND fresh $minCapturedAtMs"
+    fun freshFrameCommand(minCapturedAtMs: Long, requestId: Long): String =
+        "$FRAME_B64_COMMAND fresh $minCapturedAtMs $requestId"
 
     /**
      * `recapture <path>` — write the newest picture this helper already holds, without waiting for the display.

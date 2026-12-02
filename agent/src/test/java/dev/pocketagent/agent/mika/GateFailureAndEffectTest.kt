@@ -55,6 +55,7 @@ class GateFailureAndEffectTest {
             override fun elapsedRealtime(): Long = wall
         }
         @Volatile var current: Observation = screen(label = "Static Button", generation = 1L)
+        var commits = 0
 
         val engine = ApprovalEngine(
             config = EngineConfig(
@@ -86,6 +87,7 @@ class GateFailureAndEffectTest {
                     guard: () -> Boolean,
                 ): InputCommit = object : InputCommit {
                     override fun awaitResult(): ActionResult {
+                        commits++
                         if (mutateOnCommit) {
                             current = screen(label = "Opened Subpage", generation = current.generation + 1L)
                         }
@@ -138,6 +140,7 @@ class GateFailureAndEffectTest {
         val world = World(mutateOnCommit = false)
         var reads = 0
         var frameRecovered = true
+        val shell = world.current.elements.single().copy(label = null, value = null, actionable = false)
         val port = GateScreenPort(
             engine = world.engine,
             displayId = display,
@@ -146,7 +149,7 @@ class GateFailureAndEffectTest {
             clock = { world.wall },
             observe = {
                 reads++
-                if (reads == 2 && frameRecovered) world.current else world.current.copy(elements = emptyList())
+                if (reads == 2 && frameRecovered) world.current else world.current.copy(elements = listOf(shell))
             },
             latestStamp = { null },
             media = ScreenObservationMedia(captureRefusal = { "vd_frame_stale" }),
@@ -160,6 +163,33 @@ class GateFailureAndEffectTest {
         val failure = runCatching { port.peek() }.exceptionOrNull() as MikaHalt
         assertEquals(MikaHostEnding.VirtualFrameStale, failure.ending)
         assertEquals(4, reads)
+    }
+
+    @Test
+    fun ocrTapThatLosesItsFrameAtCommitDoesNotReachInput() = runBlocking {
+        val world = World(mutateOnCommit = false)
+        val raw = world.current
+        val pixels = raw.copy(channel = OcrObservation.CHANNEL, elements = raw.elements.map { it.copy(ref = "ocr:button") })
+        world.current = raw.copy(elements = emptyList())
+        var gateReads = 0
+        world.engine.installPixelObservationEnricher {
+            if (++gateReads == 1) pixels else pixels.copy(elements = emptyList(), treeProblem = "vd_frame_stale")
+        }
+        val port = GateScreenPort(
+            engine = world.engine,
+            displayId = display,
+            packageName = "com.android.settings",
+            runId = "stale-at-commit",
+            clock = { world.wall },
+            observe = { pixels },
+            latestStamp = { null },
+        )
+        val snapshot = port.snapshot()
+        val result = port.tapRef(snapshot.elements.single().ref, snapshot.snapshotId) as MikaActionResult.Failed
+        assertTrue("the gate must have re-read the frame", gateReads >= 2)
+        assertEquals("vd_frame_stale", result.reason)
+        assertEquals(0, world.commits)
+        assertEquals(dev.pocketagent.agent.runui.ToolOutcome.RefreshScreen, MikaToolFailure.outcome(result.reason))
     }
 
     private fun runTapAndCollectToolResults(world: World): List<String> {

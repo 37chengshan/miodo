@@ -537,6 +537,7 @@ public final class Main {
         // created by another process, so frames are grabbed here and written as PNG on demand.
         // The main thread blocks on stdin below, so the listener needs its own looper.
         android.os.HandlerThread frameThread = new android.os.HandlerThread("pa-frames");
+        frameThread.setDaemon(true);
         frameThread.start();
         final android.os.Handler frameHandler = new android.os.Handler(frameThread.getLooper());
         final Bitmap[] latest = new Bitmap[1];
@@ -562,21 +563,43 @@ public final class Main {
                 new byte[com.pocketagent.helper.FrameCopy.packedSize(width, height)];
         final java.util.concurrent.atomic.AtomicInteger lastRowStride =
                 new java.util.concurrent.atomic.AtomicInteger(-1);
-        // The bitmap replaced last time. Recycling waits one more frame because the encoder's hardware
-        // canvas may still be uploading it on the render thread after unlockCanvasAndPost returns.
-        final Bitmap[] retired = new Bitmap[1];
-        // Still captures get their own looper. They used to share the display listener's thread, and that thread
-        // spends its time inside Encoder.draw (a hardware canvas upload that blocks when the codec has no free
-        // input buffer). A `frame` command queued behind a blocked draw never ran, so on vivo every still capture
-        // timed out with `file_never_appeared` while the H.264 stream looked perfect (2026-11-23).
         android.os.HandlerThread stillThread = new android.os.HandlerThread("pa-stills");
+        stillThread.setDaemon(true);
         stillThread.start();
         final android.os.Handler frameWrites = new android.os.Handler(stillThread.getLooper());
         // The display has one surface (the ImageReader). The live stream is fed from the same pictures:
         // every new image is also drawn onto the encoder's input surface, so stills and the stream never
         // fight over the display (2026-11-21, 5560: the encoder surface was never attached, offered=0).
         final Encoder encoder = new Encoder(width, height, display.getDisplay().getRefreshRate());
+        final java.util.concurrent.atomic.AtomicBoolean stopping = new java.util.concurrent.atomic.AtomicBoolean();
+        final Object surfaceLock = new Object();
+        android.os.HandlerThread videoThread = new android.os.HandlerThread("pa-video");
+        videoThread.setDaemon(true);
+        videoThread.start();
+        final android.os.Handler videoHandler = new android.os.Handler(videoThread.getLooper());
+        final java.util.concurrent.atomic.AtomicBoolean videoQueued = new java.util.concurrent.atomic.AtomicBoolean();
+        final Bitmap[] previousVideo = new Bitmap[1];
+        final java.util.function.Consumer<Boolean> scheduleVideo = force -> {
+            if (stopping.get() || !encoder.running || !videoQueued.compareAndSet(false, true)) return;
+            if (!videoHandler.post(() -> {
+                try {
+                    if (!encoder.frameDue(force)) return;
+                    Bitmap snapshot;
+                    synchronized (latest) {
+                        snapshot = latest[0] == null ? null : latest[0].copy(Bitmap.Config.ARGB_8888, false);
+                    }
+                    if (snapshot != null) {
+                        encoder.draw(snapshot, force);
+                        if (previousVideo[0] != null) previousVideo[0].recycle();
+                        previousVideo[0] = snapshot;
+                    }
+                } finally {
+                    videoQueued.set(false);
+                }
+            })) videoQueued.set(false);
+        };
         reader.setOnImageAvailableListener(r -> {
+            if (stopping.get()) return;
             Image image;
             try {
                 image = r.acquireLatestImage();
@@ -613,19 +636,18 @@ public final class Main {
                     bitmap.recycle();
                     return;
                 }
-                Bitmap toDraw;
                 synchronized (latest) {
-                    if (retired[0] != null) retired[0].recycle();
-                    retired[0] = latest[0];
+                    if (stopping.get()) {
+                        bitmap.recycle();
+                        return;
+                    }
+                    if (latest[0] != null) latest[0].recycle();
                     latest[0] = bitmap;
-                    latestAtMs.set(System.currentTimeMillis());
+                    latestAtMs.set(android.os.SystemClock.uptimeMillis());
                     latestSeq.incrementAndGet();
                     latest.notifyAll();
-                    toDraw = bitmap;
                 }
-                // Outside the lock: this is the slow call, and holding the lock across it stalled every still
-                // capture behind the encoder's upload (see the still looper above).
-                encoder.draw(toDraw, false);
+                scheduleVideo.accept(false);
             } finally {
                 image.close();
             }
@@ -676,30 +698,38 @@ public final class Main {
             }
             if (line.equals("frameb64") || line.startsWith("frameb64 fresh ")) {
                 final long minCapturedAt;
+                final long requestId;
                 try {
-                    minCapturedAt = line.equals("frameb64") ? 0L : Long.parseLong(line.substring(15));
+                    String[] frameArgs = line.equals("frameb64") ? new String[0] : line.substring(15).split(" ");
+                    minCapturedAt = frameArgs.length == 0 ? 0L : Long.parseLong(frameArgs[0]);
+                    requestId = frameArgs.length < 2 ? 0L : Long.parseLong(frameArgs[1]);
                 } catch (NumberFormatException invalidCutoff) {
                     emit("ERROR bad_frame_cutoff");
                     continue;
                 }
                 frameWrites.post(() -> {
+                    if (stopping.get()) return;
+                    if (requestId > 0 && !emit("NOTE frame-reply=" + requestId)) return;
                     if (minCapturedAt > 0 && latestAtMs.get() < minCapturedAt) {
                         int previousSeq = latestSeq.get();
                         // A static surface can keep its last buffer indefinitely. Reattach the same sink once
                         // so the compositor supplies a new buffer without moving the task or changing its display.
                         try {
-                            live.setSurface(null);
-                            // Give SurfaceFlinger time to apply the detach before reusing the same surface.
-                            // Back-to-back updates can be coalesced and leave an idle display on its old buffer.
-                            android.os.SystemClock.sleep(120L);
-                            live.setSurface(reader.getSurface());
+                            synchronized (surfaceLock) {
+                                if (stopping.get()) return;
+                                live.setSurface(null);
+                                // Back-to-back updates can coalesce without the compositor seeing the detach.
+                                android.os.SystemClock.sleep(120L);
+                                if (stopping.get()) return;
+                                live.setSurface(reader.getSurface());
+                            }
                         } catch (RuntimeException refused) {
                             emit("NOFRAME");
                             return;
                         }
                         long deadline = android.os.SystemClock.uptimeMillis() + 800L;
                         synchronized (latest) {
-                            while (latestSeq.get() <= previousSeq || latestAtMs.get() < minCapturedAt) {
+                            while (!stopping.get() && (latestSeq.get() <= previousSeq || latestAtMs.get() < minCapturedAt)) {
                                 long remaining = deadline - android.os.SystemClock.uptimeMillis();
                                 if (remaining <= 0) break;
                                 try {
@@ -710,6 +740,7 @@ public final class Main {
                                 }
                             }
                         }
+                        if (stopping.get()) return;
                         if (latestSeq.get() <= previousSeq || latestAtMs.get() < minCapturedAt) {
                             emit("NOFRAME");
                             return;
@@ -896,15 +927,7 @@ public final class Main {
                     }
                 }
                 String verdict = encoder.start(requested);
-                // Paint on frameHandler (not frameWrites/stillThread) and outside `synchronized (latest)` so
-                // encoder upload stalls can never block still captures or contend on `latest`.
-                frameHandler.post(() -> {
-                    Bitmap toDraw;
-                    synchronized (latest) {
-                        toDraw = latest[0];
-                    }
-                    if (toDraw != null) encoder.draw(toDraw, true);
-                });
+                scheduleVideo.accept(true);
                 emit(verdict);
                 System.out.flush();
                 continue;
@@ -924,15 +947,7 @@ public final class Main {
             // one when it attaches, so a window opened mid-stream is not left waiting for the next GOP.
             if (line.startsWith("keyframe")) {
                 encoder.requestKeyframe();
-                // A static screen produces no new image, so the requested I frame would never come: repaint
-                // on frameHandler outside `synchronized (latest)` so stillThread stays unblocked.
-                frameHandler.post(() -> {
-                    Bitmap toDraw;
-                    synchronized (latest) {
-                        toDraw = latest[0];
-                    }
-                    if (toDraw != null) encoder.draw(toDraw, true);
-                });
+                scheduleVideo.accept(true);
                 emit("KEYFRAME");
                 System.out.flush();
                 continue;
@@ -948,9 +963,18 @@ public final class Main {
                 continue;
             }
         }
-        encoder.stop();
-        releaseOwnedDisplay();
-        reader.close();
+        stopping.set(true);
+        synchronized (latest) { latest.notifyAll(); }
+        frameWrites.removeCallbacksAndMessages(null);
+        stillThread.quitSafely();
+        frameThread.quitSafely();
+        synchronized (surfaceLock) {
+            releaseOwnedDisplay();
+            reader.close();
+        }
+        videoHandler.removeCallbacksAndMessages(null);
+        videoHandler.post(encoder::stop);
+        videoThread.quitSafely();
         emit("RELEASED");
     }
 
@@ -1059,21 +1083,27 @@ public final class Main {
 
         private long lastDrawMs;
 
+        boolean frameDue(boolean force) {
+            return running && (force || android.os.SystemClock.uptimeMillis() - lastDrawMs
+                    >= 1000L / Math.max(clampFps(fps), 1));
+        }
+
         /**
          * Paints one display picture onto the encoder's input surface, at most [fps] times a second
          * unless [force] (a keyframe request or a fresh stream must get a picture even on a still screen).
          */
-        synchronized void draw(Bitmap bitmap, boolean force) {
-            if (!running || inputSurface == null || bitmap.isRecycled()) return;
+        void draw(Bitmap bitmap, boolean force) {
+            Surface surface = inputSurface;
+            if (!running || surface == null || bitmap.isRecycled()) return;
             long now = android.os.SystemClock.uptimeMillis();
             if (!force && now - lastDrawMs < 1000L / Math.max(clampFps(fps), 1)) return;
             lastDrawMs = now;
             try {
-                android.graphics.Canvas canvas = inputSurface.lockHardwareCanvas();
+                android.graphics.Canvas canvas = surface.lockHardwareCanvas();
                 try {
                     canvas.drawBitmap(bitmap, 0f, 0f, null);
                 } finally {
-                    inputSurface.unlockCanvasAndPost(canvas);
+                    surface.unlockCanvasAndPost(canvas);
                 }
             } catch (Throwable t) {
                 emit("STREAM_ERROR draw " + t);

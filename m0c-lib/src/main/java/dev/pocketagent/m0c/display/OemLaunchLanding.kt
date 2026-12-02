@@ -8,20 +8,33 @@ internal class OemLaunchLanding(
     private val targetPackage: String,
     initialFront: String?,
     initialRoots: List<TaskMove.RootTask>?,
+    private val now: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
     enum class MainLanding { Movable, Unverified, ForegroundChanged }
 
     private val priorTaskIds = initialRoots?.mapTo(HashSet()) { it.id }
     private var uninterrupted = initialFront == ownPackage
     private var sawPrompt = false
+    private var systemTransitionAt: Long? = null
 
     /** Returns true for the first observed OEM prompt in this launch. */
     fun observe(front: String?): Boolean {
         if (!uninterrupted || front == null) return false
         if (front == VIVO_JUMP_PROMPT) {
+            systemTransitionAt = null
             if (sawPrompt) return false
             sawPrompt = true
             return true
+        }
+        if (sawPrompt && (front == SYSTEM_UI || systemTransitionAt != null)) {
+            val time = now()
+            val startedAt = systemTransitionAt ?: time
+            if (time - startedAt > SYSTEM_TRANSITION_MS) {
+                uninterrupted = false
+                return false
+            }
+            systemTransitionAt = startedAt.takeIf { front == SYSTEM_UI }
+            if (front == SYSTEM_UI) return false
         }
         if (front != ownPackage && (front != targetPackage || !sawPrompt)) uninterrupted = false
         return false
@@ -42,5 +55,7 @@ internal class OemLaunchLanding(
 
     private companion object {
         const val VIVO_JUMP_PROMPT = "com.vivo.appfilter"
+        const val SYSTEM_UI = "com.android.systemui"
+        const val SYSTEM_TRANSITION_MS = 300L
     }
 }

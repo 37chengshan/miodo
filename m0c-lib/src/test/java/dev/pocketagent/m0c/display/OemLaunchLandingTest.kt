@@ -31,6 +31,26 @@ class OemLaunchLandingTest {
     }
 
     @Test
+    fun shortSystemUiTransitionCanLandButLongOneCannot() {
+        var now = 0L
+        fun landing(): OemLaunchLanding {
+            val result = OemLaunchLanding(own, target, own, emptyList(), now = { now })
+            result.observe(prompt)
+            result.observe("com.android.systemui")
+            return result
+        }
+        val brief = landing()
+        now += 80
+        brief.observe(target)
+        assertEquals(escaped, brief.escapedTask(target, listOf(escaped)))
+
+        val long = landing()
+        now += 400
+        long.observe(target)
+        assertNull(long.escapedTask(target, listOf(escaped)))
+    }
+
+    @Test
     fun taskThatDisappearsOrLosesForegroundBeforeMoveDoesNotQualify() {
         val landing = OemLaunchLanding(own, target, own, emptyList())
         landing.observe(prompt)

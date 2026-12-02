@@ -25,6 +25,7 @@ class CaptureInlineFallbackTest {
         private val answerFileWithError: Boolean = false,
         private val inlineAtMs: Long? = null,
         private val inlineSeq: Int? = null,
+        private val stallFirstReply: Boolean = false,
     ) : AdbShell.LiveShell {
         val inbox = ArrayDeque<String>()
         var fileCommands = 0
@@ -40,6 +41,11 @@ class CaptureInlineFallbackTest {
                 line == HelperProtocol.FRAME_B64_COMMAND || line.startsWith("${HelperProtocol.FRAME_B64_COMMAND} fresh ") -> {
                     inlineCommands++
                     lastInlineCommand = line
+                    if (line.startsWith("frameb64 fresh ")) inbox.addLast("NOTE frame-reply=${line.substringAfterLast(' ')}\n")
+                    if (stallFirstReply && inlineCommands == 1) {
+                        inbox.addLast("FRAMEB64_BEGIN 12000 1080x2400 at=40000 seq=1\n")
+                        return
+                    }
                     val err = inlineError
                     val payload = inlinePayload
                     when {
@@ -142,8 +148,8 @@ class CaptureInlineFallbackTest {
     }
 
     @Test
-    fun captureBestStillPngFallsBackToInlineOnFileFailureAndPromotesInline() = runBlocking {
-        // Inline-first default (1b20bcb8): preferInlineCapture starts true and captureBestStillPng uses frameb64
+    fun captureAnyPngUsesInlineWithoutCheckingTheFile() = runBlocking {
+        // Inline-first default (1b20bcb8): captureAnyPng uses frameb64
         // directly without touching /data/local/tmp (fileCommands == 0).
         var now = 1_000L
         val expected = pngOf(10_000)
@@ -163,14 +169,13 @@ class CaptureInlineFallbackTest {
         )
         val lease = (device.create(DebugConnectionId("c-inline-2"), DisplaySpec(1080, 2400, 420)) as DisplayCreation.Created).lease
 
-        assertTrue("inline capture is the default (1b20bcb8)", device.preferInlineCapture)
-        val first = device.captureBestStillPng(lease, timeoutMs = 5_000L)
+        val first = device.captureAnyPng(lease, timeoutMs = 5_000L)
         assertNotNull(first)
         assertArrayEquals(expected, first)
         assertEquals("inline-first must not touch file path on success", 0, live.fileCommands)
         assertEquals(1, live.inlineCommands)
 
-        val second = device.captureBestStillPng(lease, timeoutMs = 5_000L)
+        val second = device.captureAnyPng(lease, timeoutMs = 5_000L)
         assertNotNull(second)
         assertArrayEquals(expected, second)
         assertEquals(0, live.fileCommands)
@@ -178,9 +183,9 @@ class CaptureInlineFallbackTest {
     }
 
     @Test
-    fun captureBestStillPngFallsBackToFilePathWhenInlineFailsWithNonNoFrameError() = runBlocking {
+    fun captureAnyPngFallsBackToFilePathWhenInlineFailsWithNonNoFrameError() = runBlocking {
         // Inline-first fallback: when inline fails with an error other than helper_noframe (e.g. older helper
-        // rejecting frameb64), captureBestStillPng falls back to the file path.
+        // rejecting frameb64), captureAnyPng falls back to the file path.
         var now = 1_000L
         val filePng = pngOf(10_000)
         val live = InlineScriptedLive(inlinePayload = null, inlineError = "unknown-cmd frameb64")
@@ -200,7 +205,7 @@ class CaptureInlineFallbackTest {
         )
         val lease = (device.create(DebugConnectionId("c-inline-3"), DisplaySpec(1080, 2400, 420)) as DisplayCreation.Created).lease
 
-        val result = device.captureBestStillPng(lease, timeoutMs = 5_000L)
+        val result = device.captureAnyPng(lease, timeoutMs = 5_000L)
 
         assertNotNull("file fallback must succeed when inline fails with non-noframe error", result)
         assertArrayEquals(filePng, result)
@@ -209,7 +214,7 @@ class CaptureInlineFallbackTest {
     }
 
     @Test
-    fun captureBestStillPngDoesNotFallBackToFilePathOnHelperNoFrame() = runBlocking {
+    fun captureAnyPngDoesNotFallBackToFilePathOnHelperNoFrame() = runBlocking {
         // When the helper explicitly answers NOFRAME, falling back to the file path would only burn the timeout.
         var now = 1_000L
         val live = InlineScriptedLive(inlinePayload = null)
@@ -228,7 +233,7 @@ class CaptureInlineFallbackTest {
         )
         val lease = (device.create(DebugConnectionId("c-inline-4"), DisplaySpec(1080, 2400, 420)) as DisplayCreation.Created).lease
 
-        val result = device.captureBestStillPng(lease, timeoutMs = 5_000L)
+        val result = device.captureAnyPng(lease, timeoutMs = 5_000L)
 
         assertNull(result)
         assertEquals("helper_noframe", device.lastCaptureRefusal)
@@ -357,7 +362,7 @@ class CaptureInlineFallbackTest {
 
             val actual = device.captureInlinePng(lease, requireFresh = true)
 
-            assertEquals("frameb64 fresh 38000", live.lastInlineCommand)
+            assertEquals("frameb64 fresh 38000 1", live.lastInlineCommand)
             assertEquals(0, live.fileCommands)
             if (seq == 29) {
                 assertArrayEquals(payload, actual)
@@ -367,5 +372,33 @@ class CaptureInlineFallbackTest {
                 assertEquals("vd_frame_stale", device.lastCaptureRefusal)
             }
         }
+    }
+
+    @Test
+    fun timedOutReplyCannotSatisfyTheNextFreshFrameRequest() = runBlocking {
+        val payload = pngOf(12_000)
+        val live = InlineScriptedLive(payload, inlineAtMs = 40_000L, inlineSeq = 2, stallFirstReply = true)
+        val session = AdbShellSession(live)
+        var uptime = 40_000L
+        val device = LeaseVirtualDisplayDevice(
+            transport = object : ShellTransport {
+                override fun exec(command: String, timeoutMs: Int): String = ""
+                override fun pushFile(path: String, bytes: ByteArray, timeoutMs: Int) = Unit
+                override fun readFile(path: String, timeoutMs: Int): ByteArray? = null
+                override fun open(command: String, timeoutMs: Int): ShellSession = session
+            },
+            helperJarPath = "/data/local/tmp/pa-helper.jar",
+            helperJarProvider = { ByteArray(0) },
+            displaySpec = DisplaySpec(1080, 2400, 420),
+            clock = { 1_700_000_000_000L },
+            captureClock = { uptime.also { uptime += 5 } },
+        )
+        val lease = (device.create(DebugConnectionId("fresh"), DisplaySpec(1080, 2400, 420)) as DisplayCreation.Created).lease
+        assertNull(device.captureInlinePng(lease, timeoutMs = 60, requireFresh = true))
+        assertEquals("inline_timeout", device.lastCaptureRefusal)
+        repeat(80) { live.inbox.addLast("FRAMEB64_DATA AAAAAAAA\n") }
+        live.inbox.addLast("FRAMEB64_END\n")
+        assertArrayEquals(payload, device.captureInlinePng(lease, requireFresh = true))
+        assertEquals(2, device.lastCaptureSeq)
     }
 }

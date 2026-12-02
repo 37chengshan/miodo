@@ -120,6 +120,7 @@ internal class GateScreenPort(
     private val maxConsecutiveLaunchFailures: Int = MAX_CONSECUTIVE_LAUNCH_FAILURES,
     /** After a launch failure on [packageName], consecutive off-target snapshots before halting. */
     private val maxOffTargetReadsAfterLaunchFailure: Int = MAX_OFF_TARGET_READS_AFTER_LAUNCH_FAILURE,
+    private val onRebind: (ApprovalEngine, String) -> Unit = { _, _ -> },
 ) : ScreenPort {
 
     /** One action as the gate saw it, for the run record and for a test to assert on. */
@@ -301,7 +302,8 @@ internal class GateScreenPort(
             return SmsEvidence.withEvidence(enrich(raw) ?: raw, defaultSmsPkg = defaultSmsPackage())
         }
         fun missingOcr(obs: Observation) =
-            ocrFallback && obs.elements.isEmpty() && obs.windows.any { it.type == WindowType.APPLICATION }
+            ocrFallback && obs.windows.any { it.type == WindowType.APPLICATION } &&
+                (obs.elements.isEmpty() || obs.channel != OcrObservation.CHANNEL && ObservationFacts.isWeakTreeForOcr(obs))
 
         var obs = read()
         if (missingOcr(obs) && !media.isProtectedCached(obs)) {
@@ -909,10 +911,12 @@ internal class GateScreenPort(
      * generation belonged to the old engine's observation backend.
      */
     fun rebind(next: ApprovalEngine, pkg: String) {
+        onRebind(next, pkg)
         engine = next
         packageName = pkg
         current = null
         issued.clear()
+        media.invalidateFrameCache()
     }
 
     /**

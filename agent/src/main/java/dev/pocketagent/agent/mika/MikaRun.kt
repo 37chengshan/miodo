@@ -520,7 +520,9 @@ internal class MikaRun(
         fun bindPixels(engine: ApprovalEngine) {
             engine.installPixelObservationEnricher { raw ->
                 kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
-                    OcrObservation.enrich(raw, options.media) ?: raw
+                    OcrObservation.enrich(raw, options.media) ?: if (options.media.lastCaptureRefusal() == "vd_frame_stale") {
+                        raw.copy(elements = emptyList(), ocrInput = null, channel = OcrObservation.CHANNEL, treeProblem = "vd_frame_stale")
+                    } else raw
                 }
             }
         }
@@ -565,9 +567,6 @@ internal class MikaRun(
                             DisplayPlanningView.logger("mika-launch rebind failed pkg=$pkg")
                             false
                         } else {
-                            bindPixels(next)
-                            boundEngine = next
-                            guard.updatePackage(pkg)
                             holder[0]?.rebind(next, pkg)
                             DisplayPlanningView.logger("mika-launch rebind pkg=$pkg engine=ok")
                             true
@@ -592,6 +591,11 @@ internal class MikaRun(
             defaultSmsPackage = options.defaultSmsPackage,
             dismissPopups = true,
             onSafeFrame = { safeFrameCount++ },
+            onRebind = { next, pkg ->
+                bindPixels(next)
+                boundEngine = next
+                guard.updatePackage(pkg)
+            },
             initialLaunchFailedPkg = options.pkg.takeIf { options.initialLaunchFailed && it.isNotBlank() },
         )
         holder[0] = port

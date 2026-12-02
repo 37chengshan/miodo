@@ -4654,7 +4654,7 @@ class EngineSession(
                         val line = if (launchAttempt.reason == LaunchAttempt.Cause.MAIN_LANDING_UNVERIFIED) {
                             texts.text(TextKey.LaunchLandingUnverified)
                         } else texts.text(TextKey.LaunchBlockedBySystem, appLabelOf(p))
-                        Log.w("MiodoLaunch", "run-ending=launch_blocked_by_system pkg=${p.pkg} detail=${launchAttempt.detail}")
+                        Log.w("MiodoLaunch", "run-ending=${launchAttempt.reason.name.lowercase()} pkg=${p.pkg} detail=${launchAttempt.detail}")
                         scope.launch {
                             if (activeRunId == runId) {
                                 failDispatch(
@@ -5290,22 +5290,23 @@ class EngineSession(
         /** b16: what the question is about — the app leaving the screen, or the screen itself going away. */
         cause: DegradeCause = DegradeCause.ESCAPED_TO_MAIN,
     ): dev.pocketagent.agent.display.EscapeOutcome {
+        val effectiveAppLabel = if (cause == DegradeCause.NO_PICTURE) appLabelOf(p) else runAppLabel
         val answer = when (dev.pocketagent.agent.display.EscapePolicy.actionFor(mode, onOwnerScreen)) {
             dev.pocketagent.agent.display.EscapePolicy.Action.Ask -> {
                 publishScreenStatus(ScreenActual.None, ScreenReadiness.Failed)
-                askDegrade(runId, cause, appLabel = if (cause == DegradeCause.NO_PICTURE) appLabelOf(p) else runAppLabel)
+                askDegrade(runId, cause, appLabel = effectiveAppLabel)
             }
             else -> null
         }
         return when (val outcome = dev.pocketagent.agent.display.EscapeOutcome.resolve(mode, onOwnerScreen, answer)) {
             dev.pocketagent.agent.display.EscapeOutcome.CarryOn -> {
                 Log.i("EngineSession", "vd-escape run=$runId carries on where it is (mode=$mode ownerScreen=$onOwnerScreen)")
-                degraded.value = DegradeNotice(runId, cause, runAppLabel, asksMain = false)
+                degraded.value = DegradeNotice(runId, cause, effectiveAppLabel, asksMain = false)
                 outcome
             }
             is dev.pocketagent.agent.display.EscapeOutcome.Stop -> {
                 Log.i("EngineSession", "vd-escape run=$runId stops (mode=$mode declined=${outcome.declined})")
-                degraded.value = DegradeNotice(runId, cause, runAppLabel, asksMain = false)
+                degraded.value = DegradeNotice(runId, cause, effectiveAppLabel, asksMain = false)
                 outcome
             }
             dev.pocketagent.agent.display.EscapeOutcome.ContinueOnMain -> {
@@ -5744,9 +5745,9 @@ class EngineSession(
                     service.captureScreenFrame(displayId, packages.ifEmpty { service.currentAllowedForCapture() })
                 },
                 // A secure window is a protected page, not an absent one: the loop hands it to the owner.
-                captureWasProtected = { service.lastCaptureWasProtected() },
+                captureWasProtected = { service.lastCaptureWasProtected(displayId) },
                 // M02: "no picture" has a cause, and the log line that used to say only `no_capture` now names it.
-                captureRefusal = { service.taskFrameRefusal() },
+                captureRefusal = { service.taskFrameRefusal(displayId) },
                 ocr = dev.pocketagent.m0c.display.MlKitOcr(),
                 size = { service.displayWidth() to service.displayHeight() },
                 log = { line -> Log.i("M0C", line) },
@@ -7812,7 +7813,7 @@ class EngineSession(
                                 )
                                 LaunchAttempt.Refused(p.pkg, LaunchAttempt.Cause.IN_USE_ON_MAIN, refusal)
                             }
-                            activeEngine == EngineChoice.Mika && refusal in setOf(
+                            refusal in setOf(
                                 "main_landing_unverified", "oem_prompt_unresolved", "main_foreground_changed",
                             ) -> LaunchAttempt.Refused(p.pkg, LaunchAttempt.Cause.MAIN_LANDING_UNVERIFIED, refusal)
                             refusal == "landed_on_main" &&

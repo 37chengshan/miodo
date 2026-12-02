@@ -2010,17 +2010,16 @@ class M0cService : AccessibilityService() {
      *
      * Read by the fallback's log line so `outcome=no_capture` names a cause instead of only a failure.
      */
-    private data class CaptureRefusalRecord(val reason: String, val displayId: Int, val windowId: Int?)
+    private data class CaptureRefusalRecord(val reason: String, val windowId: Int?)
 
     @Volatile
     private var lastTaskFrameRefusal: String = "none"
 
-    @Volatile
-    private var lastTaskFrameRefusalRecord = CaptureRefusalRecord("none", MAIN_DISPLAY_ID, null)
+    private val captureRefusals = java.util.concurrent.ConcurrentHashMap<Int, CaptureRefusalRecord>()
 
     private fun recordCaptureRefusal(reason: String, displayId: Int, windowId: Int? = null) {
         lastTaskFrameRefusal = reason
-        lastTaskFrameRefusalRecord = CaptureRefusalRecord(reason, displayId, windowId)
+        captureRefusals[displayId] = CaptureRefusalRecord(reason, windowId)
     }
 
     /**
@@ -2035,9 +2034,8 @@ class M0cService : AccessibilityService() {
 
     /** Scoped to the display and window the refusal came from so a prior window's FLAG_SECURE never sticks. */
     fun lastCaptureWasProtected(displayId: Int, windowId: Int? = null): Boolean {
-        val rec = lastTaskFrameRefusalRecord
+        val rec = captureRefusals[displayId] ?: return false
         if (rec.reason != "screenshot_secure") return false
-        if (rec.displayId != displayId) return false
         if (windowId != null && rec.windowId != null && rec.windowId != windowId) return false
         return true
     }
@@ -2063,20 +2061,11 @@ class M0cService : AccessibilityService() {
         allowed: Set<String>,
     ): dev.pocketagent.m0c.display.CapturedFrame? {
         if (displayId == MAIN_DISPLAY_ID) return captureScreenPng(displayId, allowed = allowed)
-        // The virtual display's own still, whole-screen.
-        val still = captureDisplayStill(displayId)
-        if (still != null) {
-            return dev.pocketagent.m0c.display.CapturedFrame(png = still, originX = 0, originY = 0, windowId = 0)
-        }
-        // The window screenshot is the *only* other source, and it goes through captureScreenPng so its origin and
-        // window id travel with it. H1: this used to call captureTaskFrame, whose tail fell back to a window shot and
-        // returned bare bytes — which then got stamped origin (0,0) / windowId 0, i.e. a cropped dialog picture
-        // described as a whole screen.
-        val frame = captureScreenPng(displayId, allowed = allowed)
-        if (frame == null && !lastCaptureWasProtected(displayId)) {
-            recordCaptureRefusal("vd_frame_stale", displayId)
-        }
-        return frame
+        return dev.pocketagent.m0c.display.captureVirtualFrame(
+            still = { captureDisplayStill(displayId) },
+            refusal = { taskFrameRefusal(displayId) },
+            verifiedWindow = { captureScreenPng(displayId, allowed = allowed, requireFresh = true) },
+        )
     }
 
     /**
@@ -2111,7 +2100,7 @@ class M0cService : AccessibilityService() {
             recordCaptureRefusal("no_task_device", displayId)
             return null
         }
-        val frame = device.captureInlinePng(identity, timeoutMs = 2_000L, requireFresh = true)
+        val frame = device.captureInlinePng(identity, timeoutMs = 4_000L, requireFresh = true)
         if (frame != null) {
             recordCaptureRefusal("none", displayId)
             return frame
@@ -2147,6 +2136,7 @@ class M0cService : AccessibilityService() {
         displayId: Int,
         timeoutMs: Long = 3_000,
         allowed: Set<String> = emptySet(),
+        requireFresh: Boolean = false,
     ): dev.pocketagent.m0c.display.CapturedFrame? {
         val ball = ::capsuleUi.isInitialized
         val reviewUp = ball && capsuleUi.reviewCardVisible()
@@ -2176,9 +2166,9 @@ class M0cService : AccessibilityService() {
             recordCaptureRefusal("no_bounds", displayId, chosen.windowId)
             return null
         }
-        val shot = windowShot(chosen.windowId, displayId, timeoutMs)
+        val shot = windowShot(chosen.windowId, displayId, timeoutMs, requireFresh)
         if (shot == null) {
-            if (lastTaskFrameRefusal == "none") recordCaptureRefusal("screenshot_unavailable", displayId, chosen.windowId)
+            if (taskFrameRefusal(displayId) == "none") recordCaptureRefusal("screenshot_unavailable", displayId, chosen.windowId)
             return null
         }
         // The window can move while it is being photographed (a dialog being dismissed, the IME appearing). The bytes
@@ -2267,28 +2257,31 @@ class M0cService : AccessibilityService() {
      * FLAG_SECURE comes back as the platform's own error code and is reported as `screenshot_secure` — the caller's
      * `FrameSample` judgement then refuses it exactly like a blank capture always has.
      */
-    private suspend fun windowShot(windowId: Int, displayId: Int, timeoutMs: Long): ByteArray? {
+    private suspend fun windowShot(windowId: Int, displayId: Int, timeoutMs: Long, requireFresh: Boolean): ByteArray? {
         // The platform rate-limits screenshots (ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT on API 34): two steps in
         // quick succession get the second refused. One bounded retry after the platform's own interval, and only for
         // that code — a secure window must not be retried, and a real failure must not be masked by a second attempt.
-        val first = windowShotOnce(windowId, displayId, timeoutMs)
+        val first = windowShotOnce(windowId, displayId, timeoutMs, requireFresh)
         if (first != null) return first
-        if (lastTaskFrameRefusal != "screenshot_interval") return null
+        if (taskFrameRefusal(displayId) != "screenshot_interval") return null
         kotlinx.coroutines.delay(SCREENSHOT_RETRY_MS)
         recordCaptureRefusal("none", displayId, windowId)
-        val second = windowShotOnce(windowId, displayId, timeoutMs)
-        if (second == null && lastTaskFrameRefusal == "none") recordCaptureRefusal("screenshot_interval", displayId, windowId)
+        val second = windowShotOnce(windowId, displayId, timeoutMs, requireFresh)
+        if (second == null && taskFrameRefusal(displayId) == "none") recordCaptureRefusal("screenshot_interval", displayId, windowId)
         return second
     }
 
     /** One attempt; [lastTaskFrameRefusal] carries the platform's own reason when it fails. */
-    private suspend fun windowShotOnce(windowId: Int, displayId: Int, timeoutMs: Long): ByteArray? {
+    private suspend fun windowShotOnce(windowId: Int, displayId: Int, timeoutMs: Long, requireFresh: Boolean): ByteArray? {
         val latch = java.util.concurrent.CountDownLatch(1)
         val result = java.util.concurrent.atomic.AtomicReference<ByteArray?>()
+        val timestamp = java.util.concurrent.atomic.AtomicLong()
         val reason = java.util.concurrent.atomic.AtomicReference("timeout")
-        val mine = screenshotAttempt.incrementAndGet()
+        val attempts = screenshotAttempts.computeIfAbsent(displayId) { java.util.concurrent.atomic.AtomicLong() }
+        val mine = attempts.incrementAndGet()
         val callback = object : TakeScreenshotCallback {
             override fun onSuccess(result0: ScreenshotResult) {
+                timestamp.set(result0.timestamp)
                 val png = runCatching {
                     result0.hardwareBuffer.use { buffer ->
                         val hardware = android.graphics.Bitmap.wrapHardwareBuffer(buffer, result0.colorSpace)
@@ -2316,20 +2309,27 @@ class M0cService : AccessibilityService() {
                 latch.countDown()
             }
         }
+        val requestedAt = android.os.SystemClock.uptimeMillis()
         runCatching { takeScreenshotOfWindow(windowId, mainExecutor, callback) }
             .onFailure { reason.set("screenshot_unavailable") }
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
         }
-        val png = result.get()
-        if (screenshotAttempt.get() == mine) {
+        var png = result.get()
+        if (png != null && requireFresh &&
+            !dev.pocketagent.m0c.display.freshWindowTimestamp(timestamp.get(), requestedAt, android.os.SystemClock.uptimeMillis())
+        ) {
+            png = null
+            reason.set("vd_frame_stale")
+        }
+        if (screenshotAttempts[displayId] === attempts && attempts.get() == mine) {
             if (png == null) recordCaptureRefusal(reason.get(), displayId, windowId)
         }
         return png
     }
 
     /** The newest screenshot attempt; a late callback from an older one is ignored when it publishes its verdict. */
-    private val screenshotAttempt = java.util.concurrent.atomic.AtomicLong()
+    private val screenshotAttempts = java.util.concurrent.ConcurrentHashMap<Int, java.util.concurrent.atomic.AtomicLong>()
 
     /**
      * The reason the last fallback capture had no picture, for the OCR fallback's log line.
@@ -2339,7 +2339,7 @@ class M0cService : AccessibilityService() {
     fun taskFrameRefusal(): String = lastTaskFrameRefusal
 
     fun taskFrameRefusal(displayId: Int): String =
-        lastTaskFrameRefusalRecord.let { if (it.displayId == displayId) it.reason else "none" }
+        captureRefusals[displayId]?.reason ?: "none"
 
     /**
      * The package set the fallback must photograph, as the run knows it *now*.
@@ -2762,6 +2762,8 @@ class M0cService : AccessibilityService() {
                     helperJarProvider = { helperJarBytes() },
                     displaySpec = mainDisplaySpec(),
                     log = { line -> android.util.Log.i("M0C", line) },
+                    captureClock = android.os.SystemClock::uptimeMillis,
+                    taggedCaptureReplies = true,
                 ).also { device ->
                     taskDevice = device
                     // Registered per lease when the display is created; the closure only exposes the instance.
@@ -2917,6 +2919,8 @@ class M0cService : AccessibilityService() {
         if (current.leaseId != leaseId) return false
         current.backend.close()
         displayLeases.remove(displayId)
+        captureRefusals.remove(displayId)
+        screenshotAttempts.remove(displayId)
         Log.i(TAG, "vd-unregister display=$displayId lease=$leaseId")
         return true
     }
