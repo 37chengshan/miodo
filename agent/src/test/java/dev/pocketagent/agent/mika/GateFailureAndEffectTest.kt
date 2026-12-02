@@ -313,4 +313,89 @@ class GateFailureAndEffectTest {
         val declined = GateFailureMessages.hintFor("auth_cancel").orEmpty()
         assertTrue("the owner's no still says they declined: $declined", declined.contains("declined") || declined.contains("cancelled"))
     }
+
+    @Test
+    fun weakWeChatShellTreeRetriesOcrAndClearTextRefusesStaleVirtualFrame() = runBlocking {
+        val world = World(mutateOnCommit = false)
+        val wechatPkg = "com.tencent.mm"
+        val wechatShell = Observation(
+            taskId = "t",
+            epoch = 1L,
+            capturedAt = 1_500L,
+            generation = 1L,
+            displayId = display,
+            windows = listOf(Window(wechatPkg, WindowType.APPLICATION, windowId = 12, displayId = display)),
+            elements = listOf(
+                Element(
+                    ref = "path:12:0",
+                    role = ElementRole.OTHER,
+                    label = null,
+                    value = null,
+                    pkg = wechatPkg,
+                    windowId = 12,
+                    bounds = Bounds(0, 0, 1080, 2400),
+                    actionable = false,
+                    displayId = display,
+                ),
+            ),
+        )
+        var refusal = "helper_noframe"
+        var reads = 0
+        val wechatPort = GateScreenPort(
+            engine = world.engine,
+            displayId = display,
+            packageName = wechatPkg,
+            runId = "wechat-weak-tree",
+            clock = { world.wall },
+            observe = { reads++; wechatShell },
+            latestStamp = { null },
+            media = ScreenObservationMedia(captureRefusal = { refusal }),
+            ocrFallback = true,
+        )
+        val treeHalt = runCatching { wechatPort.snapshot() }.exceptionOrNull() as MikaHalt
+        assertEquals(MikaHostEnding.WeChatTree, treeHalt.ending)
+        assertEquals(2, reads)
+
+        refusal = "vd_frame_stale"
+        val staleHalt = runCatching { wechatPort.snapshot() }.exceptionOrNull() as MikaHalt
+        assertEquals(MikaHostEnding.VirtualFrameStale, staleHalt.ending)
+
+        // clearText("") on an OCR editor must NOT mistake an empty wiped vd_frame_stale frame for cleared text.
+        val ocrInput = Element(
+            ref = "ocr:input",
+            role = ElementRole.EDIT_TEXT,
+            label = null,
+            value = "草稿",
+            pkg = "com.android.settings",
+            windowId = 9,
+            bounds = Bounds(100, 1800, 900, 1950),
+            actionable = true,
+            displayId = display,
+        )
+        val ocrObs = world.current.copy(
+            channel = OcrObservation.CHANNEL,
+            elements = listOf(ocrInput),
+            ocrInput = ocrInput,
+        )
+        var enrichStale = false
+        world.engine.installPixelObservationEnricher { ocrObs }
+        val clearPort = GateScreenPort(
+            engine = world.engine,
+            displayId = display,
+            packageName = "com.android.settings",
+            runId = "ocr-clear-stale",
+            clock = { world.wall },
+            observe = { world.current.copy(elements = emptyList()) },
+            latestStamp = { null },
+            enrich = {
+                if (!enrichStale) ocrObs else ocrObs.copy(elements = emptyList(), ocrInput = null, treeProblem = "vd_frame_stale")
+            },
+            media = ScreenObservationMedia(captureRefusal = { if (enrichStale) "vd_frame_stale" else "none" }),
+            ocrFallback = true,
+        )
+        val snap = clearPort.snapshot()
+        enrichStale = true
+        val clearHalt = runCatching { clearPort.clearText("@e1", snap.snapshotId) }.exceptionOrNull() as MikaHalt
+        assertEquals(MikaHostEnding.VirtualFrameStale, clearHalt.ending)
+    }
 }

@@ -174,20 +174,20 @@ internal class FallbackWebSearch(
 
     private suspend fun searchProviders(query: String, count: Int): WebSearchResult {
         var firstFailure: WebSearchResult.Failure? = null
-        var sawEmptySuccess = false
+        var sawPrimaryEmpty = false
         for (provider in providers) {
             when (val res = withTimeoutOrNull(providerTimeoutMs) { provider.search(query, count) } ?: timedOut()) {
                 is WebSearchResult.Success -> {
                     if (res.hits.isNotEmpty()) return res
-                    sawEmptySuccess = true
+                    if (firstFailure == null) sawPrimaryEmpty = true
                 }
                 is WebSearchResult.Failure -> {
                     if (firstFailure == null) firstFailure = res
                 }
             }
         }
-        return firstFailure ?: if (sawEmptySuccess) WebSearchResult.Success(emptyList())
-        else WebSearchResult.Failure("unavailable", "No web search provider is configured.")
+        return if (sawPrimaryEmpty) WebSearchResult.Success(emptyList())
+        else firstFailure ?: WebSearchResult.Failure("unavailable", "No web search provider is configured.")
     }
 
     private fun timedOut() = WebSearchResult.Failure(

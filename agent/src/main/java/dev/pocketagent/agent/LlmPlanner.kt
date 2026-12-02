@@ -427,14 +427,15 @@ class LlmPlanner(
                 val adjusted = checkNotNull(repairRequest)
                 try {
                     source.copy(turn = startOn(source.client, adjusted, listener, trace, source.who, usageBase, remainingMs))
-                } catch (failure: LlmError) {
+                } catch (failure: Throwable) {
+                    if (failure is kotlinx.coroutines.CancellationException) throw failure
                     if ((chain == null && providerList == null) || remainingMs() <= 0 ||
                         dev.pocketagent.model.ProviderFailover.decideForFailure(failure) !=
                         dev.pocketagent.model.FailoverDecision.NEXT_PROVIDER
                     ) throw failure
                     planWithFailover(
                         chain, providerList, snapshots, main, usageBase, client,
-                        request.copy(messages = adjusted.messages), listener, trace, remainingMs, source.who,
+                        request.copy(messages = adjusted.messages), listener, trace, remainingMs, source.who, failure,
                     )
                 }
             }
@@ -513,6 +514,7 @@ class LlmPlanner(
         trace: ModelTrace?,
         remainingMs: () -> Long,
         failedRepair: AttemptWho? = null,
+        repairFailure: Throwable? = null,
     ): AttemptedTurn {
         val carriesImages = request.messages.filterIsInstance<dev.pocketagent.llm.Message.User>().any { message ->
             message.parts.any { it is dev.pocketagent.llm.Part.Image }
@@ -527,10 +529,12 @@ class LlmPlanner(
         if (chain != null) {
             return planWithSnapshotChain(
                 chain, snapshots, mainAttempt, usageBase, firstClient, request, listener, trace, carriesImages, remainingMs,
-                failedRepair,
+                failedRepair, repairFailure,
             )
         }
-        return planWithProviderList(providerList!!, mainAttempt, usageBase, firstClient, request, listener, trace, remainingMs, failedRepair)
+        return planWithProviderList(
+            providerList!!, mainAttempt, usageBase, firstClient, request, listener, trace, remainingMs, failedRepair, repairFailure,
+        )
     }
 
     /**
@@ -556,6 +560,7 @@ class LlmPlanner(
         carriesImages: Boolean,
         remainingMs: () -> Long,
         failedRepair: AttemptWho?,
+        repairFailure: Throwable?,
     ): AttemptedTurn {
         // Start where the task already is: a task that failed over to slot 1 must not re-fail on main next step.
         val start = chain.indexOfFirst { it.fingerprint() == preferredBinding }.let { if (it < 0) 0 else it }
@@ -563,7 +568,7 @@ class LlmPlanner(
             throw ImageAttachmentsUnsupported()
         }
         var request = request
-        var lastFailure: Throwable? = null
+        var lastFailure: Throwable? = repairFailure
         var skippedForImages = false
         for (index in start until chain.size) {
             val binding = chain[index]
@@ -637,6 +642,7 @@ class LlmPlanner(
         trace: ModelTrace?,
         remainingMs: () -> Long,
         failedRepair: AttemptWho?,
+        repairFailure: Throwable?,
     ): AttemptedTurn {
         val attempted = mutableSetOf<String>()
         // Start where the task already is, not at the top of the list: a provider that just failed must not be
@@ -646,7 +652,7 @@ class LlmPlanner(
             attempted += failedRepair.accountId
             if (profile == null || profile.id in attempted) {
                 profile = dev.pocketagent.model.Failover.next(list.profiles, attempted)
-                    ?: throw PlannerUnavailable("no provider available to finish JSON repair")
+                    ?: throw (repairFailure ?: PlannerUnavailable("no provider available to finish JSON repair"))
             }
         }
         var request = request

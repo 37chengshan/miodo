@@ -4644,11 +4644,10 @@ class EngineSession(
                 var launchDisplayOverride: Int? = null
                 if (p.pkg.isNotBlank()) {
                     val launchAttempt = launchTargetFromForeground(p, confirm = confirmTargetLaunch)
-                    if (activeEngine == EngineChoice.Mika &&
-                        launchAttempt is dev.pocketagent.agent.LaunchAttempt.Refused &&
-                        launchAttempt.reason in setOf(
-                            LaunchAttempt.Cause.LAUNCH_BLOCKED_BY_SYSTEM, LaunchAttempt.Cause.MAIN_LANDING_UNVERIFIED,
-                        )
+                    if (launchAttempt is dev.pocketagent.agent.LaunchAttempt.Refused &&
+                        (launchAttempt.reason == LaunchAttempt.Cause.MAIN_LANDING_UNVERIFIED ||
+                            (activeEngine == EngineChoice.Mika &&
+                                launchAttempt.reason == LaunchAttempt.Cause.LAUNCH_BLOCKED_BY_SYSTEM))
                     ) {
                         // V-04/H17: the system refused both ways. Do not start reading the wrong screen: say the specific
                         // ending on the card and stop this run.

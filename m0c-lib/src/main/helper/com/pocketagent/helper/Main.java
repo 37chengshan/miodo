@@ -698,11 +698,18 @@ public final class Main {
             }
             if (line.equals("frameb64") || line.startsWith("frameb64 fresh ")) {
                 final long minCapturedAt;
+                final long staticFloorAt;
                 final long requestId;
                 try {
-                    String[] frameArgs = line.equals("frameb64") ? new String[0] : line.substring(15).split(" ");
+                    String[] frameArgs = line.equals("frameb64") ? new String[0] : line.substring(15).trim().split("\\s+");
                     minCapturedAt = frameArgs.length == 0 ? 0L : Long.parseLong(frameArgs[0]);
-                    requestId = frameArgs.length < 2 ? 0L : Long.parseLong(frameArgs[1]);
+                    if (frameArgs.length >= 3) {
+                        staticFloorAt = Long.parseLong(frameArgs[1]);
+                        requestId = Long.parseLong(frameArgs[2]);
+                    } else {
+                        staticFloorAt = 0L;
+                        requestId = frameArgs.length < 2 ? 0L : Long.parseLong(frameArgs[1]);
+                    }
                 } catch (NumberFormatException invalidCutoff) {
                     emit("ERROR bad_frame_cutoff");
                     continue;
@@ -741,7 +748,11 @@ public final class Main {
                             }
                         }
                         if (stopping.get()) return;
-                        if (latestSeq.get() <= previousSeq || latestAtMs.get() < minCapturedAt) {
+                        boolean freshArrived = latestSeq.get() > previousSeq && latestAtMs.get() >= minCapturedAt;
+                        boolean staticPostMutationValid = staticFloorAt > 0L
+                                && latestSeq.get() > 0
+                                && latestAtMs.get() >= staticFloorAt;
+                        if (!freshArrived && !staticPostMutationValid) {
                             emit("NOFRAME");
                             return;
                         }

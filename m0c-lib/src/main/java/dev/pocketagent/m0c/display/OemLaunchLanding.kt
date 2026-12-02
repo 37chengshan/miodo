@@ -26,15 +26,16 @@ internal class OemLaunchLanding(
             sawPrompt = true
             return true
         }
-        if (sawPrompt && (front == SYSTEM_UI || systemTransitionAt != null)) {
+        val isSystemTransition = front in SYSTEM_TRANSITION_PACKAGES
+        if (sawPrompt && (isSystemTransition || systemTransitionAt != null)) {
             val time = now()
             val startedAt = systemTransitionAt ?: time
             if (time - startedAt > SYSTEM_TRANSITION_MS) {
                 uninterrupted = false
                 return false
             }
-            systemTransitionAt = startedAt.takeIf { front == SYSTEM_UI }
-            if (front == SYSTEM_UI) return false
+            systemTransitionAt = startedAt.takeIf { isSystemTransition }
+            if (isSystemTransition) return false
         }
         if (front != ownPackage && (front != targetPackage || !sawPrompt)) uninterrupted = false
         return false
@@ -55,7 +56,12 @@ internal class OemLaunchLanding(
 
     private companion object {
         const val VIVO_JUMP_PROMPT = "com.vivo.appfilter"
-        const val SYSTEM_UI = "com.android.systemui"
         const val SYSTEM_TRANSITION_MS = 300L
+        val SYSTEM_TRANSITION_PACKAGES = setOf(
+            "com.android.systemui",
+            "com.android.permissioncontroller",
+            "com.google.android.permissioncontroller",
+            "com.vivo.permissionmanager",
+        )
     }
 }

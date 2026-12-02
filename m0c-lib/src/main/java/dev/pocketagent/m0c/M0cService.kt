@@ -1508,6 +1508,7 @@ class M0cService : AccessibilityService() {
         // box becomes a suggestion view the moment it has text) has no node left to read back, so the proof is a
         // **new** exact occurrence of the words — compared against this list, which is the fail-closed part.
         val before = windowTexts(target)
+        noteDisplayMutation(target.displayId)
         val accepted = setText(node, text)
         // A refused action is not automatically a failure: read the field before deciding, because
         // some editors apply the text and still return false.
@@ -1712,6 +1713,7 @@ class M0cService : AccessibilityService() {
         // display it would back out of whatever the owner is looking at. The key has to be injected on the task's
         // display, and only that display's lease shell may do it.
         val transport = displayLeases[displayId]?.transport ?: return false
+        noteDisplayMutation(displayId)
         val output = runCatching { transport.exec("input -d $displayId keyevent 4", timeoutMs = 3_000) }
             .getOrElse { return false }
         return !output.contains("Error") && !output.contains("Exception")
@@ -1740,6 +1742,7 @@ class M0cService : AccessibilityService() {
             }.getOrDefault(false)
         }
         val transport = displayLeases[displayId]?.transport ?: return false
+        noteDisplayMutation(displayId)
         val output = runCatching { transport.exec("input -d $displayId keyevent $keyCode", timeoutMs = 3_000) }
             .getOrElse { return false }
         return !output.contains("Error") && !output.contains("Exception")
@@ -1764,6 +1767,7 @@ class M0cService : AccessibilityService() {
             .addStroke(GestureDescription.StrokeDescription(path, 0, holdMs.coerceIn(MIN_MS, MAX_MS)))
             .setDisplayId(displayId)
             .build()
+        noteDisplayMutation(displayId)
         val sent = dispatchGesture(
             gesture,
             object : GestureResultCallback() {
@@ -1818,6 +1822,7 @@ class M0cService : AccessibilityService() {
             .addStroke(GestureDescription.StrokeDescription(secondPath, press + gap, press))
             .setDisplayId(displayId)
             .build()
+        noteDisplayMutation(displayId)
         val sent = dispatchGesture(
             gesture,
             object : GestureResultCallback() {
@@ -1878,6 +1883,7 @@ class M0cService : AccessibilityService() {
             )
             .setDisplayId(displayId)
             .build()
+        noteDisplayMutation(displayId)
         val sent = dispatchGesture(
             gesture,
             object : GestureResultCallback() {
@@ -2016,6 +2022,13 @@ class M0cService : AccessibilityService() {
     private var lastTaskFrameRefusal: String = "none"
 
     private val captureRefusals = java.util.concurrent.ConcurrentHashMap<Int, CaptureRefusalRecord>()
+    private val displayMutationAtMs = java.util.concurrent.ConcurrentHashMap<Int, Long>()
+
+    internal fun noteDisplayMutation(displayId: Int) {
+        if (displayId > MAIN_DISPLAY_ID) {
+            displayMutationAtMs[displayId] = android.os.SystemClock.uptimeMillis()
+        }
+    }
 
     private fun recordCaptureRefusal(reason: String, displayId: Int, windowId: Int? = null) {
         lastTaskFrameRefusal = reason
@@ -2100,7 +2113,12 @@ class M0cService : AccessibilityService() {
             recordCaptureRefusal("no_task_device", displayId)
             return null
         }
-        val frame = device.captureInlinePng(identity, timeoutMs = 4_000L, requireFresh = true)
+        val frame = device.captureInlinePng(
+            identity,
+            timeoutMs = 4_000L,
+            requireFresh = true,
+            lastMutationAtMs = displayMutationAtMs[displayId],
+        )
         if (frame != null) {
             recordCaptureRefusal("none", displayId)
             return frame
@@ -2909,6 +2927,7 @@ class M0cService : AccessibilityService() {
             binding = dev.pocketagent.contracts.DisplayBinding(displayId, leaseId, backend.incarnation),
             transport = transport,
         )
+        noteDisplayMutation(displayId)
         Log.i(TAG, "vd-register display=$displayId lease=$leaseId incarnation=${backend.incarnation}")
         return true
     }
@@ -2920,6 +2939,7 @@ class M0cService : AccessibilityService() {
         current.backend.close()
         displayLeases.remove(displayId)
         captureRefusals.remove(displayId)
+        displayMutationAtMs.remove(displayId)
         screenshotAttempts.remove(displayId)
         Log.i(TAG, "vd-unregister display=$displayId lease=$leaseId")
         return true
@@ -3018,6 +3038,7 @@ class M0cService : AccessibilityService() {
         val options = android.app.ActivityOptions.makeBasic().apply {
             setLaunchDisplayId(display)
         }
+        noteDisplayMutation(display)
         runCatching { startActivity(intent, options.toBundle()) }.getOrElse { e ->
             lastLaunchRefusal = "app_options_refused"
             Log.w(TAG, "launch-app-options display=$display pkg=$pkg refused ${e.javaClass.simpleName}")
@@ -3190,6 +3211,7 @@ class M0cService : AccessibilityService() {
             }
         }
         val resolvedUserId = resolvePackageUserId(pkg)
+        noteDisplayMutation(display)
         // atms first: `am start --display` exits 0 on some builds while printing "Error:", and on vivo a cold
         // launch through it landed on the owner's screen. The helper prints exactly one LAUNCH line.
         if (viaAtms) {
@@ -3370,6 +3392,8 @@ class M0cService : AccessibilityService() {
             )
         }
 
+        currentRoots?.firstOrNull { it.id == rootTaskId }?.displayId?.let(::noteDisplayMutation)
+        noteDisplayMutation(toDisplayId)
         val binderOutcome = runCatching {
             val devDisplay = if (toDisplayId > MAIN_DISPLAY_ID) toDisplayId else taskDisplayId()
             binderDeviceForDisplay(devDisplay)?.moveTaskBinder(rootTaskId, toDisplayId)

@@ -80,4 +80,35 @@ class OemLaunchLandingTest {
         assertNull(unknownRoots.escapedTask(target, listOf(escaped)))
         assertEquals(OemLaunchLanding.MainLanding.Unverified, unknownRoots.mainLanding(target, null))
     }
+
+    @Test
+    fun briefPermissionControllerTransitionCanLandWhileLauncherStillRefuses() {
+        for (transientPkg in listOf("com.vivo.permissionmanager", "com.android.permissioncontroller")) {
+            var now = 0L
+            val brief = OemLaunchLanding(own, target, own, emptyList(), now = { now })
+            brief.observe(prompt)
+            brief.observe(transientPkg)
+            now += 90
+            brief.observe(target)
+            assertEquals(escaped, brief.escapedTask(target, listOf(escaped)))
+
+            now = 0L
+            val long = OemLaunchLanding(own, target, own, emptyList(), now = { now })
+            long.observe(prompt)
+            long.observe(transientPkg)
+            now += 350
+            long.observe(target)
+            assertNull(long.escapedTask(target, listOf(escaped)))
+        }
+
+        var now = 0L
+        val viaLauncher = OemLaunchLanding(own, target, own, emptyList(), now = { now })
+        viaLauncher.observe(prompt)
+        viaLauncher.observe("com.android.systemui")
+        now += 50
+        viaLauncher.observe("com.bbk.launcher2")
+        now += 50
+        viaLauncher.observe(target)
+        assertNull(viaLauncher.escapedTask(target, listOf(escaped)))
+    }
 }

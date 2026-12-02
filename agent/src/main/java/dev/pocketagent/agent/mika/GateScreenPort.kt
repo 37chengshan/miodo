@@ -1348,6 +1348,14 @@ internal class GateScreenPort(
     private suspend fun ocrTextLanded(text: String): Boolean {
         val raw = observe()
         val obs = enrich(raw) ?: raw
+        if (obs.channel != OcrObservation.CHANNEL || obs.treeProblem == "vd_frame_stale") {
+            if (displayId != dev.pocketagent.contracts.MAIN_DISPLAY_ID &&
+                (obs.treeProblem == "vd_frame_stale" || media.lastCaptureRefusal() == "vd_frame_stale")
+            ) {
+                throw MikaHalt(MikaHostEnding.VirtualFrameStale, "vd_frame_stale")
+            }
+            return false
+        }
         val body = ObservationFacts.body(obs, packageName) ?: ""
         val landed = WeChatConversation.fold(body) == WeChatConversation.fold(text)
         DisplayPlanningView.logger("mika-ocr-type display=$displayId landed=$landed characters=${text.length}")
