@@ -1079,6 +1079,7 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                     )
                 }
                 val direction = (prep.request.params as ActionParams.Scroll).direction
+                service.noteDisplayMutation(prep.request.target.displayId)
                 val ok = prep.node.performAction(dev.pocketagent.m0c.ScrollTarget.actionFor(direction))
                 service.recorder.record(
                     "api-entry",
@@ -1192,6 +1193,7 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                 "label" to prep.label,
             ),
         )
+        service.noteDisplayMutation(prep.request.target.displayId)
         val clicked = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         if (!clicked) {
             return ImmediateCommit(ActionResult(SemanticClickPolicy.resultFor(false), "accessibility_click_rejected"))
@@ -1221,8 +1223,10 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
             val clickable = runCatching {
                 service.resolveNode(prep.request.target)?.let(service::clickableAncestorOrSelf)
             }.getOrNull()
-            val clicked = clickable != null &&
+            val clicked = clickable != null && run {
+                service.noteDisplayMutation(prep.request.target.displayId)
                 runCatching { clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
+            }
             if (clicked) {
                 service.recordPhysicalEvent(prep.request, "accessibility_click", sensitive = false)
                 putBack()
@@ -1486,6 +1490,7 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
             )
             return ImmediateCommit(notDispatched(dev.pocketagent.sysintent.Refusal.NotSupported))
         }
+        service.noteDisplayMutation(displayId)
         val output = runCatching { transport.exec(command.command, timeoutMs = 20_000) }.getOrElse { error ->
             recordIntent(
                 prep,

@@ -111,4 +111,23 @@ class RunProcessToolLineGateTest {
         compose.onNodeWithText(ctx.getString(R.string.run_ui_tool_running, ctx.getString(R.string.tool_tap))).assertExists()
         assertEquals(0, compose.onAllNodesWithText("{", substring = true).fetchSemanticsNodes().size)
     }
+
+    @Test
+    fun timelineSheetLocalizesRefreshScreenAndTargetMissingWithoutRawEnumNames() {
+        val record = dev.pocketagent.engine.RunRecord().apply {
+            step(index = 1, action = "phone_tap", target = "搜索", effect = "refreshscreen", durationMs = 42L)
+            step(index = 2, action = "phone_tap", target = "确认", effect = "targetmissing", durationMs = 38L)
+        }
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                dev.pocketagent.appui.ui.RunTimelineSheetContent(record = record, onDismiss = {})
+            }
+        }
+        compose.waitForIdle()
+        val tap = ctx.getString(R.string.tool_tap)
+        compose.onNodeWithText(ctx.getString(R.string.run_ui_tool_refresh_screen, tap)).assertExists()
+        compose.onNodeWithText(ctx.getString(R.string.run_ui_tool_target_missing, tap)).assertExists()
+        assertEquals(0, compose.onAllNodesWithText("refreshscreen", substring = true, ignoreCase = true).fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithText("targetmissing", substring = true, ignoreCase = true).fetchSemanticsNodes().size)
+    }
 }

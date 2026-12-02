@@ -148,7 +148,7 @@ class PlannerChainTest {
                                             assertTrue(store.read().accounts.first { it.id == "acc-main" }.verifiedModels.isEmpty())
                                             throw dev.pocketagent.llm.LlmError.Http(429, "", 1)
                                         }
-                                        "not json"
+                                        "{\"broken\":"
                                     } else """{"reply":"Recovered"}"""
                                     return dev.pocketagent.llm.Turn(text, null, emptyList(), dev.pocketagent.llm.StopReason.EndTurn, null, 1)
                                 }
@@ -161,6 +161,41 @@ class PlannerChainTest {
                 assertEquals(listOf("m-main", "m-main", "m-backup"), requests)
                 assertTrue("m-backup" in store.read().accounts.first { it.id == "acc-backup" }.verifiedModels)
             }
+        }
+    }
+
+    @Test
+    fun exhaustedRepairFailoverSurfacesUnderlyingRateLimitInsteadOfPlannerUnavailable() {
+        MockWebServer().use { main ->
+            account(main, "acc-main")
+            roles("acc-main:m-main")
+            var calls = 0
+            val err = runCatching {
+                planner(create = { _, _ ->
+                    object : ChatClient {
+                        override fun start(request: dev.pocketagent.llm.ChatRequest): dev.pocketagent.llm.PendingTurn =
+                            object : dev.pocketagent.llm.PendingTurn {
+                                override fun await(): dev.pocketagent.llm.Turn {
+                                    if (++calls == 2) {
+                                        throw dev.pocketagent.llm.LlmError.Http(429, "rate_limit", 1)
+                                    }
+                                    return dev.pocketagent.llm.Turn(
+                                        "{\"broken\":",
+                                        null,
+                                        emptyList(),
+                                        dev.pocketagent.llm.StopReason.EndTurn,
+                                        null,
+                                        1,
+                                    )
+                                }
+                                override fun cancel() = Unit
+                            }
+                    }
+                }).plan("hi", PlanContext())
+            }.exceptionOrNull()
+            assertTrue("expected LlmError.Http(429) rather than PlannerUnavailable, got $err", err is dev.pocketagent.llm.LlmError.Http)
+            assertEquals(429, (err as dev.pocketagent.llm.LlmError.Http).status)
+            assertTrue(store.read().accounts.first { it.id == "acc-main" }.verifiedModels.isEmpty())
         }
     }
 

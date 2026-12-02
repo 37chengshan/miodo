@@ -64,6 +64,23 @@ class MikaWebSearchTest {
     }
 
     @Test
+    fun emptyPrimarySuccessIsNotTurnedIntoFailureWhenDownstreamProvidersAreUnreachable() = runBlocking {
+        val emptyPrimary = object : WebSearch {
+            override suspend fun search(query: String, count: Int): WebSearchResult = WebSearchResult.Success(emptyList())
+        }
+        val blockedDownstream = object : WebSearch {
+            override suspend fun search(query: String, count: Int): WebSearchResult =
+                WebSearchResult.Failure("network_error", "zh.wikipedia.org unreachable")
+        }
+        val result = FallbackWebSearch(
+            listOf(emptyPrimary, blockedDownstream),
+            totalTimeoutMs = 2_000,
+            providerTimeoutMs = 200,
+        ).search("obscure internal codename", 3)
+        assertEquals(WebSearchResult.Success(emptyList()), result)
+    }
+
+    @Test
     fun aSlowProviderIsCancelledBeforeTheNextProviderIsTried() = runBlocking {
         var cancelled = false
         val slow = object : WebSearch {

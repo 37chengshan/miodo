@@ -335,6 +335,7 @@ class LeaseVirtualDisplayDevice(
         timeoutMs: Long = OCR_CAPTURE_TIMEOUT_MS,
         minBytes: Long = MIN_FRAME_BYTES,
         requireFresh: Boolean = false,
+        lastMutationAtMs: Long? = null,
     ): ByteArray? {
         val current = liveLease(lease)
         if (current == null) {
@@ -352,22 +353,16 @@ class LeaseVirtualDisplayDevice(
         }
         replyLock.lock()
         try {
-            // Drain any stale lines without unlocking replyLock so stream commands cannot interleave.
-            // tt 11-30: this was `?: return@repeat`, which skips to the next turn instead of stopping, and each
-            // empty read waits the socket's own 500 ms (not the 30 ms asked) — 16 x 500 ms, the flat ~8 s every
-            // screenshot cost on the vivo. Stop at the first empty read, and do not wait at all when nothing is there.
-            for (i in 0 until STALE_REPLY_MAX) {
-                if (!active.hasBufferedInput()) break
-                val stale = runCatching { active.readLine(NOFRAME_PROBE_MS) }.getOrNull() ?: break
-                (HelperProtocol.parse(stale) as? HelperProtocol.Reply.Heartbeat)?.let { VdDiagnostics.beat(it.displayId, clock()) }
-            }
-            val minCapturedAt = if (requireFresh) (captureClock() - MAX_ACTION_FRAME_AGE_MS).coerceAtLeast(0) else null
+            drainBufferedReplies(active)
+            val bounds = if (requireFresh) freshCaptureBounds(captureClock(), lastMutationAtMs) else null
+            val wakeCutoffAt = bounds?.first
+            val staticFloorAt = bounds?.second
             val frameRequestId = if (requireFresh || taggedCaptureReplies) ++nextFrameRequestId else null
             val sent = runCatching {
                 sessionLock.lock()
                 try {
                     active.sendLine(
-                        frameRequestId?.let { HelperProtocol.freshFrameCommand(minCapturedAt ?: 0L, it) }
+                        frameRequestId?.let { HelperProtocol.freshFrameCommand(wakeCutoffAt ?: 0L, it, staticFloorAt) }
                             ?: HelperProtocol.FRAME_B64_COMMAND,
                     )
                 } finally { sessionLock.unlock() }
@@ -453,12 +448,15 @@ class LeaseVirtualDisplayDevice(
                         if (decoded.size != expectedBytes) return refuseCapture("inline_size_mismatch", "inline")
                         val receivedAt = captureClock()
                         val ageMs = HelperProtocol.frameAgeMs(capturedAtMs, receivedAt)
-                        if (minCapturedAt != null &&
-                            (capturedAtMs == null || capturedAtMs !in minCapturedAt..receivedAt || seq == null || seq <= 0 ||
-                                ageMs == null || ageMs > MAX_ACTION_FRAME_AGE_MS)
-                        ) {
-                            log("frame-inline-refused why=vd_frame_stale ageMs=$ageMs seq=$seq")
-                            return refuseCapture("vd_frame_stale", "inline")
+                        if (wakeCutoffAt != null) {
+                            val acceptedFloor = staticFloorAt ?: wakeCutoffAt
+                            val outOfWindow = capturedAtMs == null || capturedAtMs !in acceptedFloor..receivedAt ||
+                                seq == null || seq <= 0
+                            val exceededRollingWithoutFloor = staticFloorAt == null && (ageMs == null || ageMs > MAX_ACTION_FRAME_AGE_MS)
+                            if (outOfWindow || exceededRollingWithoutFloor) {
+                                log("frame-inline-refused why=vd_frame_stale ageMs=$ageMs seq=$seq")
+                                return refuseCapture("vd_frame_stale", "inline")
+                            }
                         }
                         lastCaptureRefusal = "none"
                         lastCaptureAgeMs = ageMs
@@ -679,8 +677,8 @@ class LeaseVirtualDisplayDevice(
         /** How long the "did the helper say there is no picture" probe waits: enough to drain a buffer, not a wait. */
         const val NOFRAME_PROBE_MS = 30
 
-        /** More unread answers than a run leaves behind between two stills. */
-        const val STALE_REPLY_MAX = 16
+        /** Enough lines to drain a full 4 MiB chunked base64 frame (~1400 lines) left behind by a timed-out still. */
+        const val MAX_BUFFERED_DRAIN_LINES = 2_048
     }
 
     internal sealed interface FrameProbe {
@@ -703,32 +701,60 @@ class LeaseVirtualDisplayDevice(
         try { return readFrameProbe(active) } finally { replyLock.unlock() }
     }
 
-    /** Throws away answers no one waited for, so an earlier still's late `NOFRAME` cannot end the next one. */
+    /**
+     * Drains unread lines already buffered on [active] (without waiting when nothing is buffered), plus any
+     * in-flight `FRAMEB64_*` block that was caught mid-transfer. Caller must hold [replyLock].
+     */
+    private fun drainBufferedReplies(active: ShellSession) {
+        var inFrameBlock = false
+        var drained = 0
+        while (drained < MAX_BUFFERED_DRAIN_LINES) {
+            if (!active.hasBufferedInput() && !inFrameBlock) return
+            val line = runCatching { active.readLine(NOFRAME_PROBE_MS) }.getOrNull() ?: return
+            drained++
+            when (val reply = HelperProtocol.parse(line)) {
+                is HelperProtocol.Reply.Heartbeat -> VdDiagnostics.beat(reply.displayId, clock())
+                is HelperProtocol.Reply.FrameB64Begin,
+                is HelperProtocol.Reply.FrameB64Data -> inFrameBlock = true
+                HelperProtocol.Reply.FrameB64End,
+                HelperProtocol.Reply.NoFrame,
+                is HelperProtocol.Reply.Failed -> inFrameBlock = false
+                else -> Unit
+            }
+        }
+    }
+
+    /** Throws away answers no one waited for, so an earlier still's late `NOFRAME` or partial `FRAMEB64_*` cannot poison the next one. */
     private fun dropStaleReplies(active: ShellSession) {
         if (!replyLock.tryLock()) return
         try {
-            repeat(STALE_REPLY_MAX) {
-                if (!active.hasBufferedInput()) return
-                val line = runCatching { active.readLine(NOFRAME_PROBE_MS) }.getOrNull() ?: return
-                (HelperProtocol.parse(line) as? HelperProtocol.Reply.Heartbeat)?.let { VdDiagnostics.beat(it.displayId, clock()) }
-            }
+            drainBufferedReplies(active)
         } finally {
             replyLock.unlock()
         }
     }
 
     private fun readFrameProbe(active: ShellSession): FrameProbe {
-        repeat(3) {
+        var nonB64Reads = 0
+        var totalReads = 0
+        while (nonB64Reads < 3 && totalReads < MAX_BUFFERED_DRAIN_LINES) {
             // A short read, not zero: a zero-length window can expire before the first socket read, which is how this
             // probe would miss a reply that had already arrived. 30 ms is enough to drain what is buffered and too
             // short to become part of the run's time.
             val line = runCatching { active.readLine(NOFRAME_PROBE_MS) }.getOrNull() ?: return FrameProbe.None
+            totalReads++
             when (val reply = HelperProtocol.parse(line)) {
                 HelperProtocol.Reply.NoFrame -> return FrameProbe.NoFrame
                 is HelperProtocol.Reply.Failed -> return FrameProbe.Error(reply.detail)
                 is HelperProtocol.Reply.Frame -> return FrameProbe.Ready(reply.path)
-                is HelperProtocol.Reply.Heartbeat -> VdDiagnostics.beat(reply.displayId, clock())
-                is HelperProtocol.Reply.Note -> Unit
+                is HelperProtocol.Reply.Heartbeat -> {
+                    VdDiagnostics.beat(reply.displayId, clock())
+                    nonB64Reads++
+                }
+                is HelperProtocol.Reply.Note -> nonB64Reads++
+                is HelperProtocol.Reply.FrameB64Begin,
+                is HelperProtocol.Reply.FrameB64Data,
+                HelperProtocol.Reply.FrameB64End -> Unit
                 else -> return FrameProbe.None
             }
         }

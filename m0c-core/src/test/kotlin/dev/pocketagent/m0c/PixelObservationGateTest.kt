@@ -104,4 +104,46 @@ class PixelObservationGateTest {
             }
         }
     }
+
+    @Test fun stalePixelFrameBlocksNonOcrShellTargetAndPostDispatchSensitiveVerification() {
+        val shell = Element("path:10:0", ElementRole.BUTTON, "Row", pkg = TARGET_PKG, windowId = 10,
+            bounds = Bounds(0, 100, 600, 200), actionable = true)
+        val sourceWithShell = raw().copy(elements = listOf(shell))
+        val input = FakeInputBackend()
+        val engine = ApprovalEngine(EngineConfig(taskId = TASK_ID, targetPackage = TARGET_PKG,
+            ownPackage = OWN_PKG, epoch = 1), FakeObservationBackend { sourceWithShell }, input,
+            FakeAuthenticator(), clock, InMemoryJournalStore())
+        engine.installPixelObservationEnricher { raw ->
+            raw.copy(channel = "ocr", treeProblem = "vd_frame_stale")
+        }
+        val shellFlow = engine.submit(ActionRequest("tap-shell", "call-shell", 1,
+            ActionTarget("path:10:0", TARGET_PKG, 10, WindowType.APPLICATION, ElementRole.BUTTON, "Row"),
+            params = ActionParams.Tap, deadline = clock.now() + 60_000))
+        assertEquals(dev.pocketagent.contracts.ActionStatus.NOT_DISPATCHED, shellFlow.action.status)
+        assertEquals("vd_frame_stale", shellFlow.action.reason)
+        assertEquals(0, input.physicalInjections)
+
+        // Post-dispatch GenericSensitiveAction verification must return UNKNOWN("vd_frame_stale") instead of
+        // mistaking a wiped empty stale OCR frame for target-disappeared COMPLETED("effect_verified").
+        val payButton = Element("ocr:pay", ElementRole.BUTTON, "立即支付", pkg = TARGET_PKG, windowId = 10,
+            bounds = Bounds(100, 400, 800, 500), actionable = true)
+        val freshPayPixels = raw().copy(channel = "ocr", elements = listOf(payButton))
+        var staleAfterCommit = false
+        val payInput = FakeInputBackend().apply {
+            onCommit = { staleAfterCommit = true }
+        }
+        val payEngine = ApprovalEngine(EngineConfig(taskId = TASK_ID, targetPackage = TARGET_PKG,
+            ownPackage = OWN_PKG, epoch = 1), FakeObservationBackend { raw() }, payInput,
+            FakeAuthenticator { AuthResult.SUCCESS }, clock, InMemoryJournalStore())
+        payEngine.installPixelObservationEnricher { raw ->
+            if (!staleAfterCommit) freshPayPixels
+            else raw.copy(channel = "ocr", elements = emptyList(), treeProblem = "vd_frame_stale")
+        }
+        val payFlow = payEngine.submit(ActionRequest("pay", "call-pay", 1,
+            ActionTarget("ocr:pay", TARGET_PKG, 10, WindowType.APPLICATION, ElementRole.BUTTON, "立即支付"),
+            params = ActionParams.TapAt(450, 450), deadline = clock.now() + 60_000))
+        assertEquals(1, payInput.physicalInjections)
+        assertEquals(dev.pocketagent.contracts.ActionStatus.UNKNOWN, payFlow.action.status)
+        assertEquals("vd_frame_stale", payFlow.action.reason)
+    }
 }

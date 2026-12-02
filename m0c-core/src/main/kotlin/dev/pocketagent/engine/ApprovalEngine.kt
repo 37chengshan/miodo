@@ -1207,8 +1207,8 @@ class ApprovalEngine(
         }
         // A tap needs an element to land on. A system intent does not: it names an alarm, an event or a page, and
         // requiring a target here refused every intent before the code that knows what to do with them could run.
-        if (requireTarget && request?.target?.ref?.startsWith("ocr:") == true &&
-            observation.channel == "ocr" && observation.treeProblem == "vd_frame_stale"
+        if (observation.channel == "ocr" && observation.treeProblem == "vd_frame_stale" &&
+            request?.params !is ActionParams.System && request?.params !is ActionParams.Back
         ) return "vd_frame_stale"
         if (requireTarget && request != null && request.params !is ActionParams.TapAt &&
             !ObservationFacts.actsOnTheWindow(request.params) &&

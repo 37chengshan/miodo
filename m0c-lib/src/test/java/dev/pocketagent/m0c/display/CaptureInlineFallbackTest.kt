@@ -401,4 +401,120 @@ class CaptureInlineFallbackTest {
         assertArrayEquals(payload, device.captureInlinePng(lease, requireFresh = true))
         assertEquals(2, device.lastCaptureSeq)
     }
+
+    @Test
+    fun staticScreenReusesPostMutationFrameWhileRejectingPreMutationFrame() = runBlocking {
+        val payload = pngOf(12_000)
+        // Static page: mutated at 10_000, rendered at 10_400, captured at 40_000 (29.6 s idle, zero new mutations).
+        val staticValid = InlineScriptedLive(inlinePayload = payload, inlineAtMs = 10_400L, inlineSeq = 4)
+        val validDevice = LeaseVirtualDisplayDevice(
+            transport = object : ShellTransport {
+                override fun exec(command: String, timeoutMs: Int): String = ""
+                override fun pushFile(path: String, bytes: ByteArray, timeoutMs: Int) = Unit
+                override fun readFile(path: String, timeoutMs: Int): ByteArray? = null
+                override fun open(command: String, timeoutMs: Int): ShellSession = AdbShellSession(staticValid)
+            },
+            helperJarPath = "/data/local/tmp/pa-helper.jar",
+            helperJarProvider = { ByteArray(0) },
+            displaySpec = DisplaySpec(1080, 2400, 420),
+            clock = { 40_000L },
+        )
+        val validLease = (validDevice.create(DebugConnectionId("static-ok"), DisplaySpec(1080, 2400, 420)) as DisplayCreation.Created).lease
+        val accepted = validDevice.captureInlinePng(validLease, requireFresh = true, lastMutationAtMs = 10_000L)
+        assertEquals("frameb64 fresh 38000 10000 1", staticValid.lastInlineCommand)
+        assertArrayEquals(payload, accepted)
+        assertEquals("none", validDevice.lastCaptureRefusal)
+
+        // Pre-mutation frame: tap happened at 39_500, helper only has a buffer from 39_200 (only 800 ms old, but stale!).
+        val preMutation = InlineScriptedLive(inlinePayload = payload, inlineAtMs = 39_200L, inlineSeq = 5)
+        val staleDevice = LeaseVirtualDisplayDevice(
+            transport = object : ShellTransport {
+                override fun exec(command: String, timeoutMs: Int): String = ""
+                override fun pushFile(path: String, bytes: ByteArray, timeoutMs: Int) = Unit
+                override fun readFile(path: String, timeoutMs: Int): ByteArray? = null
+                override fun open(command: String, timeoutMs: Int): ShellSession = AdbShellSession(preMutation)
+            },
+            helperJarPath = "/data/local/tmp/pa-helper.jar",
+            helperJarProvider = { ByteArray(0) },
+            displaySpec = DisplaySpec(1080, 2400, 420),
+            clock = { 40_000L },
+        )
+        val staleLease = (staleDevice.create(DebugConnectionId("pre-mut"), DisplaySpec(1080, 2400, 420)) as DisplayCreation.Created).lease
+        val rejected = staleDevice.captureInlinePng(staleLease, requireFresh = true, lastMutationAtMs = 39_500L)
+        assertEquals("frameb64 fresh 39500 39500 1", preMutation.lastInlineCommand)
+        assertNull(rejected)
+        assertEquals("vd_frame_stale", staleDevice.lastCaptureRefusal)
+    }
+
+    @Test
+    fun moreThanSixteenLeftoverBase64LinesDoNotPoisonFileFallback() = runBlocking {
+        var now = 1_000L
+        val filePng = pngOf(10_000)
+        val inbox = ArrayDeque<String>()
+        var greeted = false
+        var current = ByteArray(0)
+        var offset = 0
+        var fileStatReady = false
+        val live = object : AdbShell.LiveShell {
+            override fun readyBytes(): Int = (current.size - offset) + inbox.sumOf { it.length } + if (greeted) 0 else 1
+
+            override fun write(data: ByteArray, length: Int) {
+                val cmd = String(data, 0, length).trim()
+                when {
+                    cmd == HelperProtocol.FRAME_B64_COMMAND -> inbox.addLast("ERROR unknown-cmd frameb64\n")
+                    cmd.startsWith("frame ") -> {
+                        val path = cmd.removePrefix("frame ").trim()
+                        // Simulate 40 late FRAMEB64_DATA lines arriving ahead of the file path's FRAME answer.
+                        repeat(40) { inbox.addLast("FRAMEB64_DATA BBBBBBBB\n") }
+                        inbox.addLast("FRAMEB64_END\n")
+                        inbox.addLast("FRAME $path 1080x2400\n")
+                        fileStatReady = true
+                    }
+                }
+            }
+
+            override fun read(buffer: ByteArray, dstOffset: Int, length: Int): Int {
+                if (offset >= current.size) {
+                    val next = if (!greeted) {
+                        greeted = true
+                        "OK display=4 size=1080x2400 flags=97737\n"
+                    } else {
+                        inbox.pollFirst() ?: return 0
+                    }
+                    current = next.toByteArray()
+                    offset = 0
+                }
+                val n = minOf(current.size - offset, length)
+                current.copyInto(buffer, dstOffset, offset, offset + n)
+                offset += n
+                return n
+            }
+
+            override fun close() = Unit
+        }
+        val session = AdbShellSession(live)
+        val device = LeaseVirtualDisplayDevice(
+            transport = object : ShellTransport {
+                override fun exec(command: String, timeoutMs: Int): String =
+                    if (command.startsWith("stat -c %s ") && fileStatReady) "${filePng.size}\n" else ""
+                override fun pushFile(path: String, bytes: ByteArray, timeoutMs: Int) = Unit
+                override fun readFile(path: String, timeoutMs: Int): ByteArray? = filePng
+                override fun open(command: String, timeoutMs: Int): ShellSession = session
+            },
+            helperJarPath = "/data/local/tmp/pa-helper.jar",
+            helperJarProvider = { ByteArray(0) },
+            displaySpec = DisplaySpec(1080, 2400, 420),
+            clock = { now += 50L; now },
+        )
+        val lease = (device.create(DebugConnectionId("c-drain-fallback"), DisplaySpec(1080, 2400, 420)) as DisplayCreation.Created).lease
+        // Also leave 80 buffered FRAMEB64_DATA lines before captureAnyPng starts (exceeding the old 16-line drain cap).
+        inbox.addLast("FRAMEB64_BEGIN 12000 1080x2400 at=500 seq=1\n")
+        repeat(80) { inbox.addLast("FRAMEB64_DATA AAAAAAAA\n") }
+        inbox.addLast("FRAMEB64_END\n")
+
+        val actual = device.captureAnyPng(lease, timeoutMs = 2_000L)
+        assertNotNull("file fallback must drain >16 leftover base64 lines and read FRAME ready", actual)
+        assertArrayEquals(filePng, actual)
+        assertEquals("none", device.lastCaptureRefusal)
+    }
 }
