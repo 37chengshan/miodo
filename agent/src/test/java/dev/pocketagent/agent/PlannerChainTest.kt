@@ -194,7 +194,7 @@ class PlannerChainTest {
                 }).plan("hi", PlanContext())
             }.exceptionOrNull()
             assertTrue("expected LlmError.Http(429) rather than PlannerUnavailable, got $err", err is dev.pocketagent.llm.LlmError.Http)
-            assertEquals(429, (err as dev.pocketagent.llm.LlmError.Http).status)
+            assertEquals(429, (err as dev.pocketagent.llm.LlmError.Http).code)
             assertTrue(store.read().accounts.first { it.id == "acc-main" }.verifiedModels.isEmpty())
         }
     }
