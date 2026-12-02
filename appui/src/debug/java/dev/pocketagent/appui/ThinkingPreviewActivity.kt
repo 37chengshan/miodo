@@ -166,7 +166,7 @@ class ThinkingPreviewActivity : ComponentActivity() {
             while (true) ticker.frame(withFrameMillis { it })
         }
         Column(Modifier.fillMaxSize().background(t.page).systemBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            ThoughtRow(streamed, start, null)
+            ThoughtRow(streamed, start, null, liveStreamPreview = true)
             ThoughtRow("", start, null)
             ThoughtRow(script, start, start + 4_200)
             ThoughtRow("", start, start + 1_300)
