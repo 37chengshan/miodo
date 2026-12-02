@@ -202,8 +202,20 @@ class VoiceConversation(
     private val replyLock = Any()
     private val replies = LinkedHashSet<ReplyAttempt>()
 
+    /**
+     * Bumped by every engine-level [interrupt]. A [speakNow] that started before the interrupt belongs to a
+     * sentence the owner already stopped: it must not attach its player, and a player that appears after the
+     * interrupt is stopped immediately rather than allowed to talk over the listening state.
+     */
+    private val interruptGeneration = java.util.concurrent.atomic.AtomicLong(0)
+
     /** Samples collected in the sentence being listened to, for a live "we hear you" bar. */
     fun heardSampleCount(): Int = session.liveSamples()
+
+    /** Non-destructive PCM snapshot of the active utterance for live streaming partial recognition. */
+    fun liveSnapshot(maxSamples: Int = Int.MAX_VALUE): ShortArray = synchronized(lock) {
+        if (_ended.value != null || muted) ShortArray(0) else session.liveSnapshot(maxSamples)
+    }
 
     /**
      * Makes [playback] the sentence being spoken without going through a turn.
@@ -403,6 +415,20 @@ class VoiceConversation(
         answers.offer(ConfirmAnswer.TIMEOUT)
     }
 
+    /**
+     * The caller will not deliver the recognition it is waiting on (capture was paused or muted between
+     * the request and the answer): return to listening instead of leaving the panel thinking forever.
+     *
+     * Only [ConvState.Recognizing] is replaced — a turn already thinking or speaking belongs to work that
+     * has not been cancelled, and an ended conversation keeps its terminal state.
+     */
+    fun discardCapture() {
+        synchronized(lock) {
+            session.discardCapture()
+            if (_state.value is ConvState.Recognizing) _state.value = ConvState.Listening(0)
+        }
+    }
+
     // ---- speaking -----------------------------------------------------------------------------
 
     /**
@@ -413,6 +439,9 @@ class VoiceConversation(
      * reply it replaces can unwind, and this attempt speaks only after all of those markers complete.
      */
     private suspend fun speak(line: String): Turn {
+        // Captured before the attempt is registered: a reply already on its way when the owner hits
+        // interrupt must not speak after every older reply has cleaned up.
+        val generationAtStart = interruptGeneration.get()
         val (me, earlier) = synchronized(replyLock) {
             val before = replies.toList()
             val attempt = ReplyAttempt(CompletableDeferred())
@@ -423,11 +452,37 @@ class VoiceConversation(
         try {
             earlier.forEach { it.done.await() }
             if (_ended.value != null) return Turn.Ended
-            return speakNow(line)
+            return speakNow(line, generationAtStart)
         } finally {
             synchronized(replyLock) { replies -= me }
             me.done.complete(Unit)
         }
+    }
+
+    /**
+     * Stops the sentence playing now, at the engine, and hands the conversation back to listening.
+     *
+     * The panel's barge-in used to clear the caption only; the speaker kept reading the line the owner had
+     * just interrupted. This is the one entry point that really stops it:
+     * - the current [Playback] is stopped exactly once, and its awaiting [speak] unwinds through the normal
+     *   reply barrier before anything newer may speak;
+     * - [interruptGeneration] makes a TTS handle that is still being created fail its acceptance check, so
+     *   an old sentence cannot attach after the owner has moved on;
+     * - the state returns to [ConvState.Listening], which is what the panel draws.
+     *
+     * Returns true when a playback was stopped (false when nothing was playing).
+     */
+    fun interrupt(): Boolean {
+        val current = synchronized(lock) {
+            interruptGeneration.incrementAndGet()
+            val playing = speaking
+            speaking = null
+            if (_state.value is ConvState.Speaking) _state.value = ConvState.Listening(0)
+            session.released()
+            playing
+        }
+        current?.let { runCatching { it.stop() } }
+        return current != null
     }
 
     /** Stops the sentence playing now: the reply replacing it must not be heard under the new one. */
@@ -436,34 +491,36 @@ class VoiceConversation(
         current?.let { runCatching { it.stop() } }
     }
 
-    private suspend fun speakNow(line: String): Turn {
-        _state.value = ConvState.Speaking(line)
+    private suspend fun speakNow(line: String, generationAtStart: Long): Turn {
+        synchronized(lock) {
+            if (_ended.value != null) return Turn.Ended
+            if (generationAtStart != interruptGeneration.get()) return Turn.Silent
+            _state.value = ConvState.Speaking(line)
+        }
         val playback = try {
             tts.speak(line, null)
         } catch (e: Exception) {
-            backToListening()
+            synchronized(lock) {
+                if (_ended.value == null && generationAtStart == interruptGeneration.get()) backToListening()
+            }
             return Turn.Silent
         }
         // Group-5: registering the handle and checking teardown are one step. A handle published after
-        // `end()` won would otherwise keep talking into a closed panel.
+        // `end()` won would otherwise keep talking into a closed panel. An interrupt owns the same
+        // window: a TTS call that was already in flight belongs to the sentence the owner stopped.
         val accepted = synchronized(lock) {
-            if (_ended.value != null) {
+            if (_ended.value != null || generationAtStart != interruptGeneration.get()) {
                 false
             } else {
                 speaking = playback
+                session.attach(playback)
                 true
             }
         }
         if (!accepted) {
             runCatching { playback.stop() }
-            return Turn.Ended
+            return if (_ended.value != null) Turn.Ended else Turn.Silent
         }
-        if (_ended.value != null) {
-            runCatching { playback.stop() }
-            synchronized(lock) { if (speaking === playback) speaking = null }
-            return Turn.Ended
-        }
-        session.attach(playback)
         // A cancelled wait (the scope died) must also release the handle, not leave it playing.
         val end = try {
             awaitTerminal(playback)

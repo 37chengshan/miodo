@@ -148,6 +148,57 @@ class F2VoiceAndGestureTest {
         assertNull(MicOwner.shared.current)
     }
 
+    /**
+     * P1-V1: a partial transcript is a preview, not consent.
+     *
+     * The bug: `ifBlank { preview }` made the preview the final text, so a right/up Send swipe sent half
+     * a sentence — including a missed negation — as an Agent instruction whenever the final ASR failed or
+     * came back empty. Both forms (a thrown error and an empty transcript) must land in the draft, never
+     * in `onSend`, even though the swipe said Send.
+     */
+    @Test
+    fun aFailedOrEmptyFinalTranscriptKeepsThePreviewInTheDraftAndNeverSends() {
+        fun expectDraftOnly(transcribe: suspend (ShortArray) -> String) {
+            var now = 1000L
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            val rec = StubRecorder()
+            val holdRecorder = dev.pocketagent.appui.voice.VoiceHoldRecorder(
+                context = ctx.applicationContext,
+                scope = scope,
+                micOwner = MicOwner.shared,
+                recorderFactory = { rec },
+                transcribe = transcribe,
+                blockingDispatcher = Dispatchers.Unconfined,
+            )
+            val controller = VoiceHoldController(
+                context = ctx,
+                scope = scope,
+                recorderFactory = { rec },
+                clock = { now },
+                holdRecorder = holdRecorder,
+                streamerFactory = { null },
+            )
+            assertTrue(controller.start())
+            controller.updatePreviewTranscript("帮我打开相册，不")
+            now = 2000L
+            var sent: String? = null
+            var kept: String? = null
+            controller.finish(
+                onSend = { sent = it },
+                onKeep = { kept = it },
+                overrideOutcome = VoiceSwipeOutcome.SendRight,
+            )
+            assertNull("the partial is not a sendable transcript", sent)
+            assertEquals("but the owner keeps the words to confirm", "帮我打开相册，不", kept)
+            assertFalse(controller.active)
+            assertNull(MicOwner.shared.current)
+        }
+
+        // Final recognition reports an error, and final recognition succeeds with an empty text.
+        expectDraftOnly { throw IllegalStateException("asr failed") }
+        expectDraftOnly { "" }
+    }
+
     @Test
     fun capsulePreferenceToggleAndLivePicturesFilterMainDisplay() {
         LiveOverlay.setEnabled(ctx, false)

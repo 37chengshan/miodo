@@ -184,6 +184,8 @@ class CallSession(
 
     /** Hand the panel a running controller and start mirroring its state. */
     private fun install(controller: CallController) {
+        // Apply a pending pause before start can open the microphone.
+        policyPause?.let { controller.pauseForPolicy(it) }
         // `RealCallController` has an explicit start (it opens the microphone); anything else in this
         // project is already running when it is handed over. Start by type rather than by guessing.
         when (controller) {
@@ -203,13 +205,23 @@ class CallSession(
 
     /** The service paused capture (the unlock screen, a locked screen, a route change). */
     fun onPause(reason: String) {
+        policyPause = reason
         _paused.value = reason
+        // Updating the notification is not pausing the conversation: the controller owns the microphone
+        // and must stop reading frames and drop in-flight recognition too (P1-V2). A controller built
+        // after this fact is told by [install].
+        _controller.value?.pauseForPolicy(reason)
     }
 
-    /** Capture resumed. */
+    /** Capture resumed. The controller keeps the owner's own mute, if that is on. */
     fun onResume() {
+        policyPause = null
         _paused.value = null
+        _controller.value?.resumeFromPolicy()
     }
+
+    /** The platform reason currently holding capture paused, or null. Applied when a controller is installed. */
+    @Volatile private var policyPause: String? = null
 
     /**
      * Why capture is paused right now, or null.
@@ -242,6 +254,7 @@ class CallSession(
         liveService = null
         _audioRoute.value = CallAudioRoute.Speaker
         _availableAudioRoutes.value = setOf(CallAudioRoute.Earpiece, CallAudioRoute.Speaker)
+        policyPause = null
         _paused.value = null
         mirror?.cancel()
         mirror = null

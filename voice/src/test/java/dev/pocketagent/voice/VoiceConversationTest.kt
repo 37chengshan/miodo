@@ -1,5 +1,7 @@
 package dev.pocketagent.voice
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,6 +41,31 @@ class VoiceConversationTest {
         assertEquals(ConfirmAnswer.TIMEOUT, conversation.speakAndAwaitConfirm("合成确认提示"))
         assertEquals(0L, conversation.confirmWindow())
         assertNull(conversation.onConfirmHeard("确认"))
+    }
+
+    @Test
+    fun interruptDropsTheReplyAlreadyQueuedBehindAnInFlightPlayer() = runBlocking {
+        val entering = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val tts = TestTts {
+            entering.countDown()
+            check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        }
+        val conversation = conversation(tts = tts)
+        val preparing = background { conversation.speakOnly("正在生成") }
+        try {
+            assertTrue(entering.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            val queued = async(start = CoroutineStart.UNDISPATCHED) { conversation.speakOnly("排队的旧回复") }
+            conversation.interrupt()
+            release.countDown()
+
+            assertEquals(VoiceConversation.Turn.Silent, queued.await())
+            assertEquals(VoiceConversation.Turn.Silent, preparing.get(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(listOf("正在生成"), tts.lines)
+            assertEquals(PlaybackState.Stopped, tts.awaitPlayback().state.value)
+        } finally {
+            release.countDown()
+        }
     }
 
     // ---- fixtures ---------------------------------------------------------------------------

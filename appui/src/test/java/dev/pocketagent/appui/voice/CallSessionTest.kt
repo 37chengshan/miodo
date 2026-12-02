@@ -345,6 +345,35 @@ class CallSessionTest {
         assertEquals("and ending clears it too", null, session.paused.value)
     }
 
+    @Test
+    fun aPauseReachesTheControllerInsteadOfOnlyTheNotification() {
+        // P1-V2: before this, a locked screen updated the notification and `paused`, and the controller
+        // kept reading frames and transcribing. The policy pause must land on the controller.
+        val real = ObservingController {}
+        val session = session(controller = real)
+        session.start()
+        VoiceCallService.listener?.onReady()
+
+        VoiceCallService.listener?.onPause("屏幕已锁定")
+        assertEquals(listOf("屏幕已锁定"), real.policyPauses)
+        VoiceCallService.listener?.onResume()
+        assertEquals("resume reaches it too", 1, real.policyResumes)
+    }
+
+    @Test
+    fun aPauseThatArrivesBeforeTheControllerIsAppliedWhenOneAppears() {
+        // The service can pause before `onReady` builds the controller (a call started on a locked device).
+        val real = ObservingController {}
+        val session = session(controller = real)
+        session.start()
+        VoiceCallService.listener?.onPause("屏幕已锁定")
+        assertEquals("nothing to apply yet", emptyList<String>(), real.policyPauses)
+
+        VoiceCallService.listener?.onReady()
+        assertEquals("the controller opens already paused", listOf("屏幕已锁定"), real.policyPauses)
+        assertEquals("and the panel can say why", "屏幕已锁定", session.paused.value)
+    }
+
     // ---- fixtures ----------------------------------------------------------------------------
 
     /** A controller that records what it was asked, so the order is observable. */
@@ -354,6 +383,9 @@ class CallSessionTest {
         var started = false
             private set
         var ended = 0
+            private set
+        val policyPauses = ArrayList<String>()
+        var policyResumes = 0
             private set
 
         fun markStarted() {
@@ -374,6 +406,12 @@ class CallSessionTest {
         override fun deny() = Unit
         override fun retry() = Unit
         override fun bargeIn() = Unit
+        override fun pauseForPolicy(reason: String) {
+            policyPauses.add(reason)
+        }
+        override fun resumeFromPolicy() {
+            policyResumes++
+        }
     }
 
     /** Wraps a controller so `end()` is observable by the session test. */
@@ -392,6 +430,8 @@ class CallSessionTest {
         override fun deny() = inner.deny()
         override fun retry() = inner.retry()
         override fun bargeIn() = inner.bargeIn()
+        override fun pauseForPolicy(reason: String) = inner.pauseForPolicy(reason)
+        override fun resumeFromPolicy() = inner.resumeFromPolicy()
     }
 
     /** Reads the private mirror handle, so the cancellation is asserted rather than assumed. */

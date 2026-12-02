@@ -45,4 +45,12 @@
     <string name="cloud_notice_on_device">Use on-device instead</string>
     <string name="voice_call_no_mic">I can\'t use the microphone, so a voice conversation can\'t start. You can allow it for Miodo in Settings.</string>
     <string name="voice_call_failed">The voice conversation didn\'t start. Try again?</string>
+    <string name="voice_stage_listening">Listening...</string>
+    <string name="voice_stage_thinking">thinking</string>
+    <string name="voice_ui_style">Voice motion &amp; layout</string>
+    <string name="voice_ui_style_ascii">ASCII wave inline card</string>
+    <string name="voice_ui_style_ascii_sub">ASCII wave particles decode into words inline without covering the chat</string>
+    <string name="voice_ui_style_classic">Classic bar &amp; full-screen call</string>
+    <string name="voice_ui_style_classic_sub">Compact recording bar and full-screen mascot call panel</string>
+    <string name="call_barge_in">Interrupt and speak</string>
 </resources>

@@ -163,14 +163,22 @@ class DuplexSession(
 
     /** Ends the session: no utterance is emitted, everything is dropped. */
     fun reset() {
-        segmenter.reset()
-        detector.reset()
+        discardCapture()
         tailHangover.reset()
         playback = null
         playingState.value = false
         tailFramesLeft = 0
     }
 
+    /** Discards the current utterance and pre-roll while leaving any playback attached. */
+    fun discardCapture() {
+        segmenter.reset()
+        detector.reset()
+    }
+
     /** The current sentence so far, for a live "we hear you" bar. Null when nothing is collecting. */
     fun liveSamples(): Int = segmenter.collectedSamples
+
+    /** Non-destructive PCM snapshot of the utterance currently being spoken, for live streaming captions. */
+    fun liveSnapshot(maxSamples: Int = Int.MAX_VALUE): ShortArray = segmenter.snapshot(maxSamples)
 }

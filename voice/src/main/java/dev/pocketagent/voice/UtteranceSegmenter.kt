@@ -44,6 +44,17 @@ class UtteranceSegmenter(private val config: DuplexConfig = DuplexConfig.DEFAULT
     /** Samples collected so far in the current utterance. */
     val collectedSamples: Int get() = utteranceSize
 
+    /** Non-destructive copy of the active utterance collected so far (at most the latest [maxSamples]). */
+    fun snapshot(maxSamples: Int = Int.MAX_VALUE): ShortArray {
+        val current = utterance
+        val size = utteranceSize
+        if (!collecting || size <= 0 || maxSamples <= 0) return ShortArray(0)
+        val safeEnd = minOf(size, current.size)
+        val take = minOf(safeEnd, maxSamples)
+        val from = (safeEnd - take).coerceAtLeast(0)
+        return current.copyOfRange(from, from + take)
+    }
+
     /**
      * Feeds one frame. Returns the finished utterance when this frame ended it, else null.
      *

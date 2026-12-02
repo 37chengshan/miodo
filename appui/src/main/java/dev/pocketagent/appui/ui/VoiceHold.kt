@@ -16,13 +16,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -37,10 +34,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -55,8 +48,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
@@ -66,6 +57,7 @@ import dev.pocketagent.appui.voice.MicOwner
 import dev.pocketagent.appui.voice.VoiceHoldRecorder
 import dev.pocketagent.voice.Recorder
 import dev.pocketagent.voice.Recorders
+import dev.pocketagent.voice.StreamingTranscriber
 import dev.pocketagent.voice.VoiceInput
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -81,8 +73,9 @@ enum class VoiceSwipeOutcome {
 }
 
 /**
- * Coordinates long-press voice capture using M4's [VoiceHoldRecorder] (`MicOwner.Feature.Bar`
- * exclusivity) and resolves directional swipe targets (send / cancel / keep into composer draft).
+ * Coordinates long-press voice capture using [VoiceHoldRecorder] (`MicOwner.Feature.Bar`
+ * exclusivity), streams incremental live ASR words via [StreamingTranscriber], and resolves
+ * directional swipe targets (send / cancel / keep into composer draft).
  */
 @Stable
 class VoiceHoldController(
@@ -99,6 +92,9 @@ class VoiceHoldController(
         recorderFactory = recorderFactory,
         transcribe = { pcm -> voiceInputFactory().transcribe(pcm).text },
     ),
+    private val streamerFactory: (() -> StreamingTranscriber?)? = {
+        StreamingTranscriber.forContext(context.applicationContext, scope)
+    },
 ) {
     var active by mutableStateOf(false)
         private set
@@ -114,6 +110,8 @@ class VoiceHoldController(
         private set
 
     private var tickerJob: Job? = null
+    private var streamJob: Job? = null
+    private var activeStreamer: StreamingTranscriber? = null
     private var startedAtMs: Long = 0L
 
     fun hasMicPermission(): Boolean =
@@ -146,6 +144,23 @@ class VoiceHoldController(
                     amplitude = lvl.coerceIn(0f, 1f)
                 }
         }
+        streamJob?.cancel()
+        activeStreamer?.stop()
+        val streamer = runCatching { streamerFactory?.invoke() }.getOrNull()
+        activeStreamer = streamer
+        if (streamer != null) {
+            streamer.start(
+                totalSamplesHint = { ((elapsedMs * 16_000L) / 1000L).toInt() },
+                snapshot = { max -> holdRecorder.snapshot(max) },
+            )
+            streamJob = scope.launch {
+                streamer.partial.collect { partial ->
+                    if (active && !transcribing && partial.isNotBlank()) {
+                        liveTranscript = partial
+                    }
+                }
+            }
+        }
         return true
     }
 
@@ -173,6 +188,10 @@ class VoiceHoldController(
         val preview = liveTranscript
         tickerJob?.cancel()
         tickerJob = null
+        streamJob?.cancel()
+        streamJob = null
+        activeStreamer?.stop()
+        activeStreamer = null
 
         if (duration < VoiceHoldOverlay.MIN_HOLD_MS || chosenOutcome == VoiceSwipeOutcome.CancelLeft) {
             resetUiState()
@@ -184,15 +203,21 @@ class VoiceHoldController(
         scope.launch {
             try {
                 val result = holdRecorder.stopAndTranscribe()
-                val text = result.getOrNull()?.trim().orEmpty().ifBlank { preview }
-                if (result.isFailure && text.isBlank()) {
-                    onError(result.exceptionOrNull()?.message.orEmpty())
+                val finalText = result.getOrNull()?.trim().orEmpty()
+                // A partial transcript is a preview, never consent. When the final recognition failed or
+                // heard nothing, the preview goes into the draft *for the owner to confirm* — a Send swipe
+                // must not turn half a sentence into an Agent instruction.
+                if (result.isFailure || finalText.isEmpty()) {
+                    if (preview.isNotBlank()) onKeep(preview)
+                    if (result.isFailure && preview.isBlank()) {
+                        onError(result.exceptionOrNull()?.message.orEmpty())
+                    }
                     return@launch
                 }
                 VoiceHoldOverlay.resolveRelease(
                     durationMs = duration,
                     outcome = chosenOutcome,
-                    transcript = text,
+                    transcript = finalText,
                     onSend = onSend,
                     onKeep = onKeep,
                     onError = onError,
@@ -207,6 +232,10 @@ class VoiceHoldController(
         if (!active) return
         tickerJob?.cancel()
         tickerJob = null
+        streamJob?.cancel()
+        streamJob = null
+        activeStreamer?.stop()
+        activeStreamer = null
         resetUiState()
         holdRecorder.cancel()
     }
@@ -269,13 +298,6 @@ fun Modifier.voiceHoldGesture(
     }
 }
 
-/**
- * Press-and-hold voice overlay (adapted from Mika `VoiceHold.kt`), supporting:
- * - Swipe left to cancel (`CancelLeft`)
- * - Swipe right or up+right to send immediately (`SendRight`)
- * - Release in place to keep transcript in the composer field (`KeepToInput`)
- * - Silent ignore for ultra-short accidental taps (< 150ms)
- */
 object VoiceHoldOverlay {
     const val MIN_HOLD_MS = 150L
     const val SWIPE_CANCEL_DP = -72f
@@ -338,6 +360,7 @@ object VoiceHoldOverlay {
                 },
                 amplitude = controller.amplitude,
                 elapsedMs = controller.elapsedMs,
+                transcribing = controller.transcribing,
             )
         }
     }
@@ -350,35 +373,40 @@ object VoiceHoldOverlay {
         onRelease: (VoiceSwipeOutcome, String) -> Unit,
         amplitude: Float = 0.5f,
         elapsedMs: Long = 0L,
+        transcribing: Boolean = false,
     ) {
         if (!active) return
         val t = tint
         val reduce = rememberReducedMotion()
         val bubbleBg by animateColorAsState(
             when (outcome) {
-                VoiceSwipeOutcome.CancelLeft -> t.red
-                VoiceSwipeOutcome.SendRight -> t.blue
+                VoiceSwipeOutcome.CancelLeft -> t.redSoft
+                VoiceSwipeOutcome.SendRight -> t.blueSoft
                 else -> t.card
             },
             Physics.quick(),
             label = "vh-bg",
         )
-        val bubbleInk = if (outcome == VoiceSwipeOutcome.CancelLeft || outcome == VoiceSwipeOutcome.SendRight) Color.White else t.label
+        val waveInk = when (outcome) {
+            VoiceSwipeOutcome.CancelLeft -> t.redInk
+            VoiceSwipeOutcome.SendRight -> t.blueText
+            else -> t.label
+        }
 
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = if (t.dark) 0.56f else 0.28f))))
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = if (t.dark) 0.56f else 0.26f))))
                 .navigationBarsPadding()
-                .padding(horizontal = Space.xl, vertical = Space.x3),
+                .padding(horizontal = Space.l, vertical = Space.x3),
             contentAlignment = Alignment.BottomCenter,
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(Space.l),
+                verticalArrangement = Arrangement.spacedBy(Space.m),
             ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = Space.m),
+                    Modifier.fillMaxWidth().padding(horizontal = Space.s),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -405,66 +433,52 @@ object VoiceHoldOverlay {
                 }
 
                 val scale by animateFloatAsState(
-                    if (outcome == VoiceSwipeOutcome.SendRight || outcome == VoiceSwipeOutcome.CancelLeft) 1.04f else 1f,
+                    if (outcome == VoiceSwipeOutcome.SendRight || outcome == VoiceSwipeOutcome.CancelLeft) 1.02f else 1f,
                     Physics.pop(),
                     label = "vh-scale",
                 )
-                Column(
+                val hintRes = when (outcome) {
+                    VoiceSwipeOutcome.SendRight -> R.string.voice_hold_hint_send
+                    VoiceSwipeOutcome.CancelLeft -> R.string.voice_hold_hint_cancel
+                    else -> R.string.voice_hold_hint_draft
+                }
+                val sec = (elapsedMs / 1000L).toInt().coerceAtLeast(0)
+                Box(
                     Modifier
                         .fillMaxWidth()
                         .graphicsLayer { scaleX = scale; scaleY = scale }
-                        .clip(RoundedCornerShape(Radius.card))
+                        .clip(RoundedCornerShape(24.dp))
                         .background(bubbleBg)
-                        .border(0.5.dp, t.line.copy(alpha = 0.4f), RoundedCornerShape(Radius.card))
-                        .padding(horizontal = Space.xl, vertical = Space.l)
+                        .border(0.5.dp, t.line.copy(alpha = 0.5f), RoundedCornerShape(24.dp))
                         .semantics { liveRegion = LiveRegionMode.Polite },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(Space.s),
                 ) {
-                    val sec = (elapsedMs / 1000L).toInt()
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                        Box(
-                            Modifier
-                                .size(width = 64.dp, height = 22.dp)
-                                .drawBehind {
-                                    val bars = 6
-                                    val bw = 4.dp.toPx()
-                                    val gap = (size.width - bw * bars) / (bars - 1)
-                                    val k = amplitude.coerceIn(0.15f, 1f)
-                                    for (i in 0 until bars) {
-                                        val h = (bw + (size.height - bw) * k * (0.5f + 0.5f * ((i % 3) / 2f))).coerceAtLeast(bw)
-                                        drawRoundRect(
-                                            color = bubbleInk,
-                                            topLeft = Offset(i * (bw + gap), (size.height - h) / 2f),
-                                            size = Size(bw, h),
-                                            cornerRadius = CornerRadius(bw / 2f),
-                                        )
-                                    }
+                    AsciiVoiceStage(
+                        mode = if (transcribing) AsciiStageMode.Thinking else AsciiStageMode.Listening,
+                        level = { amplitude },
+                        text = liveTranscript,
+                        placeholder = stringResource(hintRes),
+                        statusBadge = {
+                            VoiceStageBadge(
+                                dotColor = waveInk,
+                                text = if (transcribing) {
+                                    stringResource(R.string.voice_stage_thinking)
+                                } else {
+                                    "%d:%02d".format(sec / 60, sec % 60)
                                 },
-                        )
-                        BasicText(
-                            "%d:%02d".format(sec / 60, sec % 60),
-                            style = TextStyle(color = bubbleInk.copy(alpha = 0.85f), fontSize = IosType.footnote, fontWeight = FontWeight.Medium),
-                        )
-                    }
-                    if (liveTranscript.isNotBlank()) {
-                        BasicText(
-                            liveTranscript,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            style = TextStyle(color = bubbleInk, fontSize = IosType.body, textAlign = TextAlign.Center),
-                        )
-                    } else {
-                        val hintRes = when (outcome) {
-                            VoiceSwipeOutcome.SendRight -> R.string.voice_hold_hint_send
-                            VoiceSwipeOutcome.CancelLeft -> R.string.voice_hold_hint_cancel
-                            else -> R.string.voice_hold_hint_draft
-                        }
-                        BasicText(
-                            stringResource(hintRes),
-                            style = TextStyle(color = bubbleInk.copy(alpha = 0.88f), fontSize = IosType.subheadline, textAlign = TextAlign.Center),
-                        )
-                    }
+                                pulsing = true,
+                            )
+                        },
+                        trailingAction = {
+                            VoiceStageMorphButton(
+                                thinking = transcribing,
+                                label = stringResource(R.string.voice_hold_send),
+                                onClick = { onRelease(VoiceSwipeOutcome.SendRight, liveTranscript) },
+                                enabled = !transcribing,
+                            )
+                        },
+                        waveTintOverride = waveInk,
+                        minHeight = 132.dp,
+                    )
                 }
             }
         }
@@ -490,7 +504,7 @@ private fun HoldZonePill(
             .clip(CircleShape)
             .background(bg)
             .border(0.5.dp, t.line.copy(alpha = 0.5f), CircleShape)
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
             .semantics { contentDescription = label },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
