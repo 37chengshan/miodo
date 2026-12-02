@@ -439,10 +439,9 @@ internal fun TaskStatusLine(
     val reasoning = (listOfNotNull(lead?.text) + view.log.filterIsInstance<ProcessLog.Thought>().map { it.text })
         .filter { it.isNotBlank() }.joinToString("\n\n")
     val mode = when {
-        waits -> DotMode.Waiting
-        // Slow/reconnecting network waits are still active runs, so they keep the rotating constellation rather
-        // than the owner-wait breathing.
-        stallText != null -> DotMode.Working
+        // Grok has two paces only (tt 12-02): waiting on the owner reads as thinking; a slow network as a tool running.
+        waits -> DotMode.Thinking
+        stallText != null -> DotMode.Searching
         showLiveThought -> DotMode.Thinking
         label != null -> dotModeForStep(label)
         else -> DotMode.Thinking

@@ -7,6 +7,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -48,7 +49,12 @@ class ThinkingPreviewActivity : ComponentActivity() {
         setContent {
             val t = Tint(darkOverride ?: isSystemInDarkTheme())
             CompositionLocalProvider(LocalTint provides t) {
-                if (mode == "legacy") {
+                if (mode == "big") {
+                    // Comparison capture: one mark, large, on plain white, the same framing as the Grok crop.
+                    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Color.White), contentAlignment = Alignment.Center) {
+                        ThinkingDots(Color.Black, size = 200.dp, mode = if (intent.getStringExtra("dots") == "searching") DotMode.Searching else DotMode.Thinking)
+                    }
+                } else if (mode == "legacy") {
                     LegacyThinkingPreview(script)
                 } else {
                     GrokMultiStateThinkingPreview(script)
@@ -70,8 +76,6 @@ class ThinkingPreviewActivity : ComponentActivity() {
                 Stage(2_600L, "打开微信", dotModeForStep("打开微信"), script.take(90)),
                 Stage(2_600L, "Searching for information on M6 mini", DotMode.Thinking, script.take(110)),
                 Stage(2_800L, "Summarizing the Mac mini M6 details", dotModeForStep("Summarizing the Mac mini M6 details"), script),
-                Stage(2_400L, "深度推演 方案比对", DotMode.Spinning, script),
-                Stage(2_000L, "等待你的确认", DotMode.Waiting, script),
             )
         }
         var stageIdx by remember { mutableIntStateOf(0) }
@@ -122,18 +126,10 @@ class ThinkingPreviewActivity : ComponentActivity() {
             // Enlarged 7-state inspection grid for crisp side-by-side frame verification
             Spacer(Modifier.height(12.dp))
             BasicText(
-                "All 7 DotModes (enlarged 44dp)",
+                "Grok's two paces + done (enlarged 40dp)",
                 style = TextStyle(color = t.secondaryLabel, fontSize = 13.sp, fontWeight = FontWeight.Medium),
             )
-            val allModes = listOf(
-                DotMode.Thinking to "Thinking (默认)",
-                DotMode.Scanning to "Scanning (扫码)",
-                DotMode.Working to "Working (追光)",
-                DotMode.Summarizing to "Summarizing (脉冲)",
-                DotMode.Spinning to "Spinning (魔方)",
-                DotMode.Waiting to "Waiting (呼吸)",
-                DotMode.Done to "Done (静止)",
-            )
+            val allModes = DotMode.entries.map { it to it.name }
             allModes.chunked(2).forEach { pair ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     pair.forEach { (m, name) ->
