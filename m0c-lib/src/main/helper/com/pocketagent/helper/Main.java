@@ -689,6 +689,9 @@ public final class Main {
                         // so the compositor supplies a new buffer without moving the task or changing its display.
                         try {
                             live.setSurface(null);
+                            // Give SurfaceFlinger time to apply the detach before reusing the same surface.
+                            // Back-to-back updates can be coalesced and leave an idle display on its old buffer.
+                            android.os.SystemClock.sleep(120L);
                             live.setSurface(reader.getSurface());
                         } catch (RuntimeException refused) {
                             emit("NOFRAME");
