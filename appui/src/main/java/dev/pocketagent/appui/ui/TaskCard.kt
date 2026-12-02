@@ -198,7 +198,8 @@ fun TaskCard(
                     waitLine = waitLine,
                     doneText = listOfNotNull(stringResource(R.string.task_done_in, clock), stepsText).joinToString(" · "),
                     failedFallback = stringResource(R.string.task_failed, task.app),
-                    stoppedFallback = stringResource(R.string.task_stopped, task.app),
+                    // U25 (tt 12-02): a stopped card still says how far it got, like the sketch's "已停止 · 做到第 N 步".
+                    stoppedFallback = listOfNotNull(stringResource(R.string.task_stopped, task.app), stepsText).joinToString(" · "),
                 )
                 val phase = task.state to waitReason
                 val caption = Triple(phase, line, waitLine)
@@ -341,7 +342,9 @@ private fun EndMark(state: TaskState, animate: Boolean) {
     LaunchedEffect(state, animate) {
         if (animate) scale.animateTo(1f, PlanMotion.stepCheck(threshold = .001f)) else scale.snapTo(1f)
     }
-    val (g, c) = when (state) { TaskState.Done -> Glyph.Check to t.green; TaskState.Failed -> Glyph.Cross to t.red; else -> Glyph.Stop to Color(0xFF8E8E93) }
+    // U22 (12-02): a stopped card's mark was a solid ■ in a grey circle — a "stop" glyph sitting where a control
+    // would be. A dash says "ended, not a button".
+    val (g, c) = when (state) { TaskState.Done -> Glyph.Check to t.green; TaskState.Failed -> Glyph.Cross to t.red; else -> Glyph.Minus to Color(0xFF8E8E93) }
     Box(Modifier.size(20.dp).graphicsLayer {
         scaleX = if (animate) scale.value else 1f
         scaleY = scaleX
