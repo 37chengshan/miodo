@@ -66,7 +66,7 @@ class PlannerUsageAttributionTest {
         .setHeader("Content-Type", "text/event-stream")
         .setBody(
             "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":" +
-                "\"{\\\"title\\\":\\\"t\\\",\\\"app\\\":\\\"a\\\",\\\"pkg\\\":\\\"p\\\"}\"},\"finish_reason\":null}]}\n\n" +
+                "\"{\\\"title\\\":\\\"t\\\",\\\"app\\\":\\\"a\\\",\\\"pkg\\\":\\\"p\\\",\\\"steps\\\":[\\\"open\\\"]}\"},\"finish_reason\":null}]}\n\n" +
                 "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
                 "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":$input,\"completion_tokens\":1}}\n\n" +
                 "data: [DONE]\n\n",

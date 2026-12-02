@@ -148,7 +148,9 @@ class PlannerChainTest {
                                             assertTrue(store.read().accounts.first { it.id == "acc-main" }.verifiedModels.isEmpty())
                                             throw dev.pocketagent.llm.LlmError.Http(429, "", 1)
                                         }
-                                        "not json"
+                                        // Starts like a plan, but is an unterminated object: a retryable
+                                        // "planner sent invalid JSON", never prose (which is a plain answer).
+                                        """{"title":"t","""
                                     } else """{"reply":"Recovered"}"""
                                     return dev.pocketagent.llm.Turn(text, null, emptyList(), dev.pocketagent.llm.StopReason.EndTurn, null, 1)
                                 }
