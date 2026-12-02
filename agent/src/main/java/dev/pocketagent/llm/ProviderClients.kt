@@ -81,9 +81,10 @@ object ProviderClients {
      * Dedicated streaming stall budgets for vision calls (`phone_describe`, `phone_find_visually`).
      * Keeping `VISION_IDLE_TIMEOUT_MS > VISION_FIRST_BYTE_TIMEOUT_MS` ensures a slow first byte is never
      * preempted by an earlier idle timeout (which previously cut off at 18 s/20 s and skipped half-open recovery).
+     * Never shorter than the agent loop's own budgets ([STREAM_FIRST_BYTE_TIMEOUT_MS] / [STREAM_IDLE_TIMEOUT_MS]).
      */
-    const val VISION_FIRST_BYTE_TIMEOUT_MS = 25_000L
-    const val VISION_IDLE_TIMEOUT_MS = 28_000L
+    const val VISION_FIRST_BYTE_TIMEOUT_MS = 35_000L
+    const val VISION_IDLE_TIMEOUT_MS = 35_000L
 
     /**
      * Client for vision lookups (`phone_describe`, `phone_find_visually`).

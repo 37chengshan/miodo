@@ -116,8 +116,8 @@ class VisionAsk(
         /** Plenty for one box or one yes/no. */
         const val MAX_TOKENS = 512
 
-        /** Whole-call ceiling; 25 s first-byte budget + 1 half-open reconnect retry still fits within 45 s. */
-        const val DEFAULT_TIMEOUT_MS = 45_000L
+        /** Whole-call ceiling: the 35 s first-byte budget plus room for one half-open reconnect retry. */
+        const val DEFAULT_TIMEOUT_MS = 50_000L
 
         fun request(
             prompt: String,

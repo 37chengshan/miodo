@@ -275,6 +275,11 @@ class EcoVisionRequestTest {
             ProviderClients.VISION_IDLE_TIMEOUT_MS >= ProviderClients.VISION_FIRST_BYTE_TIMEOUT_MS,
         )
         assertTrue(
+            "vision must not give up before the agent loop would",
+            ProviderClients.VISION_FIRST_BYTE_TIMEOUT_MS >= ProviderClients.STREAM_FIRST_BYTE_TIMEOUT_MS &&
+                ProviderClients.VISION_IDLE_TIMEOUT_MS >= ProviderClients.STREAM_IDLE_TIMEOUT_MS,
+        )
+        assertTrue(
             "VisionAsk whole-call ceiling must leave room for 1 half-open reconnect retry",
             VisionAsk.DEFAULT_TIMEOUT_MS >= ProviderClients.VISION_FIRST_BYTE_TIMEOUT_MS + 15_000L,
         )
