@@ -184,25 +184,12 @@ private fun EmptySchedules(onNew: (() -> Unit)?) {
         modifier = Modifier.padding(top = 72.dp),
         leading = {
             Box(Modifier.size(56.dp).clip(CircleShape).background(t.tertiaryFill), contentAlignment = Alignment.Center) {
-                ClockMark(t.secondaryLabel) // kubai 022 / D1: a neutral mark; the one action below carries the weight
+                GlyphIcon(Glyph.Clock, t.secondaryLabel, size = IconSize.large, weight = IconStroke.regular) // kubai 022 / D1: a neutral mark; the one action below carries the weight
             }
         },
         actionLabel = if (onNew != null) stringResource(R.string.plan_new) else null,
         onAction = onNew,
     )
-}
-
-/** A clock face drawn with two hands: the glyph set has no clock, and a drawing this small does not need one. */
-@Composable
-private fun ClockMark(color: androidx.compose.ui.graphics.Color, iconSize: androidx.compose.ui.unit.Dp = 24.dp) {
-    androidx.compose.foundation.Canvas(Modifier.size(iconSize)) {
-        val stroke = (iconSize / 12f).toPx().coerceAtLeast(1.5.dp.toPx())
-        val r = size.minDimension / 2 - stroke * 0.75f
-        val c = center
-        drawCircle(color, r, c, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
-        drawLine(color, c, c.copy(y = c.y - r * .55f), stroke, androidx.compose.ui.graphics.StrokeCap.Round)
-        drawLine(color, c, c.copy(x = c.x + r * .45f), stroke, androidx.compose.ui.graphics.StrokeCap.Round)
-    }
 }
 
 /**
@@ -248,7 +235,7 @@ private fun PlanRow(
                             .background(if (plan.enabled) t.blueSoft else t.tertiaryFill),
                         contentAlignment = Alignment.Center,
                     ) {
-                        ClockMark(if (plan.enabled) t.blueText else t.secondaryLabel, iconSize = 18.dp)
+                        GlyphIcon(Glyph.Clock, if (plan.enabled) t.blueText else t.secondaryLabel, size = IconSize.medium, weight = IconStroke.regular)
                     }
                 }
             },

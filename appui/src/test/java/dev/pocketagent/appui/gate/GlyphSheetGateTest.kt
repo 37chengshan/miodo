@@ -19,6 +19,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.pocketagent.appui.ui.Glyph
 import dev.pocketagent.appui.ui.GlyphIcon
+import dev.pocketagent.appui.ui.LucideIcons
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,6 +35,18 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
 class GlyphSheetGateTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun everyGlyphBackedByLucideWithoutFallback() {
+        assertEquals(
+            "Every Glyph enum entry must map 1:1 to a Lucide upstream icon",
+            Glyph.entries.toSet(),
+            LucideIcons.upstreamNames.keys,
+        )
+        Glyph.entries.forEach { glyph ->
+            val primitives = LucideIcons.primitives(glyph)
+            assertTrue("Lucide icon for $glyph must contain drawable primitives", primitives.isNotEmpty())
+        }
+    }
 
     @Test fun sheet() {
         compose.setContent {

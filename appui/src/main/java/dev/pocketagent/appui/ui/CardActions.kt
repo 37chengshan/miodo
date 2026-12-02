@@ -68,7 +68,7 @@ internal fun CardActionChip(a: CardAct, filled: Boolean = a.primary) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            GlyphIcon(a.glyph, if (a.enabled) ink else ink.copy(alpha = .55f), size = 16.dp, weight = 1.8.dp)
+            GlyphIcon(a.glyph, if (a.enabled) ink else ink.copy(alpha = .55f), size = IconSize.compact, weight = IconStroke.regular)
             BasicText(a.label, maxLines = 1, style = TextStyle(color = if (a.enabled) ink else ink.copy(alpha = .55f),
                 fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
         }

@@ -51,16 +51,22 @@ object Elevation {
     const val floatingAlpha = 0.12f
 }
 
-/** D5 (11-29): four-step icon size ladder replacing scattered 12–22dp literals. */
+/** D5 (11-29) / UI Icon Unification: unified icon size ladder replacing scattered 9–24dp literals. */
 object IconSize {
-    /** Inline badges, step marks, summary chevron, dismiss chips. */
+    /** Micro marks inside 16dp badges, checkboxes, and dismiss chips. */
+    val nano = 10.dp
+    /** Inline badges, step marks, summary chevron. */
     val micro = 12.dp
-    /** List chevrons, status checks, dismiss crosses, inline marks. */
+    /** List chevrons, status checks, search icon, dismiss crosses. */
     val small = 14.dp
-    /** Setting icon tiles, selected checkmarks, menu glyphs, composer actions. */
+    /** Card action chips and compact inline controls. */
+    val compact = 16.dp
+    /** Setting icon tiles, selected checkmarks, menu glyphs, solid-button glyphs. */
     val medium = 18.dp
-    /** Navigation bar, back arrow, reply action row, drawer primary icons. */
+    /** Navigation bar, back arrow, composer primary actions, drawer primary icons. */
     val regular = 20.dp
+    /** Empty-state and hero neutral marks. */
+    val large = 24.dp
 }
 
 /** D5 (11-29): three-step stroke weight ladder replacing scattered 1.5–2.3dp literals. */

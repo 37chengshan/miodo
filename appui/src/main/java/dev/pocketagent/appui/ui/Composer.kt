@@ -311,7 +311,7 @@ fun Composer(
                 }
                 Box(micTouch.semantics { contentDescription = ctx.getString(R.string.cd_talk) },
                     contentAlignment = Alignment.Center) {
-                    GlyphIcon(Glyph.Mic, t.label, size = IconSize.medium, weight = IconStroke.regular)
+                    GlyphIcon(Glyph.Mic, t.label, size = IconSize.regular, weight = IconStroke.regular)
                 }
             }
         }
@@ -337,7 +337,7 @@ fun Composer(
                             Modifier.size(36.dp).pressableScale(callSource, shape = CircleShape).clip(CircleShape).background(callBg),
                             contentAlignment = Alignment.Center,
                         ) {
-                            GlyphIcon(Glyph.Wave, callInk, size = IconSize.medium, weight = IconStroke.regular)
+                            GlyphIcon(Glyph.Wave, callInk, size = IconSize.regular, weight = IconStroke.regular)
                         }
                     }
                 }
@@ -412,7 +412,7 @@ fun Composer(
                 contentAlignment = Alignment.Center) {
                 Box(Modifier.size(40.dp).pressableScale(source, shape = CircleShape).clip(CircleShape).background(ground), contentAlignment = Alignment.Center) {
                     AnimatedContent(mode == 2, transitionSpec = { (fadeIn(Physics.quick()) + scaleIn(Physics.pop(), 0.6f)) togetherWith fadeOut(Physics.quick()) }, label = "glyph") { stopping ->
-                        if (stopping) GlyphIcon(Glyph.Stop, glyphInk, size = IconSize.medium)
+                        if (stopping) GlyphIcon(Glyph.Stop, glyphInk, size = IconSize.medium, weight = IconStroke.bold)
                         else GlyphIcon(Glyph.ArrowUp, glyphInk, size = IconSize.medium, weight = IconStroke.bold)
                     }
                 }
@@ -537,7 +537,7 @@ private fun AttachmentTile(a: Attachment, remove: () -> Unit) {
         // P2 touch target: the dot stays 22dp, the finger gets 48dp around it (same centre as before).
         Box(Modifier.align(Alignment.TopEnd).offset(19.dp, (-19).dp).size(Space.x4).clip(CircleShape).clickable(role = Role.Button, onClick = remove)
             .semantics { contentDescription = removeCd }, contentAlignment = Alignment.Center) {
-            Box(Modifier.size(22.dp).clip(CircleShape).background(t.solid.copy(alpha = .75f)), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, t.onSolid, size = 10.dp, weight = IconStroke.thin) }
+            Box(Modifier.size(22.dp).clip(CircleShape).background(t.solid.copy(alpha = .75f)), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, t.onSolid, size = IconSize.nano, weight = IconStroke.thin) }
         }
     }
 }

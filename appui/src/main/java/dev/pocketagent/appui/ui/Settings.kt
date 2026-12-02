@@ -263,9 +263,9 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
                 valueColor = if (paired) t.green else t.amberInk,
                 onClick = { go(SettingsPage.Setup) },
             )
-            SettingRow(stringResource(R.string.run_mode), icon = Glyph.Gear, iconTone = IconTone.Gray, value = stringResource(runModeName(runMode)), onClick = { go(SettingsPage.RunMode) })
+            SettingRow(stringResource(R.string.run_mode), icon = Glyph.Sliders, iconTone = IconTone.Gray, value = stringResource(runModeName(runMode)), onClick = { go(SettingsPage.RunMode) })
             SettingRow(stringResource(R.string.pair_title), icon = Glyph.Link, iconTone = IconTone.Gray, onClick = { go(SettingsPage.Pairing) })
-            SettingRow(stringResource(R.string.live_view), icon = Glyph.Photo, iconTone = IconTone.Gray, value = stringResource(R.string.live_fps_value, fps), onClick = { go(SettingsPage.Live) })
+            SettingRow(stringResource(R.string.live_view), icon = Glyph.Monitor, iconTone = IconTone.Gray, value = stringResource(R.string.live_fps_value, fps), onClick = { go(SettingsPage.Live) })
             SettingRow(stringResource(R.string.care_title), icon = Glyph.Bolt, iconTone = IconTone.Gray, last = true, onClick = { go(SettingsPage.Care) })
         }
 
@@ -304,10 +304,10 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
 
         Section(stringResource(R.string.ma_section_data)) {
             SettingRow(stringResource(R.string.settings_memory), icon = Glyph.Sparkle, iconTone = IconTone.Blue, onClick = { go(SettingsPage.Memory) })
-            SettingRow(stringResource(R.string.settings_routines), icon = Glyph.Bolt, iconTone = IconTone.Blue, onClick = { go(SettingsPage.Routines) })
+            SettingRow(stringResource(R.string.settings_routines), icon = Glyph.Repeat, iconTone = IconTone.Blue, onClick = { go(SettingsPage.Routines) })
             SettingRow(
                 stringResource(R.string.settings_folders),
-                icon = Glyph.Document,
+                icon = Glyph.Folder,
                 iconTone = IconTone.Gray,
                 value = if (folderCount == 0) stringResource(R.string.folders_none) else folderCount.toString(),
                 onClick = { go(SettingsPage.Folders) },
@@ -501,7 +501,7 @@ private fun AboutPage(onBack: () -> Unit) {
             SettingRow("wangzan101/Mika", value = "Apache-2.0", chevron = false)
             SettingRow("HKUDS/PhoneGo", value = "MIT", chevron = false)
             SettingRow("Poki iOS", value = "MIT", chevron = false)
-            SettingRow("kubai087/kubai-icons", value = "MIT", chevron = false)
+            SettingRow("lucide-icons/lucide", value = "ISC", chevron = false)
             SettingRow("AndroidX CameraX", value = "Apache-2.0", chevron = false)
             SettingRow("Jetpack Compose", value = "Apache-2.0", chevron = false, last = true)
         }

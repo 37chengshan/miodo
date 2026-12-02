@@ -702,14 +702,14 @@ on every provider to reach the same error. Changes made to the derived data: the
 a Chinese display name, logo/brand-colour names, key prefixes and a `needsVerification` flag, and drops the
 entries this app does not talk to; `MAX_FALLBACKS` is kept at 2 because it is the page's two slots.
 
-Kubai Icons — line icons (MIT)
-------------------------------
+Lucide Icons — line icons (ISC / MIT)
+-------------------------------------
 
-  Project:  kubai087/kubai-icons — https://github.com/kubai087/kubai-icons
-  Commit:   2289b1f846f9973f4b3f2274e615e0f951757401
-  Source:   icons-line/*.json (the static outline layers only)
-  Licence:  MIT (third_party/kubai-icons/LICENSE; the icons are MIT per the project's LICENSING.md)
-  Result:   appui/src/main/java/dev/pocketagent/appui/ui/KubaiIcons.kt, drawn by GlyphIcon
+  Project:  lucide-icons/lucide — https://github.com/lucide-icons/lucide
+  Commit:   112d063fbdd460e903e6517e6b28d1aa33857310
+  Source:   icons/*.svg (24x24 rounded-stroke SVG primitives)
+  Licence:  ISC License (with Feather-derived icons under MIT); see third_party/lucide-icons/LICENSE
+  Result:   appui/src/main/java/dev/pocketagent/appui/ui/LucideIcons.kt, drawn by GlyphIcon
 
 F20-F22 UI, VoiceHold, Backup, Timeline, Memory & Routines Attributions (AGPL-3.0)
 -----------------------------------------------------------------------------------

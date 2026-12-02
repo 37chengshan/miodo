@@ -141,7 +141,7 @@ private fun MdBlockView(b: MdBlock, depth: Int, containerGround: Color) {
                                 ),
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (taskChecked) GlyphIcon(Glyph.Check, Color.White, size = 10.dp, weight = IconStroke.bold)
+                            if (taskChecked) GlyphIcon(Glyph.Check, Color.White, size = IconSize.nano, weight = IconStroke.bold)
                         }
                     } else if (b.start != null) {
                         BasicText("${b.start + i}.", Modifier.widthIn(min = 24.dp), style = bodyStyle.copy(color = t.label, fontFeatureSettings = "tnum"))
@@ -265,7 +265,7 @@ internal fun CopyMark(text: String, label: String, glyph: Dp = 16.dp) {
             clip.setText(AnnotatedString(text)); haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm); copied = true
         }.semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
         androidx.compose.animation.Crossfade(copied, label = "copied") { done ->
-            if (done) GlyphIcon(Glyph.Check, t.blueText, size = glyph, weight = 2.dp) else GlyphIcon(Glyph.Copy2, t.label.copy(alpha = .62f), size = glyph, weight = if (glyph >= 20.dp) 1.6.dp else 1.7.dp)
+            if (done) GlyphIcon(Glyph.Check, t.blueText, size = glyph, weight = IconStroke.bold) else GlyphIcon(Glyph.Copy2, t.label.copy(alpha = .62f), size = glyph, weight = if (glyph >= IconSize.regular) IconStroke.thin else IconStroke.regular)
         }
     }
 }
