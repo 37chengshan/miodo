@@ -799,7 +799,7 @@ internal data class KeyDraft(val key: String = "", val target: String? = null) {
 @Composable
 private fun KeyField(key: String, onChange: (String) -> Unit, optional: Boolean, stored: Boolean = false) {
     val clip = LocalClipboardManager.current
-    FieldRow("Key", key, onChange, hint = when {
+    FieldRow(stringResource(R.string.ma_credential), key, onChange, hint = when {
         stored -> stringResource(R.string.ma_key_stored)
         optional -> stringResource(R.string.ma_key_optional)
         else -> stringResource(R.string.ma_key_hint)
@@ -871,7 +871,7 @@ private fun DetailPage(c: ModelSettingsController, s: ModelSettingsUiState, acco
             }
             // While the address moves, its key field above stands in for this row: two "Key" rows read as two keys.
             if (moving) Unit
-            else if (editKey == null) SettingRow("Key",
+            else if (editKey == null) SettingRow(stringResource(R.string.ma_credential),
                 value = when { hasKey -> stringResource(R.string.ma_key_stored); !a.needsKey -> stringResource(R.string.ma_key_not_needed); else -> stringResource(R.string.ma_status_no_key) },
                 valueColor = if (!hasKey && a.needsKey) t.amberInk else null, last = true, onClick = { editKey = "" })
             else KeyField(editKey!!, { editKey = it }, optional = !a.needsKey, stored = hasKey).also {

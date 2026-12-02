@@ -38,6 +38,7 @@
     <string name="ma_cat_aggregator">Aggregators</string>
     <string name="ma_cat_local">Local</string>
     <string name="ma_address">Address</string>
+    <string name="ma_credential">Key</string>
     <string name="ma_key_footer">The key is stored encrypted on this phone only and never shown again.</string>
     <string name="ma_key_local">Local servers usually need no key.</string>
     <string name="ma_saving">Saving…</string>
