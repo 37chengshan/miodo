@@ -219,17 +219,17 @@ class MikaWebSearchTest {
                                 **日常办公选 M4 16GB 最具性价比，重度多核与本地 AI 选 M6 24GB。**
 
                                 ### 对比一览
-                                | 型号 | 内存 | 价格 | 跑分/性能 | 来源 |
-                                | --- | --- | --- | --- | --- |
-                                | Mac mini M4 | 16GB | 4499元 | Geekbench 6 单核 3800 / 多核 14900 | 京东 App 内 + 网页评测 |
-                                | Mac mini M6 | 24GB | 6499元 | Geekbench 6 单核 4500 / 多核 19500 | 京东 App 内 + 网页评测 |
+                                | 型号 | 配置 | 价格 | 跑分 |
+                                | --- | --- | --- | --- |
+                                | Mac mini M4 | 16GB | 4499元[1] | 3800 / 14900[2] |
+                                | Mac mini M6 | 24GB | 6499元[1] | 4500 / 19500[2] |
 
                                 ### 购买 / 选择建议
                                 - **预算优先**：选 M4 16GB。
 
                                 ### 信息来源
-                                - 价格：京东 App 内实查
-                                - 性能：[Mac mini M4 与 M6 跑分对比](https://example.com/m4-vs-m6)
+                                - [1] 京东 App 内实查
+                                - [2] [Mac mini M4 与 M6 跑分对比](https://example.com/m4-vs-m6)
                                 """.trimIndent(),
                             ),
                         ),
@@ -264,14 +264,33 @@ class MikaWebSearchTest {
             "### 对比一览",
             "### 购买 / 选择建议",
             "### 信息来源",
-            "| 型号 | 内存 | 价格 | 跑分/性能 | 来源 |",
-            "| 车次 | 出发—到达 | 历时 | 各座位价格 |",
+            "最多 3-4 列",
+            "禁止把「来源」「出处」「备注」单独做成一列",
+            "[1]、[2]",
+            "每个型号/配置/车次只占一行",
+            "只选最可信、最具代表性的 1 个来源",
+            "语句必须自然通顺",
+            "不要写多余的「说明」段落",
+            "| 型号 | 单核 | 多核 |",
+            "| 型号 | 配置 | 价格 | 跑分 |",
+            "| 车次 | 出发—到达 | 历时 | 票价 |",
             "最快车次",
             "最便宜车次",
             "京东 App 内",
             "禁止省略号截断",
         )) {
             assertTrue("template must include '$required'", withSearch.contains(required))
+        }
+
+        // Guard every example table row in the template: <= 4 columns and never a dedicated source column.
+        val exampleTableRows = Regex("\\|[^\\n]+\\|").findAll(StructuredSummaryPrompt.SUMMARY_TEMPLATE_GUIDANCE)
+            .map { it.value.trim() }
+            .toList()
+        assertTrue("template must include compact table examples", exampleTableRows.size >= 3)
+        for (row in exampleTableRows) {
+            val cols = row.trim('|').split('|').map { it.trim() }
+            assertTrue("example table '$row' must have 3-4 columns, got ${cols.size}", cols.size in 3..4)
+            assertFalse("example table '$row' must not allocate a source column", cols.any { it.contains("来源") })
         }
 
         val engineSession = File("src/main/java/dev/pocketagent/agent/EngineSession.kt").readText()
