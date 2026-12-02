@@ -131,8 +131,8 @@ fun TaskCard(
     var wasActive by remember(task.id) { mutableStateOf(!over) }
     SideEffect { if (!over) wasActive = true }
     var open by remember(task.id) { mutableStateOf<Boolean?>(null) }
-    val isOpen = blue || (open ?: (state == TaskState.Failed || state == TaskState.YourTurn ||
-        (state == TaskState.Stopped && task.steps.any { it.state == StepState.Done }) ||
+    // U25: an ended card starts folded — its reason and next step show without opening; the steps are one tap away.
+    val isOpen = blue || (open ?: (state == TaskState.YourTurn ||
         // A projected card that is waiting has something to show even when the row has no steps yet.
         (projected != null && waits)))
     val tone = if (blue) Tone.Blue else if (waits) Tone.Amber else Tone.Plain
@@ -184,12 +184,14 @@ fun TaskCard(
                         dev.pocketagent.agent.ResourcesTexts(ctx).text(r.textKey, progress.app ?: task.app)
                     }
                 }
+                val stepsDone = remember(task, projected) { (if (projected != null) processOf(projected) else processOf(task)).stepCount }
+                val stepsText = stepsDone.takeIf { it > 0 }?.let { androidx.compose.ui.res.pluralStringResource(R.plurals.process_steps, it, it) }
                 val line: String = taskCardSubtitle(
                     state = state,
                     reasonText = reasonText,
                     clock = clock,
                     waitLine = waitLine,
-                    doneText = stringResource(R.string.task_done_in, clock),
+                    doneText = listOfNotNull(stringResource(R.string.task_done_in, clock), stepsText).joinToString(" · "),
                     failedFallback = stringResource(R.string.task_failed, task.app),
                     stoppedFallback = stringResource(R.string.task_stopped, task.app),
                 )
@@ -212,6 +214,7 @@ fun TaskCard(
                         }
                         val lines = when {
                             reasonText != null && isOpen -> Int.MAX_VALUE
+                            reasonText != null && over -> 2
                             announcement != null -> 2
                             else -> 1
                         }
@@ -223,66 +226,42 @@ fun TaskCard(
             if (over) EndMark(task.state, animate = wasActive && !reduce)
             else if (waits) Box(Modifier.size(10.dp).clip(CircleShape).background(t.amber).semantics { contentDescription = needsYouCd })
         }
-        // A failure the owner can fix: one tap to the page that fixes it, using the navigation the setup
-        // card already has. Only for reasons that have such a page (a key, an empty account).
-        task.suggestion?.let { suggestion ->
-            val fix = LocalFix.current
-            val openCd = stringResource(R.string.agent_open_model_and_key_ui)
-            if (fix != null) {
-                val need = when (suggestion) {
-                    dev.pocketagent.agent.ModelSuggestion.ModelAndKey -> Need.Model
-                }
-                BasicText(openCd, Modifier.heightIn(min = 36.dp).clip(CircleShape).background(t.tertiaryFill)
-                    .clickable(role = Role.Button) { fix(need) }
-                    .semantics { contentDescription = openCd }
-                    .padding(horizontal = 14.dp, vertical = 9.dp),
-                    style = TextStyle(color = t.label, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
-            }
-        }
         // VD result (tt 2026-11-18): the last frame the agent saw, and a way to inspect it or open the app.
         if (over && lastFrame != null) ResultFrame(task, lastFrame, onInspect = { previewFrame = lastFrame })
-        // Figma A (tt 11-28): one process view for both producers — the rail and the live thought while it runs, a
-        // summary line once it is over that opens to every step and the whole log.
+        // Figma A (tt 11-28): one process view for both producers — the rail and the live thought while it runs, every
+        // step and the whole log once it is over and opened.
         val process = remember(task, projected) { if (projected != null) processOf(projected) else processOf(task) }
         if (isOpen || over) RunProcess(process, running = blue, over = over, open = isOpen, tone = tone)
-        // A local read: the card comes from another module, so the property cannot be smart-cast.
-        val projectedReason = ownerReason(projected?.reason)
-        if (isOpen && projectedReason != null && projected?.phase == TaskRunPhase.Result) {
-            BasicText(projectedReason, style = TextStyle(color = soft, fontSize = IosType.footnote))
-        }
         val runId = projected?.runId
-        if (isOpen && over && (state == TaskState.Failed || state == TaskState.Stopped || runId != null)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                if ((state == TaskState.Failed || state == TaskState.Stopped) && onResumeRun != null && runId != null) {
-                    CardButton(
-                        stringResource(R.string.task_resume_checkpoint),
-                        t.solid,
-                        t.onSolid,
-                        Modifier.weight(1f),
-                        onClick = { onResumeRun(runId) },
-                    )
-                }
-                if ((state == TaskState.Failed || state == TaskState.Stopped) && onRestartTask != null) {
-                    CardButton(
-                        stringResource(R.string.task_restart),
-                        t.tertiaryFill,
-                        t.label,
-                        Modifier.weight(1f),
-                        onClick = { onRestartTask(task) },
-                    )
-                }
-                if (runId != null) {
-                    BasicText(
-                        stringResource(R.string.task_view_timeline),
-                        Modifier.heightIn(min = 36.dp).clip(CircleShape).background(t.tertiaryFill)
-                            .clickable(role = Role.Button) { timelineRunId = runId }
-                            .padding(horizontal = 14.dp, vertical = 9.dp),
-                        style = TextStyle(color = t.label, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold),
-                    )
-                }
-            }
+        if (over && isOpen && runId != null) {
+            BasicText(stringResource(R.string.task_view_timeline),
+                Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { timelineRunId = runId }.padding(vertical = 14.dp),
+                style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
+        }
+        // U25 (tt 12-02): what to tap next shows on the folded card too, as icon + short word, one filled. The reason is
+        // the subtitle above, said once.
+        if (over) {
+            val ended = state == TaskState.Failed || state == TaskState.Stopped
+            val fix = LocalFix.current
+            val acts = taskCardActs(
+                fix = task.suggestion?.takeIf { ended && fix != null }?.let { s ->
+                    CardAct(Glyph.Key, stringResource(R.string.task_fix_settings)) {
+                        fix?.invoke(when (s) { dev.pocketagent.agent.ModelSuggestion.ModelAndKey -> Need.Model })
+                    }
+                },
+                resume = if (ended && onResumeRun != null && runId != null) CardAct(Glyph.Play, stringResource(R.string.task_resume_checkpoint)) { onResumeRun(runId) } else null,
+                restart = if (ended && onRestartTask != null) CardAct(Glyph.Retry, stringResource(R.string.task_restart)) { onRestartTask(task) } else null,
+                steps = if (!process.isEmpty) CardAct(Glyph.Layers, stringResource(if (isOpen) R.string.process_hide else R.string.process_view)) { open = !isOpen } else null,
+            )
+            CardActions(acts)
         }
     }
+}
+
+/** U25: an ended card's actions, most useful first; the first is the filled one, unless it only opens the steps. */
+internal fun taskCardActs(fix: CardAct?, resume: CardAct?, restart: CardAct?, steps: CardAct?): List<CardAct> {
+    val lead = listOfNotNull(fix, resume, restart)
+    return (lead.mapIndexed { i, a -> a.copy(primary = i == 0) } + listOfNotNull(steps?.copy(primary = false))).take(3)
 }
 
 @Composable

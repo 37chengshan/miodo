@@ -110,7 +110,7 @@ internal fun processOf(task: Row.Task): ProcessView {
     val steps = if (task.steps.isNotEmpty() || task.upcoming.isNotEmpty()) {
         task.steps.map { ProcessStep(it.text, it.state, it.kind == StepKind.Inserted) } + task.upcoming.map { ProcessStep(it, null) }
     } else task.planSteps.map { ProcessStep(it, null) }
-    val log = task.activity.mapIndexed { i, e ->
+    val log = task.activity.filterNot { it is TaskActivity.Tool && it.name in ENDING_TOOLS }.mapIndexed { i, e ->
         when (e) {
             is TaskActivity.Reasoning -> ProcessLog.Thought(e.thought.text, e.thought.startedAt, e.thought.endedAt, timed = true)
             is TaskActivity.Tool -> ProcessLog.Tool(legacyToolLine(e.state), listOf(e.name), i.toLong(), e.state == ToolActivityState.Running)
@@ -129,7 +129,7 @@ internal fun processOf(card: TaskRunCard): ProcessView {
         ProcessStep(line, state, claimed = state == StepState.Done && card.result != RunResult.Done)
     }
     val thoughts = card.thoughts.map { ProcessLog.Thought(it.text, it.atMs, it.endMs ?: it.atMs.takeIf { _ -> it.done }, timed = it.endMs != null) }
-    val tools = card.tools.map { ProcessLog.Tool(toolLine(it.outcome), listOf(it.name, it.summary), it.atMs, it.outcome == ToolOutcome.Running) }
+    val tools = card.tools.filterNot { it.name in ENDING_TOOLS }.map { ProcessLog.Tool(toolLine(it.outcome), listOf(it.name, it.summary), it.atMs, it.outcome == ToolOutcome.Running) }
     return ProcessView(steps, (thoughts + tools).sortedBy { it.at })
 }
 
@@ -151,11 +151,8 @@ internal fun legacyToolLine(state: ToolActivityState): Int = when (state) {
 @Composable
 internal fun RunProcess(view: ProcessView, running: Boolean, over: Boolean, open: Boolean, tone: Tone) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (over) {
-            if (view.isEmpty) return@Column
-            ProcessSummary(view, open)
-            if (!open) return@Column
-        }
+        // U25: an ended card's "steps" is one of its action chips now, and the count is in its subtitle.
+        if (over && (view.isEmpty || !open)) return@Column
         val detail = view.latestTool?.takeIf { running && it.running }?.let { toolText(it) }
         StepRail(view.steps, tone, over = over, fold = running, detail = detail)
         // The live thought is the conversation's status line above the card now (TaskStatusLine), not a second line in it.
@@ -174,28 +171,8 @@ internal fun RunProcess(view: ProcessView, running: Boolean, over: Boolean, open
     }
 }
 
-@Composable
-private fun ProcessSummary(view: ProcessView, open: Boolean) {
-    val t = tint
-    val reduced = rememberReducedMotion()
-    val turn by animateFloatAsState(
-        if (open) -90f else 0f,
-        if (reduced) snap() else spring(0.8f, 500f),
-        label = "processChev",
-    )
-    // The thinking time is the status line's above the card ("思考了 Ns"); said here too it was a second, different
-    // number (27 s above, 21 s here: one counts the plan thought) for the same thing (tt 11-30).
-    val parts = listOfNotNull(
-        view.stepCount.takeIf { it > 0 }?.let { androidx.compose.ui.res.pluralStringResource(R.plurals.process_steps, it, it) },
-    )
-    Row(Modifier.fillMaxWidth().heightIn(min = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-        BasicText(parts.joinToString(" · "), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, fontFeatureSettings = "tnum"))
-        BasicText(stringResource(if (open) R.string.process_hide else R.string.process_view),
-            style = TextStyle(color = t.blue, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
-        GlyphIcon(Glyph.Chevron, t.blue, Modifier.padding(start = 2.dp).graphicsLayer { rotationZ = turn }, size = IconSize.micro, weight = IconStroke.regular)
-    }
-}
+/** U24: the model ending the task is not a step it took; its reason is the card's subtitle. */
+private val ENDING_TOOLS = setOf("end_not_done")
 
 private val MARK = 18.dp
 private val ROW_PAD = 5.dp

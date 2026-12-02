@@ -28,8 +28,8 @@
     <string name="think_stall_retry_wait">Waiting to retry (%1$ds)</string>
 
     <!-- TaskCard / RunProcess Resume & Evidence -->
-    <string name="task_resume_checkpoint">Resume from checkpoint</string>
-    <string name="task_restart">Start over</string>
+    <string name="task_resume_checkpoint">Resume</string>
+    <string name="task_restart">Retry</string>
     <string name="task_view_timeline">View timeline</string>
     <string name="task_open_shot">Tap to inspect</string>
     <string name="task_shot_close">Close preview</string>
@@ -65,4 +65,6 @@
     <string name="look_obsidian">Obsidian</string>
     <string name="look_paper">Warm Paper</string>
     <string name="look_glass">Clear Glass</string>
+    <string name="md_field_sep">:\u0020</string>
+    <string name="task_fix_settings">Settings</string>
 </resources>

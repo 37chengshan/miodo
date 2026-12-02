@@ -196,6 +196,10 @@ private fun MdTable(b: MdBlock.Table, containerGround: Color = tint.page) {
     // minimum column scrolls sideways.
     val avail = maxWidth
     val widths = remember(widths, wordFloors, avail) { fitColumns(widths, avail, wordFloors = wordFloors) }
+    // U23 (12-02): a table that cannot fit even at the readable floor read as cut off (5 columns, the source column
+    // sliced at the edge). On a phone such a table reads better as one block per row: the first cell as its heading,
+    // the other columns as "header: value" lines under it.
+    if (widths.fold(0.dp) { a, w -> a + w } > avail) { StackedTable(b, style, head, rule); return@BoxWithConstraints }
     val sc = rememberScrollState()
     Box(Modifier.fadeEnd(sc, containerGround)) {
     Box(Modifier.horizontalScroll(sc)) {
@@ -208,6 +212,29 @@ private fun MdTable(b: MdBlock.Table, containerGround: Color = tint.page) {
         }
     }
     }
+    }
+}
+
+/** U23: one block per row for a table too wide for the screen; rows split by the same hairline. */
+@Composable
+private fun StackedTable(b: MdBlock.Table, style: TextStyle, head: TextStyle, rule: Color) {
+    val t = tint
+    val label = style.copy(color = t.secondaryLabel)
+    Column {
+        b.rows.forEachIndexed { i, r ->
+            if (i > 0) Box(Modifier.fillMaxWidth().height(0.5.dp).background(rule))
+            Column(Modifier.padding(vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                BasicText(spans(r[0]), style = head)
+                for (c in 1 until b.columns) {
+                    val name = spansPlain(b.header[c])
+                    val value = spans(r[c])
+                    BasicText(buildAnnotatedString {
+                        if (name.isNotBlank()) { pushStyle(label.toSpanStyle()); append(name); append(stringResource(R.string.md_field_sep)); pop() }
+                        append(value)
+                    }, style = style)
+                }
+            }
+        }
     }
 }
 

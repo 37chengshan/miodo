@@ -171,7 +171,7 @@
     <string name="agent_owner_reason_payment">This needs your payment.</string>
     <string name="agent_owner_reason_login">Sign in on the phone and I will carry on.</string>
     <string name="agent_owner_reason_code">I need the verification code.</string>
-    <string name="agent_owner_move_failed">I could not move the app to your screen. Use the live view here, then tap Handled.</string>
+    <string name="agent_owner_move_failed">I could not move the app to your screen. Use the live view here, then tap Done.</string>
     <string name="agent_owner_finished_answer">You finished it on the phone.</string>
     <string name="agent_owner_still_waiting">Still waiting on you: %1$s</string>
     <string name="agent_resume_already_done">Picking up where I stopped: %1$s steps were already done, do not repeat them:\n%2$s</string>

@@ -232,7 +232,7 @@ object FixedTexts : Texts {
         TextKey.OwnerReasonPayment -> "This needs your payment."
         TextKey.OwnerReasonLogin -> "Sign in on the phone and I will carry on."
         TextKey.OwnerReasonCode -> "I need the verification code."
-        TextKey.OwnerMoveFailed -> "I could not move the app to your screen. Use the live view here, then tap Handled."
+        TextKey.OwnerMoveFailed -> "I could not move the app to your screen. Use the live view here, then tap Done."
         TextKey.OwnerFinishedAnswer -> "You finished it on the phone."
         TextKey.OwnerStillWaiting -> "Still waiting on you: ${args.getOrNull(0)}"
         TextKey.ResumeAlreadyDone -> "Picking up where I stopped: ${args.getOrNull(0)} steps were already done, do not repeat them:\n${args.getOrNull(1)}"
