@@ -643,10 +643,12 @@ private fun BusySendMenu(
 }
 
 internal fun wireToThinkingDepth(wire: String?, levels: List<String>): dev.pocketagent.model.ThinkingDepth {
-    if (wire == null) return dev.pocketagent.model.ThinkingDepth.Standard
+    if (wire == null) return if (levels.isEmpty()) dev.pocketagent.model.ThinkingDepth.Fast else dev.pocketagent.model.ThinkingDepth.Standard
     val lower = wire.trim().lowercase()
+    val hasExplicitOff = levels.any { it.equals("none", ignoreCase = true) || it.equals("off", ignoreCase = true) }
     return when {
-        lower in setOf("none", "off", "minimal", "low") -> dev.pocketagent.model.ThinkingDepth.Fast
+        lower in setOf("none", "off", "minimal") -> dev.pocketagent.model.ThinkingDepth.Fast
+        lower == "low" -> if (levels.isEmpty() || hasExplicitOff) dev.pocketagent.model.ThinkingDepth.Standard else dev.pocketagent.model.ThinkingDepth.Fast
         lower in setOf("medium", "auto", "default") -> dev.pocketagent.model.ThinkingDepth.Standard
         lower in setOf("high", "xhigh", "max", "deep") -> dev.pocketagent.model.ThinkingDepth.Deep
         lower == "on" -> dev.pocketagent.model.ThinkingDepth.Deep
@@ -679,19 +681,27 @@ internal fun wireToThinkingDepth(wire: String?, levels: List<String>): dev.pocke
 
 internal fun thinkingDepthToWire(depth: dev.pocketagent.model.ThinkingDepth, levels: List<String>): String? {
     if (levels.isEmpty()) return when (depth) {
-        dev.pocketagent.model.ThinkingDepth.Fast -> "low"
-        dev.pocketagent.model.ThinkingDepth.Standard -> "medium"
+        dev.pocketagent.model.ThinkingDepth.Fast -> "none"
+        dev.pocketagent.model.ThinkingDepth.Standard -> "low"
         dev.pocketagent.model.ThinkingDepth.Deep -> "high"
     }
     return when (depth) {
         dev.pocketagent.model.ThinkingDepth.Fast ->
-            levels.firstOrNull { it.equals("low", ignoreCase = true) }
-                ?: levels.firstOrNull { it.equals("minimal", ignoreCase = true) || it.equals("off", ignoreCase = true) || it.equals("none", ignoreCase = true) }
+            levels.firstOrNull { it.equals("none", ignoreCase = true) || it.equals("off", ignoreCase = true) }
+                ?: levels.firstOrNull { it.equals("low", ignoreCase = true) }
+                ?: levels.firstOrNull { it.equals("minimal", ignoreCase = true) }
                 ?: levels.first()
         dev.pocketagent.model.ThinkingDepth.Standard ->
-            levels.firstOrNull { it.equals("medium", ignoreCase = true) }
-                ?: levels.getOrNull(levels.size / 2)?.takeIf { levels.size >= 3 }
-                ?: levels.firstOrNull { it.equals("on", ignoreCase = true) }
+            if (levels.any { it.equals("none", ignoreCase = true) || it.equals("off", ignoreCase = true) }) {
+                levels.firstOrNull { it.equals("low", ignoreCase = true) }
+                    ?: levels.firstOrNull { it.equals("medium", ignoreCase = true) }
+                    ?: levels.getOrNull(levels.size / 2)?.takeIf { levels.size >= 3 }
+                    ?: levels.firstOrNull { it.equals("on", ignoreCase = true) }
+            } else {
+                levels.firstOrNull { it.equals("medium", ignoreCase = true) }
+                    ?: levels.getOrNull(levels.size / 2)?.takeIf { levels.size >= 3 }
+                    ?: levels.firstOrNull { it.equals("on", ignoreCase = true) }
+            }
         dev.pocketagent.model.ThinkingDepth.Deep ->
             levels.firstOrNull { it.equals("high", ignoreCase = true) }
                 ?: levels.lastOrNull { it.equals("xhigh", ignoreCase = true) || it.equals("max", ignoreCase = true) || it.equals("on", ignoreCase = true) }

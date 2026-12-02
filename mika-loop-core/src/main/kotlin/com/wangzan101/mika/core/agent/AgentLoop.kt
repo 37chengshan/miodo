@@ -194,6 +194,8 @@ class AgentLoop(
     /** 这一轮用的人格(名字 · 修订号);只写进运行记录,不参与提示词拼装。没有人格为 null。 */
     private val personaLabel: String? = null,
     private val stages: TaskStages? = null,
+    /** Host-resolved target package names whose AppKnowledge should be injected at start even when text matching misses. */
+    private val extraKnowledgePackages: List<String> = emptyList(),
 ) {
     init {
         require(maxSteps > 0) { "maxSteps must be positive" }
@@ -490,7 +492,12 @@ class AgentLoop(
         ctx = ContextBuilder(zone = zone)
         val installed = try { installedApps() } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
         val labels = installed.toMap()
-        val matched = knowledge?.matchTask(task, Int.MAX_VALUE, installed).orEmpty()
+        val matchedByText = knowledge?.matchTask(task, Int.MAX_VALUE, installed).orEmpty()
+        val matchedByPkg = extraKnowledgePackages
+            .filter { it.isNotBlank() }
+            .mapNotNull { knowledge?.byPackage(it) }
+            .filter { byPkg -> matchedByText.none { it.name == byPkg.name } }
+        val matched = matchedByText + matchedByPkg
         stages?.prepare(latestWords, installed, matched)
         val index = if (skills != null && recommendSkills) GuideRecommender.index(skills, task) else null
         val start = ctx.start(

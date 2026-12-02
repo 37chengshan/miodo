@@ -16,6 +16,12 @@
     <string name="run_foreground">我的屏幕</string>
     <string name="run_foreground_sub">在你的屏幕上操作，你能直接看着它做</string>
     <string name="run_footer">虚拟屏需要先配好无线调试。</string>
+    <string name="main_fallback_section">被系统拦到主屏时</string>
+    <string name="main_fallback_pull_back">自动拉回虚拟屏继续</string>
+    <string name="main_fallback_pull_back_sub">把弹到主屏的应用自动迁回虚拟屏，并切回喵办（默认）</string>
+    <string name="main_fallback_foreground">自动在前台继续</string>
+    <string name="main_fallback_foreground_sub">不拉回虚拟屏，直接在主屏前台继续完成任务</string>
+    <string name="main_fallback_footer">部分机型首次打开应用会弹出确认框并落到主屏，此设置决定后续自动处理方式。</string>
     <string name="settings_vd">虚拟屏</string>
     <string name="pair_title">无线调试</string>
     <string name="pair_state_unpaired">未配对</string>

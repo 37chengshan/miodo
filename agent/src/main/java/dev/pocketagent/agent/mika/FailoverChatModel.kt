@@ -106,7 +106,7 @@ class FailoverChatModel(
                 ?: throw(firstFailure ?: ModelError.BadResponse("every model in the chain failed"))
             tried += member.fingerprint()
             attempted = tried.toList()
-            val depth = member.thinkingDepth ?: ThinkingDepth.Deep
+            val depth = member.thinkingDepth ?: ThinkingDepth.Fast
             val client = clientFor(member, depth)
             if (client == null) {
                 // No readable key for this member: a configuration problem, not an outage, so it is reported the way a

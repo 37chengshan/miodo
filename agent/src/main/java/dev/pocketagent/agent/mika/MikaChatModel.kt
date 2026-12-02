@@ -117,6 +117,7 @@ class MikaChatModel(
         val where = context()
         val startedAt = now()
         val attempt = Attempt()
+        val imageCount = messages.sumOf { m -> m.parts.count { it is Part.Image } }
         val request = ChatRequest(
             model = name,
             messages = toWire(system, messages),
@@ -138,7 +139,7 @@ class MikaChatModel(
             client.start(request, attempt.listener(onText))
         } catch (e: LlmError) {
             val failure = toMikaError(e)
-            record(where, attempt, startedAt, null, failure, cause = e, httpAttempts = attemptsOf(e))
+            record(where, attempt, startedAt, null, failure, cause = e, httpAttempts = attemptsOf(e), imageCount = imageCount)
             throw failure
         }
         inFlight = pending
@@ -152,21 +153,21 @@ class MikaChatModel(
             // `ModelError.BadResponse` made the loop treat a spent turn as a dead model — the VD01 runs of
             // 2026-11-28 ended as MODEL_FAILED on turn 5/8 after several good taps.
             val empty = WireTurn(null, null, emptyList(), WireStop.EndTurn, null, attemptsOf(e))
-            record(where, attempt, startedAt, toMikaReply(empty), null, turn = empty)
+            record(where, attempt, startedAt, toMikaReply(empty), null, turn = empty, imageCount = imageCount)
             return toMikaReply(empty)
         } catch (e: LlmError) {
             val failure = toMikaError(e)
-            record(where, attempt, startedAt, null, failure, cause = e, httpAttempts = attemptsOf(e))
+            record(where, attempt, startedAt, null, failure, cause = e, httpAttempts = attemptsOf(e), imageCount = imageCount)
             throw failure
         } catch (e: CancellationException) {
             // A Stop is not a provider fault: no evidence row claims an error, and nothing is retried.
-            record(where, attempt, startedAt, null, null)
+            record(where, attempt, startedAt, null, null, imageCount = imageCount)
             throw e
         } finally {
             inFlight = null
         }
         val reply = toMikaReply(turn)
-        record(where, attempt, startedAt, reply, null, turn = turn)
+        record(where, attempt, startedAt, reply, null, turn = turn, imageCount = imageCount)
         return reply
     }
 
@@ -223,6 +224,7 @@ class MikaChatModel(
         cause: LlmError? = null,
         turn: WireTurn? = null,
         httpAttempts: Int = 0,
+        imageCount: Int = 0,
     ) {
         val calls = reply?.parts.orEmpty().filterIsInstance<Part.ToolCall>()
         val event = MikaTraceEvent(
@@ -245,6 +247,7 @@ class MikaChatModel(
             },
             error = failure?.let { describeFailure(it, cause) },
             httpAttempts = turn?.attempts ?: httpAttempts,
+            imageCount = imageCount,
         )
         onEvent(event)
         onUsage?.invoke(event)

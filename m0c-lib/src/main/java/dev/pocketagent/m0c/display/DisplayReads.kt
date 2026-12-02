@@ -13,6 +13,14 @@ package dev.pocketagent.m0c.display
  */
 object DisplayReads {
 
+    /**
+     * When a real application window is already on the display with 0 accessibility elements (e.g. WeChat on a
+     * virtual display), wait only a brief layout window on the first read before handing off to OCR fallback, and
+     * short-circuit almost immediately on subsequent reads for that same package.
+     */
+    const val EMPTY_TREE_FIRST_WAIT_MS: Long = 700L
+    const val EMPTY_TREE_KNOWN_WAIT_MS: Long = 100L
+
     /** What one read should do when it has an empty capture. */
     enum class ReadAction {
         /** Answer empty now; waiting cannot help. */
@@ -21,6 +29,14 @@ object DisplayReads {
         /** Ask again after the usual pause, until the existing ceiling. */
         KeepWaiting,
     }
+
+    /**
+     * Maximum time to wait for accessibility nodes when a real app window is already present on the display with
+     * `elements.isEmpty()`. Unlike a genuinely empty display (cold start / transition, which keeps [fullCeilingMs]),
+     * a self-drawn app window like WeChat will stay at 0 elements for the whole 8 s ceiling on every single step.
+     */
+    fun emptyTreeCeilingMs(knownEmptyPkg: Boolean, fullCeilingMs: Long): Long =
+        minOf(fullCeilingMs, if (knownEmptyPkg) EMPTY_TREE_KNOWN_WAIT_MS else EMPTY_TREE_FIRST_WAIT_MS)
 
     /**
      * The action for an empty capture.

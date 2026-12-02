@@ -114,6 +114,11 @@ class LeaseVirtualDisplayDevice(
     var lastCaptureAgeMs: Long? = null
         private set
 
+    /** The helper's wall-clock capture timestamp from the last successful inline capture, when reported. */
+    @Volatile
+    var lastCaptureCapturedAtMs: Long? = null
+        private set
+
     /** The helper's monotonically increasing accepted-image count from the last successful inline capture. */
     @Volatile
     var lastCaptureSeq: Int? = null
@@ -385,9 +390,21 @@ class LeaseVirtualDisplayDevice(
     suspend fun captureBestStillPng(
         lease: VirtualDisplayLease,
         timeoutMs: Long = OCR_CAPTURE_TIMEOUT_MS,
+        minCapturedAtMs: Long = 0L,
     ): ByteArray? {
         if (preferInlineCapture) {
-            val inline = captureInlinePng(lease, timeoutMs = timeoutMs, minBytes = MIN_FRAME_BYTES)
+            var inline = captureInlinePng(lease, timeoutMs = timeoutMs, minBytes = MIN_FRAME_BYTES)
+            if (inline != null && minCapturedAtMs > 0L) {
+                var attempts = 0
+                while (attempts < FRESH_FRAME_RETRIES) {
+                    val capturedAt = lastCaptureCapturedAtMs
+                    if (capturedAt == null || capturedAt >= minCapturedAtMs) break
+                    kotlinx.coroutines.delay(FRESH_FRAME_RETRY_DELAY_MS)
+                    val refreshed = captureInlinePng(lease, timeoutMs = timeoutMs, minBytes = MIN_FRAME_BYTES)
+                    if (refreshed != null) inline = refreshed
+                    attempts++
+                }
+            }
             if (inline != null) return inline
             // Only fall back to `/data/local/tmp` file polling when an older helper dex rejected `frameb64` itself
             // (`helper_error:...`). For `helper_noframe`, `below_floor`, or `inline_timeout`, stat polling wastes
@@ -518,6 +535,7 @@ class LeaseVirtualDisplayDevice(
                         val ageMs = HelperProtocol.frameAgeMs(capturedAtMs, clock())
                         lastCaptureRefusal = "none"
                         lastCaptureAgeMs = ageMs
+                        lastCaptureCapturedAtMs = capturedAtMs
                         lastCaptureSeq = seq
                         log("frame-inline-ok bytes=${decoded.size} expected=$expectedBytes dims=${width}x${height} " +
                             "at=${capturedAtMs ?: "unknown"} ageMs=${ageMs ?: "unknown"} seq=${seq ?: "unknown"} " +
@@ -734,6 +752,10 @@ class LeaseVirtualDisplayDevice(
 
         /** The vivo stays-alive probe's 15 s: a successful frame this old gets a `frame-inline-stale` line. */
         const val STALE_FRAME_LOG_MS = 15_000L
+
+        /** Bounded retries to wait for a post-action frame when `minCapturedAtMs` is requested. */
+        const val FRESH_FRAME_RETRIES = 3
+        const val FRESH_FRAME_RETRY_DELAY_MS = 100L
 
         /** 45 s of real waiting, at ~150 ms a poll. The backstop for a clock that does not advance. */
         const val MAX_FRAME_POLLS = 320

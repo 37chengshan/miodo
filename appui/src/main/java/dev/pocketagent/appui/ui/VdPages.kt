@@ -79,6 +79,18 @@ object RunModePref {
     fun set(ctx: Context, m: RunMode) { prefs(ctx).edit().putString(KEY, m.name).apply() }
 }
 
+/** How to handle an app that OEM jump prompts/singleTask land on the main screen when virtual display was requested. */
+object MainDisplayFallbackPref {
+    const val KEY = "main_display_fallback_policy"
+    private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("app", Context.MODE_PRIVATE)
+    fun get(ctx: Context): dev.pocketagent.agent.MainDisplayFallbackPolicy =
+        runCatching { dev.pocketagent.agent.MainDisplayFallbackPolicy.valueOf(prefs(ctx).getString(KEY, null)!!) }
+            .getOrDefault(dev.pocketagent.agent.MainDisplayFallbackPolicy.PullBackToVirtual)
+    fun set(ctx: Context, p: dev.pocketagent.agent.MainDisplayFallbackPolicy) {
+        prefs(ctx).edit().putString(KEY, p.name).apply()
+    }
+}
+
 /**
  * What the home ready card lists: every blocking item of the setup checklist (F9, 11-27: it used to list the three VD
  * items only, so home said "3 left" while Settings said "5 left" and a missing model key never showed on home).
@@ -155,6 +167,7 @@ fun ReadyCard(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = Mod
 fun RunModePage(onBack: () -> Unit) {
     val ctx = LocalContext.current
     var mode by remember { mutableStateOf(RunModePref.get(ctx)) }
+    var mainFallback by remember { mutableStateOf(MainDisplayFallbackPref.get(ctx)) }
     GroupedPage(stringResource(R.string.run_mode), onBack) {
         Section(footer = stringResource(R.string.run_footer)) {
             RunMode.entries.forEachIndexed { i, m ->
@@ -162,6 +175,28 @@ fun RunModePage(onBack: () -> Unit) {
                     last = i == RunMode.entries.lastIndex, chevron = false,
                     trailing = { if (mode == m) GlyphIcon(Glyph.Check, tint.blue, size = IconSize.medium, weight = IconStroke.bold) },
                     onClick = { mode = m; RunModePref.set(ctx, m) })
+            }
+        }
+        Section(header = stringResource(R.string.main_fallback_section), footer = stringResource(R.string.main_fallback_footer)) {
+            dev.pocketagent.agent.MainDisplayFallbackPolicy.entries.forEachIndexed { i, policy ->
+                SettingRow(
+                    stringResource(
+                        when (policy) {
+                            dev.pocketagent.agent.MainDisplayFallbackPolicy.PullBackToVirtual -> R.string.main_fallback_pull_back
+                            dev.pocketagent.agent.MainDisplayFallbackPolicy.ContinueInForeground -> R.string.main_fallback_foreground
+                        },
+                    ),
+                    sub = stringResource(
+                        when (policy) {
+                            dev.pocketagent.agent.MainDisplayFallbackPolicy.PullBackToVirtual -> R.string.main_fallback_pull_back_sub
+                            dev.pocketagent.agent.MainDisplayFallbackPolicy.ContinueInForeground -> R.string.main_fallback_foreground_sub
+                        },
+                    ),
+                    last = i == dev.pocketagent.agent.MainDisplayFallbackPolicy.entries.lastIndex,
+                    chevron = false,
+                    trailing = { if (mainFallback == policy) GlyphIcon(Glyph.Check, tint.blue, size = IconSize.medium, weight = IconStroke.bold) },
+                    onClick = { mainFallback = policy; MainDisplayFallbackPref.set(ctx, policy) },
+                )
             }
         }
     }

@@ -89,7 +89,11 @@ class RunProcessToolLineGateTest {
     @Test
     fun aRunningToolLineFormats() {
         show(ProcessView(emptyList(), listOf(
-            ProcessLog.Tool(R.string.run_ui_tool_running, listOf("phone_tap", "{\"x\":1}"), 1L, running = true),
+            ProcessLog.Tool(R.string.run_ui_tool_committed, listOf("phone_launch_app", "{\"ok\":true}"), 1L, running = false),
+            ProcessLog.Tool(R.string.run_ui_tool_running, listOf("phone_tap", "{\"x\":1}"), 2L, running = true),
         )), running = true, over = false, open = false)
+        compose.onNodeWithText(ctx.getString(R.string.run_ui_tool_committed, ctx.getString(R.string.tool_open_app))).assertExists()
+        compose.onNodeWithText(ctx.getString(R.string.run_ui_tool_running, ctx.getString(R.string.tool_tap))).assertExists()
+        assertEquals(0, compose.onAllNodesWithText("{", substring = true).fetchSemanticsNodes().size)
     }
 }

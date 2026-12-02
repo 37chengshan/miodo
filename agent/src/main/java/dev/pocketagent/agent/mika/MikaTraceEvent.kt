@@ -28,6 +28,7 @@ data class MikaTraceEvent(
     val usage: MikaUsage?,
     val error: String?,
     val httpAttempts: Int,
+    val imageCount: Int = 0,
 )
 
 /** One assistant tool call as the model emitted it. `argumentsJson` is raw model text, never re-encoded. */

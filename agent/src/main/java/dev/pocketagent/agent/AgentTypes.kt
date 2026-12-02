@@ -103,6 +103,14 @@ enum class RunMode {
     Foreground,
 }
 
+/** What to do when OEM launch prompts/singleTask land a newly launched target app on the main display. */
+enum class MainDisplayFallbackPolicy {
+    /** Automatically move the newly launched app back to the virtual display and bring Miodo back to front (default). */
+    PullBackToVirtual,
+    /** Automatically continue the task on the foreground main display instead of pulling it back. */
+    ContinueInForeground,
+}
+
 /** A point on the agent's screen as fractions of its width and height (0..1). */
 data class Tap(val x: Float, val y: Float)
 

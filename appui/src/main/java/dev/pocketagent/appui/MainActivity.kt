@@ -243,6 +243,18 @@ class MainActivity : ComponentActivity() {
             }
             app.edit().putBoolean("seed_main_reasoning_none", true).apply()
         }
+        // Upgrade migration for eco models: older installs left "high"/"medium" persisted from earlier defaults,
+        // causing 18-30s deep thinking per step. Reset once to "none"; later explicit user choices are preserved.
+        if (!app.getBoolean("seed_main_reasoning_eco_v2", false)) {
+            if (BuildConfig.SEED_MODEL.contains("eco", ignoreCase = true)) {
+                val reasoning = dev.pocketagent.model.ModelStorage.config(applicationContext).reasoning
+                val currentLevel = reasoning.level(main, dev.pocketagent.model.ReasoningRole.Main)?.trim()?.lowercase()
+                if (currentLevel == null || currentLevel == "high" || currentLevel == "medium") {
+                    reasoning.setLevel(main, dev.pocketagent.model.ReasoningRole.Main, dev.pocketagent.model.ReasoningOptions.OFF)
+                }
+            }
+            app.edit().putBoolean("seed_main_reasoning_eco_v2", true).apply()
+        }
         // Vision is set once per seeded choice ("main" when the seed names none, as since 11-30); the owner can change it
         // afterwards, and a new seed choice applies again.
         val want = vision.ifEmpty { "main" }

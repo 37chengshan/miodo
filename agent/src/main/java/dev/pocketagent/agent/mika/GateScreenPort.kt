@@ -417,7 +417,24 @@ internal class GateScreenPort(
             throw MikaHalt(ending, "ocr_empty")
         }
         trackObservedForeground(obs, countOffTarget = false)
-        val read = current ?: return snapshot()
+        val existing = current
+        val read = if (existing != null) {
+            existing
+        } else {
+            if (obs.channel == OcrObservation.CHANNEL) {
+                DisplayPlanningView.logger(
+                    "mika-ocr display=$displayId elements=${obs.elements.size} " +
+                        "title=${obs.elements.firstOrNull { it.ref == "ocr:title" }?.label ?: "none"} " +
+                        "input=${obs.ocrInput?.label ?: "none"}",
+                )
+            }
+            issue(obs).also { issuedRead ->
+                current = issuedRead
+                if (isSafeForRecord(obs)) {
+                    runCatching { onSafeFrame?.invoke(obs) }
+                }
+            }
+        }
         return render(obs, read)
     }
 
@@ -474,43 +491,20 @@ internal class GateScreenPort(
         } else {
             ActionParams.Tap
         }
+        val beforeObs = observeLight()
         val (flow, firstResult) = submitWithFlow(target, ref, "tap", params, resolved.read)
-        // Gap #9 + RFIX P0 #2 + Mika ChangeWait fast path: check immediately after ACTION_CLICK and exit as soon as
-        // the screen changes (leaving post-action quiet settle to ScreenSession.withScreen once rather than stacking
-        // two waitStable windows). Only fall back to TapAt if the target remains unchanged across the probe window.
-        val finalResult = if (firstResult is ActionResult.Ok &&
-            flow?.approval == null &&
-            flow?.action?.reason == "accessibility_click" &&
-            !isToggleLike(target) &&
-            !isToggleLike(resolved.element)
-        ) {
-            var afterObs = observeLight()
-            var changed = ObservationFacts.screenSignature(afterObs) != resolved.beforeSig
-            var look = 0
-            while (!changed && look < TAP_FALLBACK_LOOKS) {
-                waiter.pause(TAP_FALLBACK_LOOK_MS)
-                afterObs = observeLight()
-                changed = ObservationFacts.screenSignature(afterObs) != resolved.beforeSig
-                look++
-            }
-            val afterElements = if (changed) emptyList() else exposed(afterObs)
-            val sameTargetUnchanged = !changed && afterElements.any { sameElementUnchanged(target, it) }
-            if (sameTargetUnchanged) {
-                val fallbackRead = Issued(
-                    id = resolved.read.id,
-                    generation = afterObs.generation,
-                    elements = afterElements,
-                    byAlias = resolved.read.byAlias,
-                    frameWidth = resolved.read.frameWidth,
-                    frameHeight = resolved.read.frameHeight,
-                )
-                submit(target, ref, "tap_fallback", ActionParams.TapAt(centreX(target), centreY(target)), fallbackRead, keySuffix = ":fallback")
-            } else {
-                firstResult
-            }
-        } else {
-            firstResult
-        }
+        val finalResult = maybeFallbackTapAt(
+            beforeObs = beforeObs,
+            beforeSig = resolved.beforeSig,
+            target = target,
+            resolvedElement = resolved.element,
+            ref = ref,
+            read = resolved.read,
+            flow = flow,
+            firstResult = firstResult,
+            tapX = centreX(target),
+            tapY = centreY(target),
+        )
         return withRelocation(finalResult, resolved.relocatedTo)
     }
 
@@ -520,6 +514,9 @@ internal class GateScreenPort(
      * The point is hit-tested against the read the model was given and becomes a tap on the smallest actionable
      * element containing it; when it lands inside a non-actionable child (e.g. an overhanging TextView or nested
      * path node), it resolves to that child's nearest clickable ancestor before refusing `point_not_addressable`.
+     *
+     * Non-sensitive controls that silently swallow `ACTION_CLICK` (e.g. JD home search bar reporting `true` while
+     * leaving the page untouched) automatically fall back to a coordinate touch at `(x, y)` through the same gate.
      */
     override suspend fun tapXY(x: Int, y: Int): ActionResult {
         val read = current ?: return refused("point_not_addressable", null)
@@ -530,9 +527,122 @@ internal class GateScreenPort(
             if (read.ocrInput?.let { pointInside(it, x, y) } == true) lastTyped = read.ocrInput
             return submit(hit, null, "tap", ActionParams.TapAt(x, y), read)
         }
+        val beforeObs = observeLight()
+        val beforeSig = ObservationFacts.screenSignature(beforeObs)
         // Submitted as an element tap: the gate judges a named element, which is the thing the point landed on.
-        return submit(hit, null, "tap", ActionParams.Tap, read)
+        val (flow, firstResult) = submitWithFlow(hit, null, "tap", ActionParams.Tap, read)
+        return maybeFallbackTapAt(
+            beforeObs = beforeObs,
+            beforeSig = beforeSig,
+            target = hit,
+            resolvedElement = hit,
+            ref = null,
+            read = read,
+            flow = flow,
+            firstResult = firstResult,
+            tapX = x,
+            tapY = y,
+        )
     }
+
+    /**
+     * Gap #9 + RFIX P0 #2 + vivo JD search-bar fix: when a non-sensitive `ACTION_CLICK` claims success without
+     * causing a real page/target transition (even if an unrelated home carousel/banner flickered and changed the
+     * full-screen signature), fall back once to a real coordinate touch at ([tapX], [tapY]) through [ApprovalEngine].
+     *
+     * Security invariant: sensitive actions (`flow?.approval != null`) NEVER fall back to coordinate touch.
+     */
+    private suspend fun maybeFallbackTapAt(
+        beforeObs: Observation,
+        beforeSig: String,
+        target: Element,
+        resolvedElement: Element,
+        ref: String?,
+        read: Issued,
+        flow: FlowResult?,
+        firstResult: ActionResult,
+        tapX: Int,
+        tapY: Int,
+    ): ActionResult {
+        if (firstResult !is ActionResult.Ok ||
+            flow?.approval != null ||
+            flow?.action?.reason != "accessibility_click" ||
+            isToggleLike(target) ||
+            isToggleLike(resolvedElement)
+        ) {
+            return firstResult
+        }
+        var afterObs = observeLight()
+        var effective = hasMeaningfulTapEffect(beforeObs, beforeSig, afterObs, target)
+        var look = 0
+        while (!effective && look < TAP_FALLBACK_LOOKS) {
+            waiter.pause(TAP_FALLBACK_LOOK_MS)
+            afterObs = observeLight()
+            effective = hasMeaningfulTapEffect(beforeObs, beforeSig, afterObs, target)
+            look++
+        }
+        if (effective) return firstResult
+        val afterElements = exposed(afterObs)
+        val fallbackRead = Issued(
+            id = read.id,
+            generation = afterObs.generation,
+            elements = afterElements,
+            byAlias = read.byAlias,
+            frameWidth = read.frameWidth,
+            frameHeight = read.frameHeight,
+        )
+        return submit(
+            target,
+            ref,
+            "tap_fallback",
+            ActionParams.TapAt(tapX, tapY),
+            fallbackRead,
+            keySuffix = ":fallback",
+        )
+    }
+
+    /**
+     * Distinguishes real navigation/focus/target activation from dynamic background noise (home carousels, ads,
+     * countdown timers) that mutates the full-screen signature while the tapped control stayed dead on screen.
+     */
+    internal fun hasMeaningfulTapEffect(
+        beforeObs: Observation,
+        beforeSig: String,
+        afterObs: Observation,
+        target: Element,
+    ): Boolean {
+        val beforeFg = foreground(beforeObs)
+        val afterFg = foreground(afterObs)
+        if (beforeFg?.pkg != afterFg?.pkg || beforeFg?.windowId != afterFg?.windowId) return true
+        val afterElements = exposed(afterObs)
+        if (afterElements.isEmpty()) return true
+        // Fast path: if the full-screen signature did not change at all, nothing moved.
+        val sigChanged = ObservationFacts.screenSignature(afterObs) != beforeSig
+        // Newly opened/focused text editor (e.g. tapping a fake search bar opened an EditText or raised focus).
+        val beforeFocusedEdits = exposed(beforeObs)
+            .filter { it.visible && it.focused && it.role == ElementRole.EDIT_TEXT }
+            .mapTo(HashSet()) { it.ref }
+        val newFocusedEdit = afterElements.any {
+            it.visible && it.focused && it.role == ElementRole.EDIT_TEXT && it.ref !in beforeFocusedEdits
+        }
+        if (newFocusedEdit) return true
+        // If the tapped target disappeared, moved, became focused, or changed state/label, the click took effect.
+        val sameTargetStillSitting = afterElements.any { sameElementUnchanged(target, it) }
+        if (!sameTargetStillSitting) return true
+        if (!sigChanged) return false
+        // Target is still sitting unchanged in the same window while the screen signature drifted (e.g. JD home
+        // carousel/recommendations refreshed). Treat as effective ONLY if the bulk of the page actually replaced
+        // itself (e.g. in-window tab switch), not a minor carousel/ad update.
+        val beforeKeys = exposed(beforeObs).filter { it.visible }.mapTo(HashSet()) { elementStructureKey(it) }
+        if (beforeKeys.isEmpty()) return true
+        val afterKeys = afterElements.filter { it.visible }.mapTo(HashSet()) { elementStructureKey(it) }
+        val common = afterKeys.count { it in beforeKeys }
+        val overlap = common.toDouble() / maxOf(beforeKeys.size, afterKeys.size).coerceAtLeast(1)
+        return overlap < TAP_SAME_PAGE_OVERLAP_THRESHOLD
+    }
+
+    private fun elementStructureKey(e: Element): String =
+        "${e.ref}|${e.role.name}|${e.label.orEmpty()}|${e.bounds.left},${e.bounds.top},${e.bounds.right},${e.bounds.bottom}"
 
     /** Gap #10: double-tap by ref, with relocation and clickable-ancestor resolution, gated through ApprovalEngine. */
     override suspend fun doubleTapRef(ref: String, snapshotId: String): ActionResult {
@@ -856,6 +966,7 @@ internal class GateScreenPort(
             return ActionResult.Ok(changed = null)
         }
         return if (launchApp(packageName, cold)) {
+            media.invalidateFrameCache()
             lastUnresolvedNotInstalledPkg = null
             lastLaunchedPkgPendingVerify = packageName
             ActionResult.Ok(changed = null)
@@ -1106,6 +1217,7 @@ internal class GateScreenPort(
         // moment it is handed over, and stop has to be able to report that fact even if the commit is still running.
         val at = record(key, alias, kind, ActionStatus.DISPATCHED, null, read.id)
         // The gate may refuse for any of its own reasons; the loop only ever sees a typed result.
+        media.invalidateFrameCache()
         val result: FlowResult = runCatching { engine.submit(request) }.getOrElse {
             synchronized(actions) { if (at < actions.size) actions.removeAt(at) }
             return null to refuse(alias, kind, "gate_error", read.id)
@@ -1260,6 +1372,7 @@ internal class GateScreenPort(
             before.pkg == after.pkg &&
             before.windowId == after.windowId &&
             before.bounds == after.bounds &&
+            before.focused == after.focused &&
             before.checked == after.checked &&
             before.selected == after.selected &&
             before.enabled == after.enabled &&
@@ -1605,6 +1718,8 @@ internal class GateScreenPort(
         /** Event-driven probe window before deciding ACTION_CLICK had no effect (~720 ms ceiling, instant exit on change). */
         const val TAP_FALLBACK_LOOKS = 9
         const val TAP_FALLBACK_LOOK_MS = 80L
+        /** Overlap ratio below which an in-window screen refresh counts as a genuine page/tab switch rather than carousel noise. */
+        const val TAP_SAME_PAGE_OVERLAP_THRESHOLD = 0.60
         /** Bounded light polling after tapping a non-EditText search bar until the real editor appears. */
         const val FAKE_INPUT_FOCUS_LOOKS = 5
         const val FAKE_INPUT_FOCUS_POLL_MS = 80L

@@ -4106,9 +4106,19 @@ class EngineSession(
                 onEvent = { member, event ->
                     activeModelTrace?.mika("call", event)
                     noteExportTurn(event)
+                    Log.i(
+                        "M0C",
+                        "mika-llm run=$runId step=${event.turn} model=${event.model} " +
+                            "effort=${member.reasoningLevel ?: dev.pocketagent.model.ReasoningOptions.OFF} " +
+                            "images=${event.imageCount} firstMs=${event.firstTokenMs ?: -1} ms=${event.durationMs} " +
+                            "in=${event.usage?.inputTokens ?: 0} out=${event.usage?.outputTokens ?: 0} " +
+                            "reasonTok=${event.usage?.reasoningTokens ?: 0} calls=${event.toolCalls.size} " +
+                            "err=${event.error ?: "none"}",
+                    )
                     // U13 (12-02): a turn that calls a tool or fails has only narration ("I'll open it first"), not
                     // the run's answer. Leaving it in the chat put that sentence under the card for the whole run.
                     if (event.error != null || event.toolCalls.isNotEmpty()) dropStreamedReply(replyToken)
+                    activeMikaRun?.onModelTurnCompleted(event)
                     if (event.error == null) {
                         // 11-29 walk: a run that really used tool calls left the model page saying 工具调用未测,
                         // because only the page's own probe could write the stronger mark. A tool call the provider
@@ -4163,11 +4173,16 @@ class EngineSession(
             val mikaVisionEnabled = visionPrefEnabled && mainVision
             val mikaCatalog = dev.pocketagent.agent.mika.capabilities.defaultBundledCatalog(personalSkillsStore)
             val mikaKnowledge = runCatching {
-                com.wangzan101.mika.core.knowledge.KnowledgeStore(
-                    dev.pocketagent.agent.mika.capabilities.MikaExtraKnowledge.withHostEntries(
-                        com.wangzan101.mika.core.knowledge.KnowledgeStore.loadBundled(),
-                    ),
+                val entries = dev.pocketagent.agent.mika.capabilities.MikaExtraKnowledge.withHostEntries(
+                    com.wangzan101.mika.core.knowledge.KnowledgeStore.loadBundled(),
                 )
+                Log.i(
+                    "M0C",
+                    "appskill-loaded run=$runId entries=${entries.size} targetPkg=${plan.pkg.ifBlank { "none" }}",
+                )
+                com.wangzan101.mika.core.knowledge.KnowledgeStore(entries)
+            }.onFailure { e ->
+                Log.w("M0C", "appskill-load-error run=$runId err=${e.javaClass.simpleName}:${e.message}")
             }.getOrNull()
             val mikaNextAlarm: () -> Long? = {
                 runCatching {
@@ -4305,6 +4320,7 @@ class EngineSession(
                     flags = com.wangzan101.mika.core.agent.SpeedFlags(
                         inlineScreen = true,
                         batchSteps = false,
+                        adaptiveVision = true,
                         tablesAtBirth = true,
                         deepLinks = true,
                         // C5: a record-only run still has to capture what the route needs; a replay run reads its
@@ -4615,6 +4631,7 @@ class EngineSession(
                 // It runs here and not on Main: a virtual-display launch is a round trip through the lease shell (up
                 // to its 20 s timeout), and on Main that froze the app into an ANR before the first step.
                 var initialLaunchFailed = false
+                var launchDisplayOverride: Int? = null
                 if (p.pkg.isNotBlank()) {
                     val launchAttempt = launchTargetFromForeground(p, confirm = confirmTargetLaunch)
                     if (activeEngine == EngineChoice.Mika &&
@@ -4636,11 +4653,16 @@ class EngineSession(
                         }
                         return@launch
                     }
+                    if (launchAttempt is dev.pocketagent.agent.LaunchAttempt.Launched &&
+                        launchAttempt.displayId == dev.pocketagent.contracts.MAIN_DISPLAY_ID
+                    ) {
+                        launchDisplayOverride = dev.pocketagent.contracts.MAIN_DISPLAY_ID
+                    }
                     initialLaunchFailed = launchAttempt is dev.pocketagent.agent.LaunchAttempt.Refused ||
                         (confirmTargetLaunch && launchAttempt is dev.pocketagent.agent.LaunchAttempt.Launched && !launchAttempt.verified)
                     runCare?.muted(p.pkg)
                 }
-                val displayId = service.currentTaskDisplay()
+                val displayId = launchDisplayOverride ?: service.currentTaskDisplay()
                 settleSendFromReturningScreen(service, displayId, runId)
                 val engineHandle = runCatching {
                     // The engine gates, names and observes the app this task opens. Without it a send to another
@@ -7641,6 +7663,14 @@ class EngineSession(
      * accepted only when the task is observed on the requested display; a start that landed on display 0 is a
      * failure, not a success. One `MiodoLaunch` line is logged per attempt by [LaunchWays].
      */
+    private fun readMainDisplayFallbackPolicy(): MainDisplayFallbackPolicy = runCatching {
+        val raw = context.applicationContext
+            .getSharedPreferences("app", Context.MODE_PRIVATE)
+            .getString("main_display_fallback_policy", null)
+        if (raw.isNullOrBlank()) MainDisplayFallbackPolicy.PullBackToVirtual
+        else MainDisplayFallbackPolicy.valueOf(raw)
+    }.getOrDefault(MainDisplayFallbackPolicy.PullBackToVirtual)
+
     private fun launchOnLeaseDisplayMika(
         service: dev.pocketagent.m0c.M0cService,
         pkg: String,
@@ -7648,22 +7678,43 @@ class EngineSession(
         display: Int,
         cold: Boolean,
     ): Boolean {
+        val policy = readMainDisplayFallbackPolicy()
+        val wasOnMainBeforeLaunch = pkg != context.packageName && service.isPackageFrontOnMain(pkg)
+        val allowPullBack = !wasOnMainBeforeLaunch && policy == MainDisplayFallbackPolicy.PullBackToVirtual
         val outcome = LaunchWays.run(
             displayId = display,
             appOptions = {
                 service.startActivityOnTaskDisplayFromApp(pkg, activity, display, cold) &&
-                    service.waitForTaskOnDisplay(display, pkg, APP_OPTIONS_LANDING_MS)
+                    service.waitForTaskOnDisplay(
+                        display = display,
+                        pkg = pkg,
+                        timeoutMs = APP_OPTIONS_LANDING_MS,
+                        pullBackIfLandedOnMain = allowPullBack,
+                    )
             },
             shellAmStart = {
-                service.launchOnTaskDisplayShell(pkg, activity, display) &&
-                    service.waitForTaskOnDisplay(display, pkg)
+                // If our own appOptions launch bounced the app onto main (it was not on main before), do not
+                // misclassify it as owner-in-use; pull it back onto the virtual display or honour foreground policy.
+                service.launchOnTaskDisplayShell(
+                    pkg = pkg,
+                    activity = activity,
+                    display = display,
+                    skipInUseOnMainCheck = !wasOnMainBeforeLaunch,
+                    pullBackIfLandedOnMain = allowPullBack,
+                ) &&
+                    service.waitForTaskOnDisplay(
+                        display = display,
+                        pkg = pkg,
+                        pullBackIfLandedOnMain = allowPullBack,
+                    )
             },
             log = { line -> Log.i("MiodoLaunch", line) },
         )
         Log.i(
             "MiodoLaunch",
             "launch display=$display pkg=$pkg launched=${outcome.launched} " +
-                "way=${outcome.successfulWay?.wire ?: "none"} refusal=${service.launchRefusal() ?: "none"}",
+                "way=${outcome.successfulWay?.wire ?: "none"} refusal=${service.launchRefusal() ?: "none"} " +
+                "policy=${policy.name} wasOnMain=$wasOnMainBeforeLaunch",
         )
         return outcome.launched
     }
@@ -7733,6 +7784,20 @@ class EngineSession(
                                     asksMain = false,
                                 )
                                 LaunchAttempt.Refused(p.pkg, LaunchAttempt.Cause.IN_USE_ON_MAIN, refusal)
+                            }
+                            refusal == "landed_on_main" &&
+                                activeEngine == EngineChoice.Mika &&
+                                preferredRunMode() != RunMode.VirtualOnly &&
+                                readMainDisplayFallbackPolicy() == MainDisplayFallbackPolicy.ContinueInForeground -> {
+                                Log.i(
+                                    "MiodoLaunch",
+                                    "fallback=continue_in_foreground display=0 pkg=${p.pkg} reason=landed_on_main",
+                                )
+                                LaunchAttempt.Launched(
+                                    p.pkg,
+                                    displayId = dev.pocketagent.contracts.MAIN_DISPLAY_ID,
+                                    verified = false,
+                                )
                             }
                             activeEngine == EngineChoice.Mika -> {
                                 Log.w(

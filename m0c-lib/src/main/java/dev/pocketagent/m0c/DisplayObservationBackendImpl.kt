@@ -114,6 +114,13 @@ class DisplayObservationBackend(
     /** b16: the "this display is gone" line is worth saying once, not once per read. */
     @Volatile private var goneLogged = false
 
+    /**
+     * Packages already observed on this display with a real application window and 0 accessibility elements across
+     * the initial layout grace window (e.g. WeChat on virtual displays). Subsequent reads short-circuit in <=100ms
+     * so OCR fallback takes over immediately instead of stalling 8s on every openApp/peek/snapshot.
+     */
+    private val knownEmptyTreePackages = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     override fun observe(taskId: String, epoch: Long): Observation {
         if (closed) return empty(taskId, epoch)
         // b16: a display the platform no longer has cannot be read, and waiting the full ceiling for it is the
@@ -189,9 +196,34 @@ class DisplayObservationBackend(
         // and the run reported "I cannot read the screen" while the page was already up. The window set is
         // rebuilt during a display transition, so "no windows this instant" means "ask again", and only running
         // out of time means the display is really gone.
+        var emptyWindowSinceMs: Long? = null
+        var emptyWindowPkg: String? = null
         while ((captured.isEmpty() || captured.lastOrNull()?.elements.isNullOrEmpty()) &&
             System.currentTimeMillis() < deadline
         ) {
+            val topWindow = captured.lastOrNull()
+            if (topWindow != null && topWindow.elements.isEmpty()) {
+                val nowMs = System.currentTimeMillis()
+                if (emptyWindowPkg != topWindow.pkg || emptyWindowSinceMs == null) {
+                    emptyWindowPkg = topWindow.pkg
+                    emptyWindowSinceMs = nowMs
+                }
+                val knownEmpty = topWindow.pkg in knownEmptyTreePackages
+                val limitMs = dev.pocketagent.m0c.display.DisplayReads.emptyTreeCeilingMs(knownEmpty, timeoutMillis)
+                val waitedMs = (nowMs - emptyWindowSinceMs).coerceAtLeast(0L)
+                if (waitedMs >= limitMs) {
+                    knownEmptyTreePackages.add(topWindow.pkg)
+                    android.util.Log.i(
+                        "M0C",
+                        "vd-observe display=$displayId empty_tree_short_circuit pkg=${topWindow.pkg} " +
+                            "waitedMs=$waitedMs limitMs=$limitMs known=$knownEmpty",
+                    )
+                    break
+                }
+            } else {
+                emptyWindowSinceMs = null
+                emptyWindowPkg = null
+            }
             // An empty capture has two causes with the same answer — ask again — and the device showed both:
             // the window set is being rebuilt, or a window is on the display but its `root` has not been handed
             // to the accessibility service yet. `lastCaptureNote` is which one it was.
@@ -278,6 +310,11 @@ class DisplayObservationBackend(
         // B1: what covers the page (the same app's tooltip or popup above it) is read with the page.
         val elements = (active.elements + dev.pocketagent.engine.ActiveWindowChoice.sameAppAbove(captured, active) { it.pkg }
             .flatMap { it.elements }).map { it.copy(displayId = displayId) }
+        if (elements.isNotEmpty()) {
+            knownEmptyTreePackages.remove(active.pkg)
+        } else {
+            knownEmptyTreePackages.add(active.pkg)
+        }
         android.util.Log.i(
             "M0C",
             "vd-observe display=$displayId chosen=${active.pkg}/${active.windowId} elements=${elements.size} " +

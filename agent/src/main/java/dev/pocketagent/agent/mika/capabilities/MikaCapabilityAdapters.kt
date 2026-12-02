@@ -597,6 +597,6 @@ internal object MikaVisionFactory {
 internal fun defaultBundledCatalog(
     personal: PersonalSkills? = null,
 ): GuideCatalog {
-    val bundled = GuideCatalog.loadBundled()
+    val bundled = MikaExtraKnowledge.withHostCatalog(GuideCatalog.loadBundled())
     return if (personal != null) GuideCatalog.withPersonal(bundled, personal) else bundled
 }

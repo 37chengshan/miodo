@@ -182,8 +182,30 @@ internal class ScreenObservationMedia(
         return "no_foreground_window"
     }
 
+    private data class RecentCapturedFrame(
+        val displayId: Int,
+        val generation: Long,
+        val capturedAtMs: Long,
+        val frame: CapturedScreenFrame,
+    )
+
+    @Volatile
+    private var recentOcrFrame: RecentCapturedFrame? = null
+
+    fun invalidateFrameCache() {
+        recentOcrFrame = null
+    }
+
     suspend fun screenshotPng(obs: Observation): ByteArray? {
         if (obs.blockedApp) return null
+        val cached = recentOcrFrame
+        if (cached != null &&
+            cached.displayId == obs.displayId &&
+            cached.generation == obs.generation &&
+            (nowMs() - cached.capturedAtMs) in 0L..OCR_FRAME_REUSE_WINDOW_MS
+        ) {
+            return cached.frame.png
+        }
         return runCatching { captureFrame(allowedPackages(obs))?.png }.getOrNull()
     }
 
@@ -221,6 +243,7 @@ internal class ScreenObservationMedia(
     suspend fun readOcrPage(obs: Observation): OcrPage? {
         if (!ObservationFacts.isWeakTreeForOcr(obs)) return null
         val frame = runCatching { captureFrame(allowedPackages(obs)) }.getOrNull() ?: return null
+        recentOcrFrame = RecentCapturedFrame(obs.displayId, obs.generation, nowMs(), frame)
         val lines = runCatching { ocrRead(frame.png) }.getOrNull() ?: return null
         val translated = lines.map { line ->
             if (line.bounds.size < 4) return@map line
@@ -470,6 +493,7 @@ internal class ScreenObservationMedia(
         private const val SECOND_FRAME_DELAY_MS = 200L
         private const val POLL_STEP_MS = 50L
         private const val BLACK_LUMA_THRESHOLD = 12
+        private const val OCR_FRAME_REUSE_WINDOW_MS = 500L
 
         internal fun isBlackFrame(grid: FrameGrid): Boolean =
             grid.luma.isNotEmpty() && grid.luma.all { it <= BLACK_LUMA_THRESHOLD }

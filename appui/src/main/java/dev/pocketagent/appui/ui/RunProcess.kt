@@ -161,6 +161,32 @@ internal fun RunProcess(view: ProcessView, running: Boolean, over: Boolean, open
         if (over && (view.isEmpty || !open)) return@Column
         val detail = view.latestTool?.takeIf { running && it.running }?.let { toolText(it) }
         StepRail(view.steps, tone, over = over, fold = running, detail = detail)
+        // Live tool stream while running: show all tool calls executed so far (and the currently running one) so the
+        // owner sees concrete progress step-by-step instead of an empty card until completion. Thoughts stay on
+        // TaskStatusLine above the card while running.
+        if (running && !over) {
+            val liveTools = view.log.filterIsInstance<ProcessLog.Tool>()
+            if (liveTools.isNotEmpty()) {
+                val t = tint
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    liveTools.forEachIndexed { i, item ->
+                        key("live-tool-$i-${item.at}") {
+                            BasicText(
+                                toolText(item),
+                                Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(
+                                    color = if (item.running) t.label else t.secondaryLabel,
+                                    fontSize = IosType.footnote,
+                                    fontWeight = if (item.running) FontWeight.Medium else FontWeight.Normal,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
         // The live thought is the conversation's status line above the card now (TaskStatusLine), not a second line in it.
         if (over) Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             val t = tint

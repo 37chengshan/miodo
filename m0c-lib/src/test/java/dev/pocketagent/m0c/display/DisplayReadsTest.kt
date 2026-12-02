@@ -62,4 +62,29 @@ class DisplayReadsTest {
         assertFalse("not once per read", DisplayReads.shouldLogGone(alreadyLogged = true, displayExists = false))
         assertFalse("and not about a display that is there", DisplayReads.shouldLogGone(alreadyLogged = false, displayExists = true))
     }
+
+    @Test
+    fun emptyTreeWindowShortCircuitsFastAndKnownEmptyPackageEvenFaster() {
+        assertEquals(
+            DisplayReads.EMPTY_TREE_FIRST_WAIT_MS,
+            DisplayReads.emptyTreeCeilingMs(knownEmptyPkg = false, fullCeilingMs = 8_000L),
+        )
+        assertEquals(
+            DisplayReads.EMPTY_TREE_KNOWN_WAIT_MS,
+            DisplayReads.emptyTreeCeilingMs(knownEmptyPkg = true, fullCeilingMs = 8_000L),
+        )
+        assertTrue(
+            "first empty-tree wait must be <= 1s so OCR takes over rapidly",
+            DisplayReads.EMPTY_TREE_FIRST_WAIT_MS <= 1_000L,
+        )
+        assertTrue(
+            "known empty-tree package (e.g. WeChat on VD) must short-circuit <= 150ms",
+            DisplayReads.EMPTY_TREE_KNOWN_WAIT_MS <= 150L,
+        )
+        assertEquals(
+            "never exceeds caller ceiling",
+            50L,
+            DisplayReads.emptyTreeCeilingMs(knownEmptyPkg = true, fullCeilingMs = 50L),
+        )
+    }
 }

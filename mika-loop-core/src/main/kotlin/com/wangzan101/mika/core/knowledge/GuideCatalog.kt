@@ -62,6 +62,8 @@ class GuideCatalog private constructor(
     private val rewrite: (String) -> String = { it },
     /** 已启用插件的只读技能;名字带插件命名空间,不会覆盖内置/个人技能。 */
     private val plugins: PluginSkills? = null,
+    /** Host-supplied extra app/site knowledge bodies keyed by `"$kind:$name"`. */
+    private val extraBodies: Map<String, String> = emptyMap(),
 ) {
     private val bundledItems: List<GuideInfo> = rows.map(::info)
 
@@ -177,6 +179,7 @@ class GuideCatalog private constructor(
     fun fullText(info: GuideInfo): String? {
         if (info.kind == PERSONAL_KIND) return personalEntries().find { it.info.name == info.name }?.body
         if (info.kind == PLUGIN_KIND) return plugins?.read(info, info.files.first())
+        extraBodies["${info.kind}:${info.name}"]?.let { return it }
         return read(info, KnowledgeIndex.fileOf(info.kind))
     }
 
@@ -312,7 +315,26 @@ class GuideCatalog private constructor(
             rewrite: (String) -> String = { it },
             plugins: PluginSkills? = null,
         ): GuideCatalog =
-            GuideCatalog(bundled.loader, bundled.rows, personal, rewrite, plugins)
+            GuideCatalog(bundled.loader, bundled.rows, personal, rewrite, plugins, bundled.extraBodies)
+
+        /** Adds host-supplied entries (e.g. railway-12306) without overriding existing bundled items. */
+        fun withExtraEntries(
+            bundled: GuideCatalog,
+            extraRows: List<IndexEntry>,
+            extraBodies: Map<String, String>,
+        ): GuideCatalog {
+            val existing = bundled.rows.mapTo(HashSet()) { it.kind to it.name }
+            val added = extraRows.filter { (it.kind to it.name) !in existing }
+            if (added.isEmpty()) return bundled
+            return GuideCatalog(
+                loader = bundled.loader,
+                rows = bundled.rows + added,
+                personal = bundled.personal,
+                rewrite = bundled.rewrite,
+                plugins = bundled.plugins,
+                extraBodies = bundled.extraBodies + extraBodies,
+            )
+        }
 
         /** 只有内置目录 + 插件技能(测试或不带个人技能的场景)。 */
         fun withPlugins(bundled: GuideCatalog, plugins: PluginSkills): GuideCatalog =

@@ -408,6 +408,7 @@ internal class MikaRun(
     private var activeInbox: RunInbox? = null
 
     private val thoughtBuffer = StringBuilder()
+    private val announcedToolCalls = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val runRecord = dev.pocketagent.engine.RunRecord(clock = options.clock)
     private var safeFrameCount = 0
     private var totalLlmMs = 0L
@@ -442,6 +443,47 @@ internal class MikaRun(
                 text = snapshot,
             ),
         )
+    }
+
+    /**
+     * Live tool-call & thought handoff right when the model finishes responding (BEFORE the tool runs).
+     *
+     * `AgentLoop` defers `RunEvent.ModelReply` until after tool execution completes (so it can redact password fields),
+     * which previously caused `ToolOutcome.Running` and `ToolOutcome.Committed` to arrive 0.1 ms apart after the tool
+     * had already finished. Announcing each call here lets the UI show live Running tool rows immediately and stops the
+     * thinking timer as soon as the model hands off to action.
+     */
+    fun onModelTurnCompleted(event: MikaTraceEvent) {
+        if (stopping.get() || event.error != null) return
+        val atMs = options.clock()
+        val bufferedEmpty = synchronized(thoughtBuffer) { thoughtBuffer.isEmpty() }
+        if (bufferedEmpty && !event.reasoning.isNullOrBlank()) {
+            publishReasoningPiece(event.reasoning)
+        }
+        closeThought(atMs)
+        event.toolCalls.forEach { tc ->
+            val callKey = tc.id.ifBlank { tc.name }
+            if (announcedToolCalls.add(callKey)) {
+                lastTool = "$callKey/${tc.name}"
+                publish(
+                    RunUiEvent.ToolCall(
+                        runId = options.runId,
+                        seq = nextSeq(),
+                        atMs = atMs,
+                        callId = callKey,
+                        name = tc.name,
+                        summary = summarise(tc.argumentsJson),
+                        outcome = ToolOutcome.Running,
+                    ),
+                )
+                if (!planShownRunning) {
+                    planShownRunning = true
+                    if (options.plan.isNotEmpty()) {
+                        publish(RunUiEvent.Step(options.runId, nextSeq(), atMs, 0, StepUiState.Current))
+                    }
+                }
+            }
+        }
     }
 
     private fun closeThought(atMs: Long) {
@@ -684,6 +726,7 @@ internal class MikaRun(
             skills = resolvedSkills,
             vision = resolvedVisionService,
             inlineScreen = options.flags.inlineScreen,
+            adaptiveVision = options.flags.adaptiveVision,
             disabledTools = effectiveDisabledTools,
             sandbox = options.sandbox,
             deepLinks = options.flags.deepLinks,
@@ -751,11 +794,22 @@ internal class MikaRun(
         } else {
             null
         }
+        val matchedAtStart = buildList {
+            resolvedKnowledge.matchTask(options.goal, Int.MAX_VALUE, options.installedApps).forEach { add(it.name) }
+            if (options.pkg.isNotBlank()) {
+                resolvedKnowledge.byPackage(options.pkg)?.name?.takeIf { it !in this }?.let { add(it) }
+            }
+        }
+        logTiming(
+            "appskill-match run=${options.runId} pkg=${options.pkg.ifBlank { "none" }} " +
+                "matched=${if (matchedAtStart.isEmpty()) "none" else matchedAtStart.joinToString(",")}",
+        )
         val loop = AgentLoop(
             model = options.model,
             tools = tools,
             basePrompt = basePromptWithApps(missingTarget),
             knowledge = resolvedKnowledge,
+            extraKnowledgePackages = listOfNotNull(options.pkg.takeIf { it.isNotBlank() }),
             skills = resolvedSkills,
             memory = options.memoryStore,
             verifier = resolvedVerifier,
@@ -1147,18 +1201,17 @@ internal class MikaRun(
                             val callKey = e.toolCallId ?: name
                             lastTool = "$callKey/$name"
                             // F5C item 4: the card pairs a result with its call by the call's id, so the running entry
-                            // is keyed by the model's own call id (`toolCallId`). Keying it by the tool *name* was the
-                            // defect: two `phone_tap` calls in a row are two calls, and the second overwrote the first's
-                            // entry instead of opening its own. The name is still the entry's label; only the key is the id.
-                            // A reply with no id (an old producer, or a turn the provider did not number) falls back to
-                            // the name, where one entry per name is the old behaviour and still the only key available.
-                            publish(
-                                RunUiEvent.ToolCall(
-                                    runId = options.runId, seq = nextSeq(), atMs = e.atMs,
-                                    callId = callKey, name = name,
-                                    summary = e.argsJson.orEmpty(), outcome = ToolOutcome.Running,
-                                ),
-                            )
+                            // is keyed by the model's own call id (`toolCallId`). Skip duplicate Running emission when
+                            // [onModelTurnCompleted] already announced this call before execution started.
+                            if (announcedToolCalls.add(callKey)) {
+                                publish(
+                                    RunUiEvent.ToolCall(
+                                        runId = options.runId, seq = nextSeq(), atMs = e.atMs,
+                                        callId = callKey, name = name,
+                                        summary = summarise(e.argsJson.orEmpty()), outcome = ToolOutcome.Running,
+                                    ),
+                                )
+                            }
                             // Show step 0 as Current once execution starts, but NEVER tick any step Done until a
                             // ToolResult confirms the action actually succeeded with real screen progress.
                             if (!planShownRunning) {
@@ -1216,9 +1269,17 @@ internal class MikaRun(
                                 planIndex = next
                             }
                         }
-                        // The result's own callId is the model's id (Mika's ToolResult carries it). A result without one
-                        // — a batch child, an old record — cannot be paired by id; the tool name is then the only key
-                        // there is, and using it keeps such a result on the card instead of dropping it.
+                        // Ensure TaskRunProjection always has a Running slot for this callId (e.g. secondary/batch
+                        // tool calls whose ModelReply carried only the primary call) so no real tool result is dropped.
+                        if (announcedToolCalls.add(callKey)) {
+                            publish(
+                                RunUiEvent.ToolCall(
+                                    runId = options.runId, seq = nextSeq(), atMs = e.atMs,
+                                    callId = callKey, name = e.tool,
+                                    summary = "", outcome = ToolOutcome.Running,
+                                ),
+                            )
+                        }
                         publish(
                             RunUiEvent.ToolCall(
                                 runId = options.runId, seq = nextSeq(), atMs = e.atMs,
@@ -1534,6 +1595,7 @@ val MIKA_CAPABILITIES = com.wangzan101.mika.core.model.Capabilities(
     vision = false,
     contextTokens = 128_000,
     reasoning = true,
+    maxImages = 2,
 )
 
 /**
@@ -1558,6 +1620,7 @@ internal const val MIKA_BASE_PROMPT =
         "When you have the answer, reply to the owner in plain text with no tool call — that reply is what " +
         "finishes the task and is shown as its result. Do not call end_not_done to report a finished task: " +
         "it means the task could not be done. " +
+        "When producing reasoning or brief thoughts, match the owner's language (for example, concise Chinese for Chinese tasks). " +
         "In your final reply to the owner, speak only about the requested result and visible facts in natural language; " +
         "never mention internal mechanics such as tool calls, tools, execution steps, step counts, internal tool names, " +
         "or that calling tools/steps has ended."

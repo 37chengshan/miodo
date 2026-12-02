@@ -97,6 +97,14 @@ class F1ComposerAndThinkingTest {
         assertEquals(ThinkingDepth.Fast, wireToThinkingDepth("budget:1024", budgets))
         assertEquals(ThinkingDepth.Standard, wireToThinkingDepth("budget:8192", budgets))
         assertEquals(ThinkingDepth.Deep, wireToThinkingDepth("budget:24576", budgets))
+
+        // Custom/eco models with no fixed ladder map Fast->none, Standard->low, Deep->high.
+        assertEquals("none", thinkingDepthToWire(ThinkingDepth.Fast, emptyList()))
+        assertEquals("low", thinkingDepthToWire(ThinkingDepth.Standard, emptyList()))
+        assertEquals("high", thinkingDepthToWire(ThinkingDepth.Deep, emptyList()))
+        assertEquals(ThinkingDepth.Fast, wireToThinkingDepth("none", emptyList()))
+        assertEquals(ThinkingDepth.Standard, wireToThinkingDepth("low", emptyList()))
+        assertEquals(ThinkingDepth.Deep, wireToThinkingDepth("high", emptyList()))
     }
 
     @Test

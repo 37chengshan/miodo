@@ -16,6 +16,12 @@
     <string name="run_foreground">My screen</string>
     <string name="run_foreground_sub">Works on your screen, in plain sight</string>
     <string name="run_footer">Its own screen needs wireless debugging set up first.</string>
+    <string name="main_fallback_section">When system moves app to main screen</string>
+    <string name="main_fallback_pull_back">Pull back to virtual display</string>
+    <string name="main_fallback_pull_back_sub">Automatically move the app back to the virtual display and return to Miodo (default)</string>
+    <string name="main_fallback_foreground">Continue on main screen</string>
+    <string name="main_fallback_foreground_sub">Keep going automatically on your foreground screen instead of pulling back</string>
+    <string name="main_fallback_footer">Some phones prompt on first launch and open the app on the main screen; choose how to continue automatically.</string>
     <string name="settings_vd">Its own screen</string>
     <string name="pair_title">Wireless debugging</string>
     <string name="pair_state_unpaired">Not paired</string>
