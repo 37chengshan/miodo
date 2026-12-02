@@ -255,6 +255,8 @@ fun TaskCard(
         // the subtitle above, said once.
         if (over) {
             val ended = state == TaskState.Failed || state == TaskState.Stopped
+            // U25: asked once per run, not on every recompose (the checkpoint ledger reads its store).
+            val resumable = remember(runId, ended, canResume) { if (!ended || runId == null) true else canResume?.invoke(runId) ?: true }
             val fix = LocalFix.current
             val acts = taskCardActs(
                 fix = task.suggestion?.takeIf { ended && fix != null }?.let { s ->
@@ -262,7 +264,7 @@ fun TaskCard(
                         fix?.invoke(when (s) { dev.pocketagent.agent.ModelSuggestion.ModelAndKey -> Need.Model })
                     }
                 },
-                resume = if (ended && onResumeRun != null && runId != null && (canResume?.invoke(runId) ?: true)) CardAct(Glyph.Play, stringResource(R.string.task_resume_checkpoint)) { onResumeRun(runId) } else null,
+                resume = if (ended && resumable && onResumeRun != null && runId != null) CardAct(Glyph.Play, stringResource(R.string.task_resume_checkpoint)) { onResumeRun(runId) } else null,
                 restart = if (ended && onRestartTask != null) CardAct(Glyph.Retry, stringResource(R.string.task_restart)) { onRestartTask(task) } else null,
                 steps = if (!process.isEmpty) CardAct(Glyph.Layers, stringResource(if (isOpen) R.string.process_hide else R.string.process_view)) { open = !isOpen } else null,
             )
