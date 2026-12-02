@@ -63,8 +63,10 @@ val buildHelperDex by tasks.registering {
             ?: error("no platform under $sdk")
         val androidJar = platform.resolve("android.jar")
         require(androidJar.isFile) { "missing $androidJar" }
-        val d8 = buildTools.resolve(if (System.getProperty("os.name").startsWith("Windows")) "d8.bat" else "d8")
-        require(d8.isFile) { "missing $d8" }
+        // build-tools and the JDK name their launchers differently on Windows (d8.bat/javac.exe); the helper
+        // build has to work from a Mac, a Linux CI runner and the Windows build node alike.
+        val d8 = listOf("d8", "d8.bat").map { buildTools.resolve(it) }.firstOrNull { it.isFile }
+            ?: error("missing d8 or d8.bat in $buildTools")
 
         val work = layout.buildDirectory.dir("helperWork").get().asFile
         work.deleteRecursively()
@@ -74,10 +76,15 @@ val buildHelperDex by tasks.registering {
         val javaFiles = (helperSourceDir.asFile.walkTopDown() + helperSharedDir.asFile.walkTopDown())
             .filter { it.extension == "java" }.toList()
         check(javaFiles.isNotEmpty()) { "no helper sources under $helperSourceDir" }
-        val javac = File(System.getProperty("java.home"), "bin/javac")
+        val javac = listOf("javac", "javac.exe")
+            .map { File(System.getProperty("java.home"), "bin/$it") }
+            .firstOrNull { it.isFile }
+            ?: error("javac not found in ${System.getProperty("java.home")}")
         providers.exec {
             commandLine(
-                javac.absolutePath, "--release", "8", "-nowarn", "-encoding", "UTF-8",
+                // UTF-8 explicitly: the helper comments are UTF-8, but a Windows javac defaults to the system
+                // charset (GBK here) and then refuses the source as unmappable.
+                javac.absolutePath, "--release", "8", "-encoding", "UTF-8", "-nowarn",
                 "-classpath", androidJar.absolutePath,
                 "-d", classes.absolutePath,
             )
