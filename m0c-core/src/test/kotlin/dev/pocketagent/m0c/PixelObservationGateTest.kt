@@ -106,7 +106,9 @@ class PixelObservationGateTest {
     }
 
     @Test fun stalePixelFrameBlocksNonOcrShellTargetAndPostDispatchSensitiveVerification() {
-        val shell = Element("path:10:0", ElementRole.BUTTON, "Row", pkg = TARGET_PKG, windowId = 10,
+        // An unnamed shell node: this is the weak tree (≤2 unlabeled nodes) in which the host's pixel
+        // evidence is admitted, and the path ref the gate must still refuse once the frame is stale.
+        val shell = Element("path:10:0", ElementRole.BUTTON, null, pkg = TARGET_PKG, windowId = 10,
             bounds = Bounds(0, 100, 600, 200), actionable = true)
         val sourceWithShell = raw().copy(elements = listOf(shell))
         val input = FakeInputBackend()
