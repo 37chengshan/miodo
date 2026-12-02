@@ -168,6 +168,8 @@ fun toolDispatcher(
     pluginArgsDir: File = File(System.getProperty("java.io.tmpdir"), "mika-plugin-args"),
     /** 宿主当前未接通、不应对模型暴露的工具名集合；默认空集保持所有现有调用不变。 */
     disabledTools: Set<String> = emptySet(),
+    /** 紧凑上下文模式：精简能力说明、工具描述与屏幕序列化。 */
+    compactContext: Boolean = false,
 ): ToolDispatcher {
     val screenshotStore = sandbox?.takeIf {
         it.status() !is com.wangzan101.mika.core.cap.sandbox.SandboxStatus.Unsupported &&
@@ -176,7 +178,7 @@ fun toolDispatcher(
     }?.let { com.wangzan101.mika.core.cap.sandbox.WorkspaceScreenshots(it, workspace) }
     val config = ToolConfig(visionEnabled, skills, recordFrames, vision, inlineScreen, adaptiveVision, memory, profile, utterances, conversationId,
         imageOps, scheduleTrigger, scheduleAdmin, runSpec, childHost, userScreens, personalSkills, selfConfig, runRecords, webSearch, self, selfOperate,
-        screenshotStore?.let { store -> { path, png -> store.save(path, png) } }, taskMemory = taskMemory, notices = notices)
+        screenshotStore?.let { store -> { path, png -> store.save(path, png) } }, taskMemory = taskMemory, notices = notices, compactContext = compactContext)
     val providers: List<CapabilityProvider> = listOf(
         object : CapabilityProvider {
             override val id = PHONE

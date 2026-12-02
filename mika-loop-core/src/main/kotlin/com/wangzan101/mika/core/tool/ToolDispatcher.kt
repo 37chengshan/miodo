@@ -153,7 +153,7 @@ class ToolDispatcher internal constructor(
         val open = if (all) null else capabilities.filter { !it.folds || it.id in expanded }.map { it.id }.toSet()
         val openScreens = capabilities.filter { it.family != null && (open == null || it.id in open) }
             .count { c -> offered.any { n -> ctx.tools[n]?.capability == c.id } }
-        val env = PromptEnv(offered, inlineScreen, screens, open, openScreens)
+        val env = PromptEnv(offered, inlineScreen, screens, open, openScreens, compact = ctx.config.compactContext)
         return sections.flatMap { it.sections(env) }
     }
 

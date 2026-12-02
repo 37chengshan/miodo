@@ -76,8 +76,9 @@ internal class PhoneCapability(
     override fun sections(env: PromptEnv): List<String> {
         if (!env.isOpen(id) || tools.none { it.verb in SECTION_VERBS && it.name in env.offered }) return emptyList()
         val access = screen.appAccess.current()
+        val guide = if (env.compact) COMPACT_PHONE_GUIDE else Prompts.capability(PHONE)
         return listOfNotNull(
-            env.gate(Prompts.capability(PHONE)),
+            env.gate(guide),
             Prompts.capability(APP_ACCESS).takeIf { !access.available || access.blocked.isNotEmpty() },
         )
     }
@@ -135,6 +136,17 @@ internal class PhoneCapability(
 
         /** 应用访问规则那一段(capabilities/app-access.md)。 */
         private const val APP_ACCESS = "app-access"
+
+        internal const val COMPACT_PHONE_GUIDE =
+            "## Phone\n" +
+                "- Act with current element `ref` + `snapshotId` (from `elementTables`/`elements` or inline `screen`). Coordinates `xy`/`x`/`y` use a 0-999 grid.\n" +
+                "- If `treeQuality` is partial/unusable, use `visibleText` centers or `phone_find_visually` (1 target/call) instead of re-observing; use `phone_describe` only when layout is completely unclear.\n" +
+                "- To type: enter the full string in one `phone_type_text` call. On OCR-only screens pass the box point directly to `phone_type_text` (no pre-tap needed). Search box placeholder/hot-search text (`hint:true`) is NOT your query — always type your own term.\n" +
+                "- Never repeat an unchanged tap/back: inspect the screen and try a clearer target or page back control. For an unreadable/splash screen, wait once then back before `hand_to_user`.\n" +
+                "- Know the package? Call `phone_launch_app` directly (skip `phone_list_apps`).\n" +
+                "<!-- needs: phone_open_link --> - For standard Android settings pages, `phone_open_link` can jump directly; fall back to tapping if `link_unresolved`.\n" +
+                "<!-- needs: phone_set_alarm --> - For alarms/timers/calendar, prefer `phone_set_alarm`/`phone_set_timer`/`phone_add_calendar_event` over manual UI tapping.\n" +
+                "- Close dismissible popups/ads (`×`/`跳过`); hand over blocking login walls or CAPTCHAs via `handle_obstacle`/`hand_to_user`. Read-only lookup tasks must not modify settings or copy to clipboard."
 
         /** 在 App 里换屏的动作:受限制浏览快慢的 App 的屏数上限拦。 */
         private val BROWSES = setOf(Verb.Tap, Verb.Swipe, Verb.Back, Verb.PressKey, Verb.PhoneGesture)

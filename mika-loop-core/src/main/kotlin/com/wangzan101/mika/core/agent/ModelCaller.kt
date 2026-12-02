@@ -229,7 +229,8 @@ internal class ModelCaller(
         var retries = 0
         lastRetryWaitMs = 0
         val began = now()
-        val overhead = TokenEstimate.of(systemPrompt) + specs.sumOf { TokenEstimate.of(it.name + it.description + it.parametersJsonSchema) }
+        val effectiveSpecs = if (flags.compactContext) compactToolSpecs(specs) else specs
+        val overhead = TokenEstimate.of(systemPrompt) + effectiveSpecs.sumOf { TokenEstimate.of(it.name + it.description + it.parametersJsonSchema) }
         val contextTokens = using.capabilities.contextTokens
         val compressor = compressorFor(using)
         var compaction = compactions[using] ?: CompactionState()
@@ -241,7 +242,8 @@ internal class ModelCaller(
             val raw = compressor.compress(history, contextTokens, currentTokens, compaction.aggressive, overhead, using.capabilities.maxImages)
             if (raw.rewritten) anchors.clear()
             val restored = ContextRecovery.ensure(history, raw.messages)
-            val sent = if (restored === raw.messages) raw else raw.copy(messages = restored, estimate = TokenEstimate.of(restored))
+            val pruned = if (flags.compactContext) HistoryPruner.pruneScreens(restored, tools.index, keepRecent = COMPACT_KEEP_SCREENS) else restored
+            val sent = if (pruned === raw.messages) raw else raw.copy(messages = pruned, estimate = TokenEstimate.of(pruned))
             val (next, report) = CompactionPolicy.sent(compaction, sent.foldedSteps)
             if (report) emit(RunEvent.Compressed(now(), sent.foldedSteps))
             compaction = next
@@ -255,9 +257,9 @@ internal class ModelCaller(
                 lastRetryWaitMs = now() - began
                 suspend fun invokeModel(): ModelReply {
                     val prompt = promptTransform?.invoke(systemPrompt) ?: systemPrompt
-                    return if (onText == null) using.complete(prompt, sent.messages, specs)
-                    else if (using is StreamingChatModel) using.completeStreaming(prompt, sent.messages, specs, onText)
-                    else using.complete(prompt, sent.messages, specs).also { result ->
+                    return if (onText == null) using.complete(prompt, sent.messages, effectiveSpecs)
+                    else if (using is StreamingChatModel) using.completeStreaming(prompt, sent.messages, effectiveSpecs, onText)
+                    else using.complete(prompt, sent.messages, effectiveSpecs).also { result ->
                         result.parts.filterIsInstance<Part.Text>().joinToString("") { it.text }
                             .takeIf(String::isNotEmpty)?.let(onText)
                     }
@@ -325,6 +327,20 @@ internal class ModelCaller(
         private const val RATE_LIMIT_FAILOVER_RETRIES = 1
         /** 有备援时，超过这段 Retry-After 就直接切换备援。 */
         private const val RATE_LIMIT_FAILOVER_WAIT_BUDGET_MS = 5_000L
+        /** 紧凑模式下保留最近几轮带屏幕的工具结果。 */
+        private const val COMPACT_KEEP_SCREENS = 2
+        private const val COMPACT_TOOL_DESC_MAX = 200
+
+        /** 紧凑模式下裁剪冗长工具描述（完整保留所有参数 schema），避免工具定义吃掉上万 token。 */
+        internal fun compactToolSpecs(specs: List<ToolSpec>): List<ToolSpec> = specs.map { s ->
+            val clean = s.description.replace(Regex("\\s+"), " ").trim()
+            if (clean.length <= COMPACT_TOOL_DESC_MAX) s
+            else {
+                val firstSentence = clean.indexOf(". ").takeIf { it in 40..COMPACT_TOOL_DESC_MAX }?.let { clean.substring(0, it + 1) }
+                    ?: (clean.take(COMPACT_TOOL_DESC_MAX - 1).trimEnd() + "…")
+                s.copy(description = firstSentence)
+            }
+        }
     }
 }
 

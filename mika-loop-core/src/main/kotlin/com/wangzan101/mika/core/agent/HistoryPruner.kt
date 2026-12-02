@@ -205,12 +205,53 @@ object HistoryPruner {
         null
     }
 
+    /**
+     * 滚动裁剪旧屏幕历史：只保留最近 [keepRecent] 轮工具往返的完整屏幕（含元素表/窗口树/OCR），
+     * 更早轮次里的屏幕字段立即替换为简短占位，保留 ok/error/message 与 obsIds，避免多步任务 token 滚雪球。
+     */
+    fun pruneScreens(input: List<Message>, tools: ToolIndex, keepRecent: Int = 2): List<Message> {
+        require(keepRecent >= 1) { "need keepRecent >= 1" }
+        val starts = input.indices.filter { i -> input[i].role == Role.Assistant && input[i].parts.any { it is Part.ToolCall } }
+        val k = (starts.size - keepRecent).coerceAtLeast(0)
+        if (k == 0) return input
+        val line = starts[k]
+        val names = callVerbs(input, tools)
+        val screens = screenResults(input)
+        return input.mapIndexed { i, m ->
+            if (i >= line || m.author == Author.User) m else shrinkOldScreenOnly(m, names, screens)
+        }
+    }
+
+    private fun shrinkOldScreenOnly(m: Message, names: Map<String, Verb?>, screens: Map<String, Boolean>): Message {
+        val parts = m.parts.map { p ->
+            when (p) {
+                is Part.ToolResult -> {
+                    val verb = names[p.callId]
+                    val ways = p.reads.mapNotNull { BY_FORM[it.form] }.toSet()
+                    val isScreenPayload = p.callId in screens ||
+                        Shrink.Interface in ways ||
+                        verb in INTERFACE_VERBS ||
+                        "\"elementTables\"" in p.content ||
+                        "\"elements\":" in p.content ||
+                        "\"visibleText\":" in p.content
+                    if (!isScreenPayload || verb in REFERENCE_VERBS || Shrink.Never in ways) p
+                    else {
+                        val shrunk = if (p.callId in screens) shrinkScreen(p.content) else shrinkInterface(p.content)
+                        if (shrunk == p.content) p else withObsIds(p, shrunk)
+                    }
+                }
+                else -> p
+            }
+        }
+        return if (parts == m.parts) m else m.copy(parts = parts)
+    }
+
     /** 界面状态:元素表、窗口树和长字段换成 [OMITTED],结局字段留着。 */
     private fun shrinkInterface(content: String): String {
         val obj = parse(content) ?: return content
         val small = obj.mapValues { (k, v) ->
             val long = if (v is JsonPrimitive) v.isString && v.content.length > LONG_TEXT else v.toString().length > LONG_TEXT
-            if (k == "elements" || k == ScreenElementTable.KEY || k == "tree" || (long && k !in OUTCOME)) JsonPrimitive(OMITTED) else v
+            if (k == "elements" || k == ScreenElementTable.KEY || k == "tree" || k == "visibleText" || k == "screenMap" || (long && k !in OUTCOME)) JsonPrimitive(OMITTED) else v
         }
         return JsonObject(small).toString()
     }
