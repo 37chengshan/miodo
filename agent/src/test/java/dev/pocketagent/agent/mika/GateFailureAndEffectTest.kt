@@ -404,7 +404,12 @@ class GateFailureAndEffectTest {
             // The engine's own pre-dispatch guard refused first; that is equally safe and must never be a success.
             val failed = clearOutcome.getOrNull() as? MikaActionResult.Failed
                 ?: throw AssertionError("clear must not succeed on a stale frame: ${clearOutcome.getOrNull()}")
-            assertEquals("vd_frame_stale", failed.reason)
+            // Two safe refusals are possible, depending on which revalidation sees the wiped frame first: the
+            // stale-frame code itself, or "the target is no longer observable". Both must never be an OK clear.
+            assertTrue(
+                "clear must refuse the wiped OCR frame, got ${failed.reason}",
+                failed.reason == "vd_frame_stale" || failed.reason == "target_unobservable",
+            )
         }
     }
 }
