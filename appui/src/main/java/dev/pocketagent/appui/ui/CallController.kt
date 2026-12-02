@@ -58,6 +58,16 @@ interface CallController {
      */
     fun bargeIn()
 
+    /**
+     * Capture must stop for a platform reason (a locked screen, a route change settling) — separate from the
+     * owner's own [mute], so lifting it can never un-mute the microphone the owner silenced. A controller with
+     * no real microphone has nothing to pause.
+     */
+    fun pauseForPolicy(reason: String) {}
+
+    /** The platform reason cleared. If the owner's mute is on, capture stays closed. */
+    fun resumeFromPolicy() {}
+
     companion object {
         /** Factory for UI/session callers requiring minimization, audio routing, and TTS-resume coordination. */
         operator fun invoke(context: Context): CallSessionController = CallSessionController(context)

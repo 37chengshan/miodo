@@ -190,6 +190,9 @@ class CallSession(
             is RealCallController -> controller.start()
             else -> Unit
         }
+        // A pause that arrived between the service becoming ready and the controller appearing must not
+        // be lost: the call opens already paused rather than capturing behind a locked screen.
+        policyPause?.let { controller.pauseForPolicy(it) }
         _controller.value = controller
         _state.value = controller.state.value
         // One subscription, cancelled by end(): without the handle, a finished call keeps a coroutine
@@ -203,13 +206,23 @@ class CallSession(
 
     /** The service paused capture (the unlock screen, a locked screen, a route change). */
     fun onPause(reason: String) {
+        policyPause = reason
         _paused.value = reason
+        // Updating the notification is not pausing the conversation: the controller owns the microphone
+        // and must stop reading frames and drop in-flight recognition too (P1-V2). A controller built
+        // after this fact is told by [install].
+        _controller.value?.pauseForPolicy(reason)
     }
 
-    /** Capture resumed. */
+    /** Capture resumed. The controller keeps the owner's own mute, if that is on. */
     fun onResume() {
+        policyPause = null
         _paused.value = null
+        _controller.value?.resumeFromPolicy()
     }
+
+    /** The platform reason currently holding capture paused, or null. Applied when a controller is installed. */
+    @Volatile private var policyPause: String? = null
 
     /**
      * Why capture is paused right now, or null.
@@ -242,6 +255,7 @@ class CallSession(
         liveService = null
         _audioRoute.value = CallAudioRoute.Speaker
         _availableAudioRoutes.value = setOf(CallAudioRoute.Earpiece, CallAudioRoute.Speaker)
+        policyPause = null
         _paused.value = null
         mirror?.cancel()
         mirror = null

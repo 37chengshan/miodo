@@ -202,6 +202,13 @@ class VoiceConversation(
     private val replyLock = Any()
     private val replies = LinkedHashSet<ReplyAttempt>()
 
+    /**
+     * Bumped by every engine-level [interrupt]. A [speakNow] that started before the interrupt belongs to a
+     * sentence the owner already stopped: it must not attach its player, and a player that appears after the
+     * interrupt is stopped immediately rather than allowed to talk over the listening state.
+     */
+    private val interruptGeneration = java.util.concurrent.atomic.AtomicLong(0)
+
     /** Samples collected in the sentence being listened to, for a live "we hear you" bar. */
     fun heardSampleCount(): Int = session.liveSamples()
 
@@ -408,6 +415,19 @@ class VoiceConversation(
         answers.offer(ConfirmAnswer.TIMEOUT)
     }
 
+    /**
+     * The caller will not deliver the recognition it is waiting on (capture was paused or muted between
+     * the request and the answer): return to listening instead of leaving the panel thinking forever.
+     *
+     * Only [ConvState.Recognizing] is replaced — a turn already thinking or speaking belongs to work that
+     * has not been cancelled, and an ended conversation keeps its terminal state.
+     */
+    fun discardRecognition() {
+        synchronized(lock) {
+            if (_state.value is ConvState.Recognizing) _state.value = ConvState.Listening(0)
+        }
+    }
+
     // ---- speaking -----------------------------------------------------------------------------
 
     /**
@@ -435,6 +455,34 @@ class VoiceConversation(
         }
     }
 
+    /**
+     * Stops the sentence playing now, at the engine, and hands the conversation back to listening.
+     *
+     * The panel's barge-in use to clear the caption only; the speaker kept reading the line the owner had
+     * just interrupted. This is the one entry point that really stops it:
+     * - the current [Playback] is stopped exactly once, and its awaiting [speak] unwinds through the normal
+     *   reply barrier before anything newer may speak;
+     * - [interruptGeneration] makes a TTS handle that is still being created fail its acceptance check, so
+     *   an old sentence cannot attach after the owner has moved on;
+     * - the state returns to [ConvState.Listening], which is what the panel draws.
+     *
+     * Returns true when a playback was stopped (false when nothing was playing).
+     */
+    fun interrupt(): Boolean {
+        val current = synchronized(lock) {
+            val playing = speaking
+            speaking = null
+            playing
+        }
+        interruptGeneration.incrementAndGet()
+        synchronized(lock) {
+            if (_state.value is ConvState.Speaking) _state.value = ConvState.Listening(0)
+        }
+        current?.let { runCatching { it.stop() } }
+        session.released()
+        return current != null
+    }
+
     /** Stops the sentence playing now: the reply replacing it must not be heard under the new one. */
     private fun interruptSpeaking() {
         val current = synchronized(lock) { speaking }
@@ -442,7 +490,12 @@ class VoiceConversation(
     }
 
     private suspend fun speakNow(line: String): Turn {
+        val generationAtStart = interruptGeneration.get()
         _state.value = ConvState.Speaking(line)
+        // An interrupt that landed between the caller's decision and this write owns the state: it set
+        // Listening, and this attempt must not speak over it.
+        if (_ended.value != null) return Turn.Ended
+        if (generationAtStart != interruptGeneration.get()) return Turn.Silent
         val playback = try {
             tts.speak(line, null)
         } catch (e: Exception) {
@@ -450,9 +503,10 @@ class VoiceConversation(
             return Turn.Silent
         }
         // Group-5: registering the handle and checking teardown are one step. A handle published after
-        // `end()` won would otherwise keep talking into a closed panel.
+        // `end()` won would otherwise keep talking into a closed panel. An interrupt owns the same
+        // window: a TTS call that was already in flight belongs to the sentence the owner stopped.
         val accepted = synchronized(lock) {
-            if (_ended.value != null) {
+            if (_ended.value != null || generationAtStart != interruptGeneration.get()) {
                 false
             } else {
                 speaking = playback
@@ -461,7 +515,7 @@ class VoiceConversation(
         }
         if (!accepted) {
             runCatching { playback.stop() }
-            return Turn.Ended
+            return if (_ended.value != null) Turn.Ended else Turn.Silent
         }
         if (_ended.value != null) {
             runCatching { playback.stop() }

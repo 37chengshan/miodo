@@ -203,15 +203,21 @@ class VoiceHoldController(
         scope.launch {
             try {
                 val result = holdRecorder.stopAndTranscribe()
-                val text = result.getOrNull()?.trim().orEmpty().ifBlank { preview }
-                if (result.isFailure && text.isBlank()) {
-                    onError(result.exceptionOrNull()?.message.orEmpty())
+                val finalText = result.getOrNull()?.trim().orEmpty()
+                // A partial transcript is a preview, never consent. When the final recognition failed or
+                // heard nothing, the preview goes into the draft *for the owner to confirm* — a Send swipe
+                // must not turn half a sentence into an Agent instruction.
+                if (result.isFailure || finalText.isEmpty()) {
+                    if (preview.isNotBlank()) onKeep(preview)
+                    if (result.isFailure && preview.isBlank()) {
+                        onError(result.exceptionOrNull()?.message.orEmpty())
+                    }
                     return@launch
                 }
                 VoiceHoldOverlay.resolveRelease(
                     durationMs = duration,
                     outcome = chosenOutcome,
-                    transcript = text,
+                    transcript = finalText,
                     onSend = onSend,
                     onKeep = onKeep,
                     onError = onError,

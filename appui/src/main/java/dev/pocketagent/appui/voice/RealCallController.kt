@@ -73,8 +73,16 @@ class RealCallController(
      */
     private val generation = java.util.concurrent.atomic.AtomicLong(0)
 
-    /** True when mute or end closed the source, so `unmute` must reopen it. */
-    @Volatile private var framesStopped = false
+    /** True while the source is open, so a resume that never paused (or a second resume) is a no-op. */
+    @Volatile private var framesRunning = false
+
+    /**
+     * True while the platform holds capture paused (a locked screen, a route change settling).
+     *
+     * Deliberately separate from the owner's [mutedNow]: the service's pause is not consent to reopen the
+     * microphone, and lifting it must never overwrite a mute the owner chose.
+     */
+    @Volatile private var policyPaused = false
 
     /** The approval the open window belongs to, so a button tap can end it exactly once. */
     @Volatile private var pending: Waiting.Approve? = null
@@ -91,6 +99,7 @@ class RealCallController(
 
     private var pump: Job? = null
     private var watcher: Job? = null
+    private var convWatcher: Job? = null
     private var confirmRound: Job? = null
     private var partialWatcher: Job? = null
 
@@ -133,7 +142,9 @@ class RealCallController(
         }
         beginCapture()
         watcher = scope.launch { watchSession() }
-        scope.launch {
+        // Owned by this call, so [end] cancels it: a bare launch here left one collector alive per call
+        // until the process died (P2-V6).
+        convWatcher = scope.launch {
             conversation.state.collect { st ->
                 if (st !is ConvState.Listening) {
                     liveHeard = ""
@@ -148,7 +159,7 @@ class RealCallController(
             )
             partialWatcher = scope.launch {
                 streamer.partial.collect { partial ->
-                    if (!ended && !mutedNow && conversation.state.value is ConvState.Listening) {
+                    if (!ended && !mutedNow && !policyPaused && conversation.state.value is ConvState.Listening) {
                         liveHeard = partial
                         publish()
                     }
@@ -162,9 +173,10 @@ class RealCallController(
     private fun beginCapture() {
         val atStart = generation.get()
         val opened = conversation.start() && frames.start()
+        framesRunning = opened
         if (generation.get() != atStart || ended) {
             frames.stop()
-            framesStopped = true
+            framesRunning = false
             conversation.end(ConvEndReason.UserRequested)
             return
         }
@@ -173,7 +185,7 @@ class RealCallController(
         }
     }
 
-    override fun level(): Float = if (mutedNow) 0f else conversation.level()
+    override fun level(): Float = if (mutedNow || policyPaused) 0f else conversation.level()
 
     override fun mute() {
         if (ended) return
@@ -182,20 +194,60 @@ class RealCallController(
         generation.incrementAndGet()
         liveHeard = ""
         if (mutedNow) {
-            streamingTranscriber?.stop()
+            closeCapture()
             conversation.mute()
+            // An in-flight recognition belongs to audio captured before the mute; it is dropped, so the
+            // state must not stay Recognizing and hide the captions when the owner unmutes.
+            conversation.discardRecognition()
             conversation.closeConfirmWindow()
-            frames.stop()
-            framesStopped = true
         } else {
             conversation.unmute()
-            if (frames.start()) framesStopped = false
+            // An unmute is the owner asking for the microphone back, but a platform pause still owns it:
+            // resumeFromPolicy is the only thing that may reopen it while a pause is on.
+            if (!policyPaused) openCapture()
+        }
+        publish()
+    }
+
+    override fun pauseForPolicy(reason: String) {
+        if (ended) return
+        policyPaused = true
+        // Everything already in flight belongs to a stretch the platform closed: a recognition that returns
+        // after this is stale, and a partial caption is not a sentence.
+        generation.incrementAndGet()
+        liveHeard = ""
+        closeCapture()
+        conversation.discardRecognition()
+        publish()
+    }
+
+    override fun resumeFromPolicy() {
+        if (ended) return
+        policyPaused = false
+        if (!mutedNow) openCapture()
+        publish()
+    }
+
+    /** Opens the microphone and the live captions, when no user mute or platform pause forbids it. */
+    private fun openCapture(): Boolean {
+        if (ended || mutedNow || policyPaused) return false
+        if (framesRunning) return true
+        val opened = frames.start()
+        framesRunning = opened
+        if (opened) {
             streamingTranscriber?.start(
                 totalSamplesHint = { conversation.heardSampleCount() },
                 snapshot = { max -> conversation.liveSnapshot(max) },
             )
         }
-        publish()
+        return opened
+    }
+
+    /** Stops frame delivery and live partials; the conversation itself stays alive. */
+    private fun closeCapture() {
+        streamingTranscriber?.stop()
+        frames.stop()
+        framesRunning = false
     }
 
     override fun end() {
@@ -209,8 +261,11 @@ class RealCallController(
         partialWatcher?.cancel()
         pump?.cancel()
         watcher?.cancel()
+        convWatcher?.cancel()
+        convWatcher = null
         confirmRound?.cancel()
         frames.stop()
+        framesRunning = false
         conversation.end(ConvEndReason.UserRequested)
         // The task keeps running: it is the stop button's business, not the conversation's.
         _state.value = CallUi.Finished("对话已结束。")
@@ -244,6 +299,9 @@ class RealCallController(
         }
         liveHeard = ""
         gate.reset()
+        // Engine-level interrupt: stop the player and return the conversation to Listening. Clearing the
+        // caption alone left the cat talking through the owner's interruption (P1-V3).
+        conversation.interrupt()
         publish(ConvState.Listening())
     }
 
@@ -351,7 +409,7 @@ class RealCallController(
         val buffer = ShortArray(conversation.config.frameSamples)
         while (!ended) {
             val ui = _state.value
-            if (!CallMapping.listens(ui, mutedNow)) {
+            if (policyPaused || !CallMapping.listens(ui, mutedNow)) {
                 kotlinx.coroutines.delay(FILTER_POLL_MS) // clock: filter poll
                 continue
             }
@@ -371,6 +429,7 @@ class RealCallController(
     }
 
     private suspend fun recognizeStep(step: VoiceConversation.Step.Recognize) {
+        if (policyPaused) return
         val atCapture = generation.get()
         val window = conversation.confirmWindow()
         liveHeard = ""
@@ -379,7 +438,9 @@ class RealCallController(
         } catch (e: Exception) {
             return
         }
-        if (generation.get() != atCapture || ended || mutedNow) return
+        // A pause or mute that landed while the recognizer ran owns the result: it was captured in a
+        // stretch the owner or the platform closed, so it is dropped rather than sent (P1-V2).
+        if (generation.get() != atCapture || ended || mutedNow || policyPaused) return
         if (text.isBlank()) return
         // Show the final recognized sentence immediately before switching to Thinking
         liveHeard = text
@@ -389,6 +450,7 @@ class RealCallController(
             return
         }
         liveHeard = ""
+        if (policyPaused) return
         conversation.onHeard(text, step.truncated)
     }
 

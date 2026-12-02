@@ -227,11 +227,61 @@ class RealCallControllerTest {
         override suspend fun transcribe(pcm: ShortArray): AsrResult = AsrResult(text, AsrEngineKind.Offline, 1)
     }
 
+    /** Counts recognitions without blocking: the P1-V2 test shows none start while capture is paused. */
+    private class CountingAsr(private val text: String = "打开相册") : AsrEngine {
+        val calls = java.util.concurrent.atomic.AtomicInteger(0)
+        override suspend fun transcribe(pcm: ShortArray): AsrResult {
+            calls.incrementAndGet()
+            return AsrResult(text, AsrEngineKind.Offline, 1)
+        }
+    }
+
+    /**
+     * A recognizer that reports when it is inside `transcribe` and waits to be released.
+     *
+     * This is the state P1-V2 calls "in flight": the pause lands after the audio was captured and before the
+     * text exists. The controller must drop the answer, not send it.
+     */
+    private class BlockingAsr(private val text: String = "打开相册") : AsrEngine {
+        val calls = java.util.concurrent.atomic.AtomicInteger(0)
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val returned = java.util.concurrent.CountDownLatch(1)
+        override suspend fun transcribe(pcm: ShortArray): AsrResult {
+            calls.incrementAndGet()
+            entered.countDown()
+            release.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            returned.countDown()
+            return AsrResult(text, AsrEngineKind.Offline, 1)
+        }
+    }
+
+    /** A speaker whose TTS handle appears only after the test releases it: the late-attach window. */
+    private class BlockingSpeakTts : TtsEngine {
+        val lines: MutableList<String> = java.util.concurrent.CopyOnWriteArrayList()
+        val playbacks: MutableList<FakePlayback> = java.util.concurrent.CopyOnWriteArrayList()
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+
+        override fun speak(text: String, voice: String?): Playback {
+            entered.countDown()
+            release.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            lines.add(text)
+            val playback = FakePlayback().apply { start() }
+            playbacks.add(playback)
+            return playback
+        }
+    }
+
     /** The microphone, driven by the test: frames are handed in, and it can report exhaustion. */
     private class ScriptedDriver(private val frames: List<ShortArray> = emptyList()) : FrameSourceDriver {
         private val queue = java.util.concurrent.LinkedBlockingQueue<ShortArray>()
         @Volatile var done = false
+        /** True between [start] and [stop]: the microphone, not just the pump's filter. */
+        @Volatile var open = false
         var reads = 0
+            private set
+        var starts = 0
             private set
         var stops = 0
             private set
@@ -241,6 +291,13 @@ class RealCallControllerTest {
         }
 
         override val exhausted: Boolean get() = done && queue.isEmpty()
+
+        override fun start(): Boolean {
+            starts++
+            done = false
+            open = true
+            return true
+        }
 
         override fun read(pcm: ShortArray): Int {
             reads++
@@ -252,6 +309,7 @@ class RealCallControllerTest {
         override fun stop() {
             stops++
             done = true
+            open = false
         }
 
         fun push(frame: ShortArray) = queue.offer(frame)
@@ -340,7 +398,7 @@ class RealCallControllerTest {
     }
 
     private fun conversation(
-        tts: FakeTts,
+        tts: TtsEngine,
         source: FrameSource = SilentSource(),
         asr: AsrEngine = FakeAsr(),
         onUserSaid: suspend (String) -> String? = { null },
@@ -478,6 +536,12 @@ class RealCallControllerTest {
             Thread.sleep(2)
         }
     }
+
+    /** One frame of a sentence: loud enough for the VAD, at the configured frame size. */
+    private fun speechFrame() = ShortArray(config.frameSamples) { 8_000 }
+
+    /** One frame of silence: the tail that ends an utterance in the segmenter. */
+    private fun silenceFrame() = ShortArray(config.frameSamples)
 
     private fun assistant(id: Long, text: String) = Row.Assistant(id, text)
 
@@ -915,6 +979,172 @@ class RealCallControllerTest {
         assertEquals(CallUi.Listening(), controller.state.value)
         controller.mute()
         assertEquals("mute toggles back", false, controller.state.value is CallUi.Verifying)
+    }
+
+    // ---- P1-V2: a platform pause really stops capture -------------------------------------------
+
+    @Test
+    fun aPolicyPauseStopsFrameReadsRecognitionAndTheTaskEntryUntilResume() {
+        val session = FakeSession()
+        val driver = ScriptedDriver()
+        val asr = CountingAsr()
+        val entries = java.util.concurrent.atomic.AtomicInteger(0)
+        val conversation = conversation(
+            FakeTts(),
+            asr = asr,
+            onUserSaid = { entries.incrementAndGet(); null },
+        )
+        val controller = RealCallController(scope, session, conversation, driver, asr)
+        controller.start()
+        awaitUi(controller, description = "listening before the pause") { it is CallUi.Listening }
+
+        controller.pauseForPolicy("屏幕已锁")
+        // The pump was between a read and its poll; this lets that in-flight read finish before the baseline.
+        Thread.sleep(60) // clock: settles one poll turn, not a timing model
+        val readsAtPause = driver.reads
+        val callsAtPause = asr.calls.get()
+        assertFalse("the microphone is closed, not just filtered", driver.open)
+
+        // Audio that would be a full sentence exists; while paused nothing may consume it.
+        repeat(config.startFrames + 2) { driver.push(speechFrame()) }
+        repeat(config.endSilenceFrames + 2) { driver.push(silenceFrame()) }
+        Thread.sleep(200) // clock: the negative window, not a timing model
+        assertEquals("no frames are read while paused", readsAtPause, driver.reads)
+        assertEquals("and no recognition starts", callsAtPause, asr.calls.get())
+        assertEquals("nor does anything reach the task entry", 0, entries.get())
+
+        controller.resumeFromPolicy()
+        awaitCondition("the paused sentence is recognized once resumed") { entries.get() == 1 }
+        assertTrue("the microphone reopens on resume", driver.open)
+        assertTrue(asr.calls.get() > callsAtPause)
+    }
+
+    @Test
+    fun anInFlightRecognitionIsDiscardedByAPolicyPause() {
+        val session = FakeSession()
+        val driver = ScriptedDriver()
+        val asr = BlockingAsr()
+        val entries = java.util.concurrent.atomic.AtomicInteger(0)
+        val conversation = conversation(
+            FakeTts(),
+            asr = asr,
+            onUserSaid = { entries.incrementAndGet(); null },
+        )
+        val controller = RealCallController(scope, session, conversation, driver, asr)
+        controller.start()
+        repeat(config.startFrames + 2) { driver.push(speechFrame()) }
+        repeat(config.endSilenceFrames + 2) { driver.push(silenceFrame()) }
+        assertTrue(
+            "the recognizer was entered",
+            asr.entered.await(5, java.util.concurrent.TimeUnit.SECONDS),
+        )
+
+        // The audio was captured; the pause lands before the text exists. The answer belongs to a stretch
+        // the platform closed, so it must never become a task.
+        controller.pauseForPolicy("锁屏")
+        asr.release.countDown()
+        assertTrue(asr.returned.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        Thread.sleep(100) // clock: the negative window for a result that lands after the pause
+        assertEquals("a late recognition is not sent", 0, entries.get())
+        assertTrue("the panel returns to listening", controller.state.value is CallUi.Listening)
+        assertTrue("and so does the conversation", conversation.state.value is ConvState.Listening)
+
+        // A sentence captured after the resume still works: pausing drops the stale answer, not the call.
+        controller.resumeFromPolicy()
+        repeat(config.startFrames + 2) { driver.push(speechFrame()) }
+        repeat(config.endSilenceFrames + 2) { driver.push(silenceFrame()) }
+        awaitCondition("the sentence after the resume is recognized") { entries.get() == 1 }
+    }
+
+    @Test
+    fun aPolicyPauseAndTheOwnersMuteAreIndependent() {
+        val session = FakeSession()
+        val driver = ScriptedDriver()
+        val conversation = conversation(FakeTts())
+        val controller = RealCallController(scope, session, conversation, driver, FakeAsr())
+        controller.start()
+
+        // The owner mutes first; a platform pause arrives and lifts. The mute must survive the lift.
+        controller.mute()
+        assertTrue(controller.muted.value)
+        assertFalse(driver.open)
+        controller.pauseForPolicy("锁屏")
+        controller.resumeFromPolicy()
+        assertTrue("a platform resume never un-mutes the owner", controller.muted.value)
+        assertFalse("and never reopens the microphone behind the mute", driver.open)
+
+        // The other order: the owner unmutes while the platform still holds capture paused.
+        controller.mute()
+        assertFalse(controller.muted.value)
+        assertTrue(driver.open)
+        controller.pauseForPolicy("路由切换")
+        controller.mute()
+        controller.mute()
+        assertFalse("an unmute never overrides a platform pause", driver.open)
+        controller.resumeFromPolicy()
+        assertTrue("only clearing the platform pause reopens it", driver.open)
+    }
+
+    // ---- P1-V3: barge-in stops the real player ---------------------------------------------------
+
+    @Test
+    fun bargeInStopsThePlaybackAndTheOldLineNeverResurfaces() {
+        val session = FakeSession()
+        val tts = FakeTts(holdPlaybacks = true)
+        val (controller, conversation, _) = controller(session, tts = tts)
+        controller.start()
+        session.append(assistant(1, "正在播报的这一句"))
+        awaitUi(controller, description = "speaking with a real handle") {
+            it is CallUi.Speaking && tts.playbacks.isNotEmpty()
+        }
+        val playback = tts.playbacks.last()
+        assertEquals(PlaybackState.Playing, playback.state.value)
+        assertTrue(conversation.state.value is ConvState.Speaking)
+
+        controller.bargeIn()
+        assertEquals("the interrupt stops the player exactly once", 1, playback.stops)
+        assertEquals(PlaybackState.Stopped, playback.state.value)
+        awaitUi(controller, description = "listening after the interrupt") { it is CallUi.Listening }
+        assertTrue("the conversation is listening too", conversation.state.value is ConvState.Listening)
+
+        // The interrupted reply unwinds through its normal cleanup; it may not speak again or re-attach.
+        Thread.sleep(100) // clock: the negative window for an old announcement coming back
+        assertEquals("the old line has one playback only", 1, tts.playbacks.size)
+        assertTrue(controller.state.value is CallUi.Listening)
+        assertTrue(conversation.state.value is ConvState.Listening)
+
+        // An interrupt ends the reply, not the conversation: the next line is still spoken.
+        session.append(assistant(2, "下一句"))
+        tts.awaitSpoken(2)
+        assertEquals(2, tts.lines.size)
+    }
+
+    @Test
+    fun anInterruptDuringAnInFlightSpeakStopsTheLateHandle() {
+        val session = FakeSession()
+        val tts = BlockingSpeakTts()
+        val conversation = conversation(tts)
+        val controller = RealCallController(scope, session, conversation, ScriptedDriver(), FakeAsr())
+        controller.start()
+        session.append(assistant(1, "引擎还在生成的一段播报"))
+        assertTrue(
+            "the engine is inside speak()",
+            tts.entered.await(5, java.util.concurrent.TimeUnit.SECONDS),
+        )
+        awaitUi(controller, description = "speaking before the handle exists") { it is CallUi.Speaking }
+
+        // The owner interrupts before TTS returned a player: the handle that appears afterwards belongs to
+        // the stopped sentence and must be silenced instead of attached.
+        controller.bargeIn()
+        assertTrue(controller.state.value is CallUi.Listening)
+        assertEquals("no stale handle is attached first", 0, tts.playbacks.size)
+        tts.release.countDown()
+        awaitCondition("the late handle was stopped") {
+            tts.playbacks.isNotEmpty() && tts.playbacks.single().stops == 1
+        }
+        assertEquals(PlaybackState.Stopped, tts.playbacks.single().state.value)
+        assertTrue(conversation.state.value is ConvState.Listening)
+        assertTrue(controller.state.value is CallUi.Listening)
     }
 
     @Test
