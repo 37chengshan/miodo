@@ -104,4 +104,42 @@ class ThinkingGateTest {
         assertEquals(1, ThinkText.seconds(0, 300))
         assertEquals(4, ThinkText.seconds(0, 4_200))
     }
+
+    @Test fun liveStatusRollsSmoothlyBetweenThinkingScanningAndSummarizing() {
+        var label by androidx.compose.runtime.mutableStateOf<String?>(null)
+        var mode by androidx.compose.runtime.mutableStateOf(dev.pocketagent.appui.ui.DotMode.Thinking)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                ThoughtRow(
+                    text = "",
+                    startedAt = 0L,
+                    endedAt = null,
+                    now = { compose.mainClock.currentTime },
+                    liveLabel = label,
+                    liveMode = mode,
+                )
+            }
+        }
+        // Icon-only intro before 2.5s when there is neither reasoning text nor a tool label
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNodeWithText("Thinking", useUnmergedTree = true).assertDoesNotExist()
+
+        // After 2.5s, "Thinking" rolls into view
+        compose.mainClock.advanceTimeBy(2_500)
+        compose.onNodeWithText("Thinking", useUnmergedTree = true).assertExists()
+
+        // Transition to Scanning tool label ("搜索中 m6mini") -> verb and target both render cleanly
+        label = "搜索中 m6mini"
+        mode = dev.pocketagent.appui.ui.DotMode.Scanning
+        compose.mainClock.advanceTimeBy(450)
+        compose.onNodeWithText("搜索中", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("m6mini", useUnmergedTree = true).assertExists()
+
+        // Transition to Summarizing -> uniform description renders cleanly
+        label = "Summarizing the Mac mini M6 details"
+        mode = dev.pocketagent.appui.ui.DotMode.Summarizing
+        compose.mainClock.advanceTimeBy(450)
+        compose.onNodeWithText("Summarizing the Mac mini M6 details", useUnmergedTree = true).assertExists()
+    }
 }

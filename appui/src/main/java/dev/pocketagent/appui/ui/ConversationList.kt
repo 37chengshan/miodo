@@ -440,10 +440,11 @@ internal fun TaskStatusLine(
         .filter { it.isNotBlank() }.joinToString("\n\n")
     val mode = when {
         waits -> DotMode.Waiting
-        // Slow/reconnecting network waits are still active runs, so keep the cube rotating smoothly instead of blinking in place.
+        // Slow/reconnecting network waits are still active runs, so they keep the rotating constellation rather
+        // than the owner-wait breathing.
         stallText != null -> DotMode.Working
         showLiveThought -> DotMode.Thinking
-        label != null -> DotMode.Working
+        label != null -> dotModeForStep(label)
         else -> DotMode.Thinking
     }
     if (live) {

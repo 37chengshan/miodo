@@ -2,7 +2,10 @@ package dev.pocketagent.appui.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -15,6 +18,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -28,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
@@ -46,16 +52,42 @@ import dev.pocketagent.appui.R
 import dev.pocketagent.appui.glass.rememberReducedMotion
 import kotlinx.coroutines.delay
 
-/** A live label said Grok's way: a short verb ("打开") in grey, then its target ("设置") in ink. */
+/** A live label said Grok's way: a short grey verb ("搜索中" / "打开"), then its dark target ("m6mini" / "设置"). */
 internal object StatusWords {
+    private val prosePrefixes = setOf("searching for", "summarizing", "thinking about", "analyzing", "reading about")
+
     fun split(label: String?): Pair<String, String?>? {
         val s = label?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        // Chinese step lines open with a two-character verb (打开 / 进入 / 搜索 / 读取 / 确认).
-        if (s.length > 3 && s.take(2).all { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }) return s.take(2) to s.drop(2)
+        val lower = s.lowercase()
+        // Complete English narrative descriptions ("Searching for information on...", "Summarizing the...") stay uniform grey.
+        if (prosePrefixes.any { lower.startsWith(it) }) return s to null
+        // Explicit space separator: e.g. "搜索中 m6mini" -> ("搜索中", "m6mini"), "打开 微信" -> ("打开", "微信").
         val sp = s.indexOf(' ')
-        return if (sp in 1 until s.length - 1) s.take(sp) to s.drop(sp + 1) else s to null
+        if (sp in 1 until s.length - 1) {
+            val head = s.substring(0, sp).trim()
+            val tail = s.substring(sp + 1).trim()
+            if (head.isNotEmpty() && tail.isNotEmpty()) {
+                val headIsCjk = head.all { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }
+                if (headIsCjk && head.length <= 4) return head to tail
+                if (!headIsCjk && head.length <= 12) return head to tail
+            }
+        }
+        // Compact Chinese step without space: 3-char progressive verbs ("搜索中..." / "查找中...") or 2-char verbs ("打开设置").
+        if (s.length > 3 && s.take(3).all { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN } && s[2] == '中') {
+            return s.take(3) to s.drop(3).trimStart()
+        }
+        if (s.length > 3 && s.take(2).all { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }) {
+            return s.take(2) to s.drop(2)
+        }
+        return s to null
     }
 }
+
+private data class LiveStatusRollKey(
+    val showText: Boolean,
+    val verb: String,
+    val stepDetail: String?,
+)
 
 /** How the live / completed reasoning stream is displayed in chat rows. */
 enum class ReasoningDisplayMode(val wire: String) {
@@ -174,6 +206,19 @@ fun ThoughtRow(
     val hasText = text.isNotBlank()
     var userExpansion by rememberSaveable(startedAt) { mutableStateOf<Boolean?>(null) }
     val reduced = rememberReducedMotion()
+    // Grok intro cadence: when live with neither reasoning text nor a tool label yet, show only the spinning sphere
+    // for the first ~2.5s before rolling in "正在思考" (immediately skipped the moment any text or liveLabel arrives).
+    var introReady by remember(startedAt) { mutableStateOf(hasText || liveLabel != null || (now() - startedAt) >= 2_500L) }
+    LaunchedEffect(startedAt, endedAt, hasText, liveLabel) {
+        if (endedAt != null || hasText || liveLabel != null) {
+            introReady = true
+            return@LaunchedEffect
+        }
+        val waitMs = (2_500L - (now() - startedAt)).coerceAtLeast(0L)
+        if (waitMs > 0L) delay(waitMs)
+        introReady = true
+    }
+
     // Seconds tick once a second while live; the end time fixes them.
     var secs by remember(startedAt) { mutableIntStateOf(ThinkText.seconds(startedAt, endedAt ?: now())) }
     LaunchedEffect(startedAt, endedAt) {
@@ -205,13 +250,11 @@ fun ThoughtRow(
                 ThinkText.liveTail(liveStreamText ?: text, maxChars = 140)
             } else null
             AnimatedContent(live, transitionSpec = {
-                if (reduced) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+                if (reduced) EnterTransition.None togetherWith ExitTransition.None
                 else (fadeIn(Physics.quick()) togetherWith fadeOut(Physics.quick())).using(null)
             }, label = "think-head") { l ->
-                // Live: the brand-blue dot matrix (tt 11-28); done: the quiet sparkle. Inside the crossfade, so icon and words change together.
+                // Live: multi-state Grok dot constellation + vertical rolling status text (~240ms); done: still sphere.
                 if (l) Row(verticalAlignment = Alignment.CenterVertically) {
-                    // tt 11-29 (Grok): no blue in the status line. The verb in grey under a neutral glint, the detail
-                    // (step target / newest sentence) in reading ink, regular 15sp; a 16dp ink mark 8dp before it.
                     ThinkingDots(t.label, Modifier.padding(end = 8.dp), size = 18.dp, mode = liveMode)
                     val activeStream = liveStreamText ?: text
                     // When the dedicated live streaming preview below the header is showing, keep the header clean
@@ -220,9 +263,49 @@ fun ThoughtRow(
                         ThinkText.latest(activeStream)
                     } else null
                     val (verb, detail) = StatusWords.split(liveLabel) ?: (stringResource(R.string.think_live) to streamDetail)
-                    BasicText(verb, Modifier.shimmer(t.label), maxLines = 1, style = style.copy(color = t.secondaryLabel))
-                    detail?.let { BasicText(it, Modifier.padding(start = 6.dp).weight(1f, fill = false), style = style.copy(color = t.label), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
-                    if (timed) BasicText(" · " + stringResource(R.string.think_secs, secs), style = style.copy(color = t.secondaryLabel))
+                    val showText = introReady || hasText || liveLabel != null
+                    val rollKey = LiveStatusRollKey(
+                        showText = showText,
+                        verb = verb,
+                        stepDetail = if (liveLabel != null) detail else null,
+                    )
+                    AnimatedContent(
+                        targetState = rollKey,
+                        modifier = Modifier.weight(1f, fill = false).clipToBounds(),
+                        transitionSpec = {
+                            if (reduced) {
+                                EnterTransition.None togetherWith ExitTransition.None
+                            } else {
+                                (
+                                    slideInVertically(tween(240, easing = FastOutSlowInEasing)) { height -> height } +
+                                        fadeIn(tween(210, easing = FastOutSlowInEasing))
+                                    ) togetherWith (
+                                    slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { height -> -height } +
+                                        fadeOut(tween(170, easing = FastOutSlowInEasing))
+                                    )
+                            }
+                        },
+                        label = "think-status-roll",
+                    ) { key ->
+                        if (key.showText) {
+                            val activeDetail = key.stepDetail ?: streamDetail
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                BasicText(key.verb, Modifier.shimmer(t.label), maxLines = 1, style = style.copy(color = t.secondaryLabel))
+                                activeDetail?.let {
+                                    BasicText(
+                                        it,
+                                        Modifier.padding(start = 6.dp).weight(1f, fill = false),
+                                        style = style.copy(color = t.label),
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        } else {
+                            Spacer(Modifier.height(18.dp))
+                        }
+                    }
+                    if (timed && showText) BasicText(" · " + stringResource(R.string.think_secs, secs), style = style.copy(color = t.secondaryLabel))
                 } else Row(verticalAlignment = Alignment.CenterVertically) {
                     // The same ball, gone still (tt 11-29): one mark for the whole life of the line.
                     ThinkingDots(t.secondaryLabel, Modifier.padding(end = 8.dp), size = 18.dp, mode = DotMode.Done)
