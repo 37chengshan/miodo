@@ -6,6 +6,7 @@
     <string name="voice_hold_hint_draft">Release to insert · Swipe left to cancel · Up or right to send</string>
     <string name="voice_hold_hint_send">Release to send now</string>
     <string name="voice_hold_hint_cancel">Release to discard recording</string>
+    <string name="voice_hold_transcribing">Transcribing…</string>
     <string name="voice_hold_sending">Transcribing and sending…</string>
     <string name="voice_bar_transcribing">Transcribing audio…</string>
     <string name="voice_hold_mic_busy">Microphone is in use by an active voice call</string>
