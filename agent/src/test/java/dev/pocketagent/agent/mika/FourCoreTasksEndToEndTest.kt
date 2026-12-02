@@ -188,18 +188,18 @@ class FourCoreTasksEndToEndTest {
     }
 
     private fun aliasFor(messages: List<Message>, labelFragment: String): String {
-        val exact = Regex(""""ref"\s*:\s*"(@e\d+)"[^\}]{0,200}"name"\s*:\s*"${Regex.escape(labelFragment)}"""")
-        val loose = Regex(""""ref"\s*:\s*"(@e\d+)"[^\}]{0,200}${Regex.escape(labelFragment)}""")
-        val lineLoose = Regex("""(@e\d+)[^\n]{0,120}${Regex.escape(labelFragment)}""")
+        val rowExact = Regex("""\["(@e\d+)","[^"]+","${Regex.escape(labelFragment)}"""")
+        val objExact = Regex(""""ref"\s*:\s*"(@e\d+)"[^\}]{0,200}"name"\s*:\s*"${Regex.escape(labelFragment)}"""")
+        val rowPartial = Regex("""\["(@e\d+)","[^"]+","[^"]*${Regex.escape(labelFragment)}[^"]*"""")
         val toolContents = messages.asReversed()
             .flatMap { it.parts }
             .filterIsInstance<Part.ToolResult>()
             .map { it.content }
         for (text in toolContents) {
-            exact.find(text)?.let { return it.groupValues[1] }
+            (rowExact.find(text) ?: objExact.find(text))?.let { return it.groupValues[1] }
         }
         for (text in toolContents) {
-            (loose.find(text) ?: lineLoose.find(text))?.let { return it.groupValues[1] }
+            rowPartial.find(text)?.let { return it.groupValues[1] }
         }
         error("alias for '$labelFragment' missing in $toolContents")
     }
@@ -247,7 +247,10 @@ class FourCoreTasksEndToEndTest {
                 else -> ActionResult(ActionStatus.COMPLETED, "ok") to chatSent
             }
         }
+        val seenResults = mutableListOf<String>()
         val model = ScriptedModel { turn, messages, _ ->
+            seenResults.clear()
+            seenResults += messages.flatMap { it.parts }.filterIsInstance<Part.ToolResult>().map { it.content }
             when (turn) {
                 1 -> ModelReply(listOf(Part.ToolCall("c1", "phone_observe", "{}")), StopReason.ToolUse, usage = null)
                 2 -> {
@@ -303,9 +306,11 @@ class FourCoreTasksEndToEndTest {
             dev.pocketagent.agent.runui.TaskRunLedger(clock = { world.now }),
         ).runInline()
 
-        assertTrue("WeChat send must succeed after approval, got ${finished.status}", finished.status is TaskState.Succeeded)
-        assertTrue("WeChat draft typing must reach engine", world.prepared.any { it.first.params is ActionParams.SetText })
-        assertTrue("WeChat send tap must reach engine", world.prepared.any { it.first.params is ActionParams.Tap })
+        val diag = "prepared=${world.prepared.map { it.first.params }} approvals=${world.approvals.size} " +
+            "journal=${world.engine.journalEvents.map { "${it.stage}:${it.detail}" }} results=$seenResults"
+        assertTrue("WeChat send must succeed after approval, got ${finished.status} | $diag", finished.status is TaskState.Succeeded)
+        assertTrue("WeChat draft typing must reach engine | $diag", world.prepared.any { it.first.params is ActionParams.SetText })
+        assertTrue("WeChat send tap must reach engine | $diag", world.prepared.any { it.first.params is ActionParams.Tap })
         assertEquals("send must require exactly 1 owner approval", 1, world.approvals.size)
         assertTrue("approval must be classified as send", world.approvals.single().isSend)
         assertTrue("send settlement must run", settleCalled)
