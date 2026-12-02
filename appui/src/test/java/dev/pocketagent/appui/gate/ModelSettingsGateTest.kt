@@ -237,7 +237,7 @@ class ModelSettingsGateTest {
         field.performTextClearance()
         field.performTextInput("https://other.example.com/v1")
         compose.waitForIdle()
-        compose.onNodeWithText("地址改了，上面的密钥是给原地址的，请为新地址重新填写").assertExists()
+        compose.onNodeWithText("更改服务地址后，请重新填写该地址的密钥。旧密钥仅用于原地址。").assertExists()
         compose.onAllNodesWithText("保存")[0].assertIsNotEnabled()
         compose.onAllNodes(androidx.compose.ui.test.hasSetTextAction())[1].performTextInput("sk-other-not-real")
         compose.waitForIdle()
