@@ -413,7 +413,7 @@ internal class GateScreenPort(
             var changed = ObservationFacts.screenSignature(afterObs) != resolved.beforeSig
             var look = 0
             while (!changed && look < TAP_FALLBACK_LOOKS) {
-                kotlinx.coroutines.delay(TAP_FALLBACK_LOOK_MS)
+                waiter.pause(TAP_FALLBACK_LOOK_MS)
                 afterObs = observeLight()
                 changed = ObservationFacts.screenSignature(afterObs) != resolved.beforeSig
                 look++

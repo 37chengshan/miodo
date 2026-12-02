@@ -22,6 +22,11 @@ internal class ScreenQuietWaiter(
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
     private val sleep: suspend (Long) -> Unit = { ms -> delay(ms) },
 ) {
+    /** Cancellable short wait routed through [sleep] so fake-clock tests advance deterministically. */
+    suspend fun pause(ms: Long) {
+        if (ms > 0L) sleep(ms)
+    }
+
     /**
      * Waits until [contentVersion] stays unchanged for [quietMs], or returns `false` when [timeoutMs] expires first.
      */

@@ -166,6 +166,9 @@ class OkHttpChatClient(
         private var effectiveChunkSeen: Boolean = false
 
         @Volatile
+        private var responseBodySeen: Boolean = false
+
+        @Volatile
         private var effectiveOutputEmitted: Boolean = false
 
         @Volatile
@@ -365,6 +368,7 @@ class OkHttpChatClient(
                     val nowNanos = System.nanoTime()
                     lastProgressNanos = nowNanos
                     effectiveChunkSeen = false
+                    responseBodySeen = false
                     effectiveOutputEmitted = false
                     stallTimeoutKind = null
                     attemptFirstByteDeadlineNanos = if (request.stream && firstByteTimeoutMs > 0L) {
@@ -506,7 +510,7 @@ class OkHttpChatClient(
                 val now = System.nanoTime()
                 val fbDeadline = attemptFirstByteDeadlineNanos
                 val idleDeadline = progressDeadlineNanos
-                if (!effectiveChunkSeen && fbDeadline != NO_DEADLINE) {
+                if (!effectiveChunkSeen && !responseBodySeen && fbDeadline != NO_DEADLINE) {
                     if (now >= fbDeadline) {
                         if (stallTimeoutKind == null) stallTimeoutKind = "first-byte"
                         activeCall?.cancel()
@@ -686,13 +690,13 @@ class OkHttpChatClient(
             var progressDeadline = if (idleTimeoutMs > 0) deadlineNanos(idleTimeoutMs) else NO_DEADLINE
 
             while (true) {
-                val waitingFirstByte = !effectiveChunkSeen && attemptFirstByteDeadlineNanos != NO_DEADLINE
+                val waitingFirstByte = !effectiveChunkSeen && !responseBodySeen && attemptFirstByteDeadlineNanos != NO_DEADLINE
                 val readDeadline = if (waitingFirstByte) attemptFirstByteDeadlineNanos else progressDeadline
                 val line = try {
                     reader.readLine(readDeadline, if (waitingFirstByte) "first-byte" else "idle")
                 } catch (e: LlmError) {
                     if (e is LlmError.Timeout && stallTimeoutKind == null) {
-                        stallTimeoutKind = e.phase ?: if (waitingFirstByte) "first-byte" else "idle"
+                        stallTimeoutKind = e.phase
                     }
                     throw e
                 } catch (e: IOException) {
@@ -703,6 +707,11 @@ class OkHttpChatClient(
                     throw mapAttemptIoError(e, duringBody = true)
                 }
                 if (line == null) break
+                if (!responseBodySeen) {
+                    progressDeadline = nextProgressDeadline()
+                    progressDeadlineNanos = progressDeadline
+                    responseBodySeen = true
+                }
                 if (line.isEmpty()) {
                     if (pendingData.isEmpty()) continue
                     val payload = pendingData.joinToString("\n")

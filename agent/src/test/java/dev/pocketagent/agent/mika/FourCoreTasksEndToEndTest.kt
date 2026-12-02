@@ -188,15 +188,20 @@ class FourCoreTasksEndToEndTest {
     }
 
     private fun aliasFor(messages: List<Message>, labelFragment: String): String {
-        val text = messages.asReversed()
+        val exact = Regex(""""ref"\s*:\s*"(@e\d+)"[^\}]{0,200}"name"\s*:\s*"${Regex.escape(labelFragment)}"""")
+        val loose = Regex(""""ref"\s*:\s*"(@e\d+)"[^\}]{0,200}${Regex.escape(labelFragment)}""")
+        val lineLoose = Regex("""(@e\d+)[^\n]{0,120}${Regex.escape(labelFragment)}""")
+        val toolContents = messages.asReversed()
             .flatMap { it.parts }
             .filterIsInstance<Part.ToolResult>()
             .map { it.content }
-            .firstOrNull { labelFragment in it && "@e" in it }
-            .orEmpty()
-        val match = Regex(""""ref"\s*:\s*"(@e\d+)"[^\}]{0,200}${Regex.escape(labelFragment)}""").find(text)
-            ?: Regex("""(@e\d+)[^\n]{0,120}${Regex.escape(labelFragment)}""").find(text)
-        return match?.groupValues?.get(1) ?: error("alias for '$labelFragment' missing in $text")
+        for (text in toolContents) {
+            exact.find(text)?.let { return it.groupValues[1] }
+        }
+        for (text in toolContents) {
+            (loose.find(text) ?: lineLoose.find(text))?.let { return it.groupValues[1] }
+        }
+        error("alias for '$labelFragment' missing in $toolContents")
     }
 
     @Test
