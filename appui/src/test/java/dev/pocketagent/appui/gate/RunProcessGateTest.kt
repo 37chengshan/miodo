@@ -193,27 +193,36 @@ class RunProcessGateTest {
     }
 
     /** U25: a run with no checkpoint says only "重来"; a checkpointed one also offers "继续". */
-    @Test fun continueShowsOnlyWhenTheRunHasACheckpoint() {
-        val row = Row.Task(4, "打开京东", "京东", "com.jingdong.app.mall", emptyList(), emptyList(),
-            TaskState.Running, t0, null)
-        val card = TaskRunCard(
+    private fun failedJd() = Pair(
+        Row.Task(4, "打开京东", "京东", "com.jingdong.app.mall", emptyList(), emptyList(),
+            TaskState.Running, t0, null),
+        TaskRunCard(
             runId = "run-4", taskRowId = 4, title = "打开京东", app = "京东", plan = listOf("打开京东"),
             stepStates = emptyList(), thoughts = emptyList(), tools = emptyList(),
             phase = TaskRunPhase.Result, startedAtMs = t0, endedAtMs = t0 + 20_000, seq = 1,
             result = RunResult.Failed, reason = "这台手机没装京东，没法在京东里查",
-        )
-        val can = androidx.compose.runtime.mutableStateOf(false)
+        ),
+    )
+
+    private fun showFailed(can: Boolean) {
+        val (row, card) = failedJd()
         compose.setContent {
             CompositionLocalProvider(LocalTint provides Tint(false)) {
-                TaskCard(row, projected = card, onResumeRun = {}, canResume = { can.value }, onRestartTask = {})
+                TaskCard(row, projected = card, onResumeRun = {}, canResume = { can }, onRestartTask = {})
             }
         }
         compose.waitForIdle()
+    }
+
+    @Test fun aRunWithNoCheckpointOffersRestartOnly() {
+        showFailed(false)
         compose.onNodeWithText("继续", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithText("重来", useUnmergedTree = true).assertExists()
+    }
 
-        compose.runOnUiThread { can.value = true }
-        compose.waitForIdle()
+    @Test fun aCheckpointedRunAlsoOffersContinue() {
+        showFailed(true)
         compose.onNodeWithText("继续", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("重来", useUnmergedTree = true).assertExists()
     }
 }

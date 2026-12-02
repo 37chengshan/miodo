@@ -256,7 +256,7 @@ fun TaskCard(
         if (over) {
             val ended = state == TaskState.Failed || state == TaskState.Stopped
             // U25: asked once per run, not on every recompose (the checkpoint ledger reads its store).
-            val resumable = remember(runId, ended, canResume) { if (!ended || runId == null) true else canResume?.invoke(runId) ?: true }
+            val resumable = remember(runId, ended) { if (!ended || runId == null) true else canResume?.invoke(runId) ?: true }
             val fix = LocalFix.current
             val acts = taskCardActs(
                 fix = task.suggestion?.takeIf { ended && fix != null }?.let { s ->
