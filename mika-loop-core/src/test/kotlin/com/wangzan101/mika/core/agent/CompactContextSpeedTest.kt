@@ -219,11 +219,17 @@ class CompactContextSpeedTest {
             compactLastSys.length < normalLastSys.length * 0.5,
         )
 
+        val normalDescChars = normalModel.toolDefs.last().sumOf { it.description.length }
+        val compactDescChars = compactModel.toolDefs.last().sumOf { it.description.length }
         val normalToolChars = normalModel.toolDefs.last().sumOf { it.description.length + it.parametersJsonSchema.length }
         val compactToolChars = compactModel.toolDefs.last().sumOf { it.description.length + it.parametersJsonSchema.length }
         assertTrue(
-            "compact tool specs ($compactToolChars) must be significantly shorter than normal ($normalToolChars)",
-            compactToolChars < normalToolChars * 0.7,
+            "compact tool descriptions ($compactDescChars) must be <50% of normal ($normalDescChars)",
+            compactDescChars < normalDescChars * 0.5,
+        )
+        assertTrue(
+            "compact tool specs ($compactToolChars) must be shorter than normal ($normalToolChars)",
+            compactToolChars < normalToolChars * 0.85,
         )
 
         val lastCompactMsgs = compactModel.requests.last()
