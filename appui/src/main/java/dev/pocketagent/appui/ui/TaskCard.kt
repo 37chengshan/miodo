@@ -111,6 +111,8 @@ fun TaskCard(
     projected: TaskRunCard? = null,
     /** F19: resume interrupted/failed run from checkpoint by runId. */
     onResumeRun: ((String) -> Unit)? = null,
+    /** U25: whether that run has a checkpoint; without one the card shows "重来" alone. Null keeps the old offer. */
+    canResume: ((String) -> Boolean)? = null,
     /** F19: restart a failed/stopped task from its prompt. */
     onRestartTask: ((Row.Task) -> Unit)? = null,
 ) {
@@ -260,7 +262,7 @@ fun TaskCard(
                         fix?.invoke(when (s) { dev.pocketagent.agent.ModelSuggestion.ModelAndKey -> Need.Model })
                     }
                 },
-                resume = if (ended && onResumeRun != null && runId != null) CardAct(Glyph.Play, stringResource(R.string.task_resume_checkpoint)) { onResumeRun(runId) } else null,
+                resume = if (ended && onResumeRun != null && runId != null && (canResume?.invoke(runId) ?: true)) CardAct(Glyph.Play, stringResource(R.string.task_resume_checkpoint)) { onResumeRun(runId) } else null,
                 restart = if (ended && onRestartTask != null) CardAct(Glyph.Retry, stringResource(R.string.task_restart)) { onRestartTask(task) } else null,
                 steps = if (!process.isEmpty) CardAct(Glyph.Layers, stringResource(if (isOpen) R.string.process_hide else R.string.process_view)) { open = !isOpen } else null,
             )

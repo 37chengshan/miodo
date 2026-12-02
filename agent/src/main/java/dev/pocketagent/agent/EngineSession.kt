@@ -2362,6 +2362,12 @@ class EngineSession(
         return true
     }
 
+    override fun canResumeRun(runId: String): Boolean {
+        if (runId.isBlank()) return false
+        val known = runCatching { checkpoints.get(runId) }.getOrNull() ?: return false
+        return known.interrupted || known.endReason in dev.pocketagent.resume.CheckpointLedger.RESUMABLE_REASONS
+    }
+
     /**
      * F13: Resumes a previously checkpointed run by [runId] (explicit owner action), notifying
      * [onResumeFromCheckpoint] when continuation actually starts.

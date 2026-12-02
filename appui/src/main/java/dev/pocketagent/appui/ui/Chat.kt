@@ -528,6 +528,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 onSaveAsShortcut = { text -> store.record(text); store.record(text); shortcutsVersion++ },
                 stallState = stallState,
                 onResumeRun = { runId -> session.resumeRun(runId) },
+                canResume = { runId -> session.canResumeRun(runId) },
                 onRestartTask = { tk -> val p = tk.title; if (p.isNotBlank()) session.send(p) },
                 onRunAnswer = { answer ->
                     val q = projected?.question

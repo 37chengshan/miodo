@@ -130,6 +130,8 @@ internal fun Conversation(
     stallState: dev.pocketagent.agent.NetworkStallState? = null,
     /** Trigger resume of an interrupted/failed run by runId. */
     onResumeRun: ((String) -> Unit)? = null,
+    /** U25: whether that run has a checkpoint; without one the card shows "重来" alone. */
+    canResume: ((String) -> Boolean)? = null,
     /** Trigger restarting a failed/stopped task from its prompt. */
     onRestartTask: ((Row.Task) -> Unit)? = null,
 ) {
@@ -316,6 +318,7 @@ internal fun Conversation(
                                 fresh = row.id in fresh,
                                 projected = taskRuns[row.id],
                                 onResumeRun = onResumeRun,
+                                canResume = canResume,
                                 onRestartTask = onRestartTask,
                             )
                         }
