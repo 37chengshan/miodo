@@ -295,10 +295,24 @@ internal class GateScreenPort(
         }
     }
 
-    override suspend fun snapshot(): ScreenSnapshot {
-        val raw = observe()
-        var obs = SmsEvidence.withEvidence(enrich(raw) ?: raw, defaultSmsPkg = defaultSmsPackage())
-        if (ocrFallback && obs.elements.isEmpty() && obs.windows.any { it.type == WindowType.APPLICATION }) {
+    private suspend fun readForScreen(): Observation {
+        suspend fun read(): Observation {
+            val raw = observe()
+            return SmsEvidence.withEvidence(enrich(raw) ?: raw, defaultSmsPkg = defaultSmsPackage())
+        }
+        fun missingOcr(obs: Observation) =
+            ocrFallback && obs.elements.isEmpty() && obs.windows.any { it.type == WindowType.APPLICATION }
+
+        var obs = read()
+        if (missingOcr(obs) && !media.isProtectedCached(obs)) {
+            // A back or a cold launch can leave one blank frame. Give the new window a chance to draw.
+            waiter.pause(200L)
+            obs = read()
+        }
+        if (missingOcr(obs)) {
+            if (displayId != dev.pocketagent.contracts.MAIN_DISPLAY_ID && media.lastCaptureRefusal() == "vd_frame_stale") {
+                throw MikaHalt(MikaHostEnding.VirtualFrameStale, "vd_frame_stale")
+            }
             val ending = if (obs.windows.lastOrNull()?.pkg == WeChatConversation.PACKAGE) {
                 MikaHostEnding.WeChatTree
             } else {
@@ -306,6 +320,11 @@ internal class GateScreenPort(
             }
             throw MikaHalt(ending, "ocr_empty")
         }
+        return obs
+    }
+
+    override suspend fun snapshot(): ScreenSnapshot {
+        var obs = readForScreen()
         trackObservedForeground(obs, countOffTarget = true)
         if (dismissPopups && !obs.blockedApp && obs.elements.isNotEmpty() && obs.channel != OcrObservation.CHANNEL) {
             maybeDismissPopups(obs)?.let { refreshed ->
@@ -407,16 +426,7 @@ internal class GateScreenPort(
      * appeared since is shown under its host ref, which resolves to nothing and is refused if named.
      */
     override suspend fun peek(): ScreenSnapshot {
-        val raw = observe()
-        val obs = SmsEvidence.withEvidence(enrich(raw) ?: raw, defaultSmsPkg = defaultSmsPackage())
-        if (ocrFallback && obs.elements.isEmpty() && obs.windows.any { it.type == WindowType.APPLICATION }) {
-            val ending = if (obs.windows.lastOrNull()?.pkg == WeChatConversation.PACKAGE) {
-                MikaHostEnding.WeChatTree
-            } else {
-                MikaHostEnding.EmptyTree
-            }
-            throw MikaHalt(ending, "ocr_empty")
-        }
+        val obs = readForScreen()
         trackObservedForeground(obs, countOffTarget = false)
         val existing = current
         val read = if (existing != null) {

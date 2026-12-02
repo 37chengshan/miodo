@@ -29,6 +29,7 @@ internal object GateFailureMessages {
         "capture_unavailable" to "The screen has no readable accessibility nodes and screen capture failed. Do not spin blindly: call hand_to_user so the user can handle this step.",
         "screenshot_secure" to "The current page is protected by FLAG_SECURE and hides its content from screenshots. Call hand_to_user so the user can complete this step.",
         "helper_noframe" to "The virtual display has not rendered any frame yet. Wait briefly or check whether the app finished launching.",
+        "vd_frame_stale" to "The virtual display did not produce a current frame. Stop acting on its old picture and ask the owner to continue on the main screen.",
         "file_never_appeared" to "Static screenshot capture did not appear on the virtual display. Use phone_diagnose or hand_to_user if the page has no accessibility nodes.",
         "no_task_device" to "No virtual display capture device is attached to this display. Call phone_diagnose or hand_to_user.",
         "no_lease_for_display" to "The virtual display lease is no longer registered. Stop acting on this display and inform the user.",

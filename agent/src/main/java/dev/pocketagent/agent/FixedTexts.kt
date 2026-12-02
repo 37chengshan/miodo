@@ -41,6 +41,7 @@ object FixedTexts : Texts {
         TextKey.ReasonInternal -> "something broke on my side, so I could not go on"
         TextKey.ReasonUncertain -> "I could not tell whether the last step happened, so I did not repeat it"
         TextKey.ReasonDisplayLost -> "the virtual screen was disconnected"
+        TextKey.ReasonVirtualFrameStale -> "the virtual screen stopped updating. Retry in foreground mode"
         TextKey.LaunchBlockedBySystem ->
             "the system blocked ${args.getOrNull(0) ?: "the app"} from opening on the hidden screen"
         TextKey.ReasonAppClosed -> "the system closed ${args.getOrNull(0) ?: "the app"}"

@@ -40,6 +40,9 @@ internal enum class MikaHostEnding {
      */
     WeChatTree,
 
+    /** A virtual display has a foreground window but cannot supply a current frame. */
+    VirtualFrameStale,
+
     /**
      * The owner pressed "handled it" on the same screen again and again; no reading will change, so no step can.
      * Reuses the mechanical-stuck handback.

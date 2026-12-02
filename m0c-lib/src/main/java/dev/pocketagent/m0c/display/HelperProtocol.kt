@@ -235,6 +235,9 @@ object HelperProtocol {
     /** `frameb64` — return the latest PNG inline as chunked Base64 over stdout (no `/data/local/tmp` file). */
     const val FRAME_B64_COMMAND: String = "frameb64"
 
+    /** Request a timestamped frame, waking an idle display if its last buffer predates the cutoff. */
+    fun freshFrameCommand(minCapturedAtMs: Long): String = "$FRAME_B64_COMMAND fresh $minCapturedAtMs"
+
     /**
      * `recapture <path>` — write the newest picture this helper already holds, without waiting for the display.
      *

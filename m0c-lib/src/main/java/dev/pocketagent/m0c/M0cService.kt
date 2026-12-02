@@ -2072,13 +2072,17 @@ class M0cService : AccessibilityService() {
         // window id travel with it. H1: this used to call captureTaskFrame, whose tail fell back to a window shot and
         // returned bare bytes — which then got stamped origin (0,0) / windowId 0, i.e. a cropped dialog picture
         // described as a whole screen.
-        return captureScreenPng(displayId, allowed = allowed)
+        val frame = captureScreenPng(displayId, allowed = allowed)
+        if (frame == null && !lastCaptureWasProtected(displayId)) {
+            recordCaptureRefusal("vd_frame_stale", displayId)
+        }
+        return frame
     }
 
     /**
-     * The lease's own still of [displayId] as bare bytes: whole display, origin (0,0), no window attribution.
+     * A current still of the lease's whole display, origin (0,0), with no window attribution.
      *
-     * H1: this is *only* the helper's still and its stored recapture. It deliberately has no window-screenshot
+     * H1: this is the helper's still. It has no window-screenshot
      * fallback: a window shot is a crop, and a caller that receives bare bytes has nowhere to put its origin — so it
      * would be shown as if it were the whole screen. The crop path is [captureScreenFrame], which returns a
      * [dev.pocketagent.m0c.display.CapturedFrame] with its origin attached.
@@ -2107,10 +2111,9 @@ class M0cService : AccessibilityService() {
             recordCaptureRefusal("no_task_device", displayId)
             return null
         }
-        val frame = device.captureBestStillPng(identity)
+        val frame = device.captureInlinePng(identity, timeoutMs = 2_000L, requireFresh = true)
         if (frame != null) {
             recordCaptureRefusal("none", displayId)
-            lastTaskFrameWasRecapture = device.preferInlineCapture
             return frame
         }
         recordCaptureRefusal(device.lastCaptureRefusal, displayId)
@@ -2118,17 +2121,6 @@ class M0cService : AccessibilityService() {
         // tappable. The caller that wants a window shot asks captureScreenFrame, which carries it (H1).
         return null
     }
-
-    /**
-     * Whether the last successful still came from the helper's stored picture rather than a fresh one.
-     *
-     * The fallback decides the same way either way; the flag exists so the log can say which path answered.
-     */
-    @Volatile
-    private var lastTaskFrameWasRecapture: Boolean = false
-
-    /** True when the last capture was answered from the helper's stored still (`capture-refused` then `recapture`). */
-    fun lastFrameWasRecapture(): Boolean = lastTaskFrameWasRecapture
 
 
     /**
@@ -2345,6 +2337,9 @@ class M0cService : AccessibilityService() {
      * `none` when a picture was produced (or when no attempt has been made yet).
      */
     fun taskFrameRefusal(): String = lastTaskFrameRefusal
+
+    fun taskFrameRefusal(displayId: Int): String =
+        lastTaskFrameRefusalRecord.let { if (it.displayId == displayId) it.reason else "none" }
 
     /**
      * The package set the fallback must photograph, as the run knows it *now*.

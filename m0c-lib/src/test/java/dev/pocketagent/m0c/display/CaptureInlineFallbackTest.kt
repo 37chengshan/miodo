@@ -29,6 +29,7 @@ class CaptureInlineFallbackTest {
         val inbox = ArrayDeque<String>()
         var fileCommands = 0
         var inlineCommands = 0
+        var lastInlineCommand: String? = null
         private var greeted = false
         private var currentBytes: ByteArray = ByteArray(0)
         private var currentOffset: Int = 0
@@ -36,8 +37,9 @@ class CaptureInlineFallbackTest {
         override fun write(data: ByteArray, length: Int) {
             val line = String(data, 0, length).trim()
             when {
-                line == HelperProtocol.FRAME_B64_COMMAND -> {
+                line == HelperProtocol.FRAME_B64_COMMAND || line.startsWith("${HelperProtocol.FRAME_B64_COMMAND} fresh ") -> {
                     inlineCommands++
+                    lastInlineCommand = line
                     val err = inlineError
                     val payload = inlinePayload
                     when {
@@ -331,5 +333,39 @@ class CaptureInlineFallbackTest {
         assertEquals("none", device.lastCaptureRefusal)
         assertEquals(2_000L, device.lastCaptureAgeMs)
         assertEquals(42, device.lastCaptureSeq)
+    }
+
+    @Test
+    fun actionStillsRejectOldAndUnstampedFramesWithoutUsingCachedFile() = runBlocking {
+        val payload = pngOf(12_000)
+        for ((at, seq) in listOf(10_000L to 28, null to null, 39_750L to 29)) {
+            val live = InlineScriptedLive(inlinePayload = payload, inlineAtMs = at, inlineSeq = seq)
+            val session = AdbShellSession(live)
+            val device = LeaseVirtualDisplayDevice(
+                transport = object : ShellTransport {
+                    override fun exec(command: String, timeoutMs: Int): String = ""
+                    override fun pushFile(path: String, bytes: ByteArray, timeoutMs: Int) = Unit
+                    override fun readFile(path: String, timeoutMs: Int): ByteArray? = null
+                    override fun open(command: String, timeoutMs: Int): ShellSession = session
+                },
+                helperJarPath = "/data/local/tmp/pa-helper.jar",
+                helperJarProvider = { ByteArray(0) },
+                displaySpec = DisplaySpec(1080, 2400, 420),
+                clock = { 40_000L },
+            )
+            val lease = (device.create(DebugConnectionId("fresh"), DisplaySpec(1080, 2400, 420)) as DisplayCreation.Created).lease
+
+            val actual = device.captureInlinePng(lease, requireFresh = true)
+
+            assertEquals("frameb64 fresh 38000", live.lastInlineCommand)
+            assertEquals(0, live.fileCommands)
+            if (seq == 29) {
+                assertArrayEquals(payload, actual)
+                assertEquals(seq, device.lastCaptureSeq)
+            } else {
+                assertNull(actual)
+                assertEquals("vd_frame_stale", device.lastCaptureRefusal)
+            }
+        }
     }
 }
