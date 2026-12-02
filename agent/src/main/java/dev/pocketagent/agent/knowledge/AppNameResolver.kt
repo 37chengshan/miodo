@@ -142,6 +142,77 @@ object AppNameResolver {
     }
 
     /**
+     * Detects when [sentence] clearly asks to operate a single known app that is **not** installed on this phone.
+     *
+     * Returns `(pkg, displayName)` only when no installed app matched [resolveFromSentence], the sentence contains
+     * an action/launch cue (so pure factual Q&A like "who founded WeChat?" is not misclassified), and exactly one
+     * uninstalled known app matches unambiguously.
+     */
+    fun resolveMissingFromSentence(
+        sentence: String,
+        installed: List<InstalledApp>,
+        knowledge: KnowledgeStore? = null,
+    ): Pair<String, String>? {
+        if (sentence.isBlank()) return null
+        if (resolveFromSentence(sentence, installed, knowledge) is Result.Resolved) return null
+        val foldedSentence = sentence.lowercase()
+        val compactSentence = key(sentence)
+        val hasActionCue = MISSING_APP_ACTION_CUES.any { cue ->
+            if (cue.all { it.code < 128 }) {
+                cue in foldedSentence
+            } else {
+                cue in compactSentence
+            }
+        }
+        if (!hasActionCue) return null
+
+        val installedPkgs = installed.mapTo(HashSet()) { it.pkg }
+        val candidates = LinkedHashMap<String, MutableSet<String>>()
+        fun addAlias(pkg: String, raw: String) {
+            if (pkg in installedPkgs) return
+            val trimmed = raw.trim()
+            if (trimmed.length < 2) return
+            candidates.getOrPut(pkg) { LinkedHashSet() }.add(trimmed)
+        }
+        KnownApps.all.forEach { app -> app.names.forEach { alias -> addAlias(app.pkg, alias) } }
+        knowledge?.all()?.forEach { entry ->
+            entry.packages.forEach { pkg ->
+                addAlias(pkg, entry.display)
+                entry.aliases.forEach { alias -> addAlias(pkg, alias) }
+            }
+        }
+
+        data class Hit(val pkg: String, val aliasLen: Int)
+        val hits = ArrayList<Hit>()
+        for ((pkg, aliases) in candidates) {
+            var bestLen = 0
+            for (alias in aliases) {
+                val compact = key(alias)
+                if (matchesSentenceAlias(alias, foldedSentence, compactSentence) && compact.length > bestLen) {
+                    bestLen = compact.length
+                }
+            }
+            if (bestLen > 0) hits += Hit(pkg, bestLen)
+        }
+        if (hits.isEmpty()) return null
+        val maxLen = hits.maxOf { it.aliasLen }
+        val top = hits.filter { it.aliasLen == maxLen }
+        if (top.size != 1 || (hits.size > 1 && hits.any { it.pkg != top[0].pkg && it.aliasLen >= maxLen - 1 })) {
+            return null
+        }
+        val pkg = top[0].pkg
+        val label = knownDisplayName(pkg, knowledge) ?: pkg
+        return pkg to label
+    }
+
+    /** Friendly display name for a known package (even when not installed). */
+    fun knownDisplayName(pkg: String, knowledge: KnowledgeStore? = null): String? {
+        if (pkg.isBlank()) return null
+        return knowledge?.byPackage(pkg)?.display?.takeIf { it.isNotBlank() }
+            ?: KnownApps.all.firstOrNull { it.pkg == pkg }?.names?.firstOrNull()
+    }
+
+    /**
      * Checks whether [sentence] refers to [pkg] by package id, installed launcher label,
      * [KnownApps] alias, or [knowledge] alias while honoring ASCII word boundaries and generic-word guards.
      */
@@ -225,6 +296,11 @@ object AppNameResolver {
 
     private val GENERIC_SUFFIXES = listOf(
         "里", "中", "页面", "页", "应用", "app", // i18n-allow: app name disambiguation token, never shown
+    )
+
+    private val MISSING_APP_ACTION_CUES = listOf(
+        "打开", "启动", "进入", "切到", "去", "在", "用", "从", "帮我", "查", "看", "搜", "发", "给", "买", "订", "找", "点", "登录", // i18n-allow: missing app intent cue, never shown
+        "open ", "launch ", "check ", "search ", "send ", "buy ", "order ", "use ", "from ", "in ", "on ",
     )
 
     /** Whitespace and case do not distinguish two app names. */

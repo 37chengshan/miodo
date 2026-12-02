@@ -532,6 +532,8 @@ internal fun mikaEndingOf(ending: dev.pocketagent.agent.mika.MikaRun.Finished): 
                 LoopResult.HandedBack(dev.pocketagent.agent.display.LoopHandback.ESCAPED_TO_MAIN, detail)
             dev.pocketagent.agent.mika.MikaHostEnding.AppClosed ->
                 LoopResult.HandedBack(dev.pocketagent.agent.display.LoopHandback.APP_CLOSED, detail)
+            dev.pocketagent.agent.mika.MikaHostEnding.AppLaunchFailed ->
+                LoopResult.HandedBack(dev.pocketagent.agent.display.LoopHandback.APP_LAUNCH_FAILED, detail)
             dev.pocketagent.agent.mika.MikaHostEnding.EmptyTree ->
                 LoopResult.HandedBack(dev.pocketagent.agent.display.LoopHandback.EMPTY_TREE, detail)
             dev.pocketagent.agent.mika.MikaHostEnding.WeChatTree ->

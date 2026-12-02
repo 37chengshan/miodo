@@ -289,6 +289,7 @@
     <string name="agent_reason_display_lost">虚拟屏断开了，没法继续</string>
     <string name="agent_launch_blocked_by_system">%1$s 被系统拦住，没能开到虚拟屏</string>
     <string name="agent_reason_app_closed">%1$s 被系统关掉了</string>
+    <string name="agent_reason_app_launch_failed">%1$s 多次启动失败或反复闪退，无法打开，任务已停止</string>
     <string name="agent_reason_empty_tree">%1$s 自己画界面，屏幕上没有任何可读的控件，任务没法继续</string>
     <string name="agent_reason_we_chat_tree">%1$s 画面读不到：这一页没有可读的控件，画面里也没认出文字。等画面稳定后再试，或先把微信开在悬浮窗里</string>
     <string name="agent_reason_owner_skipped">你跳过了这个问题，我就停在这里</string>

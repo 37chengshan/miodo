@@ -44,6 +44,8 @@ object FixedTexts : Texts {
         TextKey.LaunchBlockedBySystem ->
             "the system blocked ${args.getOrNull(0) ?: "the app"} from opening on the hidden screen"
         TextKey.ReasonAppClosed -> "the system closed ${args.getOrNull(0) ?: "the app"}"
+        TextKey.ReasonAppLaunchFailed ->
+            "${args.getOrNull(0) ?: "the app"} failed to start or crashed repeatedly, so the task stopped"
         TextKey.ReasonEmptyTree ->
             "${args.getOrNull(0) ?: "the app"} draws its own screen and has no readable controls, so the task cannot go on"
         TextKey.ReasonWeChatTree ->

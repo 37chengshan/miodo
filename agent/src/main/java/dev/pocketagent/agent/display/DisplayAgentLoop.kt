@@ -257,6 +257,11 @@ enum class LoopHandback {
     STEP_BUDGET,
 
     /**
+     * Repeated attempts to launch the target app failed or crashed before reaching the foreground.
+     */
+    APP_LAUNCH_FAILED,
+
+    /**
      * F5C item 7: the run ended because **the loop gave up** — its own guard/closeout stopped it, or the model
      * stopped acting on its own without an answer (`FailKind.Guard`, `GaveUp`, `Model` without a failing call).
      *

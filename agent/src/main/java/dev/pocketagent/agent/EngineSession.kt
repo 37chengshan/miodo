@@ -3988,6 +3988,7 @@ class EngineSession(
         step: Int? = null,
         stageGuard: SendGuard = sendGuard,
         meter: dev.pocketagent.agent.display.BudgetMeter? = null,
+        initialLaunchFailed: Boolean = false,
     ): suspend (String, dev.pocketagent.engine.ApprovalEngine, Int) -> dev.pocketagent.agent.mika.MikaRun.Finished {
         return { userText, engine, displayId ->
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -4241,6 +4242,8 @@ class EngineSession(
                                 texts.text(TextKey.ReasonEscapedToMain, appLabel)
                             dev.pocketagent.agent.mika.MikaHostEnding.AppClosed ->
                                 texts.text(TextKey.ReasonAppClosed, appLabel)
+                            dev.pocketagent.agent.mika.MikaHostEnding.AppLaunchFailed ->
+                                texts.text(TextKey.ReasonAppLaunchFailed, appLabel)
                             dev.pocketagent.agent.mika.MikaHostEnding.EmptyTree ->
                                 texts.text(TextKey.ReasonEmptyTree, appLabel)
                             dev.pocketagent.agent.mika.MikaHostEnding.WeChatTree ->
@@ -4301,6 +4304,18 @@ class EngineSession(
                     webSearch = dev.pocketagent.agent.mika.capabilities.MikaWebSearch.forSecrets(
                         dev.pocketagent.model.ModelStorage.secrets(context),
                     ),
+                    initialLaunchFailed = initialLaunchFailed,
+                    missingTargetApp = if (plan.pkg.isBlank() && installed.isNotEmpty()) {
+                        dev.pocketagent.agent.knowledge.AppNameResolver.resolveMissingFromSentence(
+                            sentence = userText.ifBlank { goal },
+                            installed = installed.map { (pkg, label) ->
+                                dev.pocketagent.agent.knowledge.AppNameResolver.InstalledApp(pkg, label)
+                            },
+                            knowledge = AppKnowledge.storeOrNull(context),
+                        )
+                    } else {
+                        null
+                    },
                     defaultSmsPackage = { currentDefaultSmsPkg() },
                     androidContext = context.applicationContext,
                     onStageTimingLog = onStageTimingLog,
@@ -4576,6 +4591,7 @@ class EngineSession(
                 // One launch, on the task's display, before the loop reads anything (TargetLaunch owns the decision).
                 // It runs here and not on Main: a virtual-display launch is a round trip through the lease shell (up
                 // to its 20 s timeout), and on Main that froze the app into an ANR before the first step.
+                var initialLaunchFailed = false
                 if (p.pkg.isNotBlank()) {
                     val launchAttempt = launchTargetFromForeground(p, confirm = confirmTargetLaunch)
                     if (activeEngine == EngineChoice.Mika &&
@@ -4597,6 +4613,8 @@ class EngineSession(
                         }
                         return@launch
                     }
+                    initialLaunchFailed = launchAttempt is dev.pocketagent.agent.LaunchAttempt.Refused ||
+                        (confirmTargetLaunch && launchAttempt is dev.pocketagent.agent.LaunchAttempt.Launched && !launchAttempt.verified)
                     runCare?.muted(p.pkg)
                 }
                 val displayId = service.currentTaskDisplay()
@@ -4699,6 +4717,7 @@ class EngineSession(
                             attachments = attachments,
                             sendOutcome = settlement.wrap(::finishSend),
                             meter = runMeter,
+                            initialLaunchFailed = initialLaunchFailed,
                         )
                     } else {
                         null
@@ -6138,10 +6157,13 @@ class EngineSession(
             val rule = ended.detail?.takeIf { Regex("[a-z]{1,20}(_[a-z0-9]{1,20}){1,6}").matches(it) } ?: "-"
             Log.i("EngineSession", "run-ended run=$runId reason=${ended.reason} rule=$rule")
         }
-        // U1 (11-29 walk): the card's reason is the owner's sentence. The handback's detail is the rule name
-        // (app_closed_by_system), which is for the log line above, not for the card's footer.
+        // U1 (11-29 walk) + U24: the card's reason is the owner's sentence. When the model ended via
+        // `end_not_done` (or normalized missing-app failure), `back.detail` carries the model's human-readable
+        // explanation — preserve it into both `TaskRunProjection.reason` and `Row.Task.reason` rather than
+        // overwriting it with the generic `ReasonLoopGaveUp` template. Internal rule names stay in logs only.
         val cardReason = (result as? dev.pocketagent.agent.display.LoopResult.HandedBack)?.let { back ->
-            (timedOutKey(back) ?: actionOutcomeKey(back.detail) ?: LoopOutcome.cardKey(back.reason))?.let { texts.text(it) }
+            LoopOutcome.modelGaveUpReason(back)
+                ?: (timedOutKey(back) ?: actionOutcomeKey(back.detail) ?: LoopOutcome.cardKey(back.reason))?.let { texts.text(it) }
                 ?: handbackReason(back.reason, p)
         }
         val carded = mikaTimelines.remove(runId)
@@ -6188,7 +6210,8 @@ class EngineSession(
                 }
             is dev.pocketagent.agent.display.LoopResult.Ask -> texts.text(TextKey.LoopAsk, result.question)
             is dev.pocketagent.agent.display.LoopResult.HandedBack -> {
-                val reason = (timedOutKey(result) ?: actionOutcomeKey(result.detail))?.let { texts.text(it) }
+                val reason = LoopOutcome.modelGaveUpReason(result)
+                    ?: (timedOutKey(result) ?: actionOutcomeKey(result.detail))?.let { texts.text(it) }
                     ?: texts.text(TextKey.LoopHandedBack, handbackReason(result.reason, p))
                 val summary = stopSummaryLines()
                 if (summary.isEmpty()) reason else (listOf(reason) + summary).joinToString("\n")

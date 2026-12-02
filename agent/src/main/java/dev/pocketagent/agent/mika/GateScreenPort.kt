@@ -114,6 +114,12 @@ internal class GateScreenPort(
     private val dismissPopups: Boolean = true,
     /** F12: callback invoked only with non-blocked, non-protected, non-sensitive observations for RunRecord capture. */
     private val onSafeFrame: ((Observation) -> Unit)? = null,
+    /** Set when the host's upfront launch of [packageName] failed/crashed before the loop started (counts as failure #1). */
+    private val initialLaunchFailedPkg: String? = null,
+    /** Consecutive launch failures/startup crashes on the same app before halting the run cleanly. */
+    private val maxConsecutiveLaunchFailures: Int = MAX_CONSECUTIVE_LAUNCH_FAILURES,
+    /** After a launch failure on [packageName], consecutive off-target snapshots before halting. */
+    private val maxOffTargetReadsAfterLaunchFailure: Int = MAX_OFF_TARGET_READS_AFTER_LAUNCH_FAILURE,
 ) : ScreenPort {
 
     /** One action as the gate saw it, for the run record and for a test to assert on. */
@@ -221,6 +227,73 @@ internal class GateScreenPort(
 
     private var popupsClosedThisRun: Int = 0
 
+    /** Package rejected as not installed via `openApp` and not yet superseded by a real app interaction. */
+    @Volatile
+    internal var lastUnresolvedNotInstalledPkg: String? = null
+        private set
+
+    /** True once this run has successfully opened or interacted with a target app screen. */
+    @Volatile
+    internal var anyAppInteractionSucceeded: Boolean = false
+        private set
+
+    private val launchFailuresByPkg = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    @Volatile private var lastLaunchedPkgPendingVerify: String? = null
+    @Volatile private var everSawTargetInFront: Boolean = false
+    @Volatile private var offTargetSnapshotsAfterLaunchFailure: Int = 0
+
+    init {
+        initialLaunchFailedPkg?.takeIf { it.isNotBlank() }?.let { pkg ->
+            launchFailuresByPkg[pkg] = 1
+        }
+    }
+
+    private fun recordLaunchFailureOrHalt(pkg: String, detail: String) {
+        val count = launchFailuresByPkg.compute(pkg) { _, prev -> (prev ?: 0) + 1 } ?: 1
+        DisplayPlanningView.logger("mika-launch-guard failure pkg=$pkg count=$count/$maxConsecutiveLaunchFailures detail=$detail")
+        if (count >= maxConsecutiveLaunchFailures) {
+            throw MikaHalt(MikaHostEnding.AppLaunchFailed, detail)
+        }
+    }
+
+    private fun trackObservedForeground(obs: Observation, countOffTarget: Boolean) {
+        val fg = foreground(obs)?.pkg
+        val readable = !obs.blockedApp && obs.elements.isNotEmpty()
+        if (fg != null && fg == packageName && readable) {
+            everSawTargetInFront = true
+            offTargetSnapshotsAfterLaunchFailure = 0
+            launchFailuresByPkg.remove(fg)
+        }
+        val pending = lastLaunchedPkgPendingVerify
+        if (pending != null) {
+            if (fg == pending && readable) {
+                lastLaunchedPkgPendingVerify = null
+                launchFailuresByPkg.remove(pending)
+                lastUnresolvedNotInstalledPkg = null
+                anyAppInteractionSucceeded = true
+                offTargetSnapshotsAfterLaunchFailure = 0
+            } else if (countOffTarget && fg != pending) {
+                lastLaunchedPkgPendingVerify = null
+                recordLaunchFailureOrHalt(pending, "app_launch_crashed")
+            }
+        }
+        if (countOffTarget &&
+            packageName.isNotBlank() &&
+            !everSawTargetInFront &&
+            (launchFailuresByPkg[packageName] ?: 0) > 0 &&
+            fg != packageName
+        ) {
+            offTargetSnapshotsAfterLaunchFailure++
+            if (offTargetSnapshotsAfterLaunchFailure >= maxOffTargetReadsAfterLaunchFailure) {
+                DisplayPlanningView.logger(
+                    "mika-launch-guard halt pkg=$packageName offTargetSnapshots=$offTargetSnapshotsAfterLaunchFailure " +
+                        "failures=${launchFailuresByPkg[packageName]}",
+                )
+                throw MikaHalt(MikaHostEnding.AppLaunchFailed, "app_launch_failed")
+            }
+        }
+    }
+
     override suspend fun snapshot(): ScreenSnapshot {
         val raw = observe()
         var obs = SmsEvidence.withEvidence(enrich(raw) ?: raw, defaultSmsPkg = defaultSmsPackage())
@@ -232,6 +305,7 @@ internal class GateScreenPort(
             }
             throw MikaHalt(ending, "ocr_empty")
         }
+        trackObservedForeground(obs, countOffTarget = true)
         if (dismissPopups && !obs.blockedApp && obs.elements.isNotEmpty() && obs.channel != OcrObservation.CHANNEL) {
             maybeDismissPopups(obs)?.let { refreshed ->
                 obs = refreshed
@@ -342,6 +416,7 @@ internal class GateScreenPort(
             }
             throw MikaHalt(ending, "ocr_empty")
         }
+        trackObservedForeground(obs, countOffTarget = false)
         val read = current ?: return snapshot()
         return render(obs, read)
     }
@@ -768,11 +843,24 @@ internal class GateScreenPort(
         if (dev.pocketagent.engine.AppBlocklist.blocked(packageName)) {
             return ActionResult.Failed("blocked_app", GateFailureMessages.hintFor("blocked_app"))
         }
+        val installed = installedApps()
+        if (installed.isNotEmpty() && installed.none { it.first == packageName }) {
+            lastUnresolvedNotInstalledPkg = packageName
+            return ActionResult.Failed("app_not_installed", GateFailureMessages.hintFor("app_not_installed"))
+        }
         val window = foreground(observe())
-        if (!cold && window?.pkg == packageName) return ActionResult.Ok(changed = null)
+        if (!cold && window?.pkg == packageName) {
+            launchFailuresByPkg.remove(packageName)
+            lastUnresolvedNotInstalledPkg = null
+            anyAppInteractionSucceeded = true
+            return ActionResult.Ok(changed = null)
+        }
         return if (launchApp(packageName, cold)) {
+            lastUnresolvedNotInstalledPkg = null
+            lastLaunchedPkgPendingVerify = packageName
             ActionResult.Ok(changed = null)
         } else {
+            recordLaunchFailureOrHalt(packageName, "app_launch_failed")
             // MSP V-04: the host already tried app options then the shell; a refusal here is the system's.
             ActionResult.Failed("launch_blocked_by_system", GateFailureMessages.hintFor("launch_blocked_by_system"))
         }
@@ -1031,7 +1119,12 @@ internal class GateScreenPort(
             // A completed injection is not a changed screen. Leaving `changed` null lets ScreenSession settle,
             // diff before/after and classify Done / SmallChange / NoEffect honestly; claiming true here made a tap
             // that did nothing look like `small_change`, so the model never retried (set01 20261129-120337).
-            ActionStatus.COMPLETED -> ActionResult.Ok(changed = null)
+            ActionStatus.COMPLETED -> {
+                if (lastUnresolvedNotInstalledPkg == null && (packageName.isBlank() || target.pkg == packageName)) {
+                    anyAppInteractionSucceeded = true
+                }
+                ActionResult.Ok(changed = null)
+            }
             ActionStatus.DISPATCHED -> ActionResult.Ok(changed = null)
             // The host cannot say what happened: the model must reconcile, never be told it worked.
             ActionStatus.UNKNOWN -> ActionResult.Failed("unknown_outcome", GateFailureMessages.hintFor("unknown_outcome"))
@@ -1502,7 +1595,7 @@ internal class GateScreenPort(
         ElementRole.OTHER -> "other"
     }
 
-    private companion object {
+    internal companion object {
         /** One action's own budget; the engine's gate re-checks the stop latch inside it. */
         const val ACTION_DEADLINE_MS = 10_000L
 
@@ -1517,6 +1610,10 @@ internal class GateScreenPort(
         const val FAKE_INPUT_FOCUS_POLL_MS = 80L
         /** Hard cap for post-action waitStable so animating pages never stall a step beyond ~650 ms. */
         const val MAX_WAIT_STABLE_MS = 650L
+        /** Consecutive launch failures/startup crashes on the same package before halting the run. */
+        const val MAX_CONSECUTIVE_LAUNCH_FAILURES = 3
+        /** Consecutive off-target snapshots after a launch failure before halting (prevents launcher detour loops). */
+        const val MAX_OFF_TARGET_READS_AFTER_LAUNCH_FAILURE = 4
     }
 }
 

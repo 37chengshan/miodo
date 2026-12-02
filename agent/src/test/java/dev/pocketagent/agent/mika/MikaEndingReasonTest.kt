@@ -99,6 +99,7 @@ class MikaEndingReasonTest {
             MikaHostEnding.DisplayLost to LoopHandback.DISPLAY_LOST,
             MikaHostEnding.EscapedToMain to LoopHandback.ESCAPED_TO_MAIN,
             MikaHostEnding.AppClosed to LoopHandback.APP_CLOSED,
+            MikaHostEnding.AppLaunchFailed to LoopHandback.APP_LAUNCH_FAILED,
             MikaHostEnding.EmptyTree to LoopHandback.EMPTY_TREE,
             MikaHostEnding.WeChatTree to LoopHandback.WECHAT_TREE,
             MikaHostEnding.OwnerHandledUnchanged to LoopHandback.STUCK_MECHANICAL,
@@ -122,5 +123,32 @@ class MikaEndingReasonTest {
             assertEquals("and its wire rule travels", "detail", result.detail)
             assertNotEquals("never the generic gave-up code", LoopHandback.LOOP_GAVE_UP, result.reason)
         }
+    }
+
+    @Test
+    fun appLaunchFailedMapsToItsOwnLocalizedKeyAndAppArg() {
+        assertEquals(TextKey.ReasonAppLaunchFailed, LoopOutcome.reasonKey(LoopHandback.APP_LAUNCH_FAILED))
+        assertEquals(listOf("铁路12306"), LoopOutcome.reasonArgs(LoopHandback.APP_LAUNCH_FAILED, "铁路12306"))
+    }
+
+    @Test
+    fun endNotDoneModelReasonIsPreservedWhileInternalCodesFallBack() {
+        val chineseReason = "这台手机上没有安装微信（com.tencent.mm），无法找到联系人并发送消息。"
+        assertEquals(
+            chineseReason,
+            LoopOutcome.modelGaveUpReason(LoopResult.HandedBack(LoopHandback.LOOP_GAVE_UP, chineseReason)),
+        )
+        for (code in listOf("cancelled", "stalled", "sms_draft_not_saved", "no_progress", "gaveup", "")) {
+            assertEquals(
+                "internal code '$code' must fall back to generic template",
+                null,
+                LoopOutcome.modelGaveUpReason(LoopResult.HandedBack(LoopHandback.LOOP_GAVE_UP, code)),
+            )
+        }
+        assertEquals(
+            "non-LOOP_GAVE_UP handback keeps its own localized sentence",
+            null,
+            LoopOutcome.modelGaveUpReason(LoopResult.HandedBack(LoopHandback.APP_LAUNCH_FAILED, chineseReason)),
+        )
     }
 }
