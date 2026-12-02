@@ -109,20 +109,21 @@ class RunProcessGateTest {
     @Test fun overIsOneLineThatOpens() {
         show(done, "process-done")
         // tt 11-30: the thinking time is the status line's above the card; the card says only the steps.
-        compose.onNodeWithText("做了 5 步", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("做了 5 步", substring = true, useUnmergedTree = true).assertExists()
         compose.onNodeWithText("思考 14 秒", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        compose.onNodeWithText("查看过程", useUnmergedTree = true).assertExists()
+        // U25: the steps open from one icon + word chip.
+        compose.onNodeWithText("过程", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("找到妈妈").assertDoesNotExist()
         compose.onNodeWithText("查天气并发给妈妈").performClick()
         compose.waitForIdle()
         save("process-done-open")
         compose.onNodeWithText("找到妈妈").assertExists()
-        compose.onNodeWithText("收起过程", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("收起", useUnmergedTree = true).assertExists()
     }
 
     @Test fun aRunWithNoThoughtsSaysNothingAboutThinking() {
         show(done.copy(activity = emptyList()), "process-done-nothought")
-        compose.onNodeWithText("做了 5 步", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("做了 5 步", substring = true, useUnmergedTree = true).assertExists()
         compose.onNodeWithText("思考", substring = true, useUnmergedTree = true).assertDoesNotExist()
     }
 
