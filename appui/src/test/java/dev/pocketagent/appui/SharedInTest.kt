@@ -24,8 +24,9 @@ class SharedInTest {
         assertNull(SharedIn.textOf(null))
     }
     @Test fun aHugeShareIsCut() = assertEquals(SharedIn.MAX, SharedIn.textOf(send("a".repeat(10_000)))!!.length)
-    @Test fun itGoesAfterWhatIsTyped() {
+    @Test fun sharedTextReplacesStaleDraft() {
         assertEquals("link", SharedIn.merge("  ", "link"))
-        assertEquals("send this to Mom\nlink", SharedIn.merge("send this to Mom ", "link"))
+        assertEquals("link", SharedIn.merge("send this to Mom ", "link"))
+        assertEquals("send this to Mom ", SharedIn.merge("send this to Mom ", "   "))
     }
 }

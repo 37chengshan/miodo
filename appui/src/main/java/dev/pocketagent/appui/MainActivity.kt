@@ -149,6 +149,11 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         SharedIn.offer(intent)
+        if (SharedIn.textOf(intent) == null && !intent.getBooleanExtra("autoSend", false)) {
+            intent.getStringExtra("draft")?.takeIf { it.isNotBlank() }?.let { incoming ->
+                SharedIn.pending.value = incoming
+            }
+        }
         intent.getStringExtra("page")?.trim()?.takeIf { it.isNotEmpty() }?.let { page ->
             pendingDeepLinkPage = page
         }
@@ -614,7 +619,7 @@ class MainActivity : ComponentActivity() {
                             onSettings = { settingsAtModel = false; settingsAtPairing = false; settings = true },
                             onSchedules = { drawer = false; schedules = true }) },
                     ) {
-                        CompositionLocalProvider(LocalCovered provides covered) { ChatPage(session, lang, onGalleryNext = if (gallery) ({ (session as FakeSession).next() }) else null, initialDraft = if (autoSend) "" else draft,
+                        CompositionLocalProvider(LocalCovered provides (LocalCovered.current || covered)) { ChatPage(session, lang, onGalleryNext = if (gallery) ({ (session as FakeSession).next() }) else null, initialDraft = if (autoSend) "" else draft,
                             runProjection = runLedger,
                             onMenu = { chats.keep(session); drawer = true }, onNew = { if (session.started) requestNew() else hint = needsInput },
                             missing = missing, fix = fix) }
@@ -676,6 +681,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
             }
+        }
+        // U11: let the Activity root view hold initial window focus so launching home never hands focus
+        // straight to the first BasicTextField and pops the soft keyboard before the owner taps the field.
+        findViewById<android.view.ViewGroup>(android.R.id.content)?.apply {
+            isFocusable = true
+            isFocusableInTouchMode = true
+            descendantFocusability = android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS
+            requestFocus()
         }
     }
 }

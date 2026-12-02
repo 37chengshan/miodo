@@ -75,6 +75,6 @@ object SharedIn {
     /** The field's own limit is generous; a whole web page pasted in is not a request. */
     const val MAX = 4000
 
-    /** Where shared words go: after what is already typed, on its own line. */
-    fun merge(draft: String, shared: String): String = if (draft.isBlank()) shared else draft.trimEnd() + "\n" + shared
+    /** U11: a new share is a fresh intent and replaces any stale draft instead of appending to it. */
+    fun merge(draft: String, shared: String): String = if (shared.isBlank()) draft else shared
 }

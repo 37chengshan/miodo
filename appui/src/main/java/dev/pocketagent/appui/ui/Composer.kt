@@ -307,13 +307,49 @@ fun Composer(
                 }
             }
         }
+        // U11: voice call owns its own fixed slot beside dictation, never the bottom-right send slot,
+        // so tapping Send right as a draft clears (or tapping a disabled Send) can never open a call by accident.
+        val voiceCall: @Composable () -> Unit = {
+            if (onVoiceCall != null) {
+                AnimatedVisibility(!busy, enter = fadeIn(Physics.quick()) + expandHorizontally(Physics.fold()), exit = fadeOut(Physics.quick()) + shrinkHorizontally(Physics.fold())) {
+                    val callBlocked = voiceCallBusy != null
+                    val callSource = remember { MutableInteractionSource() }
+                    val callBg by animateColorAsState(t.fill.copy(alpha = if (callBlocked) 0.4f else 1f), Physics.quick(), label = "callBg")
+                    val callInk by animateColorAsState(t.label.copy(alpha = if (callBlocked) 0.4f else 1f), Physics.quick(), label = "callInk")
+                    Box(
+                        Modifier.size(Space.x4).clip(CircleShape)
+                            .clickable(callSource, null, enabled = !callBlocked, role = Role.Button, onClick = onVoiceCall)
+                            .semantics {
+                                contentDescription = ctx.getString(R.string.cd_voice_call)
+                                if (callBlocked) stateDescription = voiceCallBusy.orEmpty()
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier.size(36.dp).pressableScale(callSource, shape = CircleShape).clip(CircleShape).background(callBg),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            GlyphIcon(Glyph.Wave, callInk, size = IconSize.medium, weight = IconStroke.regular)
+                        }
+                    }
+                }
+            }
+        }
         val main: @Composable () -> Unit = {
-            // One main button, as on iOS: stop while running, send/steer when there is something to send, and otherwise the
-            // waveform, which opens the spoken conversation. While the recording bar holds the microphone the waveform
-            // cannot start a call and says why.
-            val callBlocked = mode == 0 && voiceCallBusy != null
+            // U11: the bottom-right primary button is dedicated to Send / Steer / Queue / Stop. When the draft is
+            // empty and idle it stays a disabled Send button instead of morphing into Voice Call.
+            val sendDisabled = mode == 0
             val source = remember { MutableInteractionSource() }
-            val ground by animateColorAsState(t.solid.copy(alpha = if (callBlocked) .4f else 1f), Physics.quick(), label = "btn")
+            val ground by animateColorAsState(
+                if (sendDisabled) t.solid.copy(alpha = 0.14f) else t.solid,
+                Physics.quick(),
+                label = "btn",
+            )
+            val glyphInk by animateColorAsState(
+                if (sendDisabled) t.secondaryLabel.copy(alpha = 0.7f) else t.onSolid,
+                Physics.quick(),
+                label = "btnInk",
+            )
             var modeMenu by remember { mutableStateOf(false) }
             var busySendMenu by remember { mutableStateOf(false) }
             if (sendWith != null) RunModeMenu(modeMenu, onDismiss = { modeMenu = false }) { m -> modeMenu = false; haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); sendWith(m) }
@@ -329,7 +365,7 @@ fun Composer(
             }
             val canLongClick = mode == 1 && (sendWith != null || (busy && (onSteer != null || onQueue != null)))
             Box(Modifier.size(Space.x4).clip(CircleShape)
-                .combinedClickable(source, null, enabled = !callBlocked, role = Role.Button,
+                .combinedClickable(source, null, enabled = !sendDisabled, role = Role.Button,
                     onLongClickLabel = if (canLongClick) ctx.getString(if (busy) R.string.queue_label else R.string.run_once) else null,
                     onLongClick = if (canLongClick) ({
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -352,7 +388,7 @@ fun Composer(
                             send()
                         }
                         2 -> stop()
-                        else -> (onVoiceCall ?: talk)()
+                        else -> Unit
                     }
                 }
                 .semantics {
@@ -361,17 +397,15 @@ fun Composer(
                             mode == 2 -> R.string.cd_stop
                             steerActive -> R.string.cd_steer
                             busy && mode == 1 -> R.string.cd_queue
-                            mode == 1 -> R.string.cd_send
-                            onVoiceCall != null -> R.string.cd_voice_call
-                            else -> R.string.cd_talk
+                            else -> R.string.cd_send
                         },
                     )
-                    if (callBlocked) stateDescription = voiceCallBusy.orEmpty()
                 },
                 contentAlignment = Alignment.Center) {
                 Box(Modifier.size(40.dp).pressableScale(source, shape = CircleShape).clip(CircleShape).background(ground), contentAlignment = Alignment.Center) {
-                    AnimatedContent(mode, transitionSpec = { (fadeIn(Physics.quick()) + scaleIn(Physics.pop(), 0.6f)) togetherWith fadeOut(Physics.quick()) }, label = "glyph") { m ->
-                        when (m) { 2 -> GlyphIcon(Glyph.Stop, t.onSolid, size = IconSize.medium); 1 -> GlyphIcon(Glyph.ArrowUp, t.onSolid, size = IconSize.medium, weight = IconStroke.bold); else -> GlyphIcon(Glyph.Wave, t.onSolid, size = IconSize.medium, weight = IconStroke.regular) }
+                    AnimatedContent(mode == 2, transitionSpec = { (fadeIn(Physics.quick()) + scaleIn(Physics.pop(), 0.6f)) togetherWith fadeOut(Physics.quick()) }, label = "glyph") { stopping ->
+                        if (stopping) GlyphIcon(Glyph.Stop, glyphInk, size = IconSize.medium)
+                        else GlyphIcon(Glyph.ArrowUp, glyphInk, size = IconSize.medium, weight = IconStroke.bold)
                     }
                 }
             }
@@ -424,12 +458,12 @@ fun Composer(
                     hintColor = t.homePlaceholder, singleLine = false, maxLines = 5, onLines = { lines = it },
                     textStyle = TextStyle(color = t.label, fontSize = IosType.body, lineHeight = IosType.body * 1.25f))
             }
-                    if (!expanded) Row(verticalAlignment = Alignment.CenterVertically) { mic(); main() }
+                    if (!expanded) Row(verticalAlignment = Alignment.CenterVertically) { mic(); voiceCall(); main() }
                 }
                 if (expanded) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     plus()
                     Spacer(Modifier.weight(1f))
-                    Row(verticalAlignment = Alignment.CenterVertically) { mic(); main() }
+                    Row(verticalAlignment = Alignment.CenterVertically) { mic(); voiceCall(); main() }
                 }
             }
             }
