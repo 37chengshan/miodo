@@ -113,6 +113,8 @@ class ThinkingDotsTest {
 
         assertEquals("搜索中" to "m6mini", StatusWords.split("搜索中 m6mini"))
         assertEquals("打开" to "设置", StatusWords.split("打开设置"))
+        assertEquals("正在思考" to null, StatusWords.split("正在思考"))
+        assertEquals("正在分析" to null, StatusWords.split("正在分析"))
         assertEquals("Summarizing the Mac mini M6 details" to null, StatusWords.split("Summarizing the Mac mini M6 details"))
     }
 }
