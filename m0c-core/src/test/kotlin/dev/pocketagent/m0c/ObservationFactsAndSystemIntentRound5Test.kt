@@ -10,11 +10,11 @@ import dev.pocketagent.engine.ObservationFacts
 import dev.pocketagent.sysintent.IntentCommand
 import dev.pocketagent.sysintent.SystemIntent
 import dev.pocketagent.sysintent.SystemIntents
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
-import org.junit.Test
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Test
 
 /**
  * Round 5 (`miodo-p0-fix5b`) unit regressions in `m0c-core`:
@@ -164,6 +164,6 @@ class ObservationFactsAndSystemIntentRound5Test {
         )
         assertNotNull(cmd)
         assertEquals(listOf("label"), cmd!!.droppedText)
-        assertFalse("shell command must never splice user/model label text", cmd.args.any { it.contains("早会") || it.contains("rm") })
+        assertFalse("shell command must never splice user/model label text", cmd.command.contains("早会") || cmd.command.contains("rm"))
     }
 }

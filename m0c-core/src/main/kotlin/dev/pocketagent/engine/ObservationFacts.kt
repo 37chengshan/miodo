@@ -192,6 +192,28 @@ object ObservationFacts {
         return null
     }
 
+    /**
+     * The ref that [recipient] resolved for [recipientRef], for a caller that must bind the approved send to the
+     * exact node it read (the bench-chat and WeChat node-tree paths use this instead of a title string alone).
+     */
+    fun resolvedRecipientRef(observation: Observation, pkg: String, recipientRef: String?): String? {
+        if (recipientRef.isNullOrBlank()) return null
+        observation.elements.firstOrNull {
+            it.pkg == pkg &&
+                it.ref == recipientRef &&
+                it.visible &&
+                it.role == ElementRole.TEXT &&
+                !it.sensitive
+        }?.ref?.let { return it }
+        if ((recipientRef == "ocr:title" || recipientRef == "$pkg:id/title") &&
+            pkg != "dev.pocketagent.m0target" &&
+            !pkg.startsWith("dev.pocketagent.appui")
+        ) {
+            return topBandTitleCandidates(observation, pkg).singleOrNull()?.ref
+        }
+        return null
+    }
+
     fun body(observation: Observation, pkg: String): String? =
         inputElement(observation, pkg)?.value
 

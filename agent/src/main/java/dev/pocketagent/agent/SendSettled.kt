@@ -51,10 +51,10 @@ class SendSettled {
         attempted = true
         val code = reason?.trim()?.takeIf { it.isNotEmpty() } ?: UNCONFIRMED
         lastAttemptFailure = when (code) {
-            "auth_cancel" -> LoopResult.HandedBack(LoopHandback.CANCELLED, code)
-            "approval_expired" -> LoopResult.HandedBack(LoopHandback.NEEDS_USER, code)
+            "auth_cancel" -> LoopResult.HandedBack(LoopHandback.DECLINED, code)
+            "approval_expired" -> LoopResult.HandedBack(LoopHandback.OWNER_TIMEOUT, code)
             "unknown_outcome", "send_unknown", "effect_unverified" -> LoopResult.HandedBack(LoopHandback.UNCERTAIN, code)
-            else -> LoopResult.HandedBack(LoopHandback.FAILED, code)
+            else -> LoopResult.HandedBack(LoopHandback.ENGINE, code)
         }
     }
 
