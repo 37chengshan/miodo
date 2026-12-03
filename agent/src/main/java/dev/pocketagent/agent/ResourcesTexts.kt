@@ -112,6 +112,12 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.IntentWorkProfile -> R.string.agent_intent_work_profile
         TextKey.IntentNotApproved -> R.string.agent_intent_not_approved
         TextKey.IntentInvalidExtras -> R.string.agent_intent_invalid_extras
+        TextKey.IntentAlarmDate -> R.string.agent_intent_alarm_date
+        TextKey.IntentAlarmDateWithDays -> R.string.agent_intent_alarm_date_with_days
+        TextKey.IntentAlarmTimeInPast -> R.string.agent_intent_alarm_time_in_past
+        TextKey.IntentAlarmDateRequiresUi -> R.string.agent_intent_alarm_date_requires_ui
+        TextKey.PhoneAutoRotateOn -> R.string.agent_phone_auto_rotate_on
+        TextKey.PhoneAutoRotateOff -> R.string.agent_phone_auto_rotate_off
         TextKey.IntentLaunchFailed -> R.string.agent_intent_launch_failed
         TextKey.IntentNotSupported -> R.string.agent_intent_not_supported
         TextKey.AccessibilityOff -> R.string.agent_accessibility_off

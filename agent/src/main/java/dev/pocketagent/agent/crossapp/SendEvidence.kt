@@ -342,6 +342,7 @@ object SendEvidence {
             ?: return DeliveryResult.Unknown
         // The app changed under the tap: nothing about the new screen says what happened to this send.
         if (pkg != ObservationFacts.foregroundPackage(before)) return DeliveryResult.Unknown
+        if (before.displayId != after.displayId || after.capturedAt < before.capturedAt) return DeliveryResult.Unknown
         if (approved != null) {
             // M08c: the proof is about *this* conversation, on both screens. A card bound to chat A whose tap
             // landed on same-named chat B shows no proof of delivery, whatever the new bubble says.
@@ -392,7 +393,7 @@ object SendEvidence {
         if (params is ActionParams.EditorAction) {
             val action = params.action.trim().lowercase()
             if (action in SEND_ACTIONS) return true
-            if (action != "enter") return false
+            if (action != "enter" && action != "search") return false
             val field = dev.pocketagent.engine.SensitivityRules.targetElement(request, observation) ?: return false
             // Enter in the recipient/search field commits navigation; Enter in a message composer may send.
             if (SmsEvidence.isSms(observation)) {
@@ -405,6 +406,8 @@ object SendEvidence {
         }
         // A tap resolves through the same fact reader the gate uses, so the guard and the risk classifier agree
         // about which element the press hits.
+        if (params !is ActionParams.Tap && params !is ActionParams.TapAt && params !is ActionParams.LongPress &&
+            params !is ActionParams.DoubleTap && params !is ActionParams.Swipe) return false
         val target = ObservationFacts.observedTarget(request, observation) ?: return false
         return isSendControlElement(target, observation)
     }
@@ -413,10 +416,10 @@ object SendEvidence {
         if (target.role == dev.pocketagent.contracts.ElementRole.EDIT_TEXT) return false
         if (SmsObservationEvidence.isRecipientChoice(target, observation)) return false
         val label = target.label
-        if (!label.isNullOrBlank()) {
+        if (!label.isNullOrBlank() && isSendText(label)) {
             // "Send to 555-1234" is Messages' recipient-suggestion row, not the send control. RiskLabels sees the
             // verb "Send" and would otherwise put an owner card on merely choosing who the conversation is with.
-            return isSendText(label)
+            return true
         }
         val clueTexts = listOfNotNull(
             target.hint?.takeIf { it.isNotBlank() },

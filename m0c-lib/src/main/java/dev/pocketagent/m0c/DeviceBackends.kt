@@ -386,13 +386,11 @@ private data class GesturePreparation(
  */
 private const val IME_ACTION_KEY_WAIT_MS = 600L
 
-/** After a focus tap Gboard can take seconds on a loaded emulator; measured 20261129-112300. */
-private const val IME_AFTER_FOCUS_WAIT_MS = 4_000L
-
 private data class KeyPreparation(
     val request: ActionRequest,
     val keyCode: Int,
     val displayId: Int,
+    val sensitive: Boolean = false,
 ) : AndroidPreparation() {
     override val description: String = "key:${request.actionId}"
 }
@@ -491,7 +489,7 @@ class DeviceInputBackend(private val initialService: M0cService) : InputBackend 
                 }
                 // OCR-only editors have no node: the point is the handle, and the clipboard paste is the injection.
                 is ActionParams.SetTextAt -> {
-                    if (!service.isPointOnScreen(params.x, params.y)) return failed("point_offscreen")
+                    if (!service.isPointOnScreen(params.x, params.y, request.target.displayId)) return failed("point_offscreen")
                     InputPreparationResult.Ready(OcrTextPreparation(request, params.x, params.y, params.text))
                 }
 
@@ -713,7 +711,7 @@ class DeviceInputBackend(private val initialService: M0cService) : InputBackend 
         while (SystemClock.uptimeMillis() <= deadline) {
             if (cancelled()) return failed("cancelled_before_commit")
             val bounds = service.boundsOf(node)
-            if (service.isOnScreen(bounds)) {
+            if (service.isOnScreen(bounds, request.target.displayId)) {
                 return InputPreparationResult.Ready(
                     GesturePreparation(
                         request = request,
@@ -743,7 +741,7 @@ class DeviceInputBackend(private val initialService: M0cService) : InputBackend 
         if (!service.settleBeforeCommit(cancelled)) return failed("cancelled_before_commit")
         val node = service.resolveNode(request.target) ?: return failed("node_missing")
         val bounds = service.boundsOf(node)
-        if (!service.isOnScreen(bounds)) return failed("long_press_target_offscreen")
+        if (!service.isOnScreen(bounds, request.target.displayId)) return failed("long_press_target_offscreen")
         return InputPreparationResult.Ready(
             GesturePreparation(request, sensitive = false, x = bounds.exactCenterX(), y = bounds.exactCenterY(), kind = "long_press"),
         )
@@ -756,7 +754,7 @@ class DeviceInputBackend(private val initialService: M0cService) : InputBackend 
         if (!service.settleBeforeCommit(cancelled)) return failed("cancelled_before_commit")
         val node = service.resolveNode(request.target) ?: return failed("node_missing")
         val bounds = service.boundsOf(node)
-        if (!service.isOnScreen(bounds)) return failed("double_tap_target_offscreen")
+        if (!service.isOnScreen(bounds, request.target.displayId)) return failed("double_tap_target_offscreen")
         return InputPreparationResult.Ready(
             GesturePreparation(request, sensitive = false, x = bounds.exactCenterX(), y = bounds.exactCenterY(), kind = "double_tap"),
         )
@@ -770,7 +768,7 @@ class DeviceInputBackend(private val initialService: M0cService) : InputBackend 
         cancelled: () -> Boolean,
     ): InputPreparationResult {
         if (!service.settleBeforeCommit(cancelled)) return failed("cancelled_before_commit")
-        if (!service.isPointOnScreen(x, y)) return failed("point_offscreen")
+        if (!service.isPointOnScreen(x, y, request.target.displayId)) return failed("point_offscreen")
         return InputPreparationResult.Ready(
             GesturePreparation(request, sensitive, x.toFloat(), y.toFloat(), "tap_xy"),
         )
@@ -880,8 +878,8 @@ class DeviceInputBackend(private val initialService: M0cService) : InputBackend 
         cancelled: () -> Boolean,
     ): InputPreparationResult {
         if (!service.settleBeforeCommit(cancelled)) return failed("cancelled_before_commit")
-        if (!service.isPointOnScreen(params.fromX, params.fromY)) return failed("point_offscreen")
-        if (!service.isPointOnScreen(params.toX, params.toY)) return failed("point_offscreen")
+        if (!service.isPointOnScreen(params.fromX, params.fromY, request.target.displayId)) return failed("point_offscreen")
+        if (!service.isPointOnScreen(params.toX, params.toY, request.target.displayId)) return failed("point_offscreen")
         return InputPreparationResult.Ready(
             SwipePreparation(
                 request = request,
@@ -921,9 +919,9 @@ class DeviceInputBackend(private val initialService: M0cService) : InputBackend 
         // that has. This is not an action — the gate already approved the field.
         runCatching { input.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_FOCUS) }
         fun imeKey(): InputPreparationResult? {
-            val key = service.findImeActionNode() ?: return null
+            val key = service.findImeActionNode(request.target.displayId) ?: return null
             val bounds = service.boundsOf(key)
-            if (!service.isOnScreen(bounds)) return null
+            if (!service.isOnScreen(bounds, request.target.displayId)) return null
             service.recorder.record(
                 "editor-action",
                 mapOf("actionId" to request.actionId, "via" to "ime-key"),
@@ -938,26 +936,13 @@ class DeviceInputBackend(private val initialService: M0cService) : InputBackend 
                 ),
             )
         }
-        var deadline = SystemClock.uptimeMillis() + IME_ACTION_KEY_WAIT_MS
+        val deadline = SystemClock.uptimeMillis() + IME_ACTION_KEY_WAIT_MS
         while (SystemClock.uptimeMillis() <= deadline) {
             if (cancelled()) return failed("cancelled_before_commit")
             imeKey()?.let { return it }
             Thread.sleep(100)
         }
-        // Focus alone does not raise the soft keyboard; a tap does (measured on Messages' recipient field:
-        // `mInputShown` became true only after the tap). The tap is on the element this action already names, so it
-        // is how the approved editor action is executed, not a second action.
-        val bounds = service.boundsOf(input)
-        if (service.isOnScreen(bounds)) {
-            service.dispatchGestureAt(bounds.exactCenterX(), bounds.exactCenterY(), request.target.displayId)
-            service.recorder.record("editor-focus", mapOf("actionId" to request.actionId))
-        }
-        deadline = SystemClock.uptimeMillis() + IME_AFTER_FOCUS_WAIT_MS
-        while (SystemClock.uptimeMillis() <= deadline) {
-            if (cancelled()) return failed("cancelled_before_commit")
-            imeKey()?.let { return it }
-            Thread.sleep(100)
-        }
+        // Preparation must not inject a focus tap before the send ledger has reserved the physical action.
         android.util.Log.i(
             M0cService.TAG,
             "editor-ime-missing actionId=${request.actionId} windows=" +
@@ -978,7 +963,7 @@ class DeviceInputBackend(private val initialService: M0cService) : InputBackend 
             "editor-action",
             mapOf("actionId" to request.actionId, "via" to "key", "keyCode" to code.toString()),
         )
-        return InputPreparationResult.Ready(KeyPreparation(request, code, request.target.displayId))
+        return InputPreparationResult.Ready(KeyPreparation(request, code, request.target.displayId, sensitive))
     }
 
     override fun commit(
@@ -1165,12 +1150,15 @@ class DeviceInputBackend(private val initialService: M0cService) : InputBackend 
      * No shell (no pairing, no lease) means the key is not sent: `NOT_DISPATCHED`, never a fallback to the main screen.
      */
     private fun commitKey(prep: KeyPreparation): InputCommit {
+        if (prep.request.params is ActionParams.EditorAction && service.resolveNode(prep.request.target)?.isFocused != true) {
+            return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "ime_target_changed"))
+        }
         val sent = if (prep.keyCode == android.view.KeyEvent.KEYCODE_BACK) {
             service.pressBack(prep.displayId)
         } else {
             service.pressKeyOnDisplay(prep.keyCode, prep.displayId)
         }
-        if (sent) service.recordPhysicalEvent(prep.request, "key", sensitive = false)
+        if (sent) service.recordPhysicalEvent(prep.request, "key", sensitive = prep.sensitive)
         return ImmediateCommit(
             if (sent) ActionResult(ActionStatus.COMPLETED, "key") else ActionResult(ActionStatus.NOT_DISPATCHED, "key_unavailable"),
         )
@@ -1191,7 +1179,7 @@ class DeviceInputBackend(private val initialService: M0cService) : InputBackend 
             node.packageName?.toString().orEmpty(), node.windowId, actualRef,
             service.roleOfNode(node), service.labelOfNode(node),
             enabled = node.isEnabled, clickable = node.isClickable,
-            onScreen = service.isOnScreen(bounds),
+            onScreen = service.isOnScreen(bounds, prep.request.target.displayId),
         )
         if (!SemanticClickPolicy.matches(expected, actual)) {
             return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "semantic_target_mismatch"))
@@ -1302,10 +1290,16 @@ class DeviceInputBackend(private val initialService: M0cService) : InputBackend 
      * text set writes into a node, so neither can miss by geometry.
      */
     private fun hitTestRefusal(prep: GesturePreparation): ActionResult? {
-        // The IME key is found and pressed through the IME's own window; its stored windowId is the
-        // editor's, so the tap legitimately lands in a window that is not the target's. It is not a
-        // coordinate guess about screen content and is excluded.
-        if (prep.kind == "ime-key") return null
+        val actionDisplay = prep.request.target.displayId
+        val imeWindowId = if (prep.kind == "ime-key") {
+            val input = service.resolveNode(prep.request.target)
+            val key = service.findImeActionNode(actionDisplay)
+            if (input?.isFocused != true || key == null ||
+                !service.boundsOf(key).contains(prep.x.toInt(), prep.y.toInt())) {
+                return ActionResult(ActionStatus.NOT_DISPATCHED, "ime_target_changed")
+            }
+            key.windowId
+        } else null
         // `windowId = 0` means "not filled in" (see `resolveNode`), so it is answered from the
         // element's own node. A named id is still compared strictly.
         val resolved = if (prep.request.target.windowId > 0) {
@@ -1315,15 +1309,15 @@ class DeviceInputBackend(private val initialService: M0cService) : InputBackend 
                 ?.takeIf { it > 0 }
         }
         // FIX3: hit-test against the display the action belongs to. The owner's screen is a different screen.
-        val actionDisplay = prep.request.target.displayId
         val windows = runCatching { service.captureOcclusionWindowsOn(actionDisplay) }.getOrNull()
             ?: return ActionResult(ActionStatus.NOT_DISPATCHED, dev.pocketagent.engine.HitTest.OFF_SCREEN)
         val verdict = dev.pocketagent.engine.HitTest.test(
             x = prep.x.toInt(),
             y = prep.y.toInt(),
-            targetWindowId = prep.request.target.windowId,
+            targetWindowId = imeWindowId ?: prep.request.target.windowId,
             windows = windows,
             resolvedTargetWindowId = resolved,
+            targetDisplayId = actionDisplay,
         )
         return when (verdict) {
             is dev.pocketagent.engine.HitTestResult.Clear -> null
@@ -1373,6 +1367,12 @@ class DeviceInputBackend(private val initialService: M0cService) : InputBackend 
      * the platform throws rather than opening anything.
      */
     private fun commitIntent(prep: IntentPreparation): InputCommit {
+        val alarm = prep.intent as? dev.pocketagent.sysintent.SystemIntent.SetAlarm
+        alarm?.let { dev.pocketagent.sysintent.SystemIntents.alarmDateRefusal(it, java.time.ZonedDateTime.now()) }
+            ?.let { refusal ->
+                recordIntent(prep, dev.pocketagent.sysintent.SystemIntentResult.Refused(refusal), prep.request.target.displayId)
+                return ImmediateCommit(notDispatched(refusal))
+            }
         // A clipboard write has no `startActivity` form: it is one platform call, and it is made here — after the
         // engine approved it, inside the commit, which is the only place an approved action may touch the phone.
         (prep.intent as? dev.pocketagent.sysintent.SystemIntent.WriteClipboard)?.let { copy ->
@@ -1499,6 +1499,14 @@ class DeviceInputBackend(private val initialService: M0cService) : InputBackend 
                 action = built.action.orEmpty(),
             )
             return ImmediateCommit(notDispatched(dev.pocketagent.sysintent.Refusal.NotSupported))
+        }
+        if (command.droppedText.isNotEmpty()) {
+            val code = if (prep.intent is dev.pocketagent.sysintent.SystemIntent.SetTimer) {
+                "timer_label_requires_ui"
+            } else {
+                "alarm_label_requires_ui"
+            }
+            return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, code))
         }
         val transport = runCatching { service.shell() }.getOrNull()
         if (transport == null) {

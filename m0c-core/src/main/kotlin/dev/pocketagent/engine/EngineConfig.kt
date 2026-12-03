@@ -96,7 +96,13 @@ data class FlowResult(
     val state: TaskState,
     val action: ActionResult,
     val approval: Approval? = null,
+    val sendBaseline: SendDispatchBaseline? = null,
 )
+
+/** The exact observation admitted at the physical-send boundary. Keep its private contents out of result logs. */
+class SendDispatchBaseline(val observation: dev.pocketagent.contracts.Observation) {
+    override fun toString(): String = "SendDispatchBaseline"
+}
 
 /** Result of rebuilding the engine state from the journal. */
 data class RecoveryOutcome(

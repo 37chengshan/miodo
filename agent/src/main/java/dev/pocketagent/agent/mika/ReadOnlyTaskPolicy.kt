@@ -31,13 +31,22 @@ internal object ReadOnlyTaskPolicy {
         Regex("""\b(open|go\s+to|navigate\s+to)\s+[A-Za-z0-9 _-]{0,20}(settings|page|menu)\b""", RegexOption.IGNORE_CASE),
     )
 
+    private val STATE_QUESTION_PREDICATE = Regex(
+        """是否(?:已经)?(?:打开|开启|关闭)|\b(?:on\s+or\s+off|enabled\s+or\s+disabled)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val ROTATION_ONLY = Regex(
+        """^(?:(?:请|帮我|麻烦|只|仅)\s*)*(?:(?:看看|看一下|查看|查询|检查|告诉我)\s*)?(?:(?:在)?(?:手机|系统)?设置(?:里|中)?(?:的)?\s*)?(?:屏幕)?自动旋转(?:屏幕|开关)?\s*(?:现在|当前|目前)?\s*(?:的?状态|是开还是关|开没开|开了吗|关了吗|是否(?:已经)?(?:打开|开启|关闭))?\s*(?:[，,。！？?!]\s*)*$""",
+    )
+
     private val WRITE_OR_ACTION_VERBS = Regex(
         """(把.{0,16}(打开|开启|关掉|关闭|关了|开了|设为|设置成|改成|修改为|调大|调小|调高|调低|调到|调成|切换)|帮我(打开|开启|关闭|关掉|关了|调大|调小|调到|设|发|回|删)|设为|设置成|改成|修改为|调大|调小|调高|调低|调到|调成|切换|开启|关闭|关掉|设一个|定一个|新建|创建|添加|删除|清除|卸载|发送|发消息|发一?条|发个|回复|购买|下单|支付|转账|如果.{0,14}(打开|开启|关闭|关掉|调)|若.{0,14}(打开|开启|关闭|关掉|调)|\b(turn\s+on|turn\s+off|enable|disable|set\s+to|change\s+to|switch\s+to|adjust|increase|decrease|toggle|send\s+|reply\s+|create\s+|delete\s+|add\s+|buy\s+)\b)""",
         RegexOption.IGNORE_CASE,
     )
 
     private val PURE_STATE_QUERY = Regex(
-        """((现在|当前|目前).{0,6}(是开还是关|开了吗|开没开|关了吗|是第几档|是什么档位|处于什么状态|是否开启|是否打开)|是开还是关|现在是第几档|\bis\s+.{1,32}\s+(on\s+or\s+off|enabled\s+or\s+disabled)\b|\bwhat\s+(level|step|size)\s+is\b)""",
+        """((现在|当前|目前).{0,6}(是开还是关|开了吗|开没开|关了吗|是第几档|是什么档位|处于什么状态)|是否(?:已经)?(?:开启|打开|关闭)|是开还是关|现在是第几档|\bis\s+.{1,32}\s+(on\s+or\s+off|enabled\s+or\s+disabled)\b|\bwhat\s+(level|step|size)\s+is\b)""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -68,11 +77,15 @@ internal object ReadOnlyTaskPolicy {
         for (pat in STRIP_PROTECTIVE_CLAUSES) {
             stripped = pat.replace(stripped, " ")
         }
-        if (WRITE_OR_ACTION_VERBS.containsMatchIn(stripped)) {
+        if (WRITE_OR_ACTION_VERBS.containsMatchIn(STATE_QUESTION_PREDICATE.replace(stripped, " "))) {
             return false
         }
         return hasExplicitReadOnly || PURE_STATE_QUERY.containsMatchIn(trimmed)
     }
+
+    /** A standalone status query can use the Android setting directly; mixed instructions still go to the loop. */
+    fun isAutoRotateOnly(goal: String): Boolean =
+        isReadOnlyInspection(goal) && ROTATION_ONLY.matches(EXPLICIT_READ_ONLY.replace(goal, "").trim())
 
     /**
      * Checks whether tapping [resolvedElement] / [target] (or pixel [tapPoint]) would mutate a switch, checkbox,
@@ -277,6 +290,7 @@ internal object ReadOnlyTaskPolicy {
         val stateSummary = listOfNotNull(
             slider.stateDescription?.takeIf { it.isNotBlank() },
             slider.value?.takeIf { it.isNotBlank() },
+            slider.discreteRange?.let { "level ${it.level} of ${it.levels}" },
         ).joinToString(", ").ifEmpty { "slider" }
         return Refusal(
             CODE_SLIDER_REFUSED,

@@ -324,6 +324,7 @@ class DisplayObservationBackend(
         }
         val imeWindows = service.captureInputMethodWindowsOn(displayId)
         val windows = appWindows + imeWindows
+        val imeKey = if (imeWindows.isEmpty()) null else service.captureImeKeyElement(displayId)
         val nextGeneration = ++generation
         contentVersion = service.currentContentVersion()
         val observation = Observation(
@@ -337,6 +338,7 @@ class DisplayObservationBackend(
             windows = windows,
             elements = elements,
             capabilities = emptyList(),
+            imeKey = imeKey,
         ).withoutBlockedApp()
         if (observation.displayProblem(displayId) != null) {
             stamp = null

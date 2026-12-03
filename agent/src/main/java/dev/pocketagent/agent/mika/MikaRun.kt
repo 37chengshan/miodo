@@ -267,6 +267,7 @@ internal class MikaRun(
          * Stop/observations keep the raw port.
          */
         val readNextAlarm: (() -> Long?)? = null,
+        val readAutoRotate: (() -> String?)? = null,
         /**
          * D6/C3: the host's gated task-display browser open — `Ok` only after the named package really has the URL
          * in front. Null keeps `phone_open_link` unadvertised; this is not `SystemIntent.OpenLink`, which routes to
@@ -646,6 +647,19 @@ internal class MikaRun(
         options.plan.forEachIndexed { i, _ ->
             publish(RunUiEvent.Step(options.runId, nextSeq(), startedAt, i, dev.pocketagent.agent.runui.StepUiState.Pending))
         }
+        if (!options.expectsSend && options.attachmentParts.isEmpty() &&
+            ReadOnlyTaskPolicy.isAutoRotateOnly(options.goal)
+        ) {
+            val answer = options.readAutoRotate?.invoke()
+            if (options.stopped()) {
+                finish(MikaTaskState.Cancelled, null, null, startedAt, port)
+                return
+            }
+            if (answer != null) {
+                finish(MikaTaskState.Succeeded(answer), answer, null, startedAt, port)
+                return
+            }
+        }
         // D6/C1: the model-facing port is the gated V-28 action plus the AlarmManager readback; the run's own port
         // stays raw for Stop and the observation guards. C4: the sandbox port comes from the session's options.
         val toolScreen: com.wangzan101.mika.core.uistate.ScreenPort = TimedScreenPort(
@@ -1021,7 +1035,7 @@ internal class MikaRun(
             }.orEmpty()
         } else ""
         val alarmHint = if (compact && ALARM_GOAL_CUES.any { it in options.goal.lowercase() }) {
-            "\n\nAlarm shortcut: Call phone_set_alarm once with the exact 24h hour/minute, label, and optional date (YYYY-MM-DD when a day like tomorrow/明天 is specified; never pass repeating days for a one-time alarm). Report the result directly ONLY when ok=true AND check=\"verified\". If ok=true with check!=\"verified\", do NOT call phone_set_alarm again — call phone_show_alarms once to verify time, date, and label on the list. If phone_set_alarm returns alarm_label_requires_ui or alarm_date_requires_ui, open the Clock app UI (and if stock Clock lacks a calendar date picker for >24h one-time alarms, do not save a wrong-day or repeating alarm; explain the limitation clearly)."
+            "\n\nAlarm shortcut: Call phone_set_alarm once with the exact 24h hour/minute, label, and optional date (YYYY-MM-DD). Never pass repeating days for a one-time alarm. Report success directly only when the requested fields are verified. If ok=true but the timestamp or label is unverified, call phone_show_alarms once and inspect the matching entry. Do not set the alarm again. If the tool refuses the date or label, use the Clock UI if it can represent the request; otherwise explain the limitation without saving a different alarm."
         } else ""
         val summaryGuidance = StructuredSummaryPrompt.forRun(
             hasWebSearch = options.webSearch != null,

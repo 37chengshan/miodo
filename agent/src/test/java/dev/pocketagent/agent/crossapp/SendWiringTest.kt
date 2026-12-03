@@ -172,6 +172,18 @@ class SendWiringTest {
     }
 
     @Test
+    fun aFailedReceiptWriteCannotAuthoriseRetry() {
+        val store = object : MemoryKeyValueStore() {
+            override fun putAll(values: Map<String, String>): Boolean = false
+        }
+        val result = SendSettlements.settle(
+            "run-1:send", chat(body = "你好"), chat(body = "你好"), SendLedger(store) { now },
+        )
+        assertEquals(DeliveryResult.Unknown, result.result)
+        assertFalse(result.mayRetry)
+    }
+
+    @Test
     fun mismatchAfterApprovalAsksAgainWithAReason() {
         val drafts = SendDraftBook()
         drafts.approve("run-1", "ap-1", 1L, chatPkg, "title", "妈妈", "你好")

@@ -134,6 +134,12 @@
     <string name="agent_intent_work_profile">能接手这个操作的应用在另一个用户资料里，那边的屏幕我看不到</string>
     <string name="agent_intent_not_approved">这一步还没得到你的确认，所以什么都没有发生</string>
     <string name="agent_intent_invalid_extras">时间或数字不对，我没有去设置它</string>
+    <string name="agent_intent_alarm_date">闹钟日期无效。</string>
+    <string name="agent_intent_alarm_date_with_days">请为闹钟选择一次性日期或每周重复的星期。</string>
+    <string name="agent_intent_alarm_time_in_past">这个闹钟时间已经过去了。</string>
+    <string name="agent_intent_alarm_date_requires_ui">快捷功能无法为这一天设置闹钟。可以查看时钟是否支持选择日期。</string>
+    <string name="agent_phone_auto_rotate_on">屏幕自动旋转已开启。</string>
+    <string name="agent_phone_auto_rotate_off">屏幕自动旋转已关闭。</string>
     <string name="agent_intent_launch_failed">手机接受了这个操作，但没能打开它</string>
     <string name="agent_intent_not_supported">这台手机不支持用这种方式完成这个操作</string>
     <string name="agent_accessibility_off">手机操作助手被关掉了，我看不到屏幕。去系统设置的无障碍里打开，或者让我替你打开（默认不会自己动）</string>

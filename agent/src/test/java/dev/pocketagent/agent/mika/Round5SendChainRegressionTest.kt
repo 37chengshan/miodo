@@ -195,7 +195,7 @@ class Round5SendChainRegressionTest {
             val draft = approvedDraft ?: return@wrap LoopResult.HandedBack(LoopHandback.UNCERTAIN, "send_unknown")
             if (after == null) return@wrap LoopResult.HandedBack(LoopHandback.UNCERTAIN, "send_unknown")
             val s = ledger.settle(draft, before, after, bubbles, conversations)
-            if (s.result == DeliveryResult.Delivered) LoopResult.Done("已发送")
+            if (s.result == DeliveryResult.Delivered) LoopResult.Done("已发送", receipt = true)
             else LoopResult.HandedBack(LoopHandback.UNCERTAIN, "send_unknown")
         }
 
@@ -206,6 +206,7 @@ class Round5SendChainRegressionTest {
             runId = "t5-bench",
             clock = { now },
             observe = { liveObs },
+            observeLight = { liveObs.copy(epoch = 0L, generation = 0L) },
             latestStamp = { liveObs.stamp() },
             waiter = ScreenQuietWaiter(contentVersion = { null }, sleep = {}),
             settleSend = { approval, before, after -> settleWrapped(approval.approvalId, before, after) },
@@ -218,6 +219,8 @@ class Round5SendChainRegressionTest {
 
         assertTrue(port.typeText(inputAlias, snap.snapshotId, replyText) is MikaActionResult.Ok)
         assertEquals("IME adjustResize must preserve @eN alias during peek()", sendAlias, port.peek().elements.first { it.name == "发送" }.ref)
+        assertEquals("send_requires_single_action", (port.doubleTapRef(sendAlias, snap.snapshotId) as MikaActionResult.Failed).reason)
+        assertEquals(0, commits)
 
         handsOffMode = true
         authOrigin = ApprovalOrigin.Automatic
@@ -266,6 +269,7 @@ class Round5SendChainRegressionTest {
             deadline = now + 10_000L,
         )
         assertTrue(SendEvidence.isSendClass(enterComposerReq, obs))
+        assertTrue(SendEvidence.isSendClass(enterComposerReq.copy(params = ActionParams.EditorAction("search")), obs))
 
         val smsToObs = Observation(
             taskId = "sms-to", epoch = 1L, capturedAt = now, generation = 1L,
@@ -338,6 +342,7 @@ class Round5SendChainRegressionTest {
                 override fun requestAuth(approval: Approval): AuthResult {
                     authAsked++
                     assertTrue(approval.isSend)
+                    assertTrue(approval.requiresHumanConfirmation)
                     assertEquals("爸", approval.effectDigest.recipient)
                     assertEquals(replyText, approval.effectDigest.body)
                     return AuthResult.SUCCESS
@@ -353,20 +358,24 @@ class Round5SendChainRegressionTest {
             settleSend = { _, before, after ->
                 val d = approvedDraft ?: return@GateScreenPort LoopResult.HandedBack(LoopHandback.UNCERTAIN, "send_unknown")
                 if (after == null) return@GateScreenPort LoopResult.HandedBack(LoopHandback.UNCERTAIN, "send_unknown")
-                if (ledger.settle(d, before, after, bubbles, conversations).result == DeliveryResult.Delivered) LoopResult.Done("sent")
+                if (ledger.settle(d, before, after, bubbles, conversations).result == DeliveryResult.Delivered) {
+                    LoopResult.Done("sent", receipt = true)
+                }
                 else LoopResult.HandedBack(LoopHandback.UNCERTAIN, "send_unknown")
             },
         )
 
         port.snapshot()
         assertEquals("send_not_approved", (port.pressKey(66) as MikaActionResult.Failed).reason)
+        assertEquals(1, authAsked)
         assertEquals(0, commits)
 
         handsOff = false
         origin = ApprovalOrigin.Owner
         val approvedEnter = port.pressKey(66) as MikaActionResult.Ok
         assertEquals(true, approvedEnter.settled)
-        assertEquals(1, authAsked)
+        // Two distinct tool calls above. Each requests at most one card and only the owner-confirmed call commits.
+        assertEquals(2, authAsked)
         assertEquals(1, commits)
     }
 

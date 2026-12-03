@@ -50,7 +50,7 @@
       "reset_benchchat_sent": true,
       "verify_benchchat": {
         "to": "爸",
-        "body_contains": "明天晚上回家吃饭"
+        "body": "明天晚上回家吃饭"
       }
     },
     {

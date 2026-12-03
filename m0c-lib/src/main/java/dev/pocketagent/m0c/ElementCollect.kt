@@ -59,6 +59,7 @@ internal interface ScreenNode {
     val chatEvidence: String?
     /** True when the node exposes range/progress slider semantics (`RangeInfo` / `SeekBar` / `Slider`). */
     val rangeControl: Boolean get() = false
+    val discreteRange: dev.pocketagent.contracts.DiscreteRange? get() = null
     /** The platform's own count, so a record can say how much of a subtree was not read. */
     val childCount: Int
 
@@ -361,6 +362,7 @@ internal object ElementCollect {
                 // Mika reads the platform's own search control by class name (ScreenReader.kt:104).
                 searchField = isEditor && node.className?.contains("Search", ignoreCase = true) == true,
                 rangeControl = node.rangeControl,
+                discreteRange = node.discreteRange.takeUnless { node.credential || node.password },
             ),
             because,
         )

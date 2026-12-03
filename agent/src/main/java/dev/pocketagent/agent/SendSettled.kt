@@ -32,14 +32,19 @@ class SendSettled {
         { key, before, after ->
             attempted = true
             settle(key, before, after).also {
-                if (it is LoopResult.HandedBack) {
+                if (it is LoopResult.HandedBack && it.detail != "send_not_sent") {
                     failedSettlement = it
-                } else if (it is LoopResult.Done) {
+                } else if (it is LoopResult.HandedBack) {
+                    settled = false
+                    lastAttemptFailure = it
+                } else if (it is LoopResult.Done && it.receipt) {
                     // A genuine post-approval settled delivery clears any earlier pre-dispatch refusal/expiry,
                     // while `failedSettlement` stays sticky if a previous dispatched send ended UNKNOWN.
                     lastAttemptFailure = null
+                    settled = true
+                } else {
+                    settled = false
                 }
-                settled = true
             }
         }
 
@@ -49,6 +54,7 @@ class SendSettled {
      */
     fun noteUnsettledAttempt(reason: String?) {
         attempted = true
+        settled = false
         val code = reason?.trim()?.takeIf { it.isNotEmpty() } ?: UNCONFIRMED
         lastAttemptFailure = when (code) {
             "auth_cancel" -> LoopResult.HandedBack(LoopHandback.DECLINED, code)
@@ -90,7 +96,7 @@ class SendSettled {
  */
 object SendIntentDetector {
     private val DO_NOT_SEND = Regex(
-        """(不要发(送)?|别发(送)?|先不发(送)?|先别发(送)?|不点发送|不要点发送|别点发送|只输入|仅输入|只填|草稿|do\s+not\s+send|don['’]?t\s+send|without\s+sending|draft\s+only)""",
+        """((?:不要|别|先不|先别|不用|无需|不必)(?:点(?:击)?)?(?:发(?:送)?|回复)|不点发送|只输入|仅输入|只填|(?:只|仅)(?:写|起草|保存)?(?:一份|个)?草稿|do\s+not\s+(send|reply)|don['’]?t\s+(send|reply)|without\s+sending|draft\s+only)""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -100,7 +106,7 @@ object SendIntentDetector {
     )
 
     private val EXPLICIT_REPLY_CLAUSE = Regex(
-        """(并(回复|回他|回她|发消息)|然后(回复|发消息)|回(他|她|对方|一句)|回复.{0,8}(说|：|:))""",
+        """((?:并(?:且)?|然后|替我|帮我)(?:回复|回他|回她|发送|发消息)|回(他|她|对方|一句)|回复.{0,8}(说|：|:))""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -128,24 +134,26 @@ object SendIntentDetector {
         Regex("""已(经)?向.{1,10}发送.{0,6}(消息|微信|短信|信息)"""),
         Regex("""\b(message|sms|text)\s+(has\s+been\s+|was\s+|is\s+)?sent\b""", RegexOption.IGNORE_CASE),
         Regex("""\bsent\s+(the\s+|your\s+)?(message|sms|text)\s+to\b""", RegexOption.IGNORE_CASE),
+        Regex("""^(?:已(?:经)?(?:成功)?发送|发送成功|sent(?:\s+successfully)?)[！!。.]?$""", RegexOption.IGNORE_CASE),
     )
 
+    private val QUOTED_TEXT = Regex("""“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*" """.trimEnd())
+
     fun expectsMessageSend(goal: String, planSendsMessage: Boolean = false): Boolean {
-        if (planSendsMessage) return true
-        val trimmed = goal.trim()
-        if (trimmed.isEmpty()) return false
+        val trimmed = QUOTED_TEXT.replace(goal, " ").trim()
         if (DO_NOT_SEND.containsMatchIn(trimmed)) return false
-        if (READ_ONLY_MESSAGE_QUERY.containsMatchIn(trimmed) && !EXPLICIT_REPLY_CLAUSE.containsMatchIn(trimmed)) {
-            return false
-        }
+        if (planSendsMessage) return true
+        if (trimmed.isEmpty()) return false
+        if (EXPLICIT_REPLY_CLAUSE.containsMatchIn(trimmed)) return true
+        if (READ_ONLY_MESSAGE_QUERY.containsMatchIn(trimmed)) return false
         return OUTBOUND_SEND_ZH.any { it.containsMatchIn(trimmed) } ||
             OUTBOUND_SEND_EN.any { it.containsMatchIn(trimmed) }
     }
 
     fun claimsMessageSent(answer: String): Boolean {
-        val trimmed = answer.trim()
-        if (trimmed.isEmpty()) return false
-        if (NEGATED_SENT_CLAIM.containsMatchIn(trimmed)) return false
-        return POSITIVE_SENT_CLAIM.any { it.containsMatchIn(trimmed) }
+        return QUOTED_TEXT.replace(answer, " ").split('。', '！', '？', '；', '!', '?', '\n', ';').any { part ->
+            val clause = part.trim()
+            !NEGATED_SENT_CLAIM.containsMatchIn(clause) && POSITIVE_SENT_CLAIM.any { it.containsMatchIn(clause) }
+        }
     }
 }

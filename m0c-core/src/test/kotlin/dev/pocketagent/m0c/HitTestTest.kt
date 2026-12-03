@@ -20,6 +20,24 @@ class HitTestTest {
 
     private val screen = 1080
 
+    @Test
+    fun aVirtualImeKeyUsesItsOwnWindowAndStillRespectsOcclusion() {
+        val display = 7
+        val ime = OcclusionWindow.fromPlatform(
+            windowId = 21, platformType = 2, layer = 4,
+            bounds = dev.pocketagent.contracts.Bounds(0, 1500, 1080, 2400),
+            rootPkg = "com.example.ime", displayId = display,
+        )!!
+        val mainOverlay = window(30, layer = 99, type = WindowType.SYSTEM)
+        val virtualOverlay = mainOverlay.copy(displayId = display)
+        assertEquals(HitTestResult.Clear, HitTest.test(
+            800, 1800, ime.windowId, listOf(ime, mainOverlay), targetDisplayId = display,
+        ))
+        assertEquals(virtualOverlay.windowId, (HitTest.test(
+            800, 1800, ime.windowId, listOf(ime, virtualOverlay), targetDisplayId = display,
+        ) as HitTestResult.Occluded).windowId)
+    }
+
     private fun window(
         id: Int,
         layer: Int,

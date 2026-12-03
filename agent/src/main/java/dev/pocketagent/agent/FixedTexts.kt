@@ -109,6 +109,12 @@ object FixedTexts : Texts {
             "The app that could take this is in another profile, and I can't see that profile's screens."
         TextKey.IntentNotApproved -> "You haven't approved this step, so nothing was done."
         TextKey.IntentInvalidExtras -> "The time or numbers don't make sense, so I didn't set it."
+        TextKey.IntentAlarmDate -> "The alarm date is invalid."
+        TextKey.IntentAlarmDateWithDays -> "Choose either a one-time date or repeating weekdays for the alarm."
+        TextKey.IntentAlarmTimeInPast -> "That alarm time has already passed."
+        TextKey.IntentAlarmDateRequiresUi -> "The shortcut cannot set an alarm for that date. Check the Clock app for a date picker."
+        TextKey.PhoneAutoRotateOn -> "Screen auto-rotate is on."
+        TextKey.PhoneAutoRotateOff -> "Screen auto-rotate is off."
         TextKey.IntentLaunchFailed -> "The phone took the request but couldn't open it."
         TextKey.IntentNotSupported -> "This phone can't do that kind of action this way."
         TextKey.AccessibilityOff ->

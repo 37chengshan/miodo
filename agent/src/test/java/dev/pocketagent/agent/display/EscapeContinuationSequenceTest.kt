@@ -94,7 +94,7 @@ class EscapeContinuationSequenceTest {
         // ③/④: the same SendSettled object goes in, so "already sent" and "outcome unknown" keep their meaning.
         val settled = SendSettled()
         // The wrapper only raises a flag; the observation is never inspected, so the simplest one will do.
-        settled.wrap { _, _, _ -> LoopResult.Done("sent") }("key", settledObservation(), null)
+        settled.wrap { _, _, _ -> LoopResult.Done("sent", receipt = true) }("key", settledObservation(), null)
 
         val fake = FakeDevice()
         runBlocking { fake.continuation.run(RunContinuation(alreadySent = true), settled) }

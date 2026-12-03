@@ -213,7 +213,14 @@ class ApprovalEngine(
             unknownAsSafe = mutations.unknownSemanticsAsSafe,
             anyHitLabelMakesSafe = mutations.anyHitLabelMakesSafe,
         )
-        if (retryingTap && (reason != SensitivityReason.NONE || !matchesTapRetryTarget(request, candidateTarget))) {
+        val sendBoundRequest = candidateTarget?.let { bindToObserved(request, it) }
+        val guardSaysSend = sendBoundRequest != null && config.sendGuard !== SendGuard.NONE &&
+            config.sendGuard.isSend(sendBoundRequest, observation)
+        if (guardSaysSend && (request.params == ActionParams.DoubleTap || request.params is ActionParams.Swipe)) {
+            return reject(request.actionId, "send_requires_single_action", approval = null)
+        }
+        if (retryingTap && (reason != SensitivityReason.NONE || guardSaysSend ||
+                !matchesTapRetryTarget(request, candidateTarget))) {
             return reject(request.actionId, "target_identity_changed", approval = null)
         }
         // A credential field is refused outright, before any approval exists to be granted.
@@ -222,7 +229,7 @@ class ApprovalEngine(
         if (reason == SensitivityReason.SENSITIVE_FIELD) {
             return reject(request.actionId, "sensitive_field", approval = null)
         }
-        if (reason == SensitivityReason.NONE) {
+        if (reason == SensitivityReason.NONE && !guardSaysSend) {
             return dispatchWithoutApproval(request, observation, retryingTap)
         }
 
@@ -238,9 +245,8 @@ class ApprovalEngine(
 
         val observedTarget = candidateTarget
             ?: return handoff(request.actionId, "target_unobservable", approval = null)
-        val sendBoundRequest = bindToObserved(request, observedTarget)
-        val sendEffect = ObservationFacts.effectFor(sendBoundRequest, observation, config.recipientRef)
-        val guardSaysSend = config.sendGuard !== SendGuard.NONE && config.sendGuard.isSend(sendBoundRequest, observation)
+        val bound = requireNotNull(sendBoundRequest)
+        val sendEffect = ObservationFacts.effectFor(bound, observation, config.recipientRef)
         if (sendEffect == null && guardSaysSend) {
             return handoff(request.actionId, "effect_unobservable", approval = null)
         }
@@ -249,7 +255,7 @@ class ApprovalEngine(
                 sendEffect,
                 ApprovalContract.Send,
                 config.sendGuard === SendGuard.NONE || guardSaysSend,
-                sendBoundRequest,
+                bound,
             )
         } else {
             if (ObservationFacts.isTargetWindowOccluded(
@@ -864,13 +870,14 @@ class ApprovalEngine(
                 before = outcome.validationObservation ?: observation,
                 baselineBubbles = baselineBubbles,
                 inputResult = outcome.result,
-            )
+            ).copy(sendBaseline = outcome.validationObservation?.takeIf { approval.isSend }?.let(::SendDispatchBaseline))
 
             ActionStatus.UNKNOWN -> {
                 journal.record(taskId, actionId, Stage.UNKNOWN, mapOf("reason" to "input_uncertain"))
                 journal.record(taskId, actionId, Stage.REPORTED)
                 state = if (stopController.isStopped()) TaskState.UNKNOWN else TaskState.NEEDS_OWNER
-                FlowResult(state, outcome.result, approval)
+                FlowResult(state, outcome.result, approval,
+                    outcome.validationObservation?.takeIf { approval.isSend }?.let(::SendDispatchBaseline))
             }
 
             // Unreachable by construction: `dispatch` reports `dispatched = false` exactly when the

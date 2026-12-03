@@ -296,8 +296,8 @@ object SendSettlements {
         // cannot settle an action id that a retry minted afresh.
         if (approved != null) return ledger.settle(approved, before, after, bubbles, conversations)
         val result = SendEvidence.classifyPostSend(before, after, approved, bubbles, conversations)
-        ledger.record(key, result, approved)
-        return SendSettlement(result, SendEvidence.outcomeKey(result), ledger.mayRetry(key))
+        val durable = if (ledger.record(key, result, approved)) result else DeliveryResult.Unknown
+        return SendSettlement(durable, SendEvidence.outcomeKey(durable), durable == DeliveryResult.NotSent)
     }
 }
 

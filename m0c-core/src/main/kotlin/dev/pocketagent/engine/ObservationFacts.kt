@@ -31,7 +31,7 @@ object ObservationFacts {
     fun screenSignature(observation: dev.pocketagent.contracts.Observation): String {
         val window = foregroundWindow(observation)
         val parts = observation.elements.filter { it.visible }.joinToString("\u0001") { el ->
-            "${el.role}:${el.label}:${el.checked}:${el.selected}:${el.enabled}:${el.focused}:${el.stateDescription}"
+            "${el.role}:${el.label}:${el.checked}:${el.selected}:${el.enabled}:${el.focused}:${el.stateDescription}:${el.discreteRange?.current}"
         }
         return "${window?.pkg}/${window?.windowId}/${observation.blockedApp}/$parts"
     }
@@ -107,6 +107,8 @@ object ObservationFacts {
     )
     private val HEADER_CLOCK = Regex("^\\d{1,2}:\\d{2}$")
     private val HEADER_UNREAD = Regex("^[(（\\[]\\s*\\d+\\s*[)）\\]]\\s*")
+    private val HEADER_NAV_LABELS = setOf("返回", "向上导航", "更多", "聊天信息", "back", "navigate up", "more options")
+    private val HEADER_NAV_IDS = setOf("back", "back_button", "up", "toolbar_back", "navigate_up", "more", "menu")
 
     /**
      * Unambiguous top-band conversation header candidates when a visible message composer is on screen.
@@ -118,7 +120,9 @@ object ObservationFacts {
     fun topBandTitleCandidates(observation: Observation, pkg: String): List<Element> {
         val composer = inputElement(observation, pkg) ?: return emptyList()
         if (composer.searchField) return emptyList()
-        val visible = observation.elements.filter { it.pkg == pkg && it.visible && !it.sensitive }
+        val visible = observation.elements.filter {
+            it.pkg == pkg && it.windowId == composer.windowId && it.visible && !it.sensitive
+        }
         if (visible.isEmpty()) return emptyList()
         val top = visible.minOf { it.bounds.top }
         val bottom = visible.maxOf { it.bounds.bottom }
@@ -145,12 +149,14 @@ object ObservationFacts {
             val h = el.bounds.bottom - el.bounds.top
             el.actionable &&
                 el.role != ElementRole.EDIT_TEXT &&
+                (el.label?.trim()?.lowercase() in HEADER_NAV_LABELS ||
+                    el.ref.substringAfter(":id/", "").lowercase() in HEADER_NAV_IDS) &&
                 h > 0 &&
                 h <= height / 3 &&
                 el.bounds.top <= navMaxTop &&
                 (el.bounds.left <= left + width / 4 || el.bounds.right >= right - width / 4)
         }
-        val headerMaxTop = navButtons.maxOfOrNull { it.bounds.bottom }?.let { minOf(band, it - 1) } ?: band
+        val toolbarBottom = navButtons.maxOfOrNull { it.bounds.bottom }
         return visible.filter { el ->
             val clean = el.label.orEmpty().replace(HEADER_UNREAD, "").trim()
             val insideBodyScroller = bodyScrollers.any { scroller ->
@@ -164,9 +170,10 @@ object ObservationFacts {
                 true
             }
             el.role == ElementRole.TEXT &&
-                !el.actionable &&
+                (!el.actionable || toolbarBottom != null) &&
                 !insideBodyScroller &&
-                el.bounds.top <= headerMaxTop &&
+                el.bounds.top <= band &&
+                (toolbarBottom == null || el.bounds.bottom <= toolbarBottom) &&
                 geometryOk &&
                 clean.isNotEmpty() &&
                 clean !in HEADER_CHROME &&
@@ -174,42 +181,35 @@ object ObservationFacts {
         }.sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
     }
 
-    fun recipient(observation: Observation, pkg: String, recipientRef: String?): String? {
-        if (recipientRef.isNullOrBlank()) return null
-        observation.elements.firstOrNull {
-            it.pkg == pkg &&
-                it.ref == recipientRef &&
-                it.visible &&
-                it.role == ElementRole.TEXT &&
-                !it.sensitive
-        }?.label?.let { return it }
-        if ((recipientRef == "ocr:title" || recipientRef == "$pkg:id/title") &&
-            pkg != "dev.pocketagent.m0target" &&
-            !pkg.startsWith("dev.pocketagent.appui")
-        ) {
-            return topBandTitleCandidates(observation, pkg).singleOrNull()?.label
-        }
-        return null
-    }
+    fun recipient(observation: Observation, pkg: String, recipientRef: String?): String? =
+        recipientElement(observation, pkg, recipientRef)?.label
 
     /**
      * The ref that [recipient] resolved for [recipientRef], for a caller that must bind the approved send to the
      * exact node it read (the bench-chat and WeChat node-tree paths use this instead of a title string alone).
      */
-    fun resolvedRecipientRef(observation: Observation, pkg: String, recipientRef: String?): String? {
+    fun resolvedRecipientRef(observation: Observation, pkg: String, recipientRef: String?): String? =
+        recipientElement(observation, pkg, recipientRef)?.ref
+
+    private fun recipientElement(observation: Observation, pkg: String, recipientRef: String?): Element? {
         if (recipientRef.isNullOrBlank()) return null
-        observation.elements.firstOrNull {
+        val front = foregroundWindow(observation)
+        if (front != null && front.pkg != pkg) return null
+        val exact = observation.elements.filter {
             it.pkg == pkg &&
+                (front == null || front.windowId <= 0 || front.windowId == it.windowId) &&
                 it.ref == recipientRef &&
                 it.visible &&
                 it.role == ElementRole.TEXT &&
-                !it.sensitive
-        }?.ref?.let { return it }
+                !it.sensitive &&
+                !it.label.isNullOrBlank()
+        }
+        if (exact.isNotEmpty()) return exact.singleOrNull()
         if ((recipientRef == "ocr:title" || recipientRef == "$pkg:id/title") &&
             pkg != "dev.pocketagent.m0target" &&
             !pkg.startsWith("dev.pocketagent.appui")
         ) {
-            return topBandTitleCandidates(observation, pkg).singleOrNull()?.ref
+            return topBandTitleCandidates(observation, pkg).singleOrNull()
         }
         return null
     }
@@ -218,14 +218,18 @@ object ObservationFacts {
         inputElement(observation, pkg)?.value
 
     fun inputElement(observation: Observation, pkg: String): Element? {
-        observation.ocrInput?.takeIf { it.pkg == pkg && it.visible }?.let { return it }
+        val front = foregroundWindow(observation)
+        if (front != null && front.pkg != pkg) return null
+        fun usable(it: Element) = it.pkg == pkg && (front == null || front.windowId <= 0 || front.windowId == it.windowId) &&
+            it.visible && !it.searchField && !it.sensitive && !it.sensitiveField
+        observation.ocrInput?.takeIf(::usable)?.let { return it }
         val editors = observation.elements.filter {
-            it.pkg == pkg && it.role == ElementRole.EDIT_TEXT && it.visible
+            it.role == ElementRole.EDIT_TEXT && usable(it)
         }
-        if (editors.isEmpty()) return null
-        return editors.firstOrNull { it.ref == "$pkg:id/input" }
-            ?: editors.filterNot { it.searchField }.maxByOrNull { it.bounds.bottom }
-            ?: editors.first()
+        val known = editors.filter { it.ref == "$pkg:id/input" }
+        if (known.isNotEmpty()) return known.singleOrNull()
+        val lowest = editors.maxOfOrNull { it.bounds.bottom } ?: return null
+        return editors.singleOrNull { it.bounds.bottom == lowest }
     }
 
     fun effect(observation: Observation, pkg: String, recipientRef: String?): EffectDigest? {

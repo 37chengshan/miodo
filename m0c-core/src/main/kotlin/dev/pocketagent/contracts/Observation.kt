@@ -131,7 +131,22 @@ data class Element(
      * before physical dispatch without guessing from localized labels alone.
      */
     val rangeControl: Boolean = false,
+    val discreteRange: DiscreteRange? = null,
 )
+
+/** Integral steps exposed by a platform slider. Continuous/percentage ranges do not establish ordinal levels. */
+data class DiscreteRange(val min: Int, val max: Int, val current: Int) {
+    val level: Long get() = current.toLong() - min + 1L
+    val levels: Long get() = max.toLong() - min + 1L
+
+    companion object {
+        fun fromPlatform(min: Float, max: Float, current: Float): DiscreteRange? {
+            if (max <= min || current !in min..max) return null
+            if (listOf(min, max, current).any { !it.isFinite() || it.toInt().toDouble() != it.toDouble() }) return null
+            return DiscreteRange(min.toInt(), max.toInt(), current.toInt())
+        }
+    }
+}
 
 /** Kind of window an [Observation] can see. */
 enum class WindowType {

@@ -116,9 +116,11 @@ class ObservationFactsAndSystemIntentRound5Test {
                 Element("com.tencent.mm:id/up", ElementRole.BUTTON, label = "返回", pkg = pkg, windowId = 31, bounds = Bounds(16, 96, 120, 220), actionable = true),
                 Element("com.tencent.mm:id/t1", ElementRole.TEXT, label = "爸", pkg = pkg, windowId = 31, bounds = Bounds(220, 108, 860, 168)),
                 Element("com.tencent.mm:id/t2", ElementRole.TEXT, label = "家庭群", pkg = pkg, windowId = 31, bounds = Bounds(220, 170, 860, 214)),
+                Element("path:31:2.0", ElementRole.EDIT_TEXT, pkg = pkg, windowId = 31, bounds = Bounds(40, 2150, 900, 2250)),
             ),
         )
         assertNull(ObservationFacts.recipient(dualHeader, pkg, "ocr:title"))
+        assertEquals(2, ObservationFacts.topBandTitleCandidates(dualHeader, pkg).size)
 
         // Top search-bar page must not mistake a search header text for a chat recipient, and body() must pick the
         // bottom composer rather than a top search field when both exist.
@@ -135,6 +137,7 @@ class ObservationFactsAndSystemIntentRound5Test {
             ),
         )
         assertNull(ObservationFacts.recipient(searchScreen, "com.example.chat", "com.example.chat:id/title"))
+        assertNull(ObservationFacts.body(searchScreen, "com.example.chat"))
     }
 
     @Test
@@ -148,13 +151,13 @@ class ObservationFactsAndSystemIntentRound5Test {
             "alarm_date",
             SystemIntents.invalid(
                 SystemIntent.SetAlarm(hour = 8, minute = 30, targetDate = "2026/12/04"),
-            ),
+            )?.wire,
         )
         assertEquals(
             "alarm_date_with_days",
             SystemIntents.invalid(
                 SystemIntent.SetAlarm(hour = 8, minute = 30, days = listOf(2), targetDate = "2026-12-04"),
-            ),
+            )?.wire,
         )
 
         val cmd = IntentCommand.forDisplay(
@@ -165,5 +168,27 @@ class ObservationFactsAndSystemIntentRound5Test {
         assertNotNull(cmd)
         assertEquals(listOf("label"), cmd!!.droppedText)
         assertFalse(cmd!!.command.contains("早会") || cmd.command.contains("rm"), "shell command must never splice user/model label text")
+    }
+
+    @Test
+    fun explicitAlarmDateIsRecheckedAgainstLocalTimeAtDispatch() {
+        val alarm = SystemIntent.SetAlarm(hour = 8, minute = 30, targetDate = "2026-12-04")
+        val evening = java.time.ZonedDateTime.parse("2026-12-03T17:00:00+08:00[Asia/Shanghai]")
+        assertNull(SystemIntents.alarmDateRefusal(alarm, evening))
+        assertEquals("alarm_date_requires_ui", SystemIntents.alarmDateRefusal(alarm, evening.minusHours(12))?.wire)
+        assertEquals("alarm_time_in_past", SystemIntents.alarmDateRefusal(alarm, evening.plusHours(16))?.wire)
+        val dst = java.time.ZonedDateTime.parse("2026-03-07T22:00:00-05:00[America/New_York]")
+        assertEquals("alarm_date_requires_ui", SystemIntents.alarmDateRefusal(
+            alarm.copy(hour = 2, targetDate = "2026-03-08"), dst,
+        )?.wire)
+    }
+
+    @Test
+    fun integralSliderExposesOneBasedLevelAndRejectsFractionalValues() {
+        val range = dev.pocketagent.contracts.DiscreteRange.fromPlatform(2f, 6f, 4f)!!
+        assertEquals(3L, range.level)
+        assertEquals(5L, range.levels)
+        assertNull(dev.pocketagent.contracts.DiscreteRange.fromPlatform(0f, 1f, 0.45f))
+        assertNull(dev.pocketagent.contracts.DiscreteRange.fromPlatform(0f, 10f, 11f))
     }
 }

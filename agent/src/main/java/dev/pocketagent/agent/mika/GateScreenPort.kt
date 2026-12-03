@@ -144,7 +144,7 @@ internal class GateScreenPort(
     )
 
     /** One read the model may act on: its id, its frame, and the exact host elements behind its aliases. */
-    private class Issued(
+    private data class Issued(
         val id: String,
         val generation: Long,
         /** Every element the screen showed, in observation order (what a point is hit-tested against). */
@@ -342,8 +342,7 @@ internal class GateScreenPort(
         if (obs.channel == OcrObservation.CHANNEL) {
             DisplayPlanningView.logger(
                 "mika-ocr display=$displayId elements=${obs.elements.size} " +
-                    "title=${obs.elements.firstOrNull { it.ref == "ocr:title" }?.label ?: "none"} " +
-                    "input=${obs.ocrInput?.label ?: "none"}",
+                    "titlePresent=${obs.elements.any { it.ref == "ocr:title" }} inputPresent=${obs.ocrInput != null}",
             )
         }
         val read = issue(obs)
@@ -587,12 +586,19 @@ internal class GateScreenPort(
         val liveHit = clickableTargetAt(liveRead, x, y)
         if (liveHit != null && (
                 liveHit.pkg != hit.pkg ||
+                    liveHit.windowId != hit.windowId ||
                     liveHit.ref != hit.ref ||
                     liveHit.role != hit.role ||
                     liveHit.label != hit.label
                 )
         ) {
             return refused("target_identity_changed", read.id)
+        }
+        if (readOnlyTask) {
+            if (liveHit == null) return refused("snapshot_stale", read.id)
+            ReadOnlyTaskPolicy.tapRefusal(liveRead.elements, liveHit, liveHit, x to y)?.let { blocked ->
+                return refuseWithHint(null, "tap", blocked.code, blocked.hint, read.id)
+            }
         }
         val beforeSig = ObservationFacts.screenSignature(beforeObs)
         // Submitted as an element tap: the gate judges a named element, which is the thing the point landed on.
@@ -780,17 +786,19 @@ internal class GateScreenPort(
             if (clickableTargetAt(liveRead, x, y) != null) return refused("snapshot_stale", read.id)
             return refused("point_not_addressable", read.id)
         }
+        val liveHit = clickableTargetAt(liveRead, x, y) ?: return refused("snapshot_stale", read.id)
+        if (!sameAliasTarget(hit, liveHit)) return refused("target_identity_changed", read.id)
         if (readOnlyTask) {
             ReadOnlyTaskPolicy.tapRefusal(
-                allElements = read.elements,
-                resolvedElement = hit,
-                target = hit,
+                allElements = liveRead.elements,
+                resolvedElement = liveHit,
+                target = liveHit,
                 tapPoint = x to y,
             )?.let { blocked ->
                 return refuseWithHint(null, "double_tap", blocked.code, blocked.hint, read.id)
             }
         }
-        return submit(hit, null, "double_tap", ActionParams.DoubleTap, read)
+        return submit(liveHit, null, "double_tap", ActionParams.DoubleTap, read)
     }
 
     override suspend fun typeAt(x: Int, y: Int, text: String): ActionResult {
@@ -984,7 +992,7 @@ internal class GateScreenPort(
      */
     override suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): ActionResult {
         if (readOnlyTask) {
-            val elems = current?.elements ?: exposed(observeLight())
+            val elems = exposed(observeLight())
             ReadOnlyTaskPolicy.swipeRefusal(elems, x1, y1)?.let { blocked ->
                 return refuseWithHint(null, "swipe", blocked.code, blocked.hint, current?.id)
             }
@@ -1024,6 +1032,11 @@ internal class GateScreenPort(
             (firstResult is ActionResult.Failed && firstResult.reason == "back_unavailable")
         if (!swallowed) return firstResult
         val backTarget = findBackAffordance(afterObs) ?: return firstResult
+        if (readOnlyTask) {
+            ReadOnlyTaskPolicy.tapRefusal(exposed(afterObs), backTarget, backTarget)?.let { blocked ->
+                return refuseWithHint(null, "back_fallback", blocked.code, blocked.hint, current?.id)
+            }
+        }
         val baseRead = current ?: issue(afterObs).also { current = it }
         val fallbackRead = Issued(
             id = baseRead.id,
@@ -1420,10 +1433,10 @@ internal class GateScreenPort(
             deadline = clock() + ACTION_DEADLINE_MS,
         )
         val probeForSend = if (
-            (settleSend != null || onUnsettledSendAttempt != null) &&
-            (params is ActionParams.Tap || params is ActionParams.TapAt || params is ActionParams.EditorAction)
+            onUnsettledSendAttempt != null &&
+            (params is ActionParams.Tap || params is ActionParams.TapAt || params is ActionParams.EditorAction ||
+                params is ActionParams.LongPress || params is ActionParams.DoubleTap)
         ) SmsEvidence.withEvidence(observeLight(), defaultSmsPkg = defaultSmsPackage()) else null
-        val beforeSend = probeForSend.takeIf { settleSend != null }
         val classifiedAsSend = probeForSend != null &&
             dev.pocketagent.agent.crossapp.SendEvidence.isSendClass(request, probeForSend)
         // Recorded as *dispatched* before the call returns: an input the device has accepted is in flight from the
@@ -1460,15 +1473,19 @@ internal class GateScreenPort(
             }
         }
         val approval = result.approval
+        val beforeSend = result.sendBaseline?.observation?.let {
+            SmsEvidence.withEvidence(it, defaultSmsPkg = defaultSmsPackage())
+        }
         if (approval?.isSend == true && beforeSend != null && settleSend != null &&
             status in setOf(ActionStatus.COMPLETED, ActionStatus.DISPATCHED, ActionStatus.UNKNOWN)
         ) {
             waiter.waitStable(1_500L)
-            val after = runCatching { SmsEvidence.withEvidence(observe(), defaultSmsPkg = defaultSmsPackage()) }.getOrNull()
+            val after = runCatching { readForScreen() }.getOrNull()
             val outcome = settleSend.invoke(approval, beforeSend, after)
             return result to when (outcome) {
-                is LoopResult.Done -> ActionResult.Ok(changed = null, settled = true,
+                is LoopResult.Done -> if (outcome.receipt == true) ActionResult.Ok(changed = null, settled = true,
                     hint = "The host verified a new outgoing message here. This does not prove the recipient received or read it.")
+                    else ActionResult.Failed("send_unknown")
                 is LoopResult.HandedBack -> ActionResult.Failed(outcome.detail ?: "send_unknown",
                     "The send is unconfirmed. Do not resend automatically; ask the owner to check it.")
                 else -> ActionResult.Failed("send_unknown")
@@ -1531,14 +1548,8 @@ internal class GateScreenPort(
         val aliasOf = read.byAlias.entries.associate { (a, e) -> identity(e) to a }
         fun resolveAlias(e: Element): String? {
             aliasOf[identity(e)]?.let { return it }
-            val matches = read.byAlias.entries.filter { (_, orig) ->
-                orig.pkg == e.pkg &&
-                    orig.windowId == e.windowId &&
-                    orig.ref == e.ref &&
-                    orig.role == e.role &&
-                    (e.role == ElementRole.EDIT_TEXT || orig.label == e.label)
-            }
-            return matches.singleOrNull()?.key
+            if (elements.count { sameAliasTarget(e, it) } != 1) return null
+            return read.byAlias.entries.singleOrNull { (_, orig) -> sameAliasTarget(orig, e) }?.key
         }
         val window = foreground(obs)
         val isProtectedScreen = media.isProtectedCached(obs)
@@ -1584,6 +1595,10 @@ internal class GateScreenPort(
 
     private fun identity(e: Element): String =
         "${e.pkg}\u0000${e.windowId}\u0000${e.ref}\u0000${e.label}\u0000${e.value}\u0000${e.bounds}"
+
+    private fun sameAliasTarget(original: Element, live: Element): Boolean =
+        original.pkg == live.pkg && original.windowId == live.windowId && original.ref == live.ref &&
+            original.role == live.role && (original.role == ElementRole.EDIT_TEXT || original.label == live.label)
 
     /**
      * The control a point means: the smallest actionable element containing it.
@@ -1679,8 +1694,24 @@ internal class GateScreenPort(
         val beforeSig = ObservationFacts.screenSignature(live)
         val liveElements = exposed(live)
         val namedId = identity(named)
-        if (liveElements.any { identity(it) == namedId }) {
-            return ElementResolution.Found(ResolvedElement(named, read, relocatedTo = null, beforeSig = beforeSig))
+        val exact = liveElements.singleOrNull { identity(it) == namedId }
+        if (exact != null) {
+            return ElementResolution.Found(
+                ResolvedElement(exact, read.copy(elements = liveElements), relocatedTo = null, beforeSig = beforeSig),
+            )
+        }
+        fun rebound(moved: Element): ElementResolution.Found = ElementResolution.Found(
+            ResolvedElement(
+                moved,
+                read.copy(generation = live.generation.takeIf { it > 0 } ?: read.generation, elements = liveElements),
+                relocatedTo = moved.label ?: moved.value.orEmpty(),
+                beforeSig = beforeSig,
+            ),
+        )
+        // The alias retained by peek after an IME resize must resolve to the same unique platform node. Pixel
+        // requests still use the original frame and hit-test independently.
+        if (read.elements.count { sameAliasTarget(named, it) } == 1) {
+            liveElements.singleOrNull { sameAliasTarget(named, it) }?.let { return rebound(it) }
         }
         val prevIdx = read.elements.indexOfFirst { it === named }.takeIf { it >= 0 }
             ?: read.elements.indexOfFirst { identity(it) == namedId }
@@ -1691,20 +1722,7 @@ internal class GateScreenPort(
         val afterLocators = locatorsOf(liveElements)
         val shortSide = minOf(read.frameWidth, read.frameHeight).coerceAtLeast(1)
         return when (val r = relocate(beforeLocators[prevIdx], beforeLocators, afterLocators, shortSide)) {
-            is Relocation.Found -> {
-                val moved = liveElements[r.index]
-                val liveRead = Issued(
-                    id = read.id,
-                    generation = live.generation,
-                    elements = liveElements,
-                    byAlias = read.byAlias,
-                    frameWidth = read.frameWidth,
-                    frameHeight = read.frameHeight,
-                )
-                ElementResolution.Found(
-                    ResolvedElement(moved, liveRead, relocatedTo = moved.label ?: moved.value.orEmpty(), beforeSig = beforeSig),
-                )
-            }
+            is Relocation.Found -> rebound(liveElements[r.index])
             else -> ElementResolution.Refused(refuse(ref, kind, "ref_expired", snapshotId))
         }
     }
@@ -1734,12 +1752,12 @@ internal class GateScreenPort(
     private fun sendControlForSyntheticTarget(ref: String, read: Issued): Element? {
         if (!isSyntheticSendTarget(ref)) return null
         val visible = read.elements.filter { it.visible && !it.sensitive }
-        val byId = visible.firstOrNull { element ->
+        val byId = visible.filter { element ->
             val id = element.ref.substringAfter(':').lowercase()
             (id.endsWith(":id/send_message_button") || id.contains("send_message_button") ||
                 id.contains("send_button")) && isSendWord(element)
         }
-        return byId ?: visible.firstOrNull(::isSendWord)
+        return if (byId.isNotEmpty()) byId.singleOrNull() else visible.singleOrNull(::isSendWord)
     }
 
     /** The words the SMS send control carries, in the two languages the harness measured. */
@@ -1915,7 +1933,10 @@ internal class GateScreenPort(
      */
     private fun toElement(e: Element, alias: String, width: Int, height: Int): UiElement {
         val baseName = e.label ?: e.value.orEmpty()
-        val stateDesc = e.stateDescription?.trim()?.takeIf { it.isNotEmpty() }
+        val stateDesc = listOfNotNull(
+            e.stateDescription?.trim()?.takeIf { it.isNotEmpty() },
+            e.discreteRange?.let { "level ${it.level} of ${it.levels}" },
+        ).joinToString(", ").ifEmpty { null }
         val displayName = when {
             stateDesc == null || e.role == ElementRole.EDIT_TEXT -> baseName
             baseName.isBlank() -> stateDesc

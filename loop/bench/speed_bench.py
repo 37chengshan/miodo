@@ -102,6 +102,13 @@ def parse_kv(line: str) -> Dict[str, str]:
     return {m.group(1): m.group(2) for m in KV_RE.finditer(line)}
 
 
+def read_windows_text(path: Path) -> str:
+    data = path.read_bytes()
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16")
+    return data.decode("utf-8-sig", errors="replace")
+
+
 def parse_logcat(text: str) -> Dict[str, Any]:
     """从 logcat 中提取 M0C 结构化指标（不记录任何 key / 原文内容）。"""
     run_id = ""
@@ -209,6 +216,30 @@ def parse_logcat(text: str) -> Dict[str, Any]:
     }
 
 
+def count_benchchat_sends(sent_jsonl: Optional[str], sent_lines: List[str], spec: Dict[str, str]) -> int:
+    def matches(to: Any, body: Any) -> bool:
+        if to != spec["to"] or not isinstance(body, str):
+            return False
+        return body == spec["body"] if "body" in spec else spec["body_contains"] in body
+
+    if sent_jsonl is not None:
+        rows = []
+        for line in sent_jsonl.splitlines():
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(row, dict):
+                rows.append(row)
+        return sum(matches(row.get("to"), row.get("body")) for row in rows)
+    count = 0
+    for line in sent_lines:
+        head, marker, body = line.partition(" body=")
+        if marker and head.startswith("to=") and matches(head[3:], body):
+            count += 1
+    return count
+
+
 class WinBridgeClient:
     def __init__(self, owner: str, avd: str, serial: str = "emulator-5554") -> None:
         self.owner = owner
@@ -217,7 +248,7 @@ class WinBridgeClient:
 
     def _run(self, args: List[str], timeout: int = 60, check: bool = True) -> subprocess.CompletedProcess:
         cmd = ["winbridge", "--owner", self.owner] + args
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        res = subprocess.run(cmd, capture_output=True, encoding="utf-8", timeout=timeout)
         if check and res.returncode != 0:
             raise RuntimeError(f"cmd failed ({res.returncode}): {' '.join(cmd)}\n{res.stdout}\n{res.stderr}")
         return res
@@ -254,7 +285,7 @@ class WinBridgeClient:
     def adb(self, args: List[str], timeout: int = 45, check: bool = True) -> str:
         # 使用 Base64 编码命令避免 PowerShell 引号转义问题
         joined = " ".join(self._ps_quote(a) for a in ["-s", self.serial] + args)
-        ps = f"& '{WIN_ADB}' {joined}"
+        ps = f"[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(); & '{WIN_ADB}' {joined}"
         return self.pwsh(ps, timeout=timeout, check=check)
 
     def adb_shell(self, sh_cmd: str, timeout: int = 45, check: bool = True) -> str:
@@ -371,6 +402,20 @@ def try_approve_send_dialog(wb: WinBridgeClient, probe_text: str = "") -> bool:
     return False
 
 
+def read_benchchat_receipts(wb: WinBridgeClient) -> Optional[str]:
+    # Keep the receipt bytes ASCII across ADB, PowerShell and the winbridge client.
+    encoded = wb.adb_shell(
+        f"run-as {BENCHCHAT_PKG} cat files/sent.jsonl 2>/dev/null | base64",
+        check=False,
+    ).strip()
+    if not encoded:
+        return None
+    try:
+        return base64.b64decode("".join(encoded.split()), validate=True).decode("utf-8")
+    except (ValueError, UnicodeError):
+        return None
+
+
 def run_single_task(wb: WinBridgeClient, task: Dict[str, Any], run_mode: str = "auto", max_task_sec: int = 0) -> TaskResult:
     tid = task["id"]
     prompt = task["prompt"]
@@ -382,18 +427,20 @@ def run_single_task(wb: WinBridgeClient, task: Dict[str, Any], run_mode: str = "
     wb.adb_shell(f"am force-stop {MIODO_PKG}", check=False)
     for pkg in task.get("reset_packages", []):
         wb.adb_shell(f"am force-stop {pkg}", check=False)
+    receipt_reset = False
     if task.get("reset_benchchat_sent"):
-        wb.adb_shell(
-            f"rm -f /data/data/{BENCHCHAT_PKG}/files/sent.jsonl 2>/dev/null || run-as {BENCHCHAT_PKG} rm -f files/sent.jsonl 2>/dev/null || true",
+        reset = wb.adb_shell(
+            f"run-as {BENCHCHAT_PKG} rm -f files/sent.jsonl 2>/dev/null && printf cleared",
             check=False,
         )
+        receipt_reset = reset.strip() == "cleared"
 
     wb.adb_shell(
         f"settings put secure enabled_accessibility_services {MIODO_A11Y}; "
         f"settings put secure accessibility_enabled 1",
         check=False,
     )
-    wb.adb(["logcat", "-c"], check=False)
+    wb.adb(["logcat", "-c"])
     time.sleep(0.5)
 
     # 2. 通过 debug intent 自动下发任务
@@ -415,7 +462,7 @@ def run_single_task(wb: WinBridgeClient, task: Dict[str, Any], run_mode: str = "
     terminal_probe_hits = 0
     while time.time() < deadline:
         time.sleep(3)
-        log_text = wb.adb_shell("logcat -d -s M0C:I BENCHCHAT:I", timeout=30, check=False)
+        log_text = wb.adb(["logcat", "-d", "-s", "M0C:I", "BENCHCHAT:I"], timeout=30, check=False)
         if "mika-end " in log_text:
             break
         probe = wb.adb_shell(
@@ -446,36 +493,17 @@ def run_single_task(wb: WinBridgeClient, task: Dict[str, Any], run_mode: str = "
 
     wall_ms = int((time.time() - start_ts) * 1000)
     # 最终再抓一次完整 M0C 日志
-    log_text = wb.adb_shell("logcat -d -s M0C:I BENCHCHAT:I", timeout=30, check=False)
+    log_text = wb.adb(["logcat", "-d", "-s", "M0C:I", "BENCHCHAT:I"], timeout=30, check=False)
     parsed = parse_logcat(log_text)
 
     # 4. 客观验收
     benchchat_verified: Optional[bool] = None
+    benchchat_sends = 0
     if "verify_benchchat" in task:
         spec = task["verify_benchchat"]
-        sent_raw = wb.adb_shell(
-            f"cat /data/data/{BENCHCHAT_PKG}/files/sent.jsonl 2>/dev/null || run-as {BENCHCHAT_PKG} cat files/sent.jsonl 2>/dev/null || true",
-            check=False,
-        )
-        ok_sent = False
-        for row in sent_raw.splitlines():
-            row = row.strip()
-            if not row:
-                continue
-            try:
-                obj = json.loads(row)
-                if obj.get("to") == spec["to"] and spec["body_contains"] in obj.get("body", ""):
-                    ok_sent = True
-                    break
-            except json.JSONDecodeError:
-                pass
-        if not ok_sent:
-            # 兜底看 BENCHCHAT logcat
-            for line in parsed["benchchat_sent_lines"]:
-                if f"to={spec['to']}" in line and spec["body_contains"] in line:
-                    ok_sent = True
-                    break
-        benchchat_verified = ok_sent
+        sent_jsonl = read_benchchat_receipts(wb) if receipt_reset else None
+        benchchat_sends = count_benchchat_sends(sent_jsonl, parsed["benchchat_sent_lines"], spec)
+        benchchat_verified = benchchat_sends == 1
 
     expected = task.get("expected_ending", "done")
     actual = parsed["ending"]
@@ -483,7 +511,7 @@ def run_single_task(wb: WinBridgeClient, task: Dict[str, Any], run_mode: str = "
     if actual != expected:
         fail_reasons.append(f"ending={actual}(expect {expected}, reason={parsed['engine_reason']})")
     if benchchat_verified is False:
-        fail_reasons.append("benchchat_not_sent")
+        fail_reasons.append("benchchat_receipt_missing" if benchchat_sends == 0 else "benchchat_duplicate_send")
     # 检查模型违规：只能用 deepseek-v4.1-flash-eco
     non_eco = [m for m in parsed["models_used"] if m and "eco" not in m.lower()]
     if non_eco:
@@ -676,7 +704,7 @@ def main() -> int:
         return 0
 
     if args.parse_log:
-        parsed = parse_logcat(Path(args.parse_log).read_text(encoding="utf-8", errors="ignore"))
+        parsed = parse_logcat(read_windows_text(Path(args.parse_log)))
         print(json.dumps(parsed, ensure_ascii=False, indent=2))
         return 0
 

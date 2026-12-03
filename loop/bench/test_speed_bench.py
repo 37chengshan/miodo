@@ -25,6 +25,37 @@ SAMPLE_LOG = """
 
 
 class SpeedBenchTest(unittest.TestCase):
+    def test_send_receipt_exact_match_and_duplicate(self) -> None:
+        spec = {"to": "爸", "body": "明天晚上回家吃饭"}
+        row = json.dumps({"to": spec["to"], "body": spec["body"]}, ensure_ascii=False)
+        self.assertEqual(1, speed_bench.count_benchchat_sends(row, [], spec))
+        self.assertEqual(2, speed_bench.count_benchchat_sends(row + "\n" + row, [], spec))
+        self.assertEqual(0, speed_bench.count_benchchat_sends(row.replace("爸", "爸爸"), [], spec))
+        self.assertEqual(0, speed_bench.count_benchchat_sends(row.replace("吃饭", "吃饭吧"), [], spec))
+        self.assertEqual(1, speed_bench.count_benchchat_sends(
+            None, speed_bench.parse_logcat(SAMPLE_LOG)["benchchat_sent_lines"], spec,
+        ))
+
+    def test_receipt_read_decodes_ascii_envelope_and_handles_missing_file(self) -> None:
+        from unittest.mock import Mock
+
+        wb = Mock()
+        raw = '{"to":"爸","body":"回家吃饭"}\n'
+        wb.adb_shell.return_value = speed_bench.base64.b64encode(raw.encode("utf-8")).decode("ascii") + "\n"
+        self.assertEqual(raw, speed_bench.read_benchchat_receipts(wb))
+        wb.adb_shell.return_value = ""
+        self.assertIsNone(speed_bench.read_benchchat_receipts(wb))
+
+    def test_windows_log_export_with_bom(self) -> None:
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as temp:
+            log = Path(temp) / "logcat.txt"
+            log.write_bytes(SAMPLE_LOG.encode("utf-16"))
+            parsed = speed_bench.parse_logcat(speed_bench.read_windows_text(log))
+            self.assertEqual("done", parsed["ending"])
+            self.assertEqual(1, len(parsed["benchchat_sent_lines"]))
+
     def test_parse_logcat(self) -> None:
         p = speed_bench.parse_logcat(SAMPLE_LOG)
         self.assertEqual(p["run_id"], "m1-abc")

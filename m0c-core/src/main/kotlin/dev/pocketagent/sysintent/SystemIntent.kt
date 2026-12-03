@@ -220,6 +220,10 @@ enum class Refusal(val wire: String) {
 
     /** The numbers do not make a time, a countdown or an event: nothing is built and nothing is sent. */
     InvalidExtras("invalid_extras"),
+    AlarmDate("alarm_date"),
+    AlarmDateWithDays("alarm_date_with_days"),
+    AlarmTimeInPast("alarm_time_in_past"),
+    AlarmDateRequiresUi("alarm_date_requires_ui"),
 
     /** The system accepted the intent and the launch itself failed. Repeating it will not help. */
     LaunchFailed("launch_failed"),
@@ -327,10 +331,10 @@ object SystemIntents {
             intent.minute !in 0..59 -> Refusal.InvalidExtras
             // One repeat list, one entry per day, and no eighth day: a day list is either a week or a typo.
             intent.days.any { it !in 1..7 } -> Refusal.InvalidExtras
-            intent.days.size > 7 -> Refusal.InvalidExtras
-            intent.targetDate != null && intent.days.isNotEmpty() -> Refusal.InvalidExtras
+            intent.days.size > 7 || intent.days.distinct().size != intent.days.size -> Refusal.InvalidExtras
+            intent.targetDate != null && intent.days.isNotEmpty() -> Refusal.AlarmDateWithDays
             intent.targetDate != null && runCatching { java.time.LocalDate.parse(intent.targetDate) }.isFailure ->
-                Refusal.InvalidExtras
+                Refusal.AlarmDate
             else -> null
         }
         is SystemIntent.SetTimer -> when {
@@ -356,6 +360,19 @@ object SystemIntents {
             else -> null
         }
         is SystemIntent.WriteClipboard -> if (intent.text.isBlank()) Refusal.InvalidExtras else null
+    }
+
+    /** ACTION_SET_ALARM accepts a local time, so an explicit date must be its actual next occurrence at commit. */
+    fun alarmDateRefusal(intent: SystemIntent.SetAlarm, now: java.time.ZonedDateTime): Refusal? {
+        invalid(intent)?.let { return it }
+        val date = intent.targetDate?.let(java.time.LocalDate::parse) ?: return null
+        val time = java.time.LocalTime.of(intent.hour, intent.minute)
+        val target = date.atTime(time)
+        if (now.zone.rules.getValidOffsets(target).size != 1) return Refusal.AlarmDateRequiresUi
+        if (!target.atZone(now.zone).isAfter(now)) return Refusal.AlarmTimeInPast
+        val today = now.toLocalDate()
+        val nextDate = if (today.atTime(time).atZone(now.zone).isAfter(now)) today else today.plusDays(1)
+        return if (date == nextDate) null else Refusal.AlarmDateRequiresUi
     }
 
     /**

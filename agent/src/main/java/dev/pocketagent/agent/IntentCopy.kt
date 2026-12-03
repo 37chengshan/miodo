@@ -22,6 +22,10 @@ object IntentCopy {
         Refusal.WorkProfile -> TextKey.IntentWorkProfile
         Refusal.NotApproved -> TextKey.IntentNotApproved
         Refusal.InvalidExtras -> TextKey.IntentInvalidExtras
+        Refusal.AlarmDate -> TextKey.IntentAlarmDate
+        Refusal.AlarmDateWithDays -> TextKey.IntentAlarmDateWithDays
+        Refusal.AlarmTimeInPast -> TextKey.IntentAlarmTimeInPast
+        Refusal.AlarmDateRequiresUi -> TextKey.IntentAlarmDateRequiresUi
         Refusal.LaunchFailed -> TextKey.IntentLaunchFailed
         Refusal.NotSupported -> TextKey.IntentNotSupported
     }

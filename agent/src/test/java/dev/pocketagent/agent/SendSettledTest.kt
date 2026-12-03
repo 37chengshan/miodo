@@ -20,7 +20,7 @@ class SendSettledTest {
     @Test
     fun theSettlementsOwnAnswerStands() {
         val s = SendSettled()
-        val delivered = LoopResult.Done("Sent to Alice")
+        val delivered = LoopResult.Done("Sent to Alice", receipt = true)
         val settle = s.wrap { _, _, _ -> delivered }
         assertEquals(delivered, s.verdict(settle("k", screen, null), sendsMessage = true))
     }
@@ -45,7 +45,7 @@ class SendSettledTest {
         val s = SendSettled()
         val unknown = LoopResult.HandedBack(LoopHandback.UNCERTAIN, "send_unknown")
         s.wrap { _, _, _ -> unknown }("a", screen, screen)
-        s.wrap { _, _, _ -> LoopResult.Done("another message sent") }("b", screen, screen)
+        s.wrap { _, _, _ -> LoopResult.Done("another message sent", receipt = true) }("b", screen, screen)
         assertEquals(unknown, s.verdict(LoopResult.Done("all done"), sendsMessage = true))
         assertEquals(unknown, s.verdict(LoopResult.Done("all done"), sendsMessage = false))
     }
@@ -100,7 +100,7 @@ class SendSettledTest {
         // 4. Retry after approval_expired that subsequently settles a real receipt -> Done stands!
         val retriedAndDelivered = SendSettled()
         retriedAndDelivered.noteUnsettledAttempt("approval_expired")
-        val settle = retriedAndDelivered.wrap { _, _, _ -> LoopResult.Done("已发送给爸") }
+        val settle = retriedAndDelivered.wrap { _, _, _ -> LoopResult.Done("已发送给爸", receipt = true) }
         settle("approval-2", screen, screen)
         assertEquals(
             LoopResult.Done("我已经替您回复爸爸了"),
@@ -115,5 +115,29 @@ class SendSettledTest {
         // Honest explanation that message was NOT sent is preserved on non-send runs
         val honestNotSent = LoopResult.Done("消息未能发送，请您在屏幕上手动点击发送确认。")
         assertEquals(honestNotSent, SendSettled().verdict(honestNotSent, sendsMessage = false))
+    }
+
+    @Test
+    fun onlyAnExplicitReceiptProvesDeliveryAndKnownNotSentCanBeRetried() {
+        val send = SendSettled()
+        val done = LoopResult.Done("已发送")
+        send.wrap { _, _, _ -> done }("first", screen, screen)
+        assertEquals(unconfirmed, send.verdict(done, sendsMessage = true))
+        val notSent = LoopResult.HandedBack(LoopHandback.ENGINE, "send_not_sent")
+        send.wrap { _, _, _ -> notSent }("second", screen, screen)
+        assertEquals(notSent, send.verdict(done, sendsMessage = true))
+        send.wrap { _, _, _ -> done.copy(receipt = true) }("third", screen, screen)
+        assertEquals(done, send.verdict(done, sendsMessage = true))
+        send.noteUnsettledAttempt("send_not_approved")
+        assertTrue(send.verdict(done, sendsMessage = true) is LoopResult.HandedBack)
+    }
+
+    @Test
+    fun negationInsideMessageDoesNotHideSendAndNegationInGoalOverridesPlanHint() {
+        assertTrue(SendIntentDetector.expectsMessageSend("帮我发消息给爸：“别发送草稿”"))
+        assertTrue(SendIntentDetector.expectsMessageSend("把草稿发给爸，帮我发送消息"))
+        assertFalse(SendIntentDetector.expectsMessageSend("先把消息写好，别点击发送", planSendsMessage = true))
+        assertTrue(SendIntentDetector.claimsMessageSent("第一条没发送。消息已发送给爸。"))
+        assertFalse(SendIntentDetector.claimsMessageSent("请确认后发送消息。"))
     }
 }

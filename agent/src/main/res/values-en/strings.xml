@@ -134,6 +134,12 @@
     <string name="agent_intent_work_profile">The app that could take this is in another profile, and I can\'t see that profile\'s screens.</string>
     <string name="agent_intent_not_approved">You haven\'t approved this step, so nothing was done.</string>
     <string name="agent_intent_invalid_extras">The time or numbers don\'t make sense, so I didn\'t set it.</string>
+    <string name="agent_intent_alarm_date">The alarm date is invalid.</string>
+    <string name="agent_intent_alarm_date_with_days">Choose either a one-time date or repeating weekdays for the alarm.</string>
+    <string name="agent_intent_alarm_time_in_past">That alarm time has already passed.</string>
+    <string name="agent_intent_alarm_date_requires_ui">The shortcut cannot set an alarm for that date. Check the Clock app for a date picker.</string>
+    <string name="agent_phone_auto_rotate_on">Screen auto-rotate is on.</string>
+    <string name="agent_phone_auto_rotate_off">Screen auto-rotate is off.</string>
     <string name="agent_intent_launch_failed">The phone took the request but couldn\'t open it.</string>
     <string name="agent_intent_not_supported">This phone can\'t do that kind of action this way.</string>
     <string name="agent_accessibility_off">The phone-control helper is switched off, so I cannot see the screen. Turn it on in Settings › Accessibility, or let me do it (off by default).</string>

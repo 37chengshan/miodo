@@ -319,6 +319,12 @@ enum class TextKey {
     IntentWorkProfile,
     IntentNotApproved,
     IntentInvalidExtras,
+    IntentAlarmDate,
+    IntentAlarmDateWithDays,
+    IntentAlarmTimeInPast,
+    IntentAlarmDateRequiresUi,
+    PhoneAutoRotateOn,
+    PhoneAutoRotateOff,
     IntentLaunchFailed,
     IntentNotSupported,
 

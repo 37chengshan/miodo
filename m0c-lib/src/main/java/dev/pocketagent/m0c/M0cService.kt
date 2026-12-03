@@ -1045,6 +1045,7 @@ class M0cService : AccessibilityService() {
                         null
                     },
                     rootPkg = pkg,
+                    displayId = displayId,
                 )
             }
             dev.pocketagent.engine.OcclusionWindow.capture(mapped)
@@ -1147,6 +1148,14 @@ class M0cService : AccessibilityService() {
             } else {
                 null
             }
+        }
+
+        override val discreteRange: dev.pocketagent.contracts.DiscreteRange? by lazy {
+            runCatching {
+                node.rangeInfo?.takeIf { it.type == AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT }?.let {
+                    dev.pocketagent.contracts.DiscreteRange.fromPlatform(it.min, it.max, it.current)
+                }
+            }.getOrNull()
         }
 
         override val rangeControl: Boolean by lazy {
@@ -1472,8 +1481,17 @@ class M0cService : AccessibilityService() {
         return null
     }
 
-    fun isOnScreen(bounds: Rect): Boolean {
-        val screen = windowManager.currentWindowMetrics.bounds
+    fun isOnScreen(bounds: Rect, displayId: Int = MAIN_DISPLAY_ID): Boolean {
+        val screen = if (displayId == MAIN_DISPLAY_ID) {
+            windowManager.currentWindowMetrics.bounds
+        } else {
+            val display = getSystemService(android.hardware.display.DisplayManager::class.java)
+                ?.getDisplay(displayId) ?: return false
+            val size = android.graphics.Point()
+            @Suppress("DEPRECATION")
+            display.getRealSize(size)
+            Rect(0, 0, size.x, size.y)
+        }
         return bounds.width() > 0 &&
             bounds.height() > 0 &&
             bounds.left >= screen.left &&
@@ -1482,7 +1500,8 @@ class M0cService : AccessibilityService() {
             bounds.bottom <= screen.bottom
     }
 
-    fun isPointOnScreen(x: Int, y: Int): Boolean = isOnScreen(Rect(x, y, x + 1, y + 1))
+    fun isPointOnScreen(x: Int, y: Int, displayId: Int = MAIN_DISPLAY_ID): Boolean =
+        isOnScreen(Rect(x, y, x + 1, y + 1), displayId)
 
     /**
      * Debug crash tests need the target to have persisted its effect before the
@@ -1659,8 +1678,8 @@ class M0cService : AccessibilityService() {
         return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
-    fun captureImeKeyElement(): Element? = onMain {
-        val node = findImeActionNode() ?: return@onMain null
+    fun captureImeKeyElement(displayId: Int = MAIN_DISPLAY_ID): Element? = onMain {
+        val node = findImeActionNode(displayId) ?: return@onMain null
         val bounds = boundsOf(node).let { Bounds.orNull(it.left, it.top, it.right, it.bottom) } ?: return@onMain null
         val pkg = node.packageName?.toString() ?: return@onMain null
         Element(
@@ -1671,6 +1690,7 @@ class M0cService : AccessibilityService() {
             sensitive = false,
             pkg = pkg,
             windowId = node.windowId,
+            displayId = displayId,
             bounds = bounds,
             visible = true,
             actionable = true,
@@ -1699,9 +1719,9 @@ class M0cService : AccessibilityService() {
         }
     }
 
-    fun findImeActionNode(): AccessibilityNodeInfo? =
+    fun findImeActionNode(displayId: Int = MAIN_DISPLAY_ID): AccessibilityNodeInfo? =
         onMain {
-            for (window in runCatching { windows }.getOrNull().orEmpty()) {
+            for (window in windowsForDisplay(displayId)) {
                 if (window.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue
                 val root = runCatching { window.root }.getOrNull() ?: continue
                 findImeActionIn(root, 0)?.let { return@onMain it }

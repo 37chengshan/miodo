@@ -300,7 +300,7 @@ class FourCoreTasksEndToEndTest {
                     settleCalled = true
                     val hasBubble = after?.elements?.any { it.label == messageBody } == true
                     assertTrue("sent bubble must be visible after send", hasBubble)
-                    LoopResult.Done("sent")
+                    LoopResult.Done("sent", receipt = true)
                 },
             ),
             dev.pocketagent.agent.runui.TaskRunLedger(clock = { world.now }),

@@ -18,6 +18,7 @@ import com.wangzan101.mika.core.uistate.SystemActionResult
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
@@ -175,6 +176,7 @@ class AlarmToolsRegressionTest {
         val res = toolResult(model, "c-ok")
         assertEquals("true", res["ok"]?.jsonPrimitive?.content)
         assertEquals("verified", res["check"]?.jsonPrimitive?.content)
+        assertEquals(JsonPrimitive(false), res["labelVerified"])
     }
 
     @Test

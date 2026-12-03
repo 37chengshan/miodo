@@ -3579,6 +3579,19 @@ class EngineSession(
     }
 
     /** The read-back answer, one short sentence per requested id, in the enum's order so it is stable. */
+    private fun readPhoneAutoRotate(): String? {
+        val value = runCatching {
+            android.provider.Settings.System.getInt(
+                context.contentResolver, android.provider.Settings.System.ACCELEROMETER_ROTATION,
+            )
+        }.getOrNull()
+        return when (value) {
+            0 -> texts.text(TextKey.PhoneAutoRotateOff)
+            1 -> texts.text(TextKey.PhoneAutoRotateOn)
+            else -> null
+        }
+    }
+
     private fun settingsReadLine(ids: Set<SettingId>, values: Map<SettingId, String?>): String =
         SettingId.entries.filter { it in ids }.map { id ->
             val value = values[id]
@@ -4365,6 +4378,7 @@ class EngineSession(
                     routeReplayEnabled = routeSettings.replayEnabled,
                     sandbox = mikaSandbox,
                     readNextAlarm = mikaNextAlarm,
+                    readAutoRotate = if (step == null) ::readPhoneAutoRotate else null,
                     vision = mikaVision,
                     visionEnabled = mikaVisionEnabled,
                     knowledge = mikaKnowledge,
@@ -6680,13 +6694,9 @@ class EngineSession(
         val approved = sendDrafts.current()?.takeIf { it.ledgerKey == key }
         val pending = sendLedger.state(key) == SendLedger.State.Dispatching
         val afterConversation = after?.let(sendConversations::of) as? ConversationRead.Found
-        val observed = if (pending && after != null && approved?.conversation != null &&
-            afterConversation?.ref == approved.conversation &&
-            hasNewOutgoingMessage(before, after, approved.pkg, approved.body)
-        ) {
-            SendEvidence.classifyPostSend(before, after, approved, sendBubbles, sendConversations)
+        val delivery = if (pending && after != null && approved?.conversation != null) {
+            sendLedger.settle(approved, before, after, sendBubbles, sendConversations).result
         } else DeliveryResult.Unknown
-        val delivery = if (pending && !sendLedger.record(key, observed, approved)) DeliveryResult.Unknown else observed
         // B4: a tap whose screen went away is kept for the screen that comes back. Any other outcome settles the
         // ledger already, so the remembered attempt is dropped.
         if (pending && after == null) {
@@ -6697,6 +6707,7 @@ class EngineSession(
         // Ids and booleans only: why a send settled as it did, without its words or its recipient.
         Log.i("EngineSession", "send-settle run=${approved?.runId ?: "unknown"} pending=$pending after=${after != null} approvedConv=${approved?.conversation != null} " +
             "afterConv=${afterConversation != null} same=${afterConversation?.ref == approved?.conversation} " +
+            "beforeBound=${before.taskId == approved?.runId && before.epoch == approved?.epoch} " +
             "newOut=${approved != null && after != null && hasNewOutgoingMessage(before, after, approved.pkg, approved.body)} " +
             "inputBlank=${after?.let { dev.pocketagent.engine.ObservationFacts.body(it, approved?.pkg ?: "") }.isNullOrBlank()} result=$delivery")
         return when (delivery) {

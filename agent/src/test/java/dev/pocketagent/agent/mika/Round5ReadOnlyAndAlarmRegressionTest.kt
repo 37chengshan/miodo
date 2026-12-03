@@ -54,6 +54,9 @@ class Round5ReadOnlyAndAlarmRegressionTest {
         assertFalse(ReadOnlyTaskPolicy.isReadOnlyInspection("把系统设置里的自动旋转屏幕打开"))
         assertFalse(ReadOnlyTaskPolicy.isReadOnlyInspection("看看自动旋转开没开，如果没开就打开"))
         assertFalse(ReadOnlyTaskPolicy.isReadOnlyInspection("把字体大小调大一档，显示大小不要改"))
+        assertTrue(ReadOnlyTaskPolicy.isAutoRotateOnly("系统设置里的自动旋转是否开启？"))
+        assertFalse(ReadOnlyTaskPolicy.isAutoRotateOnly("看看自动旋转开没开，如果没开就打开"))
+        assertFalse(ReadOnlyTaskPolicy.isAutoRotateOnly("看看自动旋转是开还是关，并告诉我系统版本"))
 
         val pkg = "com.android.settings"
         val settingsScreen = Observation(

@@ -55,6 +55,42 @@ import org.junit.Test
  */
 class T4EndingAndLaunchGuardTest {
 
+    @Test
+    fun standaloneRotationReadPublishesTheAnswerWithoutScreenOrModelCalls() = runBlocking {
+        val model = object : ChatModel {
+            override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 8_192, reasoning = false)
+            override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
+                error("the system read should finish before the model runs")
+        }
+        val ledger = TaskRunLedger(clock = { 5_000L })
+        var reads = 0
+        val run = MikaRun(
+            MikaRun.Options(
+                runId = "t3-system-read",
+                goal = "看看系统设置里的自动旋转屏幕现在是开还是关，只查看不要改",
+                app = "设置",
+                pkg = "com.android.settings",
+                mode = "Auto",
+                displayId = 14,
+                approvals = "",
+                taskRowId = 1L,
+                model = model,
+                capabilities = model.capabilities,
+                observe = { error("rotation status is independent of the Settings screen") },
+                bindsTo = { true },
+                clock = { 5_000L },
+                engine = buildEngine("com.android.settings") { error("no input is needed") },
+                plan = listOf("查看自动旋转"),
+                readAutoRotate = { reads++; "屏幕自动旋转已关闭。" },
+            ),
+            ledger,
+        ).runInline()
+        assertTrue(run.status is TaskState.Succeeded)
+        assertEquals("屏幕自动旋转已关闭。", run.answer)
+        assertEquals(1, reads)
+        assertTrue(run.actions.isEmpty())
+    }
+
     private fun buildEngine(targetPkg: String, obs: () -> Observation): ApprovalEngine = ApprovalEngine(
         config = EngineConfig(
             taskId = "t4-reg",
