@@ -47,7 +47,7 @@ class EcoVisionRequestTest {
     @Before
     fun setUp() {
         OkHttpChatClient.forgetRefusedEffortsForTests()
-        server = MockWebServer().apply { start() }
+        server = MockWebServer().apply { start(java.net.InetAddress.getByName("127.0.0.1"), 0) }
     }
 
     @After
@@ -55,6 +55,8 @@ class EcoVisionRequestTest {
         OkHttpChatClient.forgetRefusedEffortsForTests()
         runCatching { server.shutdown() }
     }
+
+    private fun apiUrl(): String = server.url("/v1").newBuilder().host("127.0.0.1").build().toString().trimEnd('/')
 
     private fun sseOk(text: String): MockResponse {
         val chunk1 = JSONObject()
@@ -100,7 +102,7 @@ class EcoVisionRequestTest {
         server.enqueue(sseOk("[屏幕] 设置页\n[与任务有关的线索] 7个刻度，当前第2个"))
         val settings = ModelSettings(
             provider = Providers.CUSTOM,
-            baseUrl = server.url("/v1").toString().trimEnd('/'),
+            baseUrl = apiUrl(),
             model = "deepseek-v4.1-flash-eco",
             thinkingDepth = ThinkingDepth.Deep,
             vision = true,
@@ -150,7 +152,7 @@ class EcoVisionRequestTest {
             providerId = Providers.CUSTOM,
             name = "Open Design",
             flavor = ApiFlavor.OpenAi,
-            baseUrl = server.url("/v1").toString().trimEnd('/'),
+            baseUrl = apiUrl(),
             models = listOf(CachedModel("deepseek-v4.1-flash-eco")),
             typedModels = setOf("deepseek-v4.1-flash-eco"),
             visionDeclared = true,
@@ -186,7 +188,7 @@ class EcoVisionRequestTest {
 
         val settings = ModelSettings(
             provider = Providers.CUSTOM,
-            baseUrl = server.url("/v1").toString().trimEnd('/'),
+            baseUrl = apiUrl(),
             model = "custom-vlm",
             vision = true,
         )
@@ -212,7 +214,7 @@ class EcoVisionRequestTest {
 
         val settings = ModelSettings(
             provider = Providers.CUSTOM,
-            baseUrl = server.url("/v1").toString().trimEnd('/'),
+            baseUrl = apiUrl(),
             model = "plain-vlm",
             vision = true,
         )
@@ -292,7 +294,7 @@ class EcoVisionRequestTest {
 
         val settings = ModelSettings(
             provider = Providers.CUSTOM,
-            baseUrl = server.url("/v1").toString().trimEnd('/'),
+            baseUrl = apiUrl(),
             model = "deepseek-v4.1-flash-eco",
             vision = true,
         )
@@ -321,7 +323,7 @@ class EcoVisionRequestTest {
         server.enqueue(sseOk("slider at step 2"))
         val settings = ModelSettings(
             provider = Providers.CUSTOM,
-            baseUrl = server.url("/v1").toString().trimEnd('/'),
+            baseUrl = apiUrl(),
             model = "deepseek-v4.1-flash-eco",
             vision = true,
         )

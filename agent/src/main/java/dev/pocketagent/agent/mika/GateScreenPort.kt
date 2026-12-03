@@ -1286,7 +1286,9 @@ internal class GateScreenPort(
                 )
             }
         }
-        val obs = observe()
+        // System intents need a window to route the gate. Submit still captures its own bound observation.
+        val light = observeLight()
+        val obs = if (foreground(light) != null) light else observe()
         val window = foreground(obs)
             ?: return com.wangzan101.mika.core.uistate.SystemActionResult(
                 ActionResult.Failed("no_foreground_window"),
@@ -1540,8 +1542,7 @@ internal class GateScreenPort(
      * The frame advertised is the read's own, never the fresh observation's: the model's coordinates were converted
      * against that frame, so a re-read that saw a slightly different set of rows must not move the grid under them.
      * When an IME `adjustResize` shifts a control vertically or `typeText` updates an `EditText.value` during [peek],
-     * preserve its `@eN` alias when `(pkg, windowId, ref, role)` (plus `label` for non-editors) matches uniquely in
-     * [read], so the model keeps tapping `@eN` instead of falling back to raw coordinates.
+     * preserve its `@eN` alias when the same unique node is still nearby or moves with the editor.
      */
     private fun render(obs: Observation, read: Issued): ScreenSnapshot {
         val elements = exposed(obs)
@@ -1549,7 +1550,12 @@ internal class GateScreenPort(
         fun resolveAlias(e: Element): String? {
             aliasOf[identity(e)]?.let { return it }
             if (elements.count { sameAliasTarget(e, it) } != 1) return null
-            return read.byAlias.entries.singleOrNull { (_, orig) -> sameAliasTarget(orig, e) }?.key
+            return read.byAlias.entries.singleOrNull { (_, orig) -> sameAliasTarget(orig, e) }
+                ?.takeIf { (_, orig) ->
+                    val shift = kotlin.math.hypot((centreX(orig) - centreX(e)).toDouble(), (centreY(orig) - centreY(e)).toDouble())
+                    shift <= minOf(read.frameWidth, read.frameHeight) * com.wangzan101.mika.core.uistate.RELOCATE_MAX_SHIFT ||
+                        canRetainMovedAlias(orig, e, read.elements, elements)
+                }?.key
         }
         val window = foreground(obs)
         val isProtectedScreen = media.isProtectedCached(obs)
@@ -1597,8 +1603,23 @@ internal class GateScreenPort(
         "${e.pkg}\u0000${e.windowId}\u0000${e.ref}\u0000${e.label}\u0000${e.value}\u0000${e.bounds}"
 
     private fun sameAliasTarget(original: Element, live: Element): Boolean =
-        original.pkg == live.pkg && original.windowId == live.windowId && original.ref == live.ref &&
+        original.pkg == live.pkg && original.windowId == live.windowId && original.displayId == live.displayId && original.ref == live.ref &&
             original.role == live.role && (original.role == ElementRole.EDIT_TEXT || original.label == live.label)
+
+    private fun canRetainMovedAlias(old: Element, live: Element, before: List<Element>, after: List<Element>): Boolean {
+        if (old.bounds == live.bounds) return true
+        // A large move is valid only when it follows the focused editor's IME layout shift.
+        fun sharesRow(e: Element, editor: Element): Boolean =
+            e.pkg == editor.pkg && e.windowId == editor.windowId &&
+                e.bounds.top < editor.bounds.bottom && editor.bounds.top < e.bounds.bottom
+        val editor = after.singleOrNull { it.focused && it.role == ElementRole.EDIT_TEXT && sharesRow(live, it) }
+            ?: return false
+        val oldEditor = before.singleOrNull { sameAliasTarget(it, editor) && sharesRow(old, it) } ?: return false
+        val delta = editor.bounds.top - oldEditor.bounds.top
+        return delta != 0 &&
+            old.bounds.left == live.bounds.left && old.bounds.right == live.bounds.right &&
+            live.bounds.top - old.bounds.top == delta && live.bounds.bottom - old.bounds.bottom == delta
+    }
 
     /**
      * The control a point means: the smallest actionable element containing it.
@@ -1711,7 +1732,9 @@ internal class GateScreenPort(
         // The alias retained by peek after an IME resize must resolve to the same unique platform node. Pixel
         // requests still use the original frame and hit-test independently.
         if (read.elements.count { sameAliasTarget(named, it) } == 1) {
-            liveElements.singleOrNull { sameAliasTarget(named, it) }?.let { return rebound(it) }
+            liveElements.singleOrNull { sameAliasTarget(named, it) }
+                ?.takeIf { canRetainMovedAlias(named, it, read.elements, liveElements) }
+                ?.let { return rebound(it) }
         }
         val prevIdx = read.elements.indexOfFirst { it === named }.takeIf { it >= 0 }
             ?: read.elements.indexOfFirst { identity(it) == namedId }

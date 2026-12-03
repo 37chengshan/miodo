@@ -67,7 +67,8 @@ class T4EndingAndLaunchGuardTest {
         val run = MikaRun(
             MikaRun.Options(
                 runId = "t3-system-read",
-                goal = "看看系统设置里的自动旋转屏幕现在是开还是关，只查看不要改",
+                goal = "查看旋转\nApp: 设置\n- 查看设置\nOwner: 看看系统设置里的自动旋转屏幕现在是开还是关，只查看不要改",
+                ownerInstruction = "看看系统设置里的自动旋转屏幕现在是开还是关，只查看不要改",
                 app = "设置",
                 pkg = "com.android.settings",
                 mode = "Auto",

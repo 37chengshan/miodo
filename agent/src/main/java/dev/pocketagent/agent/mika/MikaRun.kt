@@ -192,6 +192,7 @@ internal class MikaRun(
          * than a code.
          */
         val hostEndingText: (MikaHostEnding) -> String? = { null },
+        val ownerFinishedAnswer: String = "You finished this task yourself.",
         /**
          * Mika's `request_confirmation` is also a question to the owner, but its words are a declared purchase, not a
          * text reply. The session renders them with its own copy and this returns `(question, choices)`; the choices
@@ -268,6 +269,8 @@ internal class MikaRun(
          */
         val readNextAlarm: (() -> Long?)? = null,
         val readAutoRotate: (() -> String?)? = null,
+        /** Original owner input kept separate from the composed plan and conversation prompt. */
+        val ownerInstruction: String? = null,
         /**
          * D6/C3: the host's gated task-display browser open — `Ok` only after the named package really has the URL
          * in front. Null keeps `phone_open_link` unadvertised; this is not `SystemIntent.OpenLink`, which routes to
@@ -323,6 +326,7 @@ internal class MikaRun(
         val hostDetail: String? = null,
         /** D6/C3: the browser pages this run really showed (URL-bar reads), so the card can cite what opened. */
         val browserSources: List<dev.pocketagent.agent.mika.capabilities.BrowserSource> = emptyList(),
+        val ownerFinished: Boolean = false,
     )
 
     /** A run in flight, as the session holds it. */
@@ -374,6 +378,7 @@ internal class MikaRun(
      */
     @Volatile
     private var lastRead: dev.pocketagent.contracts.Observation? = null
+    @Volatile private var ownerFinished = false
 
     /** F5C item 6: writes this run's observation rows, one per read whose tool result reaches the bridge. */
     private val observeTrace = MikaObserveTrace(options.observeTrace)
@@ -604,7 +609,7 @@ internal class MikaRun(
                 guard.updatePackage(pkg)
             },
             initialLaunchFailedPkg = options.pkg.takeIf { options.initialLaunchFailed && it.isNotBlank() },
-            readOnlyTask = ReadOnlyTaskPolicy.isReadOnlyInspection(options.goal),
+            readOnlyTask = ReadOnlyTaskPolicy.isReadOnlyInspection(options.ownerInstruction ?: options.goal),
             readNextAlarm = options.readNextAlarm,
             onUnsettledSendAttempt = { reason -> sendSettlement.noteUnsettledAttempt(reason) },
         )
@@ -648,9 +653,10 @@ internal class MikaRun(
             publish(RunUiEvent.Step(options.runId, nextSeq(), startedAt, i, dev.pocketagent.agent.runui.StepUiState.Pending))
         }
         if (!options.expectsSend && options.attachmentParts.isEmpty() &&
-            ReadOnlyTaskPolicy.isAutoRotateOnly(options.goal)
+            ReadOnlyTaskPolicy.isAutoRotateOnly(options.ownerInstruction ?: options.goal)
         ) {
             val answer = options.readAutoRotate?.invoke()
+            logTiming("mika-local-read run=${options.runId} setting=auto_rotate available=${answer != null}")
             if (options.stopped()) {
                 finish(MikaTaskState.Cancelled, null, null, startedAt, port)
                 return
@@ -876,7 +882,10 @@ internal class MikaRun(
             // second model call (41 s on the emulator) whose JSON verdict streamed into the chat as a bubble.
             reviewFinalAnswer = false,
             intentJudge = options.intentJudge,
-            beforeAccept = { smsDraft?.check() ?: com.wangzan101.mika.core.agent.BeforeAccept.Accept },
+            beforeAccept = {
+                if (ownerFinished) com.wangzan101.mika.core.agent.BeforeAccept.Accept
+                else smsDraft?.check() ?: com.wangzan101.mika.core.agent.BeforeAccept.Accept
+            },
             // A step budget is the host's, not the loop's default: a screen loop that never ends is a run the owner
             // has to kill, and Mika's own default is meant for a supervised agent.
             maxSteps = options.maxSteps,
@@ -949,11 +958,13 @@ internal class MikaRun(
                 // Mika's last-step conclusion deliberately skips beforeAccept; it still cannot turn a missing
                 // persisted SMS draft into Done when its step budget is exhausted.
                 val effectiveExpectsSend = options.expectsSend ||
-                    dev.pocketagent.agent.SendIntentDetector.expectsMessageSend(options.goal, false)
+                    dev.pocketagent.agent.SendIntentDetector.expectsMessageSend(options.ownerInstruction ?: options.goal, false)
                 val receipt = if (normalized is MikaTaskState.Succeeded) {
-                    sendSettlement.verdict(LoopResult.Done(normalized.answer), effectiveExpectsSend)
+                    sendSettlement.verdict(LoopResult.Done(normalized.answer, ownerFinished = ownerFinished), effectiveExpectsSend)
                 } else null
-                if (normalized is MikaTaskState.Succeeded && smsDraft?.check() is com.wangzan101.mika.core.agent.BeforeAccept.Continue) {
+                if (normalized is MikaTaskState.Succeeded && ownerFinished) {
+                    normalized.copy(answer = options.ownerFinishedAnswer)
+                } else if (normalized is MikaTaskState.Succeeded && smsDraft?.check() is com.wangzan101.mika.core.agent.BeforeAccept.Continue) {
                     MikaTaskState.Failed("sms_draft_not_saved", FailKind.Guard)
                 } else if (receipt is LoopResult.HandedBack) {
                     MikaTaskState.Failed(receipt.detail ?: SendSettled.UNCONFIRMED, FailKind.Guard)
@@ -1035,7 +1046,7 @@ internal class MikaRun(
             }.orEmpty()
         } else ""
         val alarmHint = if (compact && ALARM_GOAL_CUES.any { it in options.goal.lowercase() }) {
-            "\n\nAlarm shortcut: Call phone_set_alarm once with the exact 24h hour/minute, label, and optional date (YYYY-MM-DD). Never pass repeating days for a one-time alarm. Report success directly only when the requested fields are verified. If ok=true but the timestamp or label is unverified, call phone_show_alarms once and inspect the matching entry. Do not set the alarm again. If the tool refuses the date or label, use the Clock UI if it can represent the request; otherwise explain the limitation without saving a different alarm."
+            "\n\nAlarm shortcut: Call phone_set_alarm once with the exact 24h hour/minute, label, and date (YYYY-MM-DD when specified). Never pass repeating days for a one-time alarm. If the timestamp is verified, report it directly and say the label was supplied to Clock if labelSubmitted=true. Only inspect the label when explicitly requested. If the timestamp remains unverified, check phone_show_alarms once; do not set the same alarm again. If the shortcut cannot represent the date or label, use the Clock UI with the requested date and label, or explain the limitation without saving a different alarm."
         } else ""
         val summaryGuidance = StructuredSummaryPrompt.forRun(
             hasWebSearch = options.webSearch != null,
@@ -1107,6 +1118,7 @@ internal class MikaRun(
             )
         }
         val back = handBackFor(answer, state)
+        ownerFinished = back.userFinished
         if (answer != null) returnAfterAnswer()
         inbox.send(RunInput.HandBack(back, loop.activeAsk?.askId))
     }
@@ -1471,6 +1483,7 @@ internal class MikaRun(
             stoppedAtMs = if (result == RunResult.Stopped) options.clock() else null,
             actions = (port as? GateScreenPort)?.actions.orEmpty(),
             hostEnding = hostEnding,
+            ownerFinished = ownerFinished && ending is MikaTaskState.Succeeded,
             hostDetail = hostDetail,
             browserSources = browserPort?.sources.orEmpty(),
         )

@@ -3203,7 +3203,7 @@ class EngineSession(
                                 p.steps.drop(1), TaskState.Running, clock(), planSteps = p.steps),
                     )
                 }
-                startEngine(goal, p, attachments, runId, requestId)
+                startEngine(goal, p, attachments, runId, requestId, ownerInstruction = text)
             }.onFailure { t ->
                 if (t is kotlinx.coroutines.CancellationException) throw t
                 // This row is saved to history, so it carries a classification, never a provider
@@ -4039,6 +4039,7 @@ class EngineSession(
         stageGuard: SendGuard = sendGuard,
         meter: dev.pocketagent.agent.display.BudgetMeter? = null,
         initialLaunchFailed: Boolean = false,
+        ownerInstruction: String? = null,
     ): suspend (String, dev.pocketagent.engine.ApprovalEngine, Int) -> dev.pocketagent.agent.mika.MikaRun.Finished {
         return { userText, engine, displayId ->
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -4240,7 +4241,7 @@ class EngineSession(
                     taskRowId = taskRowFor(runId),
                     model = model,
                     expectsSend = dev.pocketagent.agent.SendIntentDetector.expectsMessageSend(
-                        userText.ifBlank { goal },
+                        ownerInstruction ?: userText.ifBlank { goal },
                         plan.sendsMessage,
                     ),
                     budgetMeter = meter,
@@ -4313,6 +4314,7 @@ class EngineSession(
                     // W2a/F2/F3: the session's own owner wait, so `hand_to_user` opens the same card the old loop
                     // does and its answer comes back through `RunInbox`.
                     waitForOwner = waitForOwner,
+                    ownerFinishedAnswer = texts.text(TextKey.OwnerFinishedAnswer),
                     hostEndingText = { host ->
                         when (host) {
                             dev.pocketagent.agent.mika.MikaHostEnding.DisplayLost ->
@@ -4379,6 +4381,7 @@ class EngineSession(
                     sandbox = mikaSandbox,
                     readNextAlarm = mikaNextAlarm,
                     readAutoRotate = if (step == null) ::readPhoneAutoRotate else null,
+                    ownerInstruction = ownerInstruction,
                     vision = mikaVision,
                     visionEnabled = mikaVisionEnabled,
                     knowledge = mikaKnowledge,
@@ -4449,6 +4452,7 @@ class EngineSession(
         runId: String,
         /** The user message this run follows; every screen/Mika row carries it. */
         requestId: String,
+        ownerInstruction: String,
     ) {
         // W4b: a new run's log starts empty, so a route is never built from two runs' steps.
         runCatching { routines.runStarted() }
@@ -4813,6 +4817,7 @@ class EngineSession(
                             sendOutcome = settlement.wrap(::finishSend),
                             meter = runMeter,
                             initialLaunchFailed = initialLaunchFailed,
+                            ownerInstruction = ownerInstruction,
                         )
                     } else {
                         null

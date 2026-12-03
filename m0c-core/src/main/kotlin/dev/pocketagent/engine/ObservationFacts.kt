@@ -173,7 +173,7 @@ object ObservationFacts {
                 (!el.actionable || toolbarBottom != null) &&
                 !insideBodyScroller &&
                 el.bounds.top <= band &&
-                (toolbarBottom == null || el.bounds.bottom <= toolbarBottom) &&
+                (toolbarBottom == null || el.bounds.top < toolbarBottom) &&
                 geometryOk &&
                 clean.isNotEmpty() &&
                 clean !in HEADER_CHROME &&
@@ -225,6 +225,12 @@ object ObservationFacts {
         observation.ocrInput?.takeIf(::usable)?.let { return it }
         val editors = observation.elements.filter {
             it.role == ElementRole.EDIT_TEXT && usable(it)
+        }
+        if (SmsObservationEvidence.isSms(observation) ||
+            observation.elements.any { it.pkg == pkg && it.ref == SmsObservationEvidence.RECIPIENT_REF }) {
+            val composers = editors.filter(SmsObservationEvidence::isComposerElement)
+            if (composers.isNotEmpty()) return composers.singleOrNull()
+            return editors.singleOrNull { !SmsObservationEvidence.isRecipientElement(it) }
         }
         val known = editors.filter { it.ref == "$pkg:id/input" }
         if (known.isNotEmpty()) return known.singleOrNull()

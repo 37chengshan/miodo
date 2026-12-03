@@ -176,6 +176,7 @@ class AlarmToolsRegressionTest {
         val res = toolResult(model, "c-ok")
         assertEquals("true", res["ok"]?.jsonPrimitive?.content)
         assertEquals("verified", res["check"]?.jsonPrimitive?.content)
+        assertEquals(JsonPrimitive(true), res["labelSubmitted"])
         assertEquals(JsonPrimitive(false), res["labelVerified"])
     }
 

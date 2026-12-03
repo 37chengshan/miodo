@@ -611,11 +611,11 @@ object SendEvidence {
     )
 
     private val NON_CHAT_INPUT_HINTS = listOf(
-        "搜索", "查找", "输入网址", "搜索或输入网址", "收件人", "search", "url", "web address", "recipient",
+        "搜索", "查找", "输入网址", "搜索或输入网址", "收件人", "search", "url", "web address", "recipient", // i18n-allow: matched owner or screen vocabulary, never shown
     )
 
     private val CHAT_COMPOSER_HINTS = listOf(
-        "发消息", "发送消息", "输入消息", "说点什么", "发条消息", "聊点什么",
+        "发消息", "发送消息", "输入消息", "说点什么", "发条消息", "聊点什么", // i18n-allow: matched owner or screen vocabulary, never shown
         "message", "write a message", "type a message", "send a message",
     )
 
@@ -926,9 +926,7 @@ class SendLedger(
             val key = draft.ledgerKey
             val existing = read(key)
             val draftBodyKey = bodyKeyOf(draft)
-            val conflicting = records().any {
-                it.key != key && it.blocks && it.bodyKey.isNotEmpty() && it.bodyKey == draftBodyKey
-            }
+            val conflicting = records().any { it.key != key && it.conflictsWith(draft, draftBodyKey) }
             if (conflicting || existing?.state?.isBlocking == true || existing?.state is State.Settled) {
                 return DispatchBegin.Refused(SendProblem.AlreadyPending)
             }
@@ -994,7 +992,7 @@ class SendLedger(
     fun mayRetry(key: String): Boolean = outcome(key) == DeliveryResult.NotSent
 
     /**
-     * Whether a draft with these exact words to this exact conversation is unresolved (may have gone, unproven).
+     * Whether the same message may already have gone, or was delivered earlier in this same run.
      *
      * The question is asked of the *content* — app, route, body hash — and not of the run or the action id, because
      * a restart mints a new run id and a retry mints a new action id, and neither is a reason to send it twice.
@@ -1003,10 +1001,12 @@ class SendLedger(
     fun conflicts(draft: ApprovedSend, exceptKey: String? = null): Boolean =
         synchronized(lock) {
             val draftBodyKey = bodyKeyOf(draft)
-            records().any {
-                it.key != exceptKey && it.blocks && it.bodyKey.isNotEmpty() && it.bodyKey == draftBodyKey
-            }
+            records().any { it.key != exceptKey && it.conflictsWith(draft, draftBodyKey) }
         }
+
+    private fun Record.conflictsWith(draft: ApprovedSend, draftBodyKey: String): Boolean =
+        bodyKey.isNotEmpty() && bodyKey == draftBodyKey &&
+            (blocks || runId == draft.runId && state == State.Settled(DeliveryResult.Delivered))
 
     /** Which way the card was answered, when a record kept that fact. */
     fun originOf(key: String): ApprovalOrigin? = read(key)?.extra?.let { extra ->
@@ -1145,7 +1145,7 @@ class SendLedger(
         val extra: String,
         val timestampMillis: Long = 0L,
     ) {
-        /** A record that says "may have gone, unproven" — the only kind that blocks an identical new send. */
+        /** A record that blocks an identical send even across different runs. */
         val blocks: Boolean
             get() = state == State.Dispatching || state == State.Settled(DeliveryResult.Unknown)
     }

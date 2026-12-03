@@ -147,7 +147,7 @@ class SingleEntryAndB5RecoveryTest {
     @Test
     fun okHttpClientRecoversFromFirstByteTimeoutWithStallRetry() {
         MockWebServer().use { server ->
-            server.start()
+            server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
             val okBody = """
                 data: {"choices":[{"delta":{"content":"recovered"},"finish_reason":"stop"}]}
 
@@ -167,7 +167,7 @@ class SingleEntryAndB5RecoveryTest {
                     .setBody(okBody),
             )
             val client = OkHttpChatClient(
-                baseUrl = server.url("/v1").toString(),
+                baseUrl = server.url("/v1").newBuilder().host("127.0.0.1").build().toString(),
                 apiKey = "synthetic-key",
                 idleTimeoutMs = 200,
                 firstByteTimeoutMs = 200,

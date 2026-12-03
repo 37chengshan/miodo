@@ -193,6 +193,11 @@ object SmsObservationEvidence {
         return COMPOSER_IDS.any { id.contains(it) }
     }
 
+    /** Recipient editors are not message bodies, even when they share the composer's bounds. */
+    fun isRecipientElement(element: Element): Boolean = RECIPIENT_IDS.any {
+        element.ref.substringAfter(':').lowercase().contains(it)
+    }
+
     private fun isPhoneNumber(text: String): Boolean {
         val trimmed = text.trim()
         if (trimmed.isEmpty() || DATE_LIKE.matches(trimmed)) return false

@@ -139,5 +139,8 @@ class SendSettledTest {
         assertFalse(SendIntentDetector.expectsMessageSend("先把消息写好，别点击发送", planSendsMessage = true))
         assertTrue(SendIntentDetector.claimsMessageSent("第一条没发送。消息已发送给爸。"))
         assertFalse(SendIntentDetector.claimsMessageSent("请确认后发送消息。"))
+        assertFalse(SendIntentDetector.claimsMessageSent("已发给工作账户。"))
+        assertFalse(SendIntentDetector.claimsMessageSent("已将文件发给工作账户。"))
+        assertTrue(SendIntentDetector.claimsMessageSent("短信已发送给爸。"))
     }
 }

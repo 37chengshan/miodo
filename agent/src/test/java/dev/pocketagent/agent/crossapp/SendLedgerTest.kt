@@ -159,6 +159,12 @@ class SendLedgerTest {
         val old = approved(runId = "run-0", approvalId = "ap-0")
         val first = ledger().beginDispatch(old)
         ledger().record(old.ledgerKey, DeliveryResult.Delivered, old)
+        val repeated = approved(runId = "run-0", approvalId = "ap-repeat")
+        assertTrue(ledger().conflicts(repeated))
+        assertEquals(
+            SendProblem.AlreadyPending,
+            (ledger().beginDispatch(repeated) as SendLedger.DispatchBegin.Refused).problem,
+        )
         // The owner starts a new task and explicitly approves the same words again: that is a new send.
         val fresh = approved(runId = "run-9", approvalId = "ap-9")
         assertFalse("a delivered send is a fact, not a block", ledger().conflicts(fresh))

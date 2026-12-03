@@ -80,12 +80,14 @@ class MikaOwnerReturnTest {
             answer.also { miodoFront() }
     }
 
-    private fun run(answer: OwnerAnswer?, returned: MutableList<String>): Pair<MikaTaskState, MikaCardLedgerTest.World> {
+    private fun run(
+        answer: OwnerAnswer?, returned: MutableList<String>, goal: String = "查看京东的商品价格",
+    ): Pair<MikaTaskState, MikaCardLedgerTest.World> {
         val display = 0
         val world = MikaCardLedgerTest().world().apply { current = appScreen(display) }
         val wait = AnswerInMiodo(answer) { world.current = miodoInFront(display) }
         val options = MikaRun.Options(
-            runId = "run-return", goal = "给 5551234 发短信", app = "京东", pkg = pkg,
+            runId = "run-return", goal = goal, app = "京东", pkg = pkg,
             mode = "Foreground", displayId = display, approvals = "ask", taskRowId = 12,
             model = OpenAskConclude(pkg), capabilities = OpenAskConclude(pkg).capabilities,
             observe = { world.current!! },
@@ -105,6 +107,15 @@ class MikaOwnerReturnTest {
         val (status, _) = run(OwnerAnswer.Said("再次发送"), returned)
         assertEquals("the app the question was asked on comes back before the run goes on", listOf(pkg), returned)
         assertTrue("and the run concludes instead of ending as app closed: $status", status is MikaTaskState.Succeeded)
+    }
+
+    @Test
+    fun returningFromAQuestionDoesNotCountAsSendingAnSms() {
+        val returned = mutableListOf<String>()
+        val (status, world) = run(OwnerAnswer.Said("再次发送"), returned, goal = "给 5551234 发短信")
+        assertEquals(listOf(pkg), returned)
+        assertEquals("send_unconfirmed", (status as MikaTaskState.Failed).reason)
+        assertTrue(world.prepared.isEmpty())
     }
 
     @Test

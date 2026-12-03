@@ -142,13 +142,16 @@ internal object SetAlarm : PhoneTool {
                 days = days,
             )
             put("check", check.wire)
-            if (!label.isNullOrBlank()) put("labelVerified", false)
+            if (!label.isNullOrBlank()) {
+                put("labelSubmitted", true)
+                put("labelVerified", false)
+            }
             res.nextAlarmAfter?.let { put("nextAlarm", local(it, zone)) }
             hint(
                 this,
                 when (check) {
                     AlarmCheck.Status.VERIFIED -> if (label.isNullOrBlank()) null else
-                        "The timestamp is verified; the system report does not include the label. Call phone_show_alarms once and inspect the matching entry before confirming the label. Do not set the alarm again."
+                        "The timestamp is verified and the label was supplied to Clock. Report those facts directly. Inspect the Clock UI only when the owner explicitly requests verifying the displayed label. Do not set the alarm again."
                     AlarmCheck.Status.EARLIER_FIRST ->
                         Feedback.format("alarm.earlier_first", "next" to local(res.nextAlarmAfter!!, zone)) +
                             " Do NOT call phone_set_alarm again; call phone_show_alarms once to verify the alarm time and label on the list."
