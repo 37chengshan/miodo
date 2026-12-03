@@ -129,5 +129,9 @@ class CrossAppWiringContractTest {
             session.substring(singleAt, startAt).contains("targetPackageOverride = p.pkg"),
         )
         assertTrue("and uses it for the gate and recipient", "stageTarget:id/title" in service)
+        assertTrue(
+            "and wires stageTarget into recipientRefFor on newEngine",
+            "recipientRef = recipientRefFor(stageTarget)" in service,
+        )
     }
 }

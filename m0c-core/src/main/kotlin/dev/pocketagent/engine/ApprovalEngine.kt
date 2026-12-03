@@ -906,18 +906,19 @@ class ApprovalEngine(
             approval.effectDigest.body.isEmpty() &&
             approval.action.params is ActionParams.EditorAction &&
             !config.sendGuard.isSend(approval.action, after)
-        val problem = observationProblem(
+        val windowProblem = observationProblem(
             after,
             approval.observedGeneration,
             approval.action,
             observedIncarnation = approval.observedIncarnation,
-            requireTarget = !nonSendSubmit && genericContract == null,
+            requireTarget = false,
         )
         // CAP-2: a non-send IME submit (effect body empty) is proved by the screen it changed — a new chip, a
         // consumed/cleared field, or focus moving to the body. GenericSensitiveAction is proved by foreground
         // migration, screen signature change, or target state/presence change. A send-shaped effect keeps the
-        // bubble rule, so a recipient confirmation can never be mistaken for a delivered message.
-        val verified = problem == null && when {
+        // bubble rule (same pkg + same recipient + cleared input + new bubble), even when apps like WeChat hide
+        // the Send button as soon as the composer becomes empty.
+        val verified = windowProblem == null && when {
             genericContract != null -> GenericActionEffect.verified(
                 before = before,
                 after = after,
@@ -931,6 +932,17 @@ class ApprovalEngine(
                 recipientRef = config.recipientRef,
                 effect = approval.effectDigest,
                 preBubbleCount = baselineBubbles,
+            )
+        }
+        val problem = if (verified) {
+            null
+        } else {
+            windowProblem ?: observationProblem(
+                after,
+                approval.observedGeneration,
+                approval.action,
+                observedIncarnation = approval.observedIncarnation,
+                requireTarget = !nonSendSubmit && genericContract == null,
             )
         }
         val evidence = Evidence(

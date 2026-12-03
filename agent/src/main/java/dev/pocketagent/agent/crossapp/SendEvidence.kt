@@ -686,17 +686,20 @@ class DraftSendGuard(
         var recipientRef: String? = null
         if (approval.action.target.pkg == WeChatConversation.PACKAGE) {
             val isOcr = observation.channel == dev.pocketagent.agent.mika.OcrObservation.CHANNEL
+            val isWeChatRoute = ref != null &&
+                (WeChatConversation.isWeakRoute(ref) || WeChatConversation.isStrongRoute(ref))
             val title = WeChatConversation.titleElement(observation)
-                ?: return if (isOcr) SendProblem.WeChatUnreadable else SendProblem.Unreadable
-            if (!WeChatConversation.sendable(observation)) {
-                return if (isOcr) SendProblem.WeChatUnreadable else SendProblem.Unreadable
+            if (isOcr || isWeChatRoute || title != null) {
+                if (title == null || !WeChatConversation.sendable(observation)) {
+                    return if (isOcr) SendProblem.WeChatUnreadable else SendProblem.Unreadable
+                }
+                val titleText = WeChatConversation.titleText(title.label)
+                val digestRecipient = WeChatConversation.titleText(approval.effectDigest.recipient)
+                if (WeChatConversation.fold(titleText) != WeChatConversation.fold(digestRecipient)) {
+                    return SendProblem.WrongConversation
+                }
+                recipientRef = title.ref
             }
-            val titleText = WeChatConversation.titleText(title.label)
-            val digestRecipient = WeChatConversation.titleText(approval.effectDigest.recipient)
-            if (WeChatConversation.fold(titleText) != WeChatConversation.fold(digestRecipient)) {
-                return SendProblem.WrongConversation
-            }
-            recipientRef = title.ref
         }
         if (SmsEvidence.isSms(observation)) {
             val shown = SmsEvidence.recipient(observation) ?: return SendProblem.Unreadable

@@ -583,6 +583,38 @@ internal class GateScreenPort(
         ) {
             return firstResult
         }
+        // RFIX P0 #2 safety invariant: toggle/checkable/selected controls (and parent preference rows carrying
+        // a non-actionable child switch) must NEVER emit a second coordinate TapAt fallback that could double-flip
+        // a slow or in-place switch. Instead, read back the live state and report changed = false when swallowed
+        // so Mika's loop marks NoEffect and lets the model retry with an alternate strategy.
+        val delegatedToggleChildren = read.elements.filter { child ->
+            child !== target &&
+                child.visible &&
+                !child.actionable &&
+                isToggleLike(child) &&
+                clickableAncestorFor(read, child)?.ref == target.ref
+        }
+        val toggleTargets = buildList {
+            if (isToggleLike(target)) add(target)
+            if (resolvedElement !== target && isToggleLike(resolvedElement)) add(resolvedElement)
+            delegatedToggleChildren.forEach { child ->
+                if (none { it.ref == child.ref && it.windowId == child.windowId }) add(child)
+            }
+        }
+        if (toggleTargets.isNotEmpty()) {
+            var afterObs = observeLight()
+            var changed = hasMeaningfulTapEffect(beforeObs, beforeSig, afterObs, target) ||
+                toggleTargets.any { toggleStateChanged(it, exposed(afterObs)) }
+            var look = 0
+            while (!changed && look < T3_TOGGLE_READBACK_LOOKS) {
+                waiter.pause(TAP_FALLBACK_LOOK_MS)
+                afterObs = observeLight()
+                changed = hasMeaningfulTapEffect(beforeObs, beforeSig, afterObs, target) ||
+                    toggleTargets.any { toggleStateChanged(it, exposed(afterObs)) }
+                look++
+            }
+            return firstResult.copy(changed = changed)
+        }
         var afterObs = observeLight()
         var effective = hasMeaningfulTapEffect(beforeObs, beforeSig, afterObs, target)
         var look = 0
@@ -1385,7 +1417,23 @@ internal class GateScreenPort(
     }
 
     private fun isToggleLike(e: Element): Boolean =
-        e.checked != null || e.selected || e.role == ElementRole.CHECKBOX
+        e.checkable || e.checked != null || e.selected || e.role == ElementRole.CHECKBOX
+
+    private fun toggleStateChanged(before: Element, afterElements: List<Element>): Boolean {
+        val matched = afterElements.firstOrNull {
+            it.pkg == before.pkg && it.windowId == before.windowId && it.ref == before.ref
+        } ?: afterElements.firstOrNull {
+            it.pkg == before.pkg &&
+                it.windowId == before.windowId &&
+                it.role == before.role &&
+                it.bounds == before.bounds
+        } ?: return true
+        return matched.checked != before.checked ||
+            matched.selected != before.selected ||
+            matched.stateDescription != before.stateDescription ||
+            matched.label != before.label ||
+            matched.value != before.value
+    }
 
     private fun sameElementUnchanged(before: Element, after: Element): Boolean =
         before.ref == after.ref &&
@@ -1740,6 +1788,8 @@ internal class GateScreenPort(
         /** Event-driven probe window before deciding ACTION_CLICK had no effect (~720 ms ceiling, instant exit on change). */
         const val TAP_FALLBACK_LOOKS = 9
         const val TAP_FALLBACK_LOOK_MS = 80L
+        /** Bounded readback polls for toggle/checkable controls after ACTION_CLICK (~240 ms ceiling, never emits TapAt). */
+        const val T3_TOGGLE_READBACK_LOOKS = 3
         /** Overlap ratio below which an in-window screen refresh counts as a genuine page/tab switch rather than carousel noise. */
         const val TAP_SAME_PAGE_OVERLAP_THRESHOLD = 0.60
         /** Bounded light polling after tapping a non-EditText search bar until the real editor appears. */

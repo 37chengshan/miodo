@@ -3500,12 +3500,12 @@ class M0cService : AccessibilityService() {
      * WeChat's page has no platform nodes; its OCR adapter gives the top line the fixed ref `ocr:title`, so the
      * same accessor can name it without knowing the current OCR generation.
      */
-    fun recipientRefFor(pkg: String): String? = when {
-        dev.pocketagent.engine.SmsObservationEvidence.isSmsPackage(pkg, defaultSmsPackageOrNull()) ||
-            dev.pocketagent.engine.SmsObservationEvidence.isKnownSmsPackage(pkg) ->
+    fun recipientRefFor(stageTarget: String): String? = when {
+        dev.pocketagent.engine.SmsObservationEvidence.isSmsPackage(stageTarget, defaultSmsPackageOrNull()) ||
+            dev.pocketagent.engine.SmsObservationEvidence.isKnownSmsPackage(stageTarget) ->
             dev.pocketagent.engine.SmsObservationEvidence.RECIPIENT_REF
-        pkg == "com.tencent.mm" -> "ocr:title"
-        else -> "$pkg:id/title"
+        stageTarget == "com.tencent.mm" -> "ocr:title"
+        else -> "$stageTarget:id/title"
     }
 
     fun newEngine(

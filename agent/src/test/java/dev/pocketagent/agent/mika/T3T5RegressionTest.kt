@@ -42,6 +42,7 @@ import dev.pocketagent.journal.InMemoryJournalStore
 import dev.pocketagent.secrets.MemoryKeyValueStore
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -50,8 +51,10 @@ import org.junit.Test
  * End-to-end JVM regression tests for benchmark failures T3 (`T3_settings_rotate`) and T5 (`T5_chat_send_dad`)
  * plus WeChat tree-mode `recipientRef`:
  * 1. `GateScreenPort` preserves plain `UiElement.name` while populating `UiStates.UNCHECKED` for OFF switches.
- * 2. `GateScreenPort.tapRef` falls back once to coordinate tap when `ACTION_CLICK` is swallowed on a Settings
- *    switch row, without double-toggling switches whose `ACTION_CLICK` already changed `checked`.
+ * 2. `GateScreenPort.tapRef` never emits a `TapAt` fallback on toggle/checkable controls (preserving the RFIX
+ *    anti-double-tap safety contract), reads back `checked` to report `changed = false` when swallowed vs.
+ *    `changed = true` when flipped, delegates non-actionable child switches to their clickable parent row, and
+ *    still falls back to `TapAt` for ordinary non-toggle controls.
  * 3. `MikaHostGuard` on `MAIN_DISPLAY_ID` never misclassifies Miodo's own foreground UI as `app_closed_by_system`,
  *    triggers `stepAsideOwnUi` to reveal the underlying task/launcher, and keeps `app_closed_by_system` intact on
  *    virtual displays or when Miodo is not in front.
@@ -124,8 +127,8 @@ class T3T5RegressionTest {
 
     @Test
     fun gateScreenPortFallsBackToCoordinateTapOnlyWhenSwitchSemanticClickIsSwallowed() = runBlocking {
-        fun switchScreen(gen: Long, checked: Boolean) = Observation(
-            taskId = "t3-tap",
+        fun switchScreen(taskId: String, gen: Long, checked: Boolean) = Observation(
+            taskId = taskId,
             epoch = 1L,
             capturedAt = now + gen,
             generation = gen,
@@ -147,8 +150,10 @@ class T3T5RegressionTest {
             ),
         )
 
-        // Case 1: semantic ACTION_CLICK is swallowed (checked stays false) -> falls back once to TapAt and toggles ON.
-        var liveSwallowed = switchScreen(1L, checked = false)
+        // Case 1 (Safety contract): semantic ACTION_CLICK on a toggle is swallowed (checked stays false) ->
+        // NEVER emits a fallback TapAt (prevents double-toggling slow switches), and reports changed = false
+        // after checked readback so the loop surfaces NoEffect for the model to retry safely.
+        var liveSwallowed = switchScreen("t3-tap", 1L, checked = false)
         val dispatchedSwallowed = mutableListOf<ActionParams>()
         val swallowedEngine = ApprovalEngine(
             config = EngineConfig(
@@ -179,13 +184,10 @@ class T3T5RegressionTest {
                     policy: InputPolicy,
                     guard: () -> Boolean,
                 ): InputCommit = object : InputCommit {
-                    override fun awaitResult(): ActionResult =
-                        if (dispatchedSwallowed.last() is ActionParams.TapAt) {
-                            liveSwallowed = switchScreen(2L, checked = true)
-                            ActionResult(ActionStatus.COMPLETED, "gesture_tap")
-                        } else {
-                            ActionResult(ActionStatus.COMPLETED, "accessibility_click")
-                        }
+                    override fun awaitResult(): ActionResult {
+                        liveSwallowed = switchScreen("t3-tap", 2L, checked = false)
+                        return ActionResult(ActionStatus.COMPLETED, "accessibility_click")
+                    }
                 }
             },
             authenticator = object : Authenticator {
@@ -206,14 +208,13 @@ class T3T5RegressionTest {
         )
         val snapBefore = swallowedPort.snapshot()
         val tapRes = swallowedPort.tapRef(snapBefore.elements.single().ref, snapBefore.snapshotId)
-        assertTrue("swallowed semantic click should succeed via coordinate fallback: $tapRes", tapRes is com.wangzan101.mika.core.uistate.ActionResult.Ok)
-        assertEquals("must try semantic Tap then fallback TapAt once", 2, dispatchedSwallowed.size)
-        assertTrue(dispatchedSwallowed[0] is ActionParams.Tap)
-        assertTrue(dispatchedSwallowed[1] is ActionParams.TapAt)
-        assertTrue(UiStates.CHECKED in swallowedPort.snapshot().elements.single().states)
+        assertTrue("swallowed toggle click returns Ok(changed = false) without TapAt: $tapRes", tapRes is com.wangzan101.mika.core.uistate.ActionResult.Ok)
+        assertEquals(false, (tapRes as com.wangzan101.mika.core.uistate.ActionResult.Ok).changed)
+        assertEquals("toggle/checkable control must never emit fallback TapAt", listOf<ActionParams>(ActionParams.Tap), dispatchedSwallowed)
+        assertFalse(UiStates.CHECKED in swallowedPort.snapshot().elements.single().states)
 
-        // Case 2: semantic ACTION_CLICK flips checked immediately -> NO coordinate fallback (prevents double-toggle).
-        var liveWorking = switchScreen(1L, checked = false)
+        // Case 2: semantic ACTION_CLICK flips checked immediately -> NO coordinate fallback, changed = true.
+        var liveWorking = switchScreen("t3-tap-ok", 1L, checked = false)
         val dispatchedWorking = mutableListOf<ActionParams>()
         val workingEngine = ApprovalEngine(
             config = EngineConfig(
@@ -245,7 +246,7 @@ class T3T5RegressionTest {
                     guard: () -> Boolean,
                 ): InputCommit = object : InputCommit {
                     override fun awaitResult(): ActionResult {
-                        liveWorking = switchScreen(2L, checked = true)
+                        liveWorking = switchScreen("t3-tap-ok", 2L, checked = true)
                         return ActionResult(ActionStatus.COMPLETED, "accessibility_click")
                     }
                 }
@@ -267,8 +268,189 @@ class T3T5RegressionTest {
             waiter = ScreenQuietWaiter(contentVersion = { null }, sleep = {}),
         )
         val okBefore = workingPort.snapshot()
-        workingPort.tapRef(okBefore.elements.single().ref, okBefore.snapshotId)
+        val okRes = workingPort.tapRef(okBefore.elements.single().ref, okBefore.snapshotId)
         assertEquals("working semantic click must not emit fallback TapAt", listOf<ActionParams>(ActionParams.Tap), dispatchedWorking)
+        assertEquals(true, (okRes as com.wangzan101.mika.core.uistate.ActionResult.Ok).changed)
+        assertTrue(UiStates.CHECKED in workingPort.snapshot().elements.single().states)
+
+        // Case 3 (T3 parent-row delegation): non-actionable child switch inside clickable Settings preference row
+        // delegates ACTION_CLICK to the parent row once, reads back child checked = true, and never emits TapAt.
+        fun parentRowScreen(gen: Long, checked: Boolean) = Observation(
+            taskId = "t3-parent",
+            epoch = 1L,
+            capturedAt = now + gen,
+            generation = gen,
+            displayId = MAIN_DISPLAY_ID,
+            windows = listOf(Window("com.android.settings", WindowType.APPLICATION, windowId = 12, displayId = MAIN_DISPLAY_ID)),
+            elements = listOf(
+                Element(
+                    ref = "path:12:0.3",
+                    role = ElementRole.LIST_ITEM,
+                    label = "Auto-rotate screen",
+                    pkg = "com.android.settings",
+                    windowId = 12,
+                    bounds = Bounds(0, 720, 1080, 880),
+                    actionable = true,
+                    displayId = MAIN_DISPLAY_ID,
+                ),
+                Element(
+                    ref = "path:12:0.3.1",
+                    role = ElementRole.CHECKBOX,
+                    label = "Auto-rotate",
+                    pkg = "com.android.settings",
+                    windowId = 12,
+                    bounds = Bounds(900, 750, 1040, 850),
+                    actionable = false,
+                    checkable = true,
+                    checked = checked,
+                    displayId = MAIN_DISPLAY_ID,
+                ),
+            ),
+        )
+        var liveParent = parentRowScreen(1L, checked = false)
+        val dispatchedParent = mutableListOf<ActionRequest>()
+        val parentEngine = ApprovalEngine(
+            config = EngineConfig(
+                taskId = "t3-parent",
+                ownPackage = "dev.pocketagent.appui.proto",
+                targetPackage = "com.android.settings",
+                recipientRef = "com.android.settings:id/title",
+                epoch = 1L,
+            ),
+            observationBackend = object : ObservationBackend {
+                override fun observe(taskId: String, epoch: Long): Observation = liveParent
+            },
+            inputBackend = object : InputBackend {
+                override fun prepare(
+                    request: ActionRequest,
+                    sensitive: Boolean,
+                    policy: InputPolicy,
+                    cancelled: () -> Boolean,
+                ): InputPreparationResult {
+                    dispatchedParent += request
+                    return InputPreparationResult.Ready(object : InputPreparation {
+                        override val description: String = request.actionId
+                    })
+                }
+
+                override fun commit(
+                    preparation: InputPreparation,
+                    policy: InputPolicy,
+                    guard: () -> Boolean,
+                ): InputCommit = object : InputCommit {
+                    override fun awaitResult(): ActionResult {
+                        liveParent = parentRowScreen(2L, checked = true)
+                        return ActionResult(ActionStatus.COMPLETED, "accessibility_click")
+                    }
+                }
+            },
+            authenticator = object : Authenticator {
+                override fun requestAuth(approval: Approval): AuthResult = AuthResult.SUCCESS
+            },
+            clock = fixedClock(),
+            store = InMemoryJournalStore(),
+        )
+        val parentPort = GateScreenPort(
+            engine = parentEngine,
+            displayId = MAIN_DISPLAY_ID,
+            packageName = "com.android.settings",
+            runId = "t3-parent",
+            clock = { now },
+            observe = { liveParent },
+            latestStamp = { null },
+            waiter = ScreenQuietWaiter(contentVersion = { null }, sleep = {}),
+        )
+        val parentSnap = parentPort.snapshot()
+        val childSwitchAlias = parentSnap.elements.first { it.name == "Auto-rotate" }.ref
+        val parentRes = parentPort.tapRef(childSwitchAlias, parentSnap.snapshotId)
+        assertEquals(1, dispatchedParent.size)
+        assertEquals("path:12:0.3", dispatchedParent.single().target.ref)
+        assertTrue(dispatchedParent.single().params is ActionParams.Tap)
+        assertEquals(true, (parentRes as com.wangzan101.mika.core.uistate.ActionResult.Ok).changed)
+
+        // Case 4: ordinary non-toggle row whose semantic ACTION_CLICK is swallowed still falls back once to TapAt.
+        var livePlain = Observation(
+            taskId = "t3-plain",
+            epoch = 1L,
+            capturedAt = now + 1L,
+            generation = 1L,
+            displayId = MAIN_DISPLAY_ID,
+            windows = listOf(Window("com.android.settings", WindowType.APPLICATION, windowId = 12, displayId = MAIN_DISPLAY_ID)),
+            elements = listOf(
+                Element(
+                    ref = "path:12:0.5",
+                    role = ElementRole.BUTTON,
+                    label = "Display",
+                    pkg = "com.android.settings",
+                    windowId = 12,
+                    bounds = Bounds(0, 400, 1080, 560),
+                    actionable = true,
+                    displayId = MAIN_DISPLAY_ID,
+                ),
+            ),
+        )
+        val dispatchedPlain = mutableListOf<ActionParams>()
+        val plainEngine = ApprovalEngine(
+            config = EngineConfig(
+                taskId = "t3-plain",
+                ownPackage = "dev.pocketagent.appui.proto",
+                targetPackage = "com.android.settings",
+                recipientRef = "com.android.settings:id/title",
+                epoch = 1L,
+            ),
+            observationBackend = object : ObservationBackend {
+                override fun observe(taskId: String, epoch: Long): Observation = livePlain
+            },
+            inputBackend = object : InputBackend {
+                override fun prepare(
+                    request: ActionRequest,
+                    sensitive: Boolean,
+                    policy: InputPolicy,
+                    cancelled: () -> Boolean,
+                ): InputPreparationResult {
+                    dispatchedPlain += request.params
+                    return InputPreparationResult.Ready(object : InputPreparation {
+                        override val description: String = request.params.toString()
+                    })
+                }
+
+                override fun commit(
+                    preparation: InputPreparation,
+                    policy: InputPolicy,
+                    guard: () -> Boolean,
+                ): InputCommit = object : InputCommit {
+                    override fun awaitResult(): ActionResult {
+                        livePlain = livePlain.copy(generation = livePlain.generation + 1)
+                        return if (dispatchedPlain.last() is ActionParams.TapAt) {
+                            ActionResult(ActionStatus.COMPLETED, "gesture_tap")
+                        } else {
+                            ActionResult(ActionStatus.COMPLETED, "accessibility_click")
+                        }
+                    }
+                }
+            },
+            authenticator = object : Authenticator {
+                override fun requestAuth(approval: Approval): AuthResult = AuthResult.SUCCESS
+            },
+            clock = fixedClock(),
+            store = InMemoryJournalStore(),
+        )
+        val plainPort = GateScreenPort(
+            engine = plainEngine,
+            displayId = MAIN_DISPLAY_ID,
+            packageName = "com.android.settings",
+            runId = "t3-plain",
+            clock = { now },
+            observe = { livePlain },
+            latestStamp = { null },
+            waiter = ScreenQuietWaiter(contentVersion = { null }, sleep = {}),
+        )
+        val plainSnap = plainPort.snapshot()
+        val plainRes = plainPort.tapRef(plainSnap.elements.single().ref, plainSnap.snapshotId)
+        assertTrue(plainRes is com.wangzan101.mika.core.uistate.ActionResult.Ok)
+        assertEquals(2, dispatchedPlain.size)
+        assertTrue(dispatchedPlain[0] is ActionParams.Tap)
+        assertTrue(dispatchedPlain[1] is ActionParams.TapAt)
     }
 
     @Test
