@@ -101,15 +101,64 @@ object ObservationFacts {
         return false
     }
 
+    private val HEADER_CHROME = setOf(
+        "\u5FAE\u4FE1", "\u5FAE\u804A", "\u901A\u8BAF\u5F55", "\u53D1\u73B0", "\u6211", "\u8FD4\u56DE",
+        "\u66F4\u591A", "\u2026", "...", "\u804A\u5929\u4FE1\u606F", "+", "\u641C\u7D22", "\u5173\u95ED\u641C\u7D22",
+    )
+    private val HEADER_CLOCK = Regex("^\\d{1,2}:\\d{2}$")
+    private val HEADER_UNREAD = Regex("^[(（\\[]\\s*\\d+\\s*[)）\\]]\\s*")
+
+    /**
+     * Unambiguous top-band conversation header candidates when a visible message composer is on screen.
+     *
+     * Used as a fail-closed fallback only when an app's conversation title carries no fixed `:id/title` view id
+     * (such as third-party chat apps with anonymous `path:` headers or tree-mode WeChat). Zero or multiple
+     * candidates never resolve a recipient.
+     */
+    fun topBandTitleCandidates(observation: Observation, pkg: String): List<Element> {
+        if (inputElement(observation, pkg) == null) return emptyList()
+        val visible = observation.elements.filter { it.pkg == pkg && it.visible && !it.sensitive }
+        if (visible.isEmpty()) return emptyList()
+        val top = visible.minOf { it.bounds.top }
+        val bottom = visible.maxOf { it.bounds.bottom }
+        val left = visible.minOf { it.bounds.left }
+        val right = visible.maxOf { it.bounds.right }
+        val height = (bottom - top).coerceAtLeast(1)
+        val width = (right - left).coerceAtLeast(1)
+        val band = top + (height * if (pkg == "com.tencent.mm") 0.10 else 0.14).toInt()
+        return visible.filter { el ->
+            val clean = el.label.orEmpty().replace(HEADER_UNREAD, "").trim()
+            val geometryOk = if (pkg == "com.tencent.mm" && observation.channel != "ocr") {
+                el.bounds.left >= left + (width * 0.15).toInt() &&
+                    el.bounds.right <= right - (width * 0.05).toInt()
+            } else {
+                true
+            }
+            el.role == ElementRole.TEXT &&
+                el.bounds.top <= band &&
+                geometryOk &&
+                clean.isNotEmpty() &&
+                clean !in HEADER_CHROME &&
+                !HEADER_CLOCK.matches(el.label.orEmpty().trim())
+        }.sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
+    }
+
     fun recipient(observation: Observation, pkg: String, recipientRef: String?): String? {
         if (recipientRef.isNullOrBlank()) return null
-        return observation.elements.firstOrNull {
+        observation.elements.firstOrNull {
             it.pkg == pkg &&
                 it.ref == recipientRef &&
                 it.visible &&
                 it.role == ElementRole.TEXT &&
                 !it.sensitive
-        }?.label
+        }?.label?.let { return it }
+        if ((recipientRef == "ocr:title" || recipientRef == "$pkg:id/title") &&
+            pkg != "dev.pocketagent.m0target" &&
+            !pkg.startsWith("dev.pocketagent.appui")
+        ) {
+            return topBandTitleCandidates(observation, pkg).singleOrNull()?.label
+        }
+        return null
     }
 
     fun body(observation: Observation, pkg: String): String? =

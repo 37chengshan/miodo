@@ -227,6 +227,10 @@ internal class MikaRun(
          * no device layer.
          */
         val returnToApp: (suspend (String) -> Boolean)? = null,
+        /** Main-display check: true when Miodo's own window is currently on top of display 0. */
+        val ownUiInFront: () -> Boolean = { false },
+        /** Main-display helper: asks Miodo's own window to step aside so the underlying task/launcher is visible. */
+        val stepAsideOwnUi: () -> Boolean = { false },
         /**
          * D6/D3: the host's memory block for this run, rendered by the app's own live source at run start (the
          * `MikaMemoryForRun` seam). It becomes the loop's `ContextKind.Memory` context; null injects nothing.
@@ -542,6 +546,8 @@ internal class MikaRun(
             // An empty tree is the OCR fallback's input, not an ending: the port names the reason if the picture
             // has no text either.
             ocrFallback = true,
+            ownUiInFront = options.ownUiInFront,
+            stepAsideOwnUi = options.stepAsideOwnUi,
         )
         val port = GateScreenPort(
             engine = options.engine,
@@ -763,11 +769,11 @@ internal class MikaRun(
             deferredTools = effectiveDeferredTools,
             extraGuides = extraGuides,
         )
-        // P0 (speed review): the host has already brought the target app to the front, and the base prompt says
-        // "start by inspecting the current screen (phone_observe)". The compact dispatcher folds the phone group by
-        // default, which would hide phone_observe/tap/type/scroll on the very turn the prompt expects them. Expand it
-        // before the first model call so the tool list and the phone safety guide are both present from turn one.
-        if (compact && options.pkg.isNotBlank() && !options.initialLaunchFailed) tools.expand("phone")
+        // P0-1 (speed review): whenever the host has already pre-launched the target app (pkg non-empty and launch
+        // did not fail), pre-expand the phone group before building the system prompt and making the first model
+        // call — regardless of compact mode — so turn 1 always exposes phone_observe/tap/type/scroll and includes
+        // both the phone guide and handover safety rules.
+        if (options.pkg.isNotBlank() && !options.initialLaunchFailed) tools.expand("phone")
         // C5: one learning sink per run over the session's route store, composed with the card/evidence bridge so
         // both see the same events. The matcher is only built for a replay-enabled run; record-only runs do not
         // offer a route back.

@@ -579,9 +579,7 @@ internal class GateScreenPort(
     ): ActionResult {
         if (firstResult !is ActionResult.Ok ||
             flow?.approval != null ||
-            flow?.action?.reason != "accessibility_click" ||
-            isToggleLike(target) ||
-            isToggleLike(resolvedElement)
+            flow?.action?.reason != "accessibility_click"
         ) {
             return firstResult
         }
@@ -1399,7 +1397,8 @@ internal class GateScreenPort(
             before.selected == after.selected &&
             before.enabled == after.enabled &&
             before.label == after.label &&
-            before.value == after.value
+            before.value == after.value &&
+            before.stateDescription == after.stateDescription
 
     /**
      * Gap #9 + RFIX P2 #9: resolves [ref] in [snapshotId] against the live screen, relocating the element via Mika's
@@ -1700,6 +1699,7 @@ internal class GateScreenPort(
             searchField = e.searchField,
             states = buildSet {
                 if (e.checked == true) add(UiStates.CHECKED)
+                else if (e.checkable && e.checked == false) add(UiStates.UNCHECKED)
                 if (e.selected) add(UiStates.SELECTED)
                 if (!e.enabled) add(UiStates.DISABLED)
             },

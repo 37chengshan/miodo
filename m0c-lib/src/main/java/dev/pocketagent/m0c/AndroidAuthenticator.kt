@@ -76,7 +76,7 @@ class AndroidAuthenticator(
                 "approvalId" to approval.approvalId,
                 "runId" to approval.taskId,
                 "epoch" to approval.epoch.toString(),
-                "recipientRef" to (service.recipientRef() ?: ""),
+                "recipientRef" to (service.recipientRefFor(approval.action.target.pkg) ?: ""),
                 // 11-22: a sensitive tap that is not a send gets a card naming the control instead of a message.
                 "send" to approval.isSend.toString(),
                 "action" to approval.action.target.label.orEmpty(),

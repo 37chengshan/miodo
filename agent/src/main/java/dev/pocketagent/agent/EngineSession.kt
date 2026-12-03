@@ -592,7 +592,13 @@ class EngineSession(
                 (pkg != null && dev.pocketagent.agent.crossapp.SmsEvidence.isSmsPackage(pkg)) ->
                 dev.pocketagent.agent.crossapp.SmsEvidence.conversations(defaultSms)
                     .of(dev.pocketagent.agent.crossapp.SmsEvidence.withEvidence(observation, defaultSmsPkg = defaultSms))
-            else -> inboxConversations.of(observation)
+            else -> when (val inbox = inboxConversations.of(observation)) {
+                is ConversationRead.Found, ConversationRead.Ambiguous -> inbox
+                ConversationRead.Unreadable -> dev.pocketagent.agent.crossapp.GenericChatEvidence.conversation(
+                    observation,
+                    excludedPackages = setOf(context.packageName, dev.pocketagent.m0c.M0cService.TARGET_PKG),
+                )
+            }
         }
     }
 
@@ -607,7 +613,13 @@ class EngineSession(
         ) {
             dev.pocketagent.agent.crossapp.SmsEvidence.bubbles(defaultSms).of(element)
         } else {
-            dev.pocketagent.agent.crossapp.BubbleReader.byEvidence { it.chatEvidence }.of(element)
+            val svc = engine()
+            dev.pocketagent.agent.crossapp.GenericChatEvidence.bubbleDirection(
+                element = element,
+                screenWidth = svc?.displayWidth() ?: 1080,
+                screenHeight = svc?.displayHeight() ?: 0,
+                excludedPackages = setOf(context.packageName, dev.pocketagent.m0c.M0cService.TARGET_PKG),
+            )
         }
     }
     /** 完全放手: read at every check, never cached (a mid-run switch must apply to the next send). */
@@ -4274,6 +4286,14 @@ class EngineSession(
                         null
                     },
                     handedOver = { handedOverTask != null },
+                    ownUiInFront = {
+                        displayId == dev.pocketagent.contracts.MAIN_DISPLAY_ID &&
+                            runCatching { service.ownerScreenTop()?.substringBefore('/') }.getOrNull() == service.packageName
+                    },
+                    stepAsideOwnUi = {
+                        displayId == dev.pocketagent.contracts.MAIN_DISPLAY_ID &&
+                            chatVisible() && dev.pocketagent.m0c.OwnChatVisibility.stepAside()
+                    },
                     // W2a/F2/F3: the session's own owner wait, so `hand_to_user` opens the same card the old loop
                     // does and its answer comes back through `RunInbox`.
                     waitForOwner = waitForOwner,
@@ -6095,15 +6115,17 @@ class EngineSession(
      */
     private suspend fun returnToRunApp(pkg: String, displayId: Int): Boolean {
         if (displayId != android.view.Display.DEFAULT_DISPLAY) return true
-        val front = { runCatching { engine()?.frontPackageOnDisplay(displayId) }.getOrNull() }
-        if (front() == pkg) return true
+        // Use ownerScreenTop() rather than frontPackageOnDisplay(0): when Miodo itself is in front, observeStageDisplay(0)
+        // blocks for the full 8 s non-own window timeout before stepAside() can move Miodo back.
+        val fastFront = { runCatching { engine()?.ownerScreenTop()?.substringBefore('/') }.getOrNull() }
+        if (fastFront() == pkg) return true
         val aside = chatVisible() && dev.pocketagent.m0c.OwnChatVisibility.stepAside()
         if (aside) {
             val now = LaunchPoll.awaitFront(
                 pkg = pkg,
                 deadline = clock() + RETURN_ASIDE_WAIT_MS,
                 now = clock,
-                front = front,
+                front = fastFront,
                 continueWaiting = { busy },
             )
             Log.i("EngineSession", "owner-return pkg=$pkg via=aside front=$now")
@@ -8323,7 +8345,7 @@ class EngineSession(
         private const val OPEN_APP_WAIT_MS = 6_000L
 
         /** B2: how long the app behind Miodo gets to come back in front after Miodo stepped aside. */
-        private const val RETURN_ASIDE_WAIT_MS = 1_500L
+        private const val RETURN_ASIDE_WAIT_MS = 2_500L
         private const val OPEN_APP_POLL_MS = 200L
 
         const val ACTION_AGENT_EVENT = "dev.pocketagent.m0c.AGENT_EVENT"

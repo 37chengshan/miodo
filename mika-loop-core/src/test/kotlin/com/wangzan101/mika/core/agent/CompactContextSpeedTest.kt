@@ -238,7 +238,10 @@ class CompactContextSpeedTest {
             "\"elementTables\":{" in it.content || "\"elementTables\":[" in it.content || "\"elements\":[" in it.content
         }
         assertTrue("older screens must be pruned in compactContext (omitted=$omittedCount)", omittedCount >= 3)
-        assertTrue("only the most recent screen round stays expanded (fullTables=$fullTablesCount)", fullTablesCount <= 1)
+        assertTrue(
+            "recent ${ModelCaller.COMPACT_KEEP_SCREENS} screen rounds stay expanded for cross-screen comparison (fullTables=$fullTablesCount)",
+            fullTablesCount in 1..ModelCaller.COMPACT_KEEP_SCREENS,
+        )
 
         val normalHistTokens = TokenEstimate.of(normalModel.requests.last())
         val compactHistTokens = TokenEstimate.of(lastCompactMsgs)

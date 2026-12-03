@@ -58,11 +58,14 @@ data class CapturedWindow(
  * process' counter.
  */
 class DeviceObservationBackend(
-    private val service: M0cService,
+    private val initialService: M0cService,
     private val targetPkg: String,
     private val waitForTarget: Boolean = true,
     private val timeoutMillis: Long = 8000L,
 ) : dev.pocketagent.contracts.DisplayObservationBackend {
+    /** Survives AccessibilityService reconnects (e.g. OEM restart or uiautomator dump) without pinning dead service state. */
+    private val service: M0cService
+        get() = M0cService.instance ?: initialService
     private val incarnation = UUID.randomUUID().toString()
 
     // The display loop asks "has the screen moved since this view?" by peeking at the backend's stamp before it
@@ -227,6 +230,14 @@ class DeviceObservationBackend(
                     }
                 } else {
                     firstRootlessAt = -1L
+                }
+                // When Miodo itself is stably in front on the main display (e.g. Back exited the target app's root
+                // activity onto Miodo), waiting 8 s cannot produce a non-own window; return after STABLE_CAP_MS.
+                if (captured.isEmpty() && stable &&
+                    SystemClock.uptimeMillis() - startedAt >= STABLE_CAP_MS &&
+                    runCatching { service.ownerScreenTop()?.substringBefore('/') }.getOrNull() == service.packageName
+                ) {
+                    return observation(taskId, epoch, captured, null, imeKey, lastContentVersion)
                 }
                 // Nothing worth reading yet. Before the deadline the caller waits for a page to draw; after it,
                 // the read is reported as empty so the loop can say so instead of hanging.
@@ -450,7 +461,9 @@ private const val CLIP_LABEL = "pocket-agent"
 /** Longest a main-display read waits for three identical captures before it takes the current one. */
 private const val STABLE_CAP_MS = 350L
 
-class DeviceInputBackend(private val service: M0cService) : InputBackend {
+class DeviceInputBackend(private val initialService: M0cService) : InputBackend {
+    private val service: M0cService
+        get() = M0cService.instance ?: initialService
     override fun prepare(
         request: ActionRequest,
         sensitive: Boolean,

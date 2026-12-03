@@ -298,11 +298,27 @@ def ensure_emulator_ready(wb: WinBridgeClient) -> None:
         )
 
 
-def try_approve_send_dialog(wb: WinBridgeClient) -> bool:
-    """当 T5 弹出 miodo 发送前安全确认卡片时，切到 miodo 前台并用 uiautomator 批准（按钮或回答框）。"""
+def try_approve_send_dialog(wb: WinBridgeClient, probe_text: str = "") -> bool:
+    """优先通过调试广播在进程内批准发送门禁（避免 uiautomator dump 抢断无障碍服务 M0cService）；仅兜底时用 UI 点击并立即恢复无障碍。"""
+    if "WAITING=Approve" in probe_text:
+        wb.adb_shell(
+            f"am broadcast -a dev.pocketagent.m0c.CMD -n {MIODO_PKG}/dev.pocketagent.appui.inbox.EngineTestHooks --es cmd approve",
+            check=False,
+        )
+        time.sleep(1.0)
+        probe_after = wb.adb_shell(
+            f"cat /data/data/{MIODO_PKG}/files/probe.txt 2>/dev/null || run-as {MIODO_PKG} cat files/probe.txt 2>/dev/null || true",
+            check=False,
+        )
+        if "WAITING=Approve" not in probe_after:
+            return True
     wb.adb_shell(f"am start -n {MIODO_PKG}/{MIODO_ACT} --ez skipWelcome true", check=False)
     time.sleep(1.5)
     xml = wb.adb_shell("uiautomator dump /sdcard/bench_ui.xml >/dev/null 2>&1 && cat /sdcard/bench_ui.xml", check=False)
+    wb.adb_shell(
+        f"settings put secure enabled_accessibility_services {MIODO_A11Y}; settings put secure accessibility_enabled 1",
+        check=False,
+    )
     if not xml:
         return False
     hold_labels = r"(?:按住批准|按住允许|Hold to Allow|Hold to Approve)"
@@ -338,6 +354,10 @@ def try_approve_send_dialog(wb: WinBridgeClient) -> bool:
             time.sleep(0.5)
             # 优先点发送图标（输入框右侧），否则发回车
             xml2 = wb.adb_shell("uiautomator dump /sdcard/bench_ui2.xml >/dev/null 2>&1 && cat /sdcard/bench_ui2.xml", check=False)
+            wb.adb_shell(
+                f"settings put secure enabled_accessibility_services {MIODO_A11Y}; settings put secure accessibility_enabled 1",
+                check=False,
+            )
             send_m = re.search(
                 r'(?:text|content-desc)="(?:Send|发送|Submit|提交)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',
                 xml2 or "",
@@ -403,7 +423,17 @@ def run_single_task(wb: WinBridgeClient, task: Dict[str, Any], run_mode: str = "
             check=False,
         )
         if task.get("auto_approve_send") and not approval_clicked and ("WAITING=Approve" in probe or "mika-owner-confirm" in log_text):
-            if try_approve_send_dialog(wb):
+            # 先给 MainActivity.autoApproveTap 进程内自动放行留出 1.5s，避免抢调 uiautomator
+            time.sleep(1.5)
+            probe = wb.adb_shell(
+                f"cat /data/data/{MIODO_PKG}/files/probe.txt 2>/dev/null || run-as {MIODO_PKG} cat files/probe.txt 2>/dev/null || true",
+                check=False,
+            )
+            if "WAITING=Approve" not in probe and "mika-owner-confirm" not in log_text:
+                approval_clicked = True
+                terminal_probe_hits = 0
+                continue
+            if try_approve_send_dialog(wb, probe):
                 approval_clicked = True
                 terminal_probe_hits = 0
                 continue

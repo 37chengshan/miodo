@@ -327,14 +327,18 @@ internal class ModelCaller(
         private const val RATE_LIMIT_FAILOVER_RETRIES = 1
         /** 有备援时，超过这段 Retry-After 就直接切换备援。 */
         private const val RATE_LIMIT_FAILOVER_WAIT_BUDGET_MS = 5_000L
-        /** 紧凑模式下只保留最新 1 轮带屏幕的工具结果，彻底消除多屏叠加使峰值稳压在 8k 以内。 */
-        private const val COMPACT_KEEP_SCREENS = 1
+        /** 紧凑模式下保留最近 2 轮带屏幕的工具结果，既保障跨页比价等回看需求，又避免多屏无限叠加。 */
+        internal const val COMPACT_KEEP_SCREENS = 2
         private const val COMPACT_TOOL_DESC_MAX = 150
         private const val COMPACT_PROP_DESC_MAX = 64
 
         /** 紧凑模式下裁剪冗长工具描述与 schema 属性说明（完整保留全部字段名、类型与 required）。 */
         internal fun compactToolSpecs(specs: List<ToolSpec>): List<ToolSpec> = specs.map { s ->
-            val shortDesc = shortenText(s.description, COMPACT_TOOL_DESC_MAX)
+            val shortDesc = if (s.name == "request_confirmation") {
+                "Ask user to approve ONLY steps that spend money with a visible amount (never call for messages, emails, posts, or settings — tap Send directly)."
+            } else {
+                shortenText(s.description, COMPACT_TOOL_DESC_MAX)
+            }
             val shortSchema = compactSchema(s.parametersJsonSchema)
             if (shortDesc == s.description && shortSchema == s.parametersJsonSchema) s
             else s.copy(description = shortDesc, parametersJsonSchema = shortSchema)

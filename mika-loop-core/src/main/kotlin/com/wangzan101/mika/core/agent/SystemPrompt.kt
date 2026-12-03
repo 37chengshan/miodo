@@ -48,7 +48,7 @@ internal object CoreSections : PromptSections {
 
     private const val COMPACT_HANDOVER =
         "## Handover & Confirmation\n" +
-            "- Before final payment, order placement, or irreversible external submission, call request_confirmation (or follow the host approval prompt).\n" +
+            "- Call request_confirmation ONLY before payments or placing orders with a visible payable amount. For messages/emails/posts, do NOT call request_confirmation — tap Send directly (the host shows its own send approval card); if a send outcome is uncertain, NEVER resend.\n" +
             "- On a blocking login wall or graphical CAPTCHA, call handle_obstacle / hand_to_user."
 
     private const val COMPACT_INLINE_SCREEN =

@@ -471,11 +471,21 @@ class MainActivity : ComponentActivity() {
                         val gate = st.waiting as? dev.pocketagent.agent.Waiting.Approve
                         if (gate != null && gate.requestId != autoAllowedRequestId) {
                             autoAllowedRequestId = gate.requestId
-                            // Same entry the card's Hold-to-Allow button reaches once the hold fills.
-                            session.allow()
+                            // Debug harness approval: deliver AuthResult.SUCCESS directly to the pending gate
+                            // request via M0cService so an unlocked/PIN-less bench emulator does not fail BiometricPrompt
+                            // (`no_secure_lock`), bring ApprovalActivity over the target app, or need uiautomator dump.
+                            val svc = dev.pocketagent.m0c.M0cService.instance
+                            if (svc != null && dev.pocketagent.m0c.ApprovalSession.pendingApprovalId() != null) {
+                                svc.handleDebugCommand(
+                                    "approve",
+                                    Intent("dev.pocketagent.m0c.CMD").putExtra("cmd", "approve"),
+                                )
+                            } else {
+                                session.allow()
+                            }
                             android.util.Log.i(
                                 "M0C",
-                                "debug-approve gate requestId=${gate.requestId} send=${gate.send}",
+                                "debug-approve gate requestId=${gate.requestId} send=${gate.send} direct=${svc != null}",
                             )
                         }
                     }

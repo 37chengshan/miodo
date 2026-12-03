@@ -684,13 +684,16 @@ class DraftSendGuard(
         // whose visible recipient is not the one the effect digest names. A title-only page has no chip and is
         // already Unreadable above.
         var recipientRef: String? = null
-        if (approval.action.target.pkg == WeChatConversation.PACKAGE &&
-            observation.channel == dev.pocketagent.agent.mika.OcrObservation.CHANNEL
-        ) {
-            val title = WeChatConversation.titleElement(observation) ?: return SendProblem.WeChatUnreadable
-            if (!WeChatConversation.sendable(observation)) return SendProblem.WeChatUnreadable
+        if (approval.action.target.pkg == WeChatConversation.PACKAGE) {
+            val isOcr = observation.channel == dev.pocketagent.agent.mika.OcrObservation.CHANNEL
+            val title = WeChatConversation.titleElement(observation)
+                ?: return if (isOcr) SendProblem.WeChatUnreadable else SendProblem.Unreadable
+            if (!WeChatConversation.sendable(observation)) {
+                return if (isOcr) SendProblem.WeChatUnreadable else SendProblem.Unreadable
+            }
             val titleText = WeChatConversation.titleText(title.label)
-            if (WeChatConversation.fold(titleText) != WeChatConversation.fold(approval.effectDigest.recipient)) {
+            val digestRecipient = WeChatConversation.titleText(approval.effectDigest.recipient)
+            if (WeChatConversation.fold(titleText) != WeChatConversation.fold(digestRecipient)) {
                 return SendProblem.WrongConversation
             }
             recipientRef = title.ref
@@ -1132,6 +1135,73 @@ class SendLedger(
                 .digest(folded.toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02x".format(it) }
             return draft.pkg + "\u0001" + (draft.conversation?.route ?: "") + "\u0001" + digest
+        }
+    }
+}
+
+/**
+ * Fallback conversation & bubble reader for third-party chat apps that expose standard Android View trees without
+ * signed `conv:`/`out:` extras (e.g. `dev.pocketagent.benchchat` and standard IM chat activities).
+ *
+ * Fail-closed: requires a visible `EDIT_TEXT` composer and a single unambiguous header `TEXT` in the top band;
+ * bubble direction requires clear right-margin vs. left-margin asymmetry below the header band.
+ */
+object GenericChatEvidence {
+    const val ROUTE_PREFIX = "chat-title:"
+    private val UNREAD = Regex("^[(（\\[]\\s*\\d+\\s*[)）\\]]\\s*")
+
+    fun conversation(observation: Observation, excludedPackages: Set<String> = emptySet()): ConversationRead {
+        val pkg = ObservationFacts.foregroundPackage(observation) ?: return ConversationRead.Unreadable
+        if (pkg in excludedPackages || pkg == "dev.pocketagent.m0target" || pkg.startsWith("dev.pocketagent.appui")) {
+            return ConversationRead.Unreadable
+        }
+        val candidates = ObservationFacts.topBandTitleCandidates(observation, pkg)
+        return when (candidates.size) {
+            0 -> ConversationRead.Unreadable
+            1 -> {
+                val title = candidates.single().label.orEmpty().replace(UNREAD, "").trim()
+                if (title.isEmpty()) ConversationRead.Unreadable
+                else ConversationRead.Found(
+                    ConversationRef(
+                        pkg = pkg,
+                        activity = ObservationFacts.foregroundWindow(observation)?.activity,
+                        route = ROUTE_PREFIX + title,
+                    ),
+                )
+            }
+            else -> ConversationRead.Ambiguous
+        }
+    }
+
+    fun bubbleDirection(
+        element: Element,
+        screenWidth: Int,
+        screenHeight: Int = 0,
+        excludedPackages: Set<String> = emptySet(),
+    ): BubbleDirection {
+        BubbleReader.byEvidence { it.chatEvidence }.of(element).takeIf { it != BubbleDirection.Unknown }?.let { return it }
+        if (element.pkg in excludedPackages ||
+            element.pkg == "dev.pocketagent.m0target" ||
+            element.pkg.startsWith("dev.pocketagent.appui") ||
+            element.role != dev.pocketagent.contracts.ElementRole.TEXT ||
+            screenWidth <= 0
+        ) {
+            return BubbleDirection.Unknown
+        }
+        if (screenHeight > 0 && element.bounds.top <= (screenHeight * 14) / 100) {
+            return BubbleDirection.Unknown
+        }
+        val boxWidth = element.bounds.right - element.bounds.left
+        if (boxWidth <= 0 || boxWidth >= (screenWidth * 82) / 100) {
+            return BubbleDirection.Unknown
+        }
+        val leftMargin = element.bounds.left.coerceAtLeast(0)
+        val rightMargin = (screenWidth - element.bounds.right).coerceAtLeast(0)
+        val minAsymmetry = (screenWidth / 12).coerceAtLeast(24)
+        return when {
+            leftMargin > rightMargin + minAsymmetry -> BubbleDirection.Outgoing
+            rightMargin > leftMargin + minAsymmetry -> BubbleDirection.Inbound
+            else -> BubbleDirection.Unknown
         }
     }
 }

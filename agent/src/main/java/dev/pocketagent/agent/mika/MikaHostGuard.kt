@@ -116,6 +116,14 @@ internal class MikaHostGuard(
      * its own reason when the picture also has no readable text.
      */
     private val ocrFallback: Boolean = false,
+    /**
+     * Main-display only: true when Miodo's own UI is currently the foreground window on display 0 (e.g. right after
+     * answering an in-app confirmation card, or after `phone_back` popped the target app's root activity back to Miodo).
+     * That state is own-UI foreground, NOT `app_closed_by_system`.
+     */
+    private val ownUiInFront: () -> Boolean = { false },
+    /** Optional main-display callback asking Miodo's own UI to step aside once when it is covering the run's screen. */
+    private val stepAsideOwnUi: () -> Boolean = { false },
 ) {
 
     @Volatile
@@ -160,7 +168,15 @@ internal class MikaHostGuard(
     fun read(): Observation {
         if (!displayExists()) halt(MikaHostEnding.DisplayLost, "display_lost")
         checkEscape()
-        val obs = observe()
+        var obs = observe()
+        if (displayId == dev.pocketagent.contracts.MAIN_DISPLAY_ID &&
+            obs.elements.isEmpty() &&
+            obs.windows.none { it.type == WindowType.APPLICATION && !it.ownedByUs } &&
+            ownUiInFront() &&
+            stepAsideOwnUi()
+        ) {
+            obs = observe()
+        }
         // The display may have gone between the check and the capture; the second answer is the one the action would
         // have been submitted into.
         if (!displayExists()) halt(MikaHostEnding.DisplayLost, "display_lost")
@@ -245,6 +261,12 @@ internal class MikaHostGuard(
         val appWindow = obs.windows.any { it.type == WindowType.APPLICATION && !it.ownedByUs }
         // In single-entry mode before any target app is launched, an empty display is expected and must not halt.
         if (!appWindow && currentPkg.isBlank()) {
+            resetEmpty()
+            return
+        }
+        // On the main display, Miodo's own UI is filtered out of `obs.windows`; its being in front (right after an
+        // in-app confirmation answer or after `phone_back` exited the target app's root activity) is not `app_closed_by_system`.
+        if (!appWindow && displayId == dev.pocketagent.contracts.MAIN_DISPLAY_ID && ownUiInFront()) {
             resetEmpty()
             return
         }

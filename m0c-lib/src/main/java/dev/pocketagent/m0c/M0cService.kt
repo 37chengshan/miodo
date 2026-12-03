@@ -3500,8 +3500,13 @@ class M0cService : AccessibilityService() {
      * WeChat's page has no platform nodes; its OCR adapter gives the top line the fixed ref `ocr:title`, so the
      * same accessor can name it without knowing the current OCR generation.
      */
-    private fun recipientRefFor(pkg: String): String? =
-        if (pkg == "com.tencent.mm") "ocr:title" else "$pkg:id/title"
+    fun recipientRefFor(pkg: String): String? = when {
+        dev.pocketagent.engine.SmsObservationEvidence.isSmsPackage(pkg, defaultSmsPackageOrNull()) ||
+            dev.pocketagent.engine.SmsObservationEvidence.isKnownSmsPackage(pkg) ->
+            dev.pocketagent.engine.SmsObservationEvidence.RECIPIENT_REF
+        pkg == "com.tencent.mm" -> "ocr:title"
+        else -> "$pkg:id/title"
+    }
 
     fun newEngine(
         taskId: String,
@@ -3529,13 +3534,7 @@ class M0cService : AccessibilityService() {
             targetPackage = stageTarget,
             epoch = 1L,
             approvalTtlMillis = 120_000L,
-            recipientRef = when {
-                dev.pocketagent.engine.SmsObservationEvidence.isSmsPackage(stageTarget, defaultSmsPackageOrNull()) ||
-                    dev.pocketagent.engine.SmsObservationEvidence.isKnownSmsPackage(stageTarget) ->
-                    dev.pocketagent.engine.SmsObservationEvidence.RECIPIENT_REF
-                stageTarget == "com.tencent.mm" -> "ocr:title"
-                else -> "$stageTarget:id/title"
-            },
+            recipientRef = recipientRefFor(stageTarget),
             targetActivity = if (stageTarget == packageName) inboxComponent() else null,
             serviceSessionId = serviceSessionId,
             displayBindings = displayBindings,

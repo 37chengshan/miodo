@@ -29,7 +29,8 @@ object ScreenText {
 
     private fun line(e: UiElement, s: ScreenSnapshot): String {
         val name = if (e.name.isBlank()) "" else " \"${e.name.replace('\n', ' ')}\""
-        return "${e.ref} ${e.role}$name${if (e.hint) " hint" else ""} (${normalize(e.centerX, s.width)},${normalize(e.centerY, s.height)})"
+        val stateTag = if (e.states.isEmpty()) "" else " [${e.states.joinToString(",")}]"
+        return "${e.ref} ${e.role}$name$stateTag${if (e.hint) " hint" else ""} (${normalize(e.centerX, s.width)},${normalize(e.centerY, s.height)})"
     }
 }
 
@@ -45,6 +46,7 @@ object ScreenJson {
                 put("center", buildJsonObject { put("x", normalize(e.centerX, s.width)); put("y", normalize(e.centerY, s.height)) })
                 if (e.bounds.size == 4) put("size", JsonArray(listOf(JsonPrimitive(e.bounds[2] - e.bounds[0]), JsonPrimitive(e.bounds[3] - e.bounds[1]))))
                 e.resourceId?.let { put("resourceId", it) }
+                if (e.states.isNotEmpty()) put("states", JsonArray(e.states.map(::JsonPrimitive)))
                 if (e.hint) put("hint", true)
             })
         }

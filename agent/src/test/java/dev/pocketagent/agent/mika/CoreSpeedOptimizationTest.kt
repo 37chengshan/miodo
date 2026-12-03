@@ -274,6 +274,86 @@ class CoreSpeedOptimizationTest {
             assertTrue("pre-launched target must expose $tool on turn one: $firstTools", tool in firstTools)
         }
         assertTrue("the phone safety guide must be in the first system prompt", "Read-only tasks" in firstSystem)
+        assertTrue("uncertain send no-resend safety rule must be in the first system prompt", "NEVER resend" in firstSystem)
+        assertTrue("handover safety section must be in the first system prompt", "## Handover & Confirmation" in firstSystem)
         assertTrue("and the payment-only confirmation rule", "host's approval card is the only confirmation" in firstSystem)
+        assertFalse("compact handover must not trigger request_confirmation on generic external submission", "irreversible external submission" in firstSystem)
+
+        // Non-compact real-device path (`pkg` non-empty, `compactContext = false`) also pre-expands phone on turn 1,
+        // while `initialLaunchFailed = true` keeps phone folded until `phone_launch_app` runs.
+        var nonCompactFirstTools = emptySet<String>()
+        var nonCompactFirstSystem = ""
+        val nonCompactModel = object : ChatModel {
+            override val name: String = "deepseek-v4.1-flash-eco"
+            override val capabilities: Capabilities = MIKA_CAPABILITIES
+            override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
+                if (nonCompactFirstTools.isEmpty()) {
+                    nonCompactFirstTools = tools.map { it.name }.toSet()
+                    nonCompactFirstSystem = system
+                }
+                return ModelReply(listOf(Part.Text("done")), StopReason.EndTurn, null)
+            }
+        }
+        MikaRun(
+            options = MikaRun.Options(
+                runId = "run-prelaunch-noncompact",
+                goal = "给爸发一条消息：明天晚上回家吃饭",
+                app = "微信",
+                pkg = pkg,
+                mode = "Auto",
+                displayId = display,
+                approvals = "",
+                taskRowId = 2L,
+                model = nonCompactModel,
+                capabilities = MIKA_CAPABILITIES,
+                flags = SpeedFlags(inlineScreen = true, adaptiveVision = true, tablesAtBirth = true, deepLinks = true, compactContext = false),
+                engine = world.engine,
+                observe = { world.current!! },
+                bindsTo = { true },
+                launchApp = { _, _ -> true },
+                installedApps = listOf(pkg to "微信"),
+                maxSteps = 2,
+            ),
+            ledger = TaskRunLedger(),
+        ).runInline()
+        for (tool in listOf("phone_observe", "phone_tap", "phone_type_text", "phone_scroll")) {
+            assertTrue("non-compact pre-launched target must also expose $tool on turn one", tool in nonCompactFirstTools)
+        }
+        assertTrue("non-compact turn 1 includes Phone section and Handing over section", "## Phone" in nonCompactFirstSystem && "Handing over to the user" in nonCompactFirstSystem)
+
+        var failedLaunchFirstTools = emptySet<String>()
+        val failedLaunchModel = object : ChatModel {
+            override val name: String = "deepseek-v4.1-flash-eco"
+            override val capabilities = MIKA_CAPABILITIES
+            override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
+                if (failedLaunchFirstTools.isEmpty()) failedLaunchFirstTools = tools.map { it.name }.toSet()
+                return ModelReply(listOf(Part.Text("done")), StopReason.EndTurn, null)
+            }
+        }
+        MikaRun(
+            options = MikaRun.Options(
+                runId = "run-prelaunch-failed",
+                goal = "给爸发一条消息：明天晚上回家吃饭",
+                app = "微信",
+                pkg = pkg,
+                initialLaunchFailed = true,
+                mode = "Auto",
+                displayId = display,
+                approvals = "",
+                taskRowId = 3L,
+                model = failedLaunchModel,
+                capabilities = MIKA_CAPABILITIES,
+                flags = SpeedFlags(inlineScreen = true, adaptiveVision = true, tablesAtBirth = true, deepLinks = true, compactContext = true),
+                engine = world.engine,
+                observe = { world.current!! },
+                bindsTo = { true },
+                launchApp = { _, _ -> false },
+                installedApps = listOf(pkg to "微信"),
+                maxSteps = 2,
+            ),
+            ledger = TaskRunLedger(),
+        ).runInline()
+        assertFalse("when initialLaunchFailed=true, phone_tap stays folded until phone_launch_app", "phone_tap" in failedLaunchFirstTools)
+        assertTrue("phone_launch_app remains available to retry launch", "phone_launch_app" in failedLaunchFirstTools)
     }
 }

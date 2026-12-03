@@ -59,11 +59,12 @@ data class UiElement(
 /** 控件状态的名字,手机与网页共用。 */
 object UiStates {
     const val CHECKED = "checked"
+    const val UNCHECKED = "unchecked"
     const val SELECTED = "selected"
     const val EXPANDED = "expanded"
     const val PRESSED = "pressed"
     const val DISABLED = "disabled"
-    val ALL = setOf(CHECKED, SELECTED, EXPANDED, PRESSED, DISABLED)
+    val ALL = setOf(CHECKED, UNCHECKED, SELECTED, EXPANDED, PRESSED, DISABLED)
 }
 
 /**

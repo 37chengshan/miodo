@@ -132,6 +132,49 @@ class HistoryPrunerTest {
         assertTrue("and its base id survives", "\"base\":\"x\"" in old.content)
     }
 
+    @Test fun transitiveDiffChainAndPriceComparisonKeepUpstreamFullBaseAndTwoScreens() {
+        // Multi-hop diff chain: sc1 (full) -> d1 (diff base=sc1) -> d2 (diff base=d1)
+        val hop1 = listOf(
+            Message(Role.Assistant, listOf(Part.ToolCall("d1", "phone_tap", "{}")), Author.Mika),
+            Message(Role.Tool, listOf(Part.ToolResult("d1",
+                """{"ok":true,"screen":{"snapshotId":"sd1","screenshotId":41,"base":"sc1","full":false,"added":$big,"removed":[],"changed":[],"unchanged":2}}""", false)), Author.Mika),
+        )
+        val hop2 = listOf(
+            Message(Role.Assistant, listOf(Part.ToolCall("d2", "phone_tap", "{}")), Author.Mika),
+            Message(Role.Tool, listOf(Part.ToolResult("d2",
+                """{"ok":true,"screen":{"snapshotId":"sd2","base":"sd1","full":false,"added":$big,"removed":[],"changed":[],"unchanged":2}}""", false)), Author.Mika),
+        )
+        val h = listOf(task) + obs("c1") + hop1 + hop2
+        val out = HistoryPruner.pruneScreens(h, TOOLS, keepRecent = 1)
+        assertTrue("transitive upstream full base c1 must stay intact", "@e1" in results(out).first { it.callId == "c1" }.content)
+        assertTrue("intermediate diff d1 in chain must stay intact", "@e1" in results(out).first { it.callId == "d1" }.content)
+        assertTrue("latest diff d2 must stay intact", "@e1" in results(out).first { it.callId == "d2" }.content)
+
+        // When hop1 becomes old behind a fresh full screen, its omitted placeholder keeps screenshotId too.
+        val afterNewFull = h + obs("c2")
+        val prunedAfterFull = HistoryPruner.pruneScreens(afterNewFull, TOOLS, keepRecent = 1)
+        val shrunkHop1 = results(prunedAfterFull).first { it.callId == "d1" }.content
+        assertTrue("omitted screen keeps screenshotId: $shrunkHop1", "\"screenshotId\":41" in shrunkHop1)
+
+        // Price-comparison scenario (keepRecent = COMPACT_KEEP_SCREENS = 2): Product A screen + non-screen round + Product B screen
+        val prodA = listOf(
+            Message(Role.Assistant, listOf(Part.ToolCall("pa", "phone_observe", "{}")), Author.Mika),
+            Message(Role.Tool, listOf(Part.ToolResult("pa", """{"ok":true,"currentApp":"com.shop","snapshotId":"spa","elements":[{"ref":"@p1","name":"Product A ¥199"}]}""", false)), Author.Mika),
+        )
+        val prodB = listOf(
+            Message(Role.Assistant, listOf(Part.ToolCall("pb", "phone_observe", "{}")), Author.Mika),
+            Message(Role.Tool, listOf(Part.ToolResult("pb", """{"ok":true,"currentApp":"com.shop","snapshotId":"spb","elements":[{"ref":"@p2","name":"Product B ¥179"}]}""", false)), Author.Mika),
+        )
+        val nonScreen = listOf(
+            Message(Role.Assistant, listOf(Part.ToolCall("nt", "load_tool_guide", "{}")), Author.Mika),
+            Message(Role.Tool, listOf(Part.ToolResult("nt", """{"ok":true}""", false)), Author.Mika),
+        )
+        val cmpOut = HistoryPruner.pruneScreens(listOf(task) + obs("home") + prodA + nonScreen + prodB, TOOLS, keepRecent = ModelCaller.COMPACT_KEEP_SCREENS)
+        assertTrue("home screen is pruned", HistoryPruner.OMITTED in results(cmpOut).first { it.callId == "home" }.content)
+        assertTrue("Product A screen stays visible for price comparison", "Product A ¥199" in results(cmpOut).first { it.callId == "pa" }.content)
+        assertTrue("Product B screen stays visible for price comparison", "Product B ¥179" in results(cmpOut).first { it.callId == "pb" }.content)
+    }
+
     @Test fun diffChainKeepsItsBase() {
         val h = listOf(task) + obs("c1") + (1..6).flatMap { act("a$it", "d$it") }
         val r = results(HistoryPruner.prune(h, TOOLS, cut))

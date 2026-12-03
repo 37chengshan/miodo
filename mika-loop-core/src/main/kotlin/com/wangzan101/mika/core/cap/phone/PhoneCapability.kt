@@ -148,13 +148,14 @@ internal class PhoneCapability(
                 // P0 (speed review): the host's ApprovalEngine owns the single send confirmation. Asking twice (a
                 // Mika confirmation card, then the host's send card) is what the closeout review saw. Keep
                 // request_confirmation for money/orders only; messages rely on the host card.
-                "- Before payments or placing orders, call `request_confirmation` first. For a message/email/post: verify the recipient (same names, remarks and group names), the full text and attachments on screen, then tap Send — the host's approval card is the only confirmation.\n" +
+                "- Call `request_confirmation` ONLY before payments or placing an order with a visible payable amount. For a message/email/post, do NOT call `request_confirmation`: verify the recipient (same names, remarks and group names), the full text and attachments on screen, then tap Send directly — the host's approval card is the only confirmation.\n" +
+                "- If a send/submit outcome is uncertain or unconfirmed, NEVER resend or tap Send again; inspect the conversation or report the uncertainty.\n" +
                 // P1-2 (speed review): these hard rules were moved into on-demand guides, so a normal run never saw
                 // them. They are safety constraints, not optional reference, and stay in the always-visible guide.
                 "- Read-only tasks (look up, compare, inspect): never tap 立即购买 / 去结算 / 提交订单 / 立即预订 / 确认收货 / 再来一单, and do not change settings or the clipboard.\n" +
                 "- Text truncated with `…` must be opened and read in full before you compare or quote it. A 'please wait'/loading/security-check page is not a CAPTCHA: wait a few seconds; hand over only for a real login wall or graphical CAPTCHA.\n" +
                 "<!-- needs: phone_set_alarm --> - For alarms/timers/calendar, prefer `phone_set_alarm`/`phone_set_timer`/`phone_add_calendar_event` over manual UI tapping.\n" +
-                "- Close dismissible popups/ads (`×`/`跳过`); hand over blocking login walls or CAPTCHAs via `handle_obstacle`/`hand_to_user`. Read-only lookup tasks must not modify settings or copy to clipboard."
+                "- Close dismissible popups/ads (`×`/`跳过`); hand over blocking login walls or CAPTCHAs via `handle_obstacle`/`hand_to_user`."
 
         /** 在 App 里换屏的动作:受限制浏览快慢的 App 的屏数上限拦。 */
         private val BROWSES = setOf(Verb.Tap, Verb.Swipe, Verb.Back, Verb.PressKey, Verb.PhoneGesture)

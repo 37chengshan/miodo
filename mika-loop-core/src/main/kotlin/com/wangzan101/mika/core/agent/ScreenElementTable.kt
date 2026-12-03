@@ -46,11 +46,13 @@ internal object ScreenElementTable {
     private fun compactSingleTable(elements: JsonArray): List<JsonElement>? {
         val objs = elements.map { it as? JsonObject ?: return null }
         val hasId = objs.any { "resourceId" in it }
+        val hasStates = objs.any { "states" in it }
         val hasHint = objs.any { "hint" in it }
         val cols = buildList {
             add("ref"); add("role"); add("name"); add("xy")
             if (objs.any { "size" in it }) add("wh")
             if (hasId) add("id")
+            if (hasStates) add("states")
             if (hasHint) add("hint")
         }
         val rows = objs.map { o ->
@@ -67,6 +69,7 @@ internal object ScreenElementTable {
                         "xy" -> add(xy)
                         "wh" -> add(o["size"] ?: JsonNull)
                         "id" -> add(o["resourceId"] ?: JsonNull)
+                        "states" -> add(o["states"] ?: JsonNull)
                         "hint" -> add(o["hint"] ?: JsonNull)
                     }
                 }

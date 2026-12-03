@@ -213,6 +213,7 @@ object HistoryPruner {
         val placeholder = buildJsonObject {
             put("omitted", JsonPrimitive(OMITTED))
             screen?.get("snapshotId")?.let { put("snapshotId", it) }
+            screen?.get("screenshotId")?.let { put("screenshotId", it) }
             screen?.get("currentApp")?.let { put("currentApp", it) }
             screen?.get("base")?.let { put("base", it) }
         }
@@ -249,14 +250,24 @@ object HistoryPruner {
         // Keep what a retained incremental diff calls its base, and at least one full screen before the line
         // when everything retained is a diff. Without the base a diff is a handful of changed nodes, not a page.
         val keep = HashSet<Int>()
+        val seenBases = HashSet<String>()
         input.indices.filter { it >= line }.flatMap { i ->
             input[i].parts.filterIsInstance<Part.ToolResult>().mapNotNull { screens[it.callId] }.filter { !it.full }
         }.forEach { diff ->
-            val base = diff.base ?: return@forEach
-            val at = input.indexOfFirst { m ->
-                m.parts.any { p -> p is Part.ToolResult && screens[p.callId]?.snapshotId == base }
+            var curBase = diff.base
+            while (curBase != null && seenBases.add(curBase)) {
+                val targetBase = curBase
+                var upstreamBase: String? = null
+                val at = input.indexOfFirst { m ->
+                    m.parts.any { p ->
+                        val hit = p is Part.ToolResult && screens[p.callId]?.snapshotId == targetBase
+                        if (hit && screens[p.callId]?.full == false) upstreamBase = screens[p.callId]?.base
+                        hit
+                    }
+                }
+                if (at >= 0) keep += at
+                curBase = upstreamBase
             }
-            if (at >= 0) keep += at
         }
         val retainedHasFull = input.indices.any { i ->
             i >= line && input[i].parts.any { p ->
