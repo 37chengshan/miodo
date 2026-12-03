@@ -441,7 +441,7 @@ phone_list_apps #d28d98424a02
 phone_launch_app #481c3f3a74a2
 phone_app_after_task #1b6ad7e372ef
 phone_share_text #a68241065b81
-phone_set_alarm #cde25ac28d51
+phone_set_alarm #2a5299231cce
 phone_set_timer #af4b216664f5
 phone_show_alarms #e751fa4ec7c8
 phone_add_calendar_event #b888e527321e

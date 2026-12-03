@@ -365,7 +365,8 @@ class SendLedgerTest {
         // Settled is final: rereading a screen cannot undo what the app already showed.
         assertNull(ledger.reconcile(draft.ledgerKey, before, after = chat(routes = listOf("chat-42"), body = "你好")))
 
-        val unknownKey = approved(approvalId = "ap-2").also { ledger.beginDispatch(it) }.ledgerKey
+        // A different run: the same body in the same run is now deliberately refused as a duplicate.
+        val unknownKey = approved(approvalId = "ap-2", runId = "run-2").also { ledger.beginDispatch(it) }.ledgerKey
         ledger.reconcile(unknownKey, before, after = chat(routes = listOf("chat-42"), body = "", bubbles = listOf("out:1" to "你好")))
         assertEquals(DeliveryResult.Unknown, ledger.outcome(unknownKey))
         assertFalse(ledger.mayRetry(unknownKey))

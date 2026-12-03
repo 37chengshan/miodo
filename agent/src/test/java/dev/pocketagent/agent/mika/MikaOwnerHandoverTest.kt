@@ -10,6 +10,7 @@ import com.wangzan101.mika.core.model.StopReason
 import com.wangzan101.mika.core.model.ToolSpec
 import dev.pocketagent.agent.display.OwnerAnswer
 import dev.pocketagent.agent.display.WaitForOwner
+import dev.pocketagent.agent.mikaEndingOf
 import dev.pocketagent.agent.runui.TaskRunLedger
 import dev.pocketagent.contracts.Bounds
 import dev.pocketagent.contracts.Element
@@ -163,8 +164,8 @@ class MikaOwnerHandoverTest {
         )
         val ending = run.runInline()
         assertEquals(
-            "the run ends on the model's answer, not a host halt",
-            "已登录",
+            "the run ends on the owner-finished copy, not a host halt",
+            "You finished this task yourself.",
             (ending.status as MikaTaskState.Succeeded).answer,
         )
         assertEquals(null, ending.hostEnding)
