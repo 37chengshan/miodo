@@ -79,21 +79,21 @@ class SendSettledTest {
         // 1. Pre-dispatch refusal (`effect_unobservable`) -> FAILED, never Done
         val effectUnobs = SendSettled().apply { noteUnsettledAttempt("effect_unobservable") }
         assertEquals(
-            LoopResult.HandedBack(LoopHandback.FAILED, "effect_unobservable"),
+            LoopResult.HandedBack(LoopHandback.ENGINE, "effect_unobservable"),
             effectUnobs.verdict(LoopResult.Done("已经发好了"), sendsMessage = false),
         )
 
         // 2. Owner cancelled approval (`auth_cancel`) -> CANCELLED, never Done
         val cancelled = SendSettled().apply { noteUnsettledAttempt("auth_cancel") }
         assertEquals(
-            LoopResult.HandedBack(LoopHandback.CANCELLED, "auth_cancel"),
+            LoopResult.HandedBack(LoopHandback.DECLINED, "auth_cancel"),
             cancelled.verdict(LoopResult.Done("好的，已完成"), sendsMessage = true),
         )
 
         // 3. Approval card expired (`approval_expired`) -> NEEDS_USER, never Done
         val expired = SendSettled().apply { noteUnsettledAttempt("approval_expired") }
         assertEquals(
-            LoopResult.HandedBack(LoopHandback.NEEDS_USER, "approval_expired"),
+            LoopResult.HandedBack(LoopHandback.OWNER_TIMEOUT, "approval_expired"),
             expired.verdict(LoopResult.Done("消息已发送"), sendsMessage = true),
         )
 

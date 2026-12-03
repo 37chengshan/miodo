@@ -5,7 +5,8 @@ import dev.pocketagent.agent.SendSettled
 import dev.pocketagent.agent.crossapp.ApprovalOrigin
 import dev.pocketagent.agent.crossapp.ApprovedSend
 import dev.pocketagent.agent.crossapp.BubbleReader
-import dev.pocketagent.agent.crossapp.ConversationId
+import dev.pocketagent.agent.crossapp.ConversationRead
+import dev.pocketagent.agent.crossapp.ConversationRef
 import dev.pocketagent.agent.crossapp.ConversationReader
 import dev.pocketagent.agent.crossapp.DeliveryResult
 import dev.pocketagent.agent.crossapp.DraftSendGuard
@@ -120,7 +121,7 @@ class Round5SendChainRegressionTest {
         val ledger = SendLedger(MemoryKeyValueStore()) { now }
 
         assertEquals(
-            ConversationId.Found("chat-title:爸"),
+            ConversationRead.Found(ConversationRef("dev.pocketagent.benchchat", null, "chat-title:爸")),
             GenericChatEvidence.conversation(benchChatObservation(1L, draft = replyText)),
         )
 
@@ -167,7 +168,7 @@ class Round5SendChainRegressionTest {
                             return ActionResult(ActionStatus.COMPLETED, "set_text")
                         }
                         commits++
-                        ledgerPendingAtCommit = approvedDraft?.let { ledger.read(it.key) != null } == true
+                        ledgerPendingAtCommit = approvedDraft?.let { ledger.read(it.ledgerKey) != null } == true
                         liveObs = benchChatObservation(
                             generation = liveObs.generation + 1,
                             draft = "",
@@ -192,6 +193,7 @@ class Round5SendChainRegressionTest {
 
         val settleWrapped = sendSettled.wrap { _, before, after ->
             val draft = approvedDraft ?: return@wrap LoopResult.HandedBack(LoopHandback.UNCERTAIN, "send_unknown")
+            if (after == null) return@wrap LoopResult.HandedBack(LoopHandback.UNCERTAIN, "send_unknown")
             val s = ledger.settle(draft, before, after, bubbles, conversations)
             if (s.result == DeliveryResult.Delivered) LoopResult.Done("已发送")
             else LoopResult.HandedBack(LoopHandback.UNCERTAIN, "send_unknown")
@@ -224,15 +226,15 @@ class Round5SendChainRegressionTest {
 
         handsOffMode = false
         authOrigin = ApprovalOrigin.Owner
-        authDecision = AuthResult.CANCELED
+        authDecision = AuthResult.CANCEL
         assertEquals("auth_cancel", (port.tapRef(sendAlias, snap.snapshotId) as MikaActionResult.Failed).reason)
         assertEquals(0, commits)
-        assertEquals(LoopResult.HandedBack(LoopHandback.CANCELLED, "auth_cancel"), sendSettled.verdict(LoopResult.Done("已发好"), sendsMessage = true))
+        assertEquals(LoopResult.HandedBack(LoopHandback.DECLINED, "auth_cancel"), sendSettled.verdict(LoopResult.Done("已发好"), sendsMessage = true))
 
         authDecision = AuthResult.EXPIRED
         assertEquals("approval_expired", (port.tapRef(sendAlias, snap.snapshotId) as MikaActionResult.Failed).reason)
         assertEquals(0, commits)
-        assertEquals(LoopResult.HandedBack(LoopHandback.NEEDS_USER, "approval_expired"), sendSettled.verdict(LoopResult.Done("已发好"), sendsMessage = true))
+        assertEquals(LoopResult.HandedBack(LoopHandback.OWNER_TIMEOUT, "approval_expired"), sendSettled.verdict(LoopResult.Done("已发好"), sendsMessage = true))
 
         authDecision = AuthResult.SUCCESS
         val freshSnap = port.snapshot()
@@ -350,6 +352,7 @@ class Round5SendChainRegressionTest {
             waiter = ScreenQuietWaiter(contentVersion = { null }, sleep = {}),
             settleSend = { _, before, after ->
                 val d = approvedDraft ?: return@GateScreenPort LoopResult.HandedBack(LoopHandback.UNCERTAIN, "send_unknown")
+                if (after == null) return@GateScreenPort LoopResult.HandedBack(LoopHandback.UNCERTAIN, "send_unknown")
                 if (ledger.settle(d, before, after, bubbles, conversations).result == DeliveryResult.Delivered) LoopResult.Done("sent")
                 else LoopResult.HandedBack(LoopHandback.UNCERTAIN, "send_unknown")
             },

@@ -1168,7 +1168,7 @@ class SendLedger(
         return false
     }
 
-    private fun read(key: String): Record? {
+    internal fun read(key: String): Record? {
         val raw = store.get(prefix + key) ?: return null
         val parts = raw.split('@')
         val state = when (parts[0]) {
