@@ -418,11 +418,12 @@ class PlannerChainTest {
                     if (served.incrementAndGet() <= 3) {
                         MockResponse().setResponseCode(429).setBody("""{"error":"slow down"}""")
                     } else {
-                        sse(input = 22)
+                        sse(input = 22, text = """{"title":"t","app":"a","pkg":"p","steps":["Open a"]}""")
                     }
             }
 
-            runCatching { planner(levelsInSnapshot = true).plan("hi", PlanContext()) }
+            val plan = planner(levelsInSnapshot = true).plan("hi", PlanContext())
+            assertEquals(listOf("Open a"), plan.steps)
 
             val requests = (0 until server.requestCount).map {
                 server.takeRequest(5, TimeUnit.SECONDS)!!

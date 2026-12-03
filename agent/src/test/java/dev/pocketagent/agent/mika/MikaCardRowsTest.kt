@@ -110,7 +110,7 @@ class MikaCardRowsTest {
         )
         org.junit.Assert.assertTrue(
             "the row is stamped with the same value",
-            "LoopOutcome.finish(it, result, endedAt, cardReason)" in body,
+            Regex("""LoopOutcome\.finish\(\s*it,\s*result,\s*endedAt,\s*cardReason\s*[,)]""").containsMatchIn(body),
         )
     }
 

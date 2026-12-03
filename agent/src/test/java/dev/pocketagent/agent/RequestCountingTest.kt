@@ -73,7 +73,7 @@ class RequestCountingTest {
         .setHeader("Content-Type", "text/event-stream")
         .setBody(
             "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":" +
-                JSONObject.quote("""{"title":"t","app":"a","pkg":"p"}""") +
+                JSONObject.quote("""{"title":"t","app":"a","pkg":"p","steps":["Open a"]}""") +
                 "},\"finish_reason\":null}]}\n\n" +
                 "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
                 "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":$input,\"completion_tokens\":$output}}\n\n" +
@@ -109,9 +109,8 @@ class RequestCountingTest {
 
             alwaysRateLimited(main)
             backup.enqueue(sse(input = 22, output = 1))
-            runCatching {
-                planner(book).plan("hi", PlanContext(requestId = firstRequest))
-            }
+            val firstPlan = planner(book).plan("hi", PlanContext(requestId = firstRequest))
+            assertEquals(listOf("Open a"), firstPlan.steps)
 
             // The task that follows the plan: one screen call, same request id, its own run id.
             val runTurn = Turn(
@@ -143,9 +142,8 @@ class RequestCountingTest {
             // A second, independent chat.
             store.setMain("acc-second", "m-second")
             secondChat.enqueue(sse(input = 33, output = 1))
-            runCatching {
-                planner(book).plan("again", PlanContext(requestId = secondRequest))
-            }
+            val secondPlan = planner(book).plan("again", PlanContext(requestId = secondRequest))
+            assertEquals(listOf("Open a"), secondPlan.steps)
 
             val runRow = book.all().first { it.who.runId == "m1-run" }
             assertEquals("the run row names the member that ran", "acc-backup", runRow.who.accountId)
