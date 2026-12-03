@@ -210,13 +210,13 @@ class ContextCompressor(
 
     private enum class ScreenKind { NONE, FULL, DIFF }
 
-    /** 这一轮的结果里有没有屏幕:observe/list_elements 的完整元素列表或 screen.full 为真算全量,其余 screen 算差异。 */
+    /** 这一轮的结果里有没有屏幕:observe/list_elements 的完整元素列表或 screen.full 为真算全量,其余未缩短成占位的 screen 算差异。 */
     private fun screenKind(round: List<Message>): ScreenKind {
         val verbs = round.flatMap { it.parts }.filterIsInstance<Part.ToolCall>().associate { it.id to tools.verb(it.name) }
         var kind = ScreenKind.NONE
         for (r in round.flatMap { it.parts }.filterIsInstance<Part.ToolResult>()) {
             val obj = (if ("\"elements\":[" in r.content || "\"${ScreenElementTable.KEY}\":[" in r.content || "\"screen\":{" in r.content) parse(r.content) else null) ?: continue
-            val screen = obj["screen"] as? JsonObject
+            val screen = (obj["screen"] as? JsonObject)?.takeUnless(HistoryPruner::isOmittedScreen)
             when {
                 verbs[r.callId] in OBSERVATIONS && ScreenElementTable.hasRows(obj) -> return ScreenKind.FULL
                 screen != null && screen["full"] == JsonPrimitive(true) -> return ScreenKind.FULL
@@ -235,7 +235,10 @@ class ContextCompressor(
         val bases = HashSet<String>()
         for (r in kept.flatMap { it.parts }.filterIsInstance<Part.ToolResult>()) {
             val obj = (if ("\"snapshotId\"" in r.content) parse(r.content) else null) ?: continue
-            val screens = listOfNotNull(obj.takeIf(ScreenElementTable::hasRows), obj["screen"] as? JsonObject)
+            val screens = listOfNotNull(
+                obj.takeIf(ScreenElementTable::hasRows),
+                (obj["screen"] as? JsonObject)?.takeUnless(HistoryPruner::isOmittedScreen),
+            )
             for (s in screens) {
                 (s["snapshotId"] as? JsonPrimitive)?.contentOrNull?.let(ids::add)
                 (s["base"] as? JsonPrimitive)?.contentOrNull?.let(bases::add)

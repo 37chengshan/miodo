@@ -369,13 +369,14 @@ internal class ModelCaller(
     }
 }
 
-/** 发出的历史里还完整可见的读取(按编号):带元素列表的读取结果与带 screen 对象的动作结果。 */
+/** 发出的历史里还完整可见的读取(按编号):带元素列表的读取结果与未缩短成占位的带 screen 对象的动作结果。 */
 internal fun visibleReads(messages: List<Message>): Set<String> {
     val out = HashSet<String>()
     for (m in messages) for (p in m.parts) {
         if (p !is Part.ToolResult) continue
         val obj = try { Json.parseToJsonElement(p.content) as? JsonObject } catch (e: SerializationException) { null } ?: continue
-        val shown = (obj["screen"] as? JsonObject) ?: obj.takeIf(ScreenElementTable::hasRows) ?: continue
+        val shown = (obj["screen"] as? JsonObject)?.takeUnless(HistoryPruner::isOmittedScreen)
+            ?: obj.takeIf(ScreenElementTable::hasRows) ?: continue
         (shown["snapshotId"] as? JsonPrimitive)?.contentOrNull?.let(out::add)
     }
     return out

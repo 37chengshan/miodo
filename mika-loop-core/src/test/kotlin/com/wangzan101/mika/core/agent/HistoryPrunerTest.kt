@@ -253,4 +253,29 @@ class HistoryPrunerTest {
         val recent = (1..6).flatMap { obs("c$it") } + recall
         assertTrue(text in results(HistoryPruner.prune(recent, TOOLS, cut)).first { it.callId == "r1" }.content)
     }
+
+    @Test fun omittedPlaceholderIsNotCountedAsVisibleAndOldRuntimeStateIsStripped() {
+        val rt1 = Part.Text(ContextBuilder.envelope(ContextKind.RuntimeState, "runtime", "Step: 1 of at most 60"))
+        val rt2 = Part.Text(ContextBuilder.envelope(ContextKind.RuntimeState, "runtime", "Step: 2 of at most 60"))
+        val rt3 = Part.Text(ContextBuilder.envelope(ContextKind.RuntimeState, "runtime", "Step: 3 of at most 60"))
+        val userWithRt = Message(Role.User, listOf(Part.Text("查看设置"), rt1), Author.User)
+        val r1 = listOf(
+            Message(Role.Assistant, listOf(Part.ToolCall("c1", "phone_observe", "{}")), Author.Mika),
+            Message(Role.Tool, listOf(Part.ToolResult("c1", """{"ok":true,"currentApp":"com.x","snapshotId":"p1","elements":$big}""", false), rt2), Author.Mika),
+        )
+        val d1 = listOf(
+            Message(Role.Assistant, listOf(Part.ToolCall("d1", "phone_tap", "{}")), Author.Mika),
+            Message(Role.Tool, listOf(Part.ToolResult("d1", """{"ok":true,"screen":{"snapshotId":"p2","base":"p1","full":false,"added":$big,"removed":[],"changed":[],"unchanged":1}}""", false)), Author.Mika),
+        )
+        val r2 = listOf(
+            Message(Role.Assistant, listOf(Part.ToolCall("c2", "phone_observe", "{}")), Author.Mika),
+            Message(Role.Tool, listOf(Part.ToolResult("c2", """{"ok":true,"currentApp":"com.x","snapshotId":"p3","elements":$big}""", false), rt3), Author.Mika),
+        )
+        val out = HistoryPruner.pruneScreens(listOf(userWithRt) + r1 + d1 + r2, TOOLS, keepRecent = 1)
+        assertEquals("only retained screen p3 is visible", setOf("p3"), visibleReads(out))
+        assertEquals("user text kept while stale runtime_state stripped", listOf(Part.Text("查看设置")), out[0].parts)
+        val allText = out.flatMap { it.parts }.filterIsInstance<Part.Text>().map { it.text }
+        assertTrue("old runtime_state stripped before cut line", allText.none { "Step: 1 " in it || "Step: 2 " in it })
+        assertTrue("latest runtime_state kept", allText.any { "Step: 3 " in it })
+    }
 }

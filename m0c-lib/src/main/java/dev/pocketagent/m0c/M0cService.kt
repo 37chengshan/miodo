@@ -3847,7 +3847,7 @@ class M0cService : AccessibilityService() {
 
     fun debugObserve() {
         val observation = DeviceObservationBackend(
-            service = this,
+            initialService = this,
             targetPkg = targetPackage,
             waitForTarget = false,
             timeoutMillis = 0,

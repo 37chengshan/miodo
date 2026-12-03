@@ -205,6 +205,9 @@ object HistoryPruner {
         return JsonObject(obj + ("screenshots" to small)).toString()
     }
 
+    /** 判断 `screen` 字段是否已被 [shrinkScreen] 替换为省略占位（区分 `observe` 正常结果里的数值型 `omitted` 计数）。 */
+    internal fun isOmittedScreen(screen: JsonObject): Boolean = screen["omitted"] == JsonPrimitive(OMITTED)
+
     private fun shrinkScreen(content: String): String {
         val obj = parse(content) ?: return content
         val screen = obj[SCREEN] as? JsonObject
@@ -228,7 +231,8 @@ object HistoryPruner {
 
     /**
      * 滚动裁剪旧屏幕历史：只保留最近 [keepRecent] 轮工具往返的完整屏幕（含元素表/窗口树/OCR），
-     * 更早轮次里的屏幕字段立即替换为简短占位，保留 ok/error/message 与 obsIds，避免多步任务 token 滚雪球。
+     * 更早轮次里的屏幕字段立即替换为简短占位，保留 ok/error/message 与 obsIds，并剥离已过时的旧轮次
+     * `runtime_state` 外壳（最新轮次的当前 `runtime_state` 完整保留），避免多步任务 token 滚雪球。
      */
     fun pruneScreens(input: List<Message>, tools: ToolIndex, keepRecent: Int = 2): List<Message> {
         require(keepRecent >= 1) { "need keepRecent >= 1" }
@@ -283,8 +287,18 @@ object HistoryPruner {
             if (anchor != null) keep += anchor
         }
         return input.mapIndexed { i, m ->
-            if (i >= line || i in keep || m.author == Author.User) m else shrinkOldScreenOnly(m, names, screens)
+            when {
+                i >= line -> m
+                i in keep || m.author == Author.User -> stripStaleRuntimeState(m)
+                else -> shrinkOldScreenOnly(stripStaleRuntimeState(m), names, screens)
+            }
         }
+    }
+
+    /** 剥离裁剪线之前消息上附带的旧轮次 runtime_state（若整条消息只有 runtime_state 则原样保留以免产生空消息）。 */
+    private fun stripStaleRuntimeState(m: Message): Message {
+        val stripped = ContextBuilder.withoutRuntimeState(m)
+        return if (stripped.parts.isEmpty()) m else stripped
     }
 
     /** A result that shows a screen: an explicit `screen` payload, an interface verb, or the element-table markers. */
