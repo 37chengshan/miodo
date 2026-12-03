@@ -28,9 +28,11 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -49,6 +51,9 @@ private val WEEKDAYS = listOf("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT")
 private val LOCAL_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
 internal object SetAlarm : PhoneTool {
+    internal var clock: () -> Long = System::currentTimeMillis
+    internal var zoneProvider: () -> ZoneId = ZoneId::systemDefault
+
     override val verb = Verb.SetAlarm
     override val label = "设闹钟"
     override val risk = Risk.Write
@@ -58,7 +63,8 @@ internal object SetAlarm : PhoneTool {
         "hour" to int("Hour of day, 0-23 (24-hour clock).", 0, 23),
         "minute" to int("Minute, 0-59.", 0, 59),
         "label" to str("Optional label shown with the alarm."),
-        "days" to strArray("Optional repeat days: MON, TUE, WED, THU, FRI, SAT, SUN. Omit for a one-time alarm.", 7),
+        "date" to str("Optional target calendar date YYYY-MM-DD for a one-time alarm when the user specified a day such as tomorrow (明天) or a specific date. Omit when days is non-empty."),
+        "days" to strArray("Optional weekly repeating days: MON, TUE, WED, THU, FRI, SAT, SUN. Omit for a one-time alarm (never pass days to fake a one-time 'tomorrow' alarm).", 7),
         "vibrate" to bool("Optional: vibrate when it rings."),
     ), listOf("hour", "minute"))
 
@@ -69,23 +75,90 @@ internal object SetAlarm : PhoneTool {
             WEEKDAYS.indexOf(d.trim().uppercase().take(3)).takeIf { it >= 0 }?.plus(1)
                 ?: throw ArgError("days", "items must be MON, TUE, WED, THU, FRI, SAT or SUN")
         }?.distinct()?.sorted().orEmpty()
+        val rawDate = a.str("date", max = 32)?.trim()?.takeIf { it.isNotEmpty() }
+        if (rawDate != null && days.isNotEmpty()) {
+            throw ArgError("date", "date is only for a one-time alarm; do not pass both date and repeating days")
+        }
+        val targetDate = rawDate?.let {
+            runCatching { LocalDate.parse(it) }.getOrElse {
+                throw ArgError("date", "must be YYYY-MM-DD (e.g. 2026-12-04)")
+            }
+        }
         val label = a.str("label", max = 100)
         val vibrate = a.o["vibrate"]?.let { a.bool("vibrate", false) }
-        val res = ctx.phone.screen.systemAction(SystemAction.SetAlarm(hour, minute, label, days, vibrate))
+        val nowMs = clock()
+        val zone = zoneProvider()
+        val nowZoned = Instant.ofEpochMilli(nowMs).atZone(zone)
+        if (targetDate != null) {
+            val targetEpochMs = targetDate.atTime(hour, minute).atZone(zone).toInstant().toEpochMilli()
+            if (targetEpochMs <= nowMs) {
+                return ctx.action(
+                    ActionResult.Failed(
+                        "alarm_time_in_past",
+                        "Target alarm time $targetDate %02d:%02d is already in the past.".format(hour, minute),
+                    ),
+                )
+            }
+            val naturalDate = AlarmCheck.naturalOneShotDate(hour, minute, nowZoned)
+            if (days.isEmpty() && targetDate != naturalDate) {
+                return ctx.action(
+                    ActionResult.Failed(
+                        "alarm_date_requires_ui",
+                        "Android's standard alarm shortcut only schedules the next occurrence within 24 hours ($naturalDate %02d:%02d), so it would set the wrong day instead of $targetDate. Do NOT call phone_set_alarm with repeating 'days' for a one-time alarm. Open the Clock app UI once to check if it offers a calendar date picker; if the stock Clock app only offers Today + repeating weekdays without a date picker, cancel without saving a wrong-day alarm and explain this limitation clearly to the user.".format(
+                            hour,
+                            minute,
+                        ),
+                    ),
+                )
+            }
+        }
+        val rawRes = ctx.phone.screen.systemAction(
+            SystemAction.SetAlarm(hour, minute, label, days, vibrate, date = targetDate?.toString()),
+        )
+        val res = if (rawRes.result is ActionResult.Ok && rawRes.droppedFields.isNotEmpty()) {
+            rawRes.copy(
+                result = ActionResult.Failed(
+                    "alarm_label_requires_ui",
+                    "The shortcut on this display dropped ${rawRes.droppedFields.joinToString(", ")}. Open the Clock app UI on this display to verify/edit the alarm label '${label.orEmpty()}' directly.",
+                ),
+            )
+        } else {
+            rawRes
+        }
         return systemResult(ctx, res) {
             put("requested", buildJsonObject {
                 put("time", "%02d:%02d".format(hour, minute))
+                targetDate?.let { put("date", it.toString()) }
                 label?.let { put("label", it) }
                 if (days.isNotEmpty()) put("days", JsonArray(days.map { JsonPrimitive(WEEKDAYS[it - 1]) }))
             })
-            val check = AlarmCheck.of(hour, minute, res)
+            val check = AlarmCheck.of(
+                hour = hour,
+                minute = minute,
+                res = res,
+                zone = zone,
+                now = nowMs,
+                targetDate = targetDate,
+                days = days,
+            )
             put("check", check.wire)
-            res.nextAlarmAfter?.let { put("nextAlarm", local(it)) }
-            hint(this, when (check) {
-                AlarmCheck.Status.VERIFIED -> null
-                AlarmCheck.Status.EARLIER_FIRST -> Feedback.format("alarm.earlier_first", "next" to local(res.nextAlarmAfter!!))
-                AlarmCheck.Status.NOT_SEEN, AlarmCheck.Status.UNKNOWN -> Feedback["alarm.unconfirmed"]
-            }, res, silent = true)
+            res.nextAlarmAfter?.let { put("nextAlarm", local(it, zone)) }
+            hint(
+                this,
+                when (check) {
+                    AlarmCheck.Status.VERIFIED -> null
+                    AlarmCheck.Status.EARLIER_FIRST ->
+                        Feedback.format("alarm.earlier_first", "next" to local(res.nextAlarmAfter!!, zone)) +
+                            " Do NOT call phone_set_alarm again; call phone_show_alarms once to verify the alarm time and label on the list."
+                    AlarmCheck.Status.UNCHANGED ->
+                        "The system's next-alarm timestamp did not move (${res.nextAlarmAfter?.let { local(it, zone) } ?: "none"}): an alarm at that time or an earlier alarm was already scheduled, so this call's time/date/label cannot be confirmed from nextAlarm alone. Do NOT call phone_set_alarm again; call phone_show_alarms once and inspect the alarm list to verify the time, date, and label before replying."
+                    AlarmCheck.Status.NOT_SEEN, AlarmCheck.Status.UNKNOWN ->
+                        (Feedback["alarm.unconfirmed"] ?: "The alarm could not be confirmed from system readback.") +
+                            " Do NOT call phone_set_alarm again; call phone_show_alarms once and observe the alarm list to verify time, date, and label."
+                },
+                res,
+                silent = true,
+            )
         }
     }
 
@@ -99,7 +172,7 @@ internal object SetAlarm : PhoneTool {
         val time = time(r) ?: return emptyList()
         val check = (r.content["check"] as? JsonPrimitive)?.contentOrNull
         val by = (r.content["handledBy"] as? JsonPrimitive)?.contentOrNull
-        val tail = if (check == AlarmCheck.Status.VERIFIED.wire) ",系统报的下一个闹钟就是它" else ",系统没报出它(未核实)"
+        val tail = if (check == AlarmCheck.Status.VERIFIED.wire) ",系统报的下一个闹钟已更新为它" else ",系统尚未核实它(需查看闹钟列表确认)"
         return listOf(Observation(ObsKind.Fact, "$name 把 $time 的闹钟交给了 ${by ?: "时钟 App"}$tail", source = PHONE))
     }
 }
@@ -118,7 +191,17 @@ internal object SetTimer : PhoneTool {
     override suspend fun execute(a: Args, ctx: ToolContext): ToolExecution {
         val seconds = a.int("seconds", 1, 86400)!!
         val label = a.str("label", max = 100)
-        val res = ctx.phone.screen.systemAction(SystemAction.SetTimer(seconds, label))
+        val rawRes = ctx.phone.screen.systemAction(SystemAction.SetTimer(seconds, label))
+        val res = if (rawRes.result is ActionResult.Ok && rawRes.droppedFields.isNotEmpty()) {
+            rawRes.copy(
+                result = ActionResult.Failed(
+                    "timer_label_requires_ui",
+                    "The shortcut on this display dropped ${rawRes.droppedFields.joinToString(", ")}. Open the Clock app UI on this display to set the timer with label '${label.orEmpty()}'.",
+                ),
+            )
+        } else {
+            rawRes
+        }
         return systemResult(ctx, res) {
             put("requested", buildJsonObject { put("seconds", seconds); label?.let { put("label", it) } })
             hint(this, null, res, silent = true)
@@ -173,14 +256,15 @@ internal object AddCalendarEvent : PhoneTool {
     ), listOf("title", "start"))
 
     override suspend fun execute(a: Args, ctx: ToolContext): ToolExecution {
-        val event = calendarEvent(a, ZoneId.systemDefault(), utcAllDay = false)
+        val zone = ZoneId.systemDefault()
+        val event = calendarEvent(a, zone, utcAllDay = false)
         ctx.refusedPay = null
         val res = ctx.phone.screen.systemAction(event)
         if (res.result is ActionResult.Ok) ctx.appOpened = true
         return systemResult(ctx, res) {
             put("requested", buildJsonObject {
-                put("title", event.title); put("start", local(event.beginMs))
-                event.endMs?.let { put("end", local(it)) }
+                put("title", event.title); put("start", local(event.beginMs, zone))
+                event.endMs?.let { put("end", local(it, zone)) }
                 if (event.allDay) put("allDay", true)
             })
             hint(this, Feedback["calendar.opened"], res, silent = false)
@@ -303,34 +387,90 @@ private fun hint(b: JsonObjectBuilder, normal: String?, res: SystemActionResult,
     (if (silent && res.showing) Feedback["system_action.screen_opened"] else normal)?.let { b.put("hint", it) }
 }
 
-private fun local(ms: Long): String = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(LOCAL_TIME)
+private fun local(ms: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+    Instant.ofEpochMilli(ms).atZone(zone).format(LOCAL_TIME)
 
 /** 系统报的下一个闹钟和要设的对不对得上。 */
 internal object AlarmCheck {
     enum class Status(val wire: String) {
-        /** 系统报的下一个闹钟就是这个时刻。 */
+        /** 系统报的下一个闹钟相比调用前已变化,且时刻与预期日期/星期完全吻合。 */
         VERIFIED("verified"),
+        /** 下一个闹钟时间戳与调用前完全相同(已有同时间或更早闹钟),单凭 nextAlarm 无法证实本次新建或备注。 */
+        UNCHANGED("unchanged"),
         /** 下一个是更早的另一个闹钟,这个看不到。 */
         EARLIER_FIRST("earlier_alarm_first"),
-        /** 系统没报出它(没有下一个闹钟,或者下一个比它晚)。 */
+        /** 系统没报出它(没有下一个闹钟,或者下一个比它晚/日期不符)。 */
         NOT_SEEN("not_seen"),
-        /** 读不到系统的下一个闹钟。 */
+        /** 读不到系统的下一个闹钟,或存在丢弃字段。 */
         UNKNOWN("unknown"),
     }
 
-    fun of(hour: Int, minute: Int, res: SystemActionResult, zone: ZoneId = ZoneId.systemDefault(), now: Long = System.currentTimeMillis()): Status {
-        if (!res.alarmReadable) return Status.UNKNOWN
+    /** Android 标准单次 `ACTION_SET_ALARM(hour, minute)` 自然落点的本地日历日(未来 24 小时内最近一次该时刻)。 */
+    fun naturalOneShotDate(hour: Int, minute: Int, now: ZonedDateTime): LocalDate {
+        val candidate = now.toLocalDate().atTime(LocalTime.of(hour, minute)).atZone(now.zone)
+        return if (now.isBefore(candidate)) now.toLocalDate() else now.toLocalDate().plusDays(1)
+    }
+
+    fun of(
+        hour: Int,
+        minute: Int,
+        res: SystemActionResult,
+        zone: ZoneId = ZoneId.systemDefault(),
+        now: Long = System.currentTimeMillis(),
+        targetDate: LocalDate? = null,
+        days: List<Int> = emptyList(),
+    ): Status {
+        if (!res.alarmReadable || res.droppedFields.isNotEmpty()) return Status.UNKNOWN
         val next = res.nextAlarmAfter ?: return Status.NOT_SEEN
+        if (res.nextAlarmBefore != null && next == res.nextAlarmBefore) {
+            return Status.UNCHANGED
+        }
+        val nowZoned = Instant.ofEpochMilli(now).atZone(zone)
         val at = Instant.ofEpochMilli(next).atZone(zone)
-        if (at.hour == hour && at.minute == minute) return Status.VERIFIED
+        val expectedDate = if (days.isEmpty()) {
+            targetDate ?: naturalOneShotDate(hour, minute, nowZoned)
+        } else {
+            null
+        }
+        val dayMatches = if (days.isEmpty()) {
+            at.toLocalDate() == expectedDate
+        } else {
+            calendarDayOfWeek(at.dayOfWeek) in days
+        }
+        if (at.hour == hour && at.minute == minute && dayMatches) return Status.VERIFIED
         // 这个时刻下一次是什么时候:下一个闹钟比它早,就是被更早的挡住了
-        val mine = nextOccurrence(hour, minute, Instant.ofEpochMilli(now).atZone(zone))
+        val mine = expectedTriggerMillis(hour, minute, nowZoned, expectedDate, days)
         return if (next < mine) Status.EARLIER_FIRST else Status.NOT_SEEN
     }
 
-    private fun nextOccurrence(hour: Int, minute: Int, now: ZonedDateTime): Long {
+    private fun calendarDayOfWeek(dow: DayOfWeek): Int = when (dow) {
+        DayOfWeek.SUNDAY -> 1
+        DayOfWeek.MONDAY -> 2
+        DayOfWeek.TUESDAY -> 3
+        DayOfWeek.WEDNESDAY -> 4
+        DayOfWeek.THURSDAY -> 5
+        DayOfWeek.FRIDAY -> 6
+        DayOfWeek.SATURDAY -> 7
+    }
+
+    private fun expectedTriggerMillis(
+        hour: Int,
+        minute: Int,
+        now: ZonedDateTime,
+        expectedDate: LocalDate?,
+        days: List<Int>,
+    ): Long {
+        if (expectedDate != null) {
+            return expectedDate.atTime(hour, minute).atZone(now.zone).toInstant().toEpochMilli()
+        }
         var t = now.withHour(hour).withMinute(minute).withSecond(0).withNano(0)
         if (!t.isAfter(now)) t = t.plusDays(1)
+        if (days.isNotEmpty()) {
+            repeat(7) {
+                if (calendarDayOfWeek(t.dayOfWeek) in days) return t.toInstant().toEpochMilli()
+                t = t.plusDays(1)
+            }
+        }
         return t.toInstant().toEpochMilli()
     }
 }

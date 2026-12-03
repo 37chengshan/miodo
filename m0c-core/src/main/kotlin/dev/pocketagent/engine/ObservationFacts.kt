@@ -116,7 +116,8 @@ object ObservationFacts {
      * candidates never resolve a recipient.
      */
     fun topBandTitleCandidates(observation: Observation, pkg: String): List<Element> {
-        if (inputElement(observation, pkg) == null) return emptyList()
+        val composer = inputElement(observation, pkg) ?: return emptyList()
+        if (composer.searchField) return emptyList()
         val visible = observation.elements.filter { it.pkg == pkg && it.visible && !it.sensitive }
         if (visible.isEmpty()) return emptyList()
         val top = visible.minOf { it.bounds.top }
@@ -125,9 +126,37 @@ object ObservationFacts {
         val right = visible.maxOf { it.bounds.right }
         val height = (bottom - top).coerceAtLeast(1)
         val width = (right - left).coerceAtLeast(1)
+        // Exclude top-bar search pages where the only input sits in the header band while another row sits much lower.
+        if (height >= 240 && composer.bounds.bottom <= top + (height * 0.22).toInt()) {
+            return emptyList()
+        }
         val band = top + (height * if (pkg == "com.tencent.mm") 0.10 else 0.14).toInt()
+        // Scrollable message containers below the header start mark the conversation body, never the title bar.
+        val bodyScrollers = visible.filter {
+            it.scrollable &&
+                it.bounds.top > top &&
+                (it.bounds.bottom - it.bounds.top) >= height / 4
+        }
+        // Toolbar back/up/menu navigation affordance in the top bar: when present (even if ScrollView has <=3 short
+        // bubbles and is non-scrollable, as in benchchat), header titles/subtitles start above nav.bounds.bottom,
+        // whereas body bubbles sit strictly below the toolbar button row.
+        val navMaxTop = top + maxOf(48, (height * 0.08).toInt())
+        val navButtons = visible.filter { el ->
+            val h = el.bounds.bottom - el.bounds.top
+            el.actionable &&
+                el.role != ElementRole.EDIT_TEXT &&
+                h > 0 &&
+                h <= height / 3 &&
+                el.bounds.top <= navMaxTop &&
+                (el.bounds.left <= left + width / 4 || el.bounds.right >= right - width / 4)
+        }
+        val headerMaxTop = navButtons.maxOfOrNull { it.bounds.bottom }?.let { minOf(band, it - 1) } ?: band
         return visible.filter { el ->
             val clean = el.label.orEmpty().replace(HEADER_UNREAD, "").trim()
+            val insideBodyScroller = bodyScrollers.any { scroller ->
+                (scroller.ref.startsWith("path:") && el.ref.startsWith("${scroller.ref}.")) ||
+                    (el.bounds.top >= scroller.bounds.top && el.bounds.bottom <= scroller.bounds.bottom)
+            }
             val geometryOk = if (pkg == "com.tencent.mm" && observation.channel != "ocr") {
                 el.bounds.left >= left + (width * 0.15).toInt() &&
                     el.bounds.right <= right - (width * 0.05).toInt()
@@ -135,7 +164,9 @@ object ObservationFacts {
                 true
             }
             el.role == ElementRole.TEXT &&
-                el.bounds.top <= band &&
+                !el.actionable &&
+                !insideBodyScroller &&
+                el.bounds.top <= headerMaxTop &&
                 geometryOk &&
                 clean.isNotEmpty() &&
                 clean !in HEADER_CHROME &&
@@ -164,11 +195,16 @@ object ObservationFacts {
     fun body(observation: Observation, pkg: String): String? =
         inputElement(observation, pkg)?.value
 
-    fun inputElement(observation: Observation, pkg: String): Element? =
-        observation.ocrInput?.takeIf { it.pkg == pkg && it.visible }
-            ?: observation.elements.firstOrNull {
-                it.pkg == pkg && it.role == ElementRole.EDIT_TEXT && it.visible
-            }
+    fun inputElement(observation: Observation, pkg: String): Element? {
+        observation.ocrInput?.takeIf { it.pkg == pkg && it.visible }?.let { return it }
+        val editors = observation.elements.filter {
+            it.pkg == pkg && it.role == ElementRole.EDIT_TEXT && it.visible
+        }
+        if (editors.isEmpty()) return null
+        return editors.firstOrNull { it.ref == "$pkg:id/input" }
+            ?: editors.filterNot { it.searchField }.maxByOrNull { it.bounds.bottom }
+            ?: editors.first()
+    }
 
     fun effect(observation: Observation, pkg: String, recipientRef: String?): EffectDigest? {
         val recipient = recipient(observation, pkg, recipientRef) ?: return null

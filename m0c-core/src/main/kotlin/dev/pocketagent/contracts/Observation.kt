@@ -124,6 +124,13 @@ data class Element(
      * unnamed container and a magnifier button.
      */
     val searchField: Boolean = false,
+    /**
+     * Whether the platform reports range/progress semantics (`RangeInfo`, `ACTION_SET_PROGRESS`, `SeekBar`, `Slider`).
+     *
+     * Used by read-only task enforcement so first-tap/drag mutations on sliders (e.g. font-size scale) are blocked
+     * before physical dispatch without guessing from localized labels alone.
+     */
+    val rangeControl: Boolean = false,
 )
 
 /** Kind of window an [Observation] can see. */

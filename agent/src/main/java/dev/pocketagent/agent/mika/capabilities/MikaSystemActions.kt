@@ -39,6 +39,7 @@ class MikaSystemActions(
                 label = action.label,
                 days = action.days,
                 vibrate = action.vibrate ?: false,
+                targetDate = action.date,
             )
             is SystemAction.SetTimer -> SystemIntent.SetTimer(action.seconds, action.label)
             is SystemAction.AddCalendarEvent -> SystemIntent.AddEvent(

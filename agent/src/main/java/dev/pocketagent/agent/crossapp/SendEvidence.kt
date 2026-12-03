@@ -395,14 +395,21 @@ object SendEvidence {
             if (action != "enter") return false
             val field = dev.pocketagent.engine.SensitivityRules.targetElement(request, observation) ?: return false
             // Enter in the recipient/search field commits navigation; Enter in a message composer may send.
-            return (SmsEvidence.isSms(observation) &&
-                dev.pocketagent.engine.SmsObservationEvidence.isComposerElement(field)) ||
-                (field.pkg == WeChatConversation.PACKAGE &&
-                    WeChatConversation.inputElement(observation)?.ref == field.ref)
+            if (SmsEvidence.isSms(observation)) {
+                return dev.pocketagent.engine.SmsObservationEvidence.isComposerElement(field)
+            }
+            if (field.pkg == WeChatConversation.PACKAGE) {
+                return WeChatConversation.inputElement(observation)?.ref == field.ref
+            }
+            return isGenericChatComposerEnter(field, observation)
         }
         // A tap resolves through the same fact reader the gate uses, so the guard and the risk classifier agree
         // about which element the press hits.
         val target = ObservationFacts.observedTarget(request, observation) ?: return false
+        return isSendControlElement(target, observation)
+    }
+
+    internal fun isSendControlElement(target: Element, observation: Observation): Boolean {
         if (target.role == dev.pocketagent.contracts.ElementRole.EDIT_TEXT) return false
         if (SmsObservationEvidence.isRecipientChoice(target, observation)) return false
         val label = target.label
@@ -421,6 +428,67 @@ object SendEvidence {
         val idPart = target.ref.substringAfter(":id/", missingDelimiterValue = "").lowercase()
         if (idPart.isEmpty() || NON_SEND_RESOURCE_ID_TOKENS.any { idPart.contains(it) }) return false
         return idPart == "send" || SEND_RESOURCE_ID_TOKENS.any { token -> idPart.contains(token) }
+    }
+
+    /**
+     * Codex P0: classifies `EditorAction("enter")` inside third-party chat composers (such as `dev.pocketagent.benchchat`,
+     * whose single-line `EditText` maps `IME_ACTION_SEND` / Enter directly to `doSend()`) as a send so it never
+     * bypasses `ApprovalContract.Send`, `DraftSendGuard`, `requiresHumanConfirmation`, or `SendLedger`, while
+     * keeping search bars, browser URL/omnibox fields, and multi-field forms out of the send class.
+     */
+    private fun isGenericChatComposerEnter(field: Element, observation: Observation): Boolean {
+        if (field.role != dev.pocketagent.contracts.ElementRole.EDIT_TEXT || field.searchField || field.sensitiveField) {
+            return false
+        }
+        if (field.pkg in KNOWN_BROWSER_PACKAGES || looksLikeNonChatInput(field)) {
+            return false
+        }
+        val sameWindowVisible = observation.elements.filter {
+            it.visible && !it.sensitive && it.pkg == field.pkg && it.windowId == field.windowId
+        }
+        // A chat composer is the bottom-most editor in its window; if another EditText sits below it (e.g. a
+        // recipient/subject row or login username field), Enter advances/navigates rather than sending a message.
+        val hasLowerEditor = sameWindowVisible.any {
+            it !== field && it.role == dev.pocketagent.contracts.ElementRole.EDIT_TEXT &&
+                it.bounds.top >= field.bounds.bottom
+        }
+        if (hasLowerEditor) return false
+        if (sameWindowVisible.any { it !== field && isSendControlElement(it, observation) }) {
+            return true
+        }
+        // Trusted synthetic chat fixtures (`conv:` title route) and OCR/tree chat pages whose Send icon only
+        // materializes after focus or sits behind a `+`/mic toggle.
+        val hasTrustedConvRoute = sameWindowVisible.any {
+            it.ref.startsWith(ConversationReader.TITLE_ROUTE_PREFIX) ||
+                it.chatEvidence?.startsWith(ConversationReader.TITLE_ROUTE_PREFIX) == true
+        }
+        val hasGenericConversation = hasTrustedConvRoute ||
+            GenericChatEvidence.conversation(observation) is ConversationRead.Found
+        if (!hasGenericConversation) return false
+        if (looksLikeComposerHint(field)) return true
+        val minTop = sameWindowVisible.minOfOrNull { it.bounds.top } ?: 0
+        val maxBottom = sameWindowVisible.maxOfOrNull { it.bounds.bottom } ?: 0
+        val span = (maxBottom - minTop).coerceAtLeast(1)
+        val inLowerHalf = span < 200 || field.bounds.bottom >= minTop + (span * 45) / 100
+        val hasAdjacentComposerButton = sameWindowVisible.any { other ->
+            other !== field && other.actionable && other.role != dev.pocketagent.contracts.ElementRole.EDIT_TEXT &&
+                minOf(other.bounds.bottom, field.bounds.bottom) > maxOf(other.bounds.top, field.bounds.top)
+        }
+        return inLowerHalf && hasAdjacentComposerButton
+    }
+
+    private fun looksLikeNonChatInput(field: Element): Boolean {
+        val id = field.ref.substringAfter(":id/", missingDelimiterValue = "").lowercase()
+        if (id.isNotEmpty() && NON_CHAT_INPUT_ID_TOKENS.any { id.contains(it) }) return true
+        val clue = listOfNotNull(field.hint, field.label).joinToString(" ").lowercase()
+        return NON_CHAT_INPUT_HINTS.any { clue.contains(it) }
+    }
+
+    private fun looksLikeComposerHint(field: Element): Boolean {
+        val id = field.ref.substringAfter(":id/", missingDelimiterValue = "").lowercase()
+        if (id in setOf("input", "chat_input", "msg_input", "message_input", "et_sendmessage", "composer")) return true
+        val clue = listOfNotNull(field.hint, field.label).joinToString(" ").lowercase()
+        return CHAT_COMPOSER_HINTS.any { clue.contains(it) }
     }
 
     private fun isSendText(text: String): Boolean {
@@ -518,6 +586,35 @@ object SendEvidence {
 
     /** Messages labels the recipient result "Send to 555-1234"; that row only chooses the conversation. */
     private val RECIPIENT_SUGGESTION = Regex("^send\\s+to\\b", RegexOption.IGNORE_CASE)
+
+    private val KNOWN_BROWSER_PACKAGES = setOf(
+        "com.android.chrome",
+        "org.mozilla.firefox",
+        "com.microsoft.emmx",
+        "com.brave.browser",
+        "com.opera.browser",
+        "mark.via",
+        "mark.via.gp",
+        "com.UCMobile",
+        "com.tencent.mtt",
+        "com.vivo.browser",
+        "com.heytap.browser",
+        "com.android.browser",
+    )
+
+    private val NON_CHAT_INPUT_ID_TOKENS = listOf(
+        "url", "omnibox", "search", "address_bar", "location_bar", "recipient", "send_to",
+        "username", "account", "phone", "email", "subject",
+    )
+
+    private val NON_CHAT_INPUT_HINTS = listOf(
+        "搜索", "查找", "输入网址", "搜索或输入网址", "收件人", "search", "url", "web address", "recipient",
+    )
+
+    private val CHAT_COMPOSER_HINTS = listOf(
+        "发消息", "发送消息", "输入消息", "说点什么", "发条消息", "聊点什么",
+        "message", "write a message", "type a message", "send a message",
+    )
 
     private fun isCjkChar(ch: Char): Boolean {
         val code = ch.code

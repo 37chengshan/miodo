@@ -31,6 +31,8 @@ sealed interface SystemIntent {
         val days: List<Int> = emptyList(),
         val vibrate: Boolean = false,
         val skipUi: Boolean = true,
+        /** Optional target calendar date (`YYYY-MM-DD`) when a one-shot alarm names a specific day such as tomorrow. */
+        val targetDate: String? = null,
     ) : SystemIntent
 
     /** Start a countdown. */
@@ -326,6 +328,9 @@ object SystemIntents {
             // One repeat list, one entry per day, and no eighth day: a day list is either a week or a typo.
             intent.days.any { it !in 1..7 } -> Refusal.InvalidExtras
             intent.days.size > 7 -> Refusal.InvalidExtras
+            intent.targetDate != null && intent.days.isNotEmpty() -> Refusal.InvalidExtras
+            intent.targetDate != null && runCatching { java.time.LocalDate.parse(intent.targetDate) }.isFailure ->
+                Refusal.InvalidExtras
             else -> null
         }
         is SystemIntent.SetTimer -> when {

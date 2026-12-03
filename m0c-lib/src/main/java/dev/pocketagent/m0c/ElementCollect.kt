@@ -57,6 +57,8 @@ internal interface ScreenNode {
     val state: ControlState
     /** A stable chat marker from a signed integration, or null. */
     val chatEvidence: String?
+    /** True when the node exposes range/progress slider semantics (`RangeInfo` / `SeekBar` / `Slider`). */
+    val rangeControl: Boolean get() = false
     /** The platform's own count, so a record can say how much of a subtree was not read. */
     val childCount: Int
 
@@ -300,7 +302,7 @@ internal object ElementCollect {
         // A field that is showing its hint reports it as its text; the two are not told apart by the model.
         val actualText = rawText?.takeUnless { it == hint }
         val ownText = rawText ?: node.contentDescription?.takeIf { it.isNotEmpty() }
-        val interactive = node.clickable || node.editable
+        val interactive = node.clickable || node.editable || node.rangeControl
         // A name is *words the model can read*: text, a description, a hint. A view id is an identity for the ref, not
         // a label — counted as one, it kept every bare id in the table as a blank row (`- (not actionable) other: `,
         // 15 of 108 rows on the JD screen) and made [DropReason.NO_LABEL_NOT_ACTIONABLE] unreachable, which is the
@@ -323,7 +325,7 @@ internal object ElementCollect {
         }
         val because = when {
             named || stateOnlyDescription != null -> KeptBecause.NAMED
-            node.clickable || node.editable -> KeptBecause.ANONYMOUS_INTERACTIVE
+            node.clickable || node.editable || node.rangeControl -> KeptBecause.ANONYMOUS_INTERACTIVE
             node.scrollable -> KeptBecause.SCROLL_CONTAINER
             // A bare view id with nothing to say and nothing to do: the row this rule exists to remove.
             node.viewId != null -> return Verdict.Drop(DropReason.NO_LABEL_NOT_ACTIONABLE)
@@ -358,6 +360,7 @@ internal object ElementCollect {
                 hint = hint,
                 // Mika reads the platform's own search control by class name (ScreenReader.kt:104).
                 searchField = isEditor && node.className?.contains("Search", ignoreCase = true) == true,
+                rangeControl = node.rangeControl,
             ),
             because,
         )

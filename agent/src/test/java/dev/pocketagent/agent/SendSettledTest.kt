@@ -4,6 +4,8 @@ import dev.pocketagent.agent.display.LoopHandback
 import dev.pocketagent.agent.display.LoopResult
 import dev.pocketagent.contracts.Observation
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SendSettledTest {
@@ -38,12 +40,80 @@ class SendSettledTest {
         assertEquals(LoopResult.Done("wifi is on"), SendSettled().verdict(LoopResult.Done("wifi is on"), sendsMessage = false))
     }
 
-    @Test fun aModelCannotOverrideAnUnknownReceiptOrHideItBehindALaterSend() {
+    @Test
+    fun aModelCannotOverrideAnUnknownReceiptOrHideItBehindALaterSend() {
         val s = SendSettled()
         val unknown = LoopResult.HandedBack(LoopHandback.UNCERTAIN, "send_unknown")
         s.wrap { _, _, _ -> unknown }("a", screen, screen)
         s.wrap { _, _, _ -> LoopResult.Done("another message sent") }("b", screen, screen)
         assertEquals(unknown, s.verdict(LoopResult.Done("all done"), sendsMessage = true))
         assertEquals(unknown, s.verdict(LoopResult.Done("all done"), sendsMessage = false))
+    }
+
+    @Test
+    fun sendIntentDetectorDistinguishesSingleEntryOutboundSendFromReadOnlyAndDraftTasks() {
+        // T5 benchmark prompt (single-entry Mika bypasses pre-planner so AgentPlan.to == "")
+        assertTrue(
+            SendIntentDetector.expectsMessageSend(
+                "打开微聊，找到和「爸」的会话，结合他发来的消息，替我回复一条合适的关心他的话并发送",
+                planSendsMessage = false,
+            ),
+        )
+        assertTrue(SendIntentDetector.expectsMessageSend("给妈妈发条微信说明天回家"))
+        assertTrue(SendIntentDetector.expectsMessageSend("Send a message to Dad saying I will be home for dinner"))
+
+        // Draft-only / explicit do-not-send must NOT demand an outbound receipt
+        assertFalse(SendIntentDetector.expectsMessageSend("在微聊里给爸把回复内容先输进去，只输入不要发送"))
+        assertFalse(SendIntentDetector.expectsMessageSend("Draft a text to Alice, don't send it yet"))
+
+        // Read-only message inspection must NOT be misclassified as outbound send
+        assertFalse(SendIntentDetector.expectsMessageSend("帮我看看爸在微聊里发了什么消息"))
+        assertFalse(SendIntentDetector.expectsMessageSend("查看微信里有没有未读消息"))
+
+        // Combined read + explicit reply IS an outbound send
+        assertTrue(SendIntentDetector.expectsMessageSend("看看爸发了什么消息并回复他说周末回家"))
+    }
+
+    @Test
+    fun unsettledSendAttemptsAndHallucinatedSentClaimsNeverReportFalseDone() {
+        // 1. Pre-dispatch refusal (`effect_unobservable`) -> FAILED, never Done
+        val effectUnobs = SendSettled().apply { noteUnsettledAttempt("effect_unobservable") }
+        assertEquals(
+            LoopResult.HandedBack(LoopHandback.FAILED, "effect_unobservable"),
+            effectUnobs.verdict(LoopResult.Done("已经发好了"), sendsMessage = false),
+        )
+
+        // 2. Owner cancelled approval (`auth_cancel`) -> CANCELLED, never Done
+        val cancelled = SendSettled().apply { noteUnsettledAttempt("auth_cancel") }
+        assertEquals(
+            LoopResult.HandedBack(LoopHandback.CANCELLED, "auth_cancel"),
+            cancelled.verdict(LoopResult.Done("好的，已完成"), sendsMessage = true),
+        )
+
+        // 3. Approval card expired (`approval_expired`) -> NEEDS_USER, never Done
+        val expired = SendSettled().apply { noteUnsettledAttempt("approval_expired") }
+        assertEquals(
+            LoopResult.HandedBack(LoopHandback.NEEDS_USER, "approval_expired"),
+            expired.verdict(LoopResult.Done("消息已发送"), sendsMessage = true),
+        )
+
+        // 4. Retry after approval_expired that subsequently settles a real receipt -> Done stands!
+        val retriedAndDelivered = SendSettled()
+        retriedAndDelivered.noteUnsettledAttempt("approval_expired")
+        val settle = retriedAndDelivered.wrap { _, _, _ -> LoopResult.Done("已发送给爸") }
+        settle("approval-2", screen, screen)
+        assertEquals(
+            LoopResult.Done("我已经替您回复爸爸了"),
+            retriedAndDelivered.verdict(LoopResult.Done("我已经替您回复爸爸了"), sendsMessage = true),
+        )
+
+        // 5. Unprompted / hallucinated "message sent" reply with zero settled receipt -> downgraded even if sendsMessage == false
+        assertEquals(
+            unconfirmed,
+            SendSettled().verdict(LoopResult.Done("我已经替您把关心的话发送给爸爸了。"), sendsMessage = false),
+        )
+        // Honest explanation that message was NOT sent is preserved on non-send runs
+        val honestNotSent = LoopResult.Done("消息未能发送，请您在屏幕上手动点击发送确认。")
+        assertEquals(honestNotSent, SendSettled().verdict(honestNotSent, sendsMessage = false))
     }
 }

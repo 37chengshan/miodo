@@ -121,6 +121,12 @@ internal class GateScreenPort(
     /** After a launch failure on [packageName], consecutive off-target snapshots before halting. */
     private val maxOffTargetReadsAfterLaunchFailure: Int = MAX_OFF_TARGET_READS_AFTER_LAUNCH_FAILURE,
     private val onRebind: (ApprovalEngine, String) -> Unit = { _, _ -> },
+    /** T3/T1: blocks first physical dispatch onto switches, checkboxes, and sliders during read-only inspections. */
+    private val readOnlyTask: Boolean = false,
+    /** T4: system next-alarm reader (`AlarmManager.nextAlarmClock.triggerTime`) for post-intent verification. */
+    private val readNextAlarm: (() -> Long?)? = null,
+    /** T5: notifies `SendSettled` whenever a send-classified attempt fails/cancels/expires without settling. */
+    private val onUnsettledSendAttempt: ((String?) -> Unit)? = null,
 ) : ScreenPort {
 
     /** One action as the gate saw it, for the run record and for a test to assert on. */
@@ -495,6 +501,16 @@ internal class GateScreenPort(
         val target = resolved.element.takeIf { it.actionable }
             ?: clickableAncestorFor(resolved.read, resolved.element)
             ?: return refuse(ref, "tap", "element_not_actionable", snapshotId)
+        if (readOnlyTask) {
+            ReadOnlyTaskPolicy.tapRefusal(
+                allElements = resolved.read.elements,
+                resolvedElement = resolved.element,
+                target = target,
+                tapPoint = centreX(resolved.element) to centreY(resolved.element),
+            )?.let { blocked ->
+                return refuseWithHint(ref, "tap", blocked.code, blocked.hint, snapshotId)
+            }
+        }
         // A pixel-only row has no platform node behind it: the action must be a coordinate tap at its centre.
         val params = if (target.ref.startsWith(OcrObservation.REF_PREFIX)) {
             if (resolved.read.ocrInput?.let { pointInside(it, centreX(target), centreY(target)) } == true) {
@@ -533,14 +549,51 @@ internal class GateScreenPort(
      */
     override suspend fun tapXY(x: Int, y: Int): ActionResult {
         val read = current ?: return refused("point_not_addressable", null)
-        val hit = clickableTargetAt(read, x, y) ?: return refused("point_not_addressable", read.id)
+        val beforeObs = observeLight()
+        val liveRead = Issued(
+            id = read.id,
+            generation = beforeObs.generation,
+            elements = exposed(beforeObs),
+            byAlias = read.byAlias,
+            frameWidth = read.frameWidth,
+            frameHeight = read.frameHeight,
+        )
+        val hit = clickableTargetAt(read, x, y)
+        if (hit == null) {
+            // If a control moved under (x, y) since [read] was issued (e.g. IME adjustResize shifted the composer
+            // during a peek), never blind-click the unissued layout — tell the model its snapshot is stale.
+            if (clickableTargetAt(liveRead, x, y) != null) {
+                return refused("snapshot_stale", read.id)
+            }
+            return refused("point_not_addressable", read.id)
+        }
+        if (readOnlyTask) {
+            ReadOnlyTaskPolicy.tapRefusal(
+                allElements = read.elements,
+                resolvedElement = hit,
+                target = hit,
+                tapPoint = x to y,
+            )?.let { blocked ->
+                return refuseWithHint(null, "tap", blocked.code, blocked.hint, read.id)
+            }
+        }
         // An OCR row is a picture of words, not a node: submit the point the model actually tapped. The gate still
         // classifies what sits under it (including a send label -> a send card), and the input layer injects a touch.
         if (hit.ref.startsWith(OcrObservation.REF_PREFIX)) {
             if (read.ocrInput?.let { pointInside(it, x, y) } == true) lastTyped = read.ocrInput
             return submit(hit, null, "tap", ActionParams.TapAt(x, y), read)
         }
-        val beforeObs = observeLight()
+        // Prevent TOCTOU layout shift where IME/popup moved a different control (e.g. Send) onto [hit]'s old point.
+        val liveHit = clickableTargetAt(liveRead, x, y)
+        if (liveHit != null && (
+                liveHit.pkg != hit.pkg ||
+                    liveHit.ref != hit.ref ||
+                    liveHit.role != hit.role ||
+                    liveHit.label != hit.label
+                )
+        ) {
+            return refused("target_identity_changed", read.id)
+        }
         val beforeSig = ObservationFacts.screenSignature(beforeObs)
         // Submitted as an element tap: the gate judges a named element, which is the thing the point landed on.
         val (flow, firstResult) = submitWithFlow(hit, null, "tap", ActionParams.Tap, read)
@@ -696,6 +749,16 @@ internal class GateScreenPort(
         val target = resolved.element.takeIf { it.actionable }
             ?: clickableAncestorFor(resolved.read, resolved.element)
             ?: return refuse(ref, "double_tap", "element_not_actionable", snapshotId)
+        if (readOnlyTask) {
+            ReadOnlyTaskPolicy.tapRefusal(
+                allElements = resolved.read.elements,
+                resolvedElement = resolved.element,
+                target = target,
+                tapPoint = centreX(resolved.element) to centreY(resolved.element),
+            )?.let { blocked ->
+                return refuseWithHint(ref, "double_tap", blocked.code, blocked.hint, snapshotId)
+            }
+        }
         val result = submit(target, ref, "double_tap", ActionParams.DoubleTap, resolved.read)
         return withRelocation(result, resolved.relocatedTo)
     }
@@ -703,7 +766,30 @@ internal class GateScreenPort(
     /** Gap #10: double-tap by pixel coordinate, resolving to the clickable target and gated through ApprovalEngine. */
     override suspend fun doubleTapXY(x: Int, y: Int): ActionResult {
         val read = current ?: return refused("point_not_addressable", null)
-        val hit = clickableTargetAt(read, x, y) ?: return refused("point_not_addressable", read.id)
+        val live = observeLight()
+        val liveRead = Issued(
+            id = read.id,
+            generation = live.generation,
+            elements = exposed(live),
+            byAlias = read.byAlias,
+            frameWidth = read.frameWidth,
+            frameHeight = read.frameHeight,
+        )
+        val hit = clickableTargetAt(read, x, y)
+        if (hit == null) {
+            if (clickableTargetAt(liveRead, x, y) != null) return refused("snapshot_stale", read.id)
+            return refused("point_not_addressable", read.id)
+        }
+        if (readOnlyTask) {
+            ReadOnlyTaskPolicy.tapRefusal(
+                allElements = read.elements,
+                resolvedElement = hit,
+                target = hit,
+                tapPoint = x to y,
+            )?.let { blocked ->
+                return refuseWithHint(null, "double_tap", blocked.code, blocked.hint, read.id)
+            }
+        }
         return submit(hit, null, "double_tap", ActionParams.DoubleTap, read)
     }
 
@@ -744,6 +830,11 @@ internal class GateScreenPort(
                 return submitType(openedField, null, text, refreshed)
             }
             // If tapping did not open a dedicated EditText (e.g. custom editable widget), fall through to SetText.
+        }
+        if (readOnlyTask) {
+            ReadOnlyTaskPolicy.typeRefusal(element)?.let { blocked ->
+                return refuseWithHint(ref, "type", blocked.code, blocked.hint, read.id)
+            }
         }
         return submitType(element, ref, text, read)
     }
@@ -804,6 +895,11 @@ internal class GateScreenPort(
             lastTyped ?: read.ocrInput
                 ?: read.elements.firstOrNull { it.focused && it.role == ElementRole.EDIT_TEXT }
                 ?: return refused("no_focused_field", read.id)
+        }
+        if (readOnlyTask) {
+            ReadOnlyTaskPolicy.clearRefusal(element)?.let { blocked ->
+                return refuseWithHint(ref, "clear", blocked.code, blocked.hint, read.id)
+            }
         }
         val params = if (element.ref.startsWith(OcrObservation.REF_PREFIX)) {
             ActionParams.SetTextAt(centreX(element), centreY(element), "")
@@ -886,11 +982,18 @@ internal class GateScreenPort(
      * wrote "scrolling failed earlier with point_not_addressable" and reached for a swipe — the refusal of a
      * *gesture* read as the refusal of a *scroll*. A tool that cannot do something says which tool cannot.
      */
-    override suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): ActionResult =
-        submitGlobal(
+    override suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): ActionResult {
+        if (readOnlyTask) {
+            val elems = current?.elements ?: exposed(observeLight())
+            ReadOnlyTaskPolicy.swipeRefusal(elems, x1, y1)?.let { blocked ->
+                return refuseWithHint(null, "swipe", blocked.code, blocked.hint, current?.id)
+            }
+        }
+        return submitGlobal(
             "swipe",
             ActionParams.Swipe(fromX = x1, fromY = y1, toX = x2, toY = y2, durationMs = durationMs),
         )
+    }
 
     /**
      * One or two simultaneous paths. The host action model has one path, so a one-path gesture is that swipe; a
@@ -977,12 +1080,24 @@ internal class GateScreenPort(
             return refused(screenProblem, null)
         }
         val spec = KeySpec.of(keyCode)
-        if (spec == null || !spec.submits) return submitGlobal("key", ActionParams.Key(keyCode))
+        if (spec == null || !spec.submits) {
+            if (readOnlyTask) {
+                ReadOnlyTaskPolicy.keyRefusal(keyCode, focusedField = null)?.let { blocked ->
+                    return refuseWithHint(null, "key", blocked.code, blocked.hint, current?.id)
+                }
+            }
+            return submitGlobal("key", ActionParams.Key(keyCode))
+        }
         val read = current ?: return refused("key_submit_needs_field", null)
         val typed = lastTyped
         val field = read.elements.firstOrNull { it.role == ElementRole.EDIT_TEXT && it.focused }
             ?: typed?.let { t -> read.elements.firstOrNull { it.ref == t.ref && it.pkg == t.pkg && it.windowId == t.windowId } }
             ?: return refused("key_submit_needs_field", read.id)
+        if (readOnlyTask) {
+            ReadOnlyTaskPolicy.keyRefusal(keyCode, focusedField = field)?.let { blocked ->
+                return refuseWithHint(null, "editor", blocked.code, blocked.hint, read.id)
+            }
+        }
         return submit(field, null, "editor", ActionParams.EditorAction(spec.wire), read)
     }
 
@@ -1100,6 +1215,14 @@ internal class GateScreenPort(
     override suspend fun systemAction(
         action: com.wangzan101.mika.core.uistate.SystemAction,
     ): com.wangzan101.mika.core.uistate.SystemActionResult {
+        if (readOnlyTask) {
+            ReadOnlyTaskPolicy.systemActionRefusal(action)?.let { blocked ->
+                record(key(), null, "sys", ActionStatus.NOT_DISPATCHED, blocked.code, current?.id)
+                return com.wangzan101.mika.core.uistate.SystemActionResult(
+                    ActionResult.Failed(blocked.code, blocked.hint),
+                )
+            }
+        }
         val intent = when (action) {
             is com.wangzan101.mika.core.uistate.SystemAction.SetAlarm ->
                 dev.pocketagent.sysintent.SystemIntent.SetAlarm(
@@ -1108,6 +1231,7 @@ internal class GateScreenPort(
                     label = action.label,
                     days = action.days,
                     vibrate = action.vibrate ?: false,
+                    targetDate = action.date,
                 )
             is com.wangzan101.mika.core.uistate.SystemAction.SetTimer ->
                 dev.pocketagent.sysintent.SystemIntent.SetTimer(action.seconds, action.label)
@@ -1129,12 +1253,35 @@ internal class GateScreenPort(
                     "This shortcut would open on the owner's screen. Open the calendar app on the task display and use its UI instead."),
             )
         }
+        // T4: on a virtual display, shell `am start` never interpolates model text (`IntentCommand.droppedText`).
+        // Refuse the shortcut honestly instead of silently creating an unlabeled alarm/timer and reporting success.
+        if (displayId != dev.pocketagent.contracts.MAIN_DISPLAY_ID) {
+            val dropped = runCatching {
+                dev.pocketagent.sysintent.IntentCommand.forDisplay(intent, displayId, ownPackage = "dev.pocketagent")
+                    ?.droppedText.orEmpty()
+            }.getOrDefault(emptyList())
+            if (dropped.isNotEmpty()) {
+                val code = if (intent is dev.pocketagent.sysintent.SystemIntent.SetTimer) {
+                    "timer_label_requires_ui"
+                } else {
+                    "alarm_label_requires_ui"
+                }
+                record(key(), null, "sys", ActionStatus.NOT_DISPATCHED, code, current?.id)
+                return com.wangzan101.mika.core.uistate.SystemActionResult(
+                    result = ActionResult.Failed(code, GateFailureMessages.hintFor(code)),
+                    droppedFields = dropped,
+                )
+            }
+        }
         val obs = observe()
         val window = foreground(obs)
             ?: return com.wangzan101.mika.core.uistate.SystemActionResult(
                 ActionResult.Failed("no_foreground_window"),
             )
         val read = current ?: issue(obs).also { current = it }
+        val isSetAlarm = intent is dev.pocketagent.sysintent.SystemIntent.SetAlarm
+        val alarmReader = readNextAlarm
+        val beforeAlarm = if (isSetAlarm && alarmReader != null) runCatching { alarmReader() }.getOrNull() else null
         val request = ActionRequest(
             actionId = nextActionId("sys"),
             toolCallId = key(),
@@ -1153,13 +1300,31 @@ internal class GateScreenPort(
             return com.wangzan101.mika.core.uistate.SystemActionResult(ActionResult.Failed("gate_error"))
         }
         val status = result.action.status
+        var afterAlarm = if (isSetAlarm && alarmReader != null) runCatching { alarmReader() }.getOrNull() else null
+        if (isSetAlarm && alarmReader != null && status == ActionStatus.COMPLETED) {
+            var polls = 0
+            while ((afterAlarm == null || afterAlarm == beforeAlarm) && polls < ALARM_READBACK_POLLS) {
+                waiter.pause(ALARM_READBACK_POLL_MS)
+                afterAlarm = runCatching { alarmReader() }.getOrNull()
+                polls++
+            }
+        }
+        val postFg = if (status == ActionStatus.COMPLETED) foreground(observeLight())?.pkg else null
+        val showingClockUi = isSetAlarm && postFg != null && postFg != window.pkg
         return com.wangzan101.mika.core.uistate.SystemActionResult(
             result = when (status) {
                 ActionStatus.COMPLETED, ActionStatus.DISPATCHED -> ActionResult.Ok(changed = true)
-                ActionStatus.UNKNOWN -> ActionResult.Failed("unknown_outcome")
-                ActionStatus.NOT_DISPATCHED -> ActionResult.Failed(result.action.reason ?: "refused")
+                ActionStatus.UNKNOWN -> ActionResult.Failed("unknown_outcome", GateFailureMessages.hintFor("unknown_outcome"))
+                ActionStatus.NOT_DISPATCHED -> {
+                    val reason = result.action.reason ?: "refused"
+                    ActionResult.Failed(reason, GateFailureMessages.hintFor(reason))
+                }
             },
-            handledBy = window.pkg.takeIf { status == ActionStatus.COMPLETED },
+            handledBy = (postFg ?: window.pkg).takeIf { status == ActionStatus.COMPLETED },
+            nextAlarmBefore = beforeAlarm,
+            nextAlarmAfter = afterAlarm,
+            alarmReadable = isSetAlarm && alarmReader != null,
+            showing = showingClockUi,
         )
     }
 
@@ -1254,9 +1419,13 @@ internal class GateScreenPort(
             params = params,
             deadline = clock() + ACTION_DEADLINE_MS,
         )
-        val beforeSend = if (settleSend != null &&
+        val probeForSend = if (
+            (settleSend != null || onUnsettledSendAttempt != null) &&
             (params is ActionParams.Tap || params is ActionParams.TapAt || params is ActionParams.EditorAction)
-        ) SmsEvidence.withEvidence(observeLight()) else null
+        ) SmsEvidence.withEvidence(observeLight(), defaultSmsPkg = defaultSmsPackage()) else null
+        val beforeSend = probeForSend.takeIf { settleSend != null }
+        val classifiedAsSend = probeForSend != null &&
+            dev.pocketagent.agent.crossapp.SendEvidence.isSendClass(request, probeForSend)
         // Recorded as *dispatched* before the call returns: an input the device has accepted is in flight from the
         // moment it is handed over, and stop has to be able to report that fact even if the commit is still running.
         val at = record(key, alias, kind, ActionStatus.DISPATCHED, null, read.id)
@@ -1266,6 +1435,7 @@ internal class GateScreenPort(
             engine.submit(request, retryingTap = kind == "tap_fallback")
         }.getOrElse {
             synchronized(actions) { if (at < actions.size) actions.removeAt(at) }
+            if (classifiedAsSend) onUnsettledSendAttempt?.invoke("gate_error")
             return null to refuse(alias, kind, "gate_error", read.id)
         }
         val status = result.action.status
@@ -1294,7 +1464,7 @@ internal class GateScreenPort(
             status in setOf(ActionStatus.COMPLETED, ActionStatus.DISPATCHED, ActionStatus.UNKNOWN)
         ) {
             waiter.waitStable(1_500L)
-            val after = runCatching { SmsEvidence.withEvidence(observe()) }.getOrNull()
+            val after = runCatching { SmsEvidence.withEvidence(observe(), defaultSmsPkg = defaultSmsPackage()) }.getOrNull()
             val outcome = settleSend.invoke(approval, beforeSend, after)
             return result to when (outcome) {
                 is LoopResult.Done -> ActionResult.Ok(changed = null, settled = true,
@@ -1303,6 +1473,9 @@ internal class GateScreenPort(
                     "The send is unconfirmed. Do not resend automatically; ask the owner to check it.")
                 else -> ActionResult.Failed("send_unknown")
             }
+        }
+        if (classifiedAsSend || approval?.isSend == true) {
+            onUnsettledSendAttempt?.invoke(code ?: if (status == ActionStatus.UNKNOWN) "unknown_outcome" else "send_unconfirmed")
         }
         return result to actionResult
     }
@@ -1324,13 +1497,15 @@ internal class GateScreenPort(
         val id = "s${++minted}"
         val byAlias = LinkedHashMap<String, Element>(elements.size)
         elements.filter(::shown).forEachIndexed { i, e -> byAlias["@e${i + 1}"] = e }
+        val winRight = obs.windows.filter { !it.ownedByUs }.mapNotNull { it.bounds?.right }.maxOrNull() ?: 0
+        val winBottom = obs.windows.filter { !it.ownedByUs }.mapNotNull { it.bounds?.bottom }.maxOrNull() ?: 0
         val read = Issued(
             id = id,
             generation = obs.generation,
             elements = elements,
             byAlias = byAlias,
-            frameWidth = elements.maxOfOrNull { it.bounds.right } ?: 0,
-            frameHeight = elements.maxOfOrNull { it.bounds.bottom } ?: 0,
+            frameWidth = maxOf(elements.maxOfOrNull { it.bounds.right } ?: 0, winRight),
+            frameHeight = maxOf(elements.maxOfOrNull { it.bounds.bottom } ?: 0, winBottom),
             ocrInput = obs.ocrInput,
         )
         issued[id] = read
@@ -1347,12 +1522,24 @@ internal class GateScreenPort(
      *
      * The frame advertised is the read's own, never the fresh observation's: the model's coordinates were converted
      * against that frame, so a re-read that saw a slightly different set of rows must not move the grid under them.
+     * When an IME `adjustResize` shifts a control vertically or `typeText` updates an `EditText.value` during [peek],
+     * preserve its `@eN` alias when `(pkg, windowId, ref, role)` (plus `label` for non-editors) matches uniquely in
+     * [read], so the model keeps tapping `@eN` instead of falling back to raw coordinates.
      */
     private fun render(obs: Observation, read: Issued): ScreenSnapshot {
         val elements = exposed(obs)
-        // By identity, so a peek that moved nothing keeps every alias and one that moved a row does not hand its alias
-        // to whatever now sits at the same index.
         val aliasOf = read.byAlias.entries.associate { (a, e) -> identity(e) to a }
+        fun resolveAlias(e: Element): String? {
+            aliasOf[identity(e)]?.let { return it }
+            val matches = read.byAlias.entries.filter { (_, orig) ->
+                orig.pkg == e.pkg &&
+                    orig.windowId == e.windowId &&
+                    orig.ref == e.ref &&
+                    orig.role == e.role &&
+                    (e.role == ElementRole.EDIT_TEXT || orig.label == e.label)
+            }
+            return matches.singleOrNull()?.key
+        }
         val window = foreground(obs)
         val isProtectedScreen = media.isProtectedCached(obs)
         val captureErr = if (!isProtectedScreen && obs.windows.isNotEmpty() && elements.isEmpty()) {
@@ -1363,13 +1550,13 @@ internal class GateScreenPort(
         return ScreenSnapshot(
             snapshotId = read.id,
             packageName = window?.pkg ?: packageName,
-            elements = elements.map { e -> toElement(e, aliasOf[identity(e)] ?: e.ref, read.frameWidth, read.frameHeight) },
+            elements = elements.map { e -> toElement(e, resolveAlias(e) ?: e.ref, read.frameWidth, read.frameHeight) },
             width = read.frameWidth,
             height = read.frameHeight,
             // A blocked app or FLAG_SECURE window is not readable: the loop must not be handed its labels.
             protected = isProtectedScreen,
             hasWindow = obs.windows.isNotEmpty(),
-            windows = ObservationWindowTree.build(obs, { e -> aliasOf[identity(e)] }, read.frameWidth, read.frameHeight),
+            windows = ObservationWindowTree.build(obs, { e -> resolveAlias(e) }, read.frameWidth, read.frameHeight),
             captureError = captureErr,
         )
     }
@@ -1682,6 +1869,17 @@ internal class GateScreenPort(
         return ActionResult.Failed(code, GateFailureMessages.hintFor(code))
     }
 
+    private fun refuseWithHint(
+        ref: String?,
+        kind: String,
+        code: String,
+        hint: String?,
+        snapshotId: String?,
+    ): ActionResult {
+        record(key(), ref, kind, ActionStatus.NOT_DISPATCHED, code, snapshotId)
+        return ActionResult.Failed(code, hint ?: GateFailureMessages.hintFor(code))
+    }
+
     private fun key(): String = callId()?.takeIf { it.isNotBlank() } ?: "a${++actionSeq}"
 
     /** Appends one entry and answers its index, so the caller can replace it with the final status. */
@@ -1801,6 +1999,9 @@ internal class GateScreenPort(
         const val MAX_CONSECUTIVE_LAUNCH_FAILURES = 3
         /** Consecutive off-target snapshots after a launch failure before halting (prevents launcher detour loops). */
         const val MAX_OFF_TARGET_READS_AFTER_LAUNCH_FAILURE = 4
+        /** Bounded readback polls after `ACTION_SET_ALARM` for `AlarmManager.nextAlarmClock` (~600 ms ceiling). */
+        const val ALARM_READBACK_POLLS = 6
+        const val ALARM_READBACK_POLL_MS = 100L
     }
 }
 

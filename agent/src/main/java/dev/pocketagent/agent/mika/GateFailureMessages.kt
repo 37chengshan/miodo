@@ -42,6 +42,13 @@ internal object GateFailureMessages {
         "gate_error" to "The host approval gate threw an unexpected error and nothing was dispatched. Observe the screen before retrying.",
         "unknown_outcome" to "The device accepted the input but its outcome could not be confirmed. Do not repeat blindly: observe the screen first to check whether it took effect.",
         "refused" to "The host gate refused this action and nothing was dispatched. Observe the screen and try a different control or approach.",
+        "read_only_toggle_refused" to "This task is read-only: tapping a switch, checkbox, or toggle row would flip the setting instead of reading it. Read its current checked/unchecked state from the element list and report it directly.",
+        "read_only_slider_refused" to "This task is read-only: tapping or dragging a slider or stepper would change the current level instead of reading it. Read its current value or position from the screen and report it directly.",
+        "read_only_mutation_refused" to "This task is read-only and cannot modify settings, edit fields, or create alarms/events. Read the visible state from the screen and answer directly.",
+        "alarm_label_requires_ui" to "Virtual-display system shortcuts drop text labels for safety. Do not retry the shortcut with a label: open the Clock app on this display with phone_launch_app and set the alarm and its label in the UI.",
+        "timer_label_requires_ui" to "Virtual-display system shortcuts drop text labels for safety. Do not retry the shortcut with a label: open the Clock app on this display with phone_launch_app and set the timer and its label in the UI.",
+        "alarm_date_requires_ui" to "Android's alarm intent shortcut cannot pin an explicit calendar date that differs from the next occurrence of hour:minute. Open the Clock or Calendar app with phone_launch_app and configure the date in the UI.",
+        "alarm_time_in_past" to "The requested alarm date and time is already in the past. Check the current time and date before setting the alarm.",
 
         // ApprovalEngine / SensitivityRules / DispatchGate
         "sensitive_field" to "That field is a password or verification-code input; the agent never types secrets. Call hand_to_user so the user can enter it themselves.",

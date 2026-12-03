@@ -12,6 +12,8 @@
     <uses-permission android:name="dev.pocketagent.agent.permission.AGENT_EVENT" />
 
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Standard Android alarm/timer intents (AlarmClock.ACTION_SET_ALARM / ACTION_SET_TIMER) require this normal permission. -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

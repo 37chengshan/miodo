@@ -4226,7 +4226,10 @@ class EngineSession(
                     approvals = "",
                     taskRowId = taskRowFor(runId),
                     model = model,
-                    expectsSend = plan.sendsMessage,
+                    expectsSend = dev.pocketagent.agent.SendIntentDetector.expectsMessageSend(
+                        userText.ifBlank { goal },
+                        plan.sendsMessage,
+                    ),
                     budgetMeter = meter,
                     maxSteps = effectiveMaxSteps,
                     publishEvent = publish,

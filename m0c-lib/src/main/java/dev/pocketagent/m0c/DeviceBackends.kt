@@ -1182,7 +1182,7 @@ class DeviceInputBackend(private val initialService: M0cService) : InputBackend 
         val node = service.resolveNode(prep.request.target)
             ?: return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "semantic_target_missing"))
         val bounds = service.boundsOf(node)
-        val actualRef = node.viewIdResourceName ?: "path:${node.windowId}:"
+        val actualRef = service.verifiedTargetRef(node, prep.request.target)
         val expected = SemanticIdentity(
             accepted.pkg, accepted.windowId, accepted.ref, prep.role, prep.label,
             enabled = true, clickable = true, onScreen = true,
@@ -1195,6 +1195,14 @@ class DeviceInputBackend(private val initialService: M0cService) : InputBackend 
         )
         if (!SemanticClickPolicy.matches(expected, actual)) {
             return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "semantic_target_mismatch"))
+        }
+        // Unlabeled path: controls have no text identity to detect horizontal sibling swaps; enforce X stability.
+        if (actualRef.startsWith("path:") && prep.label.isNullOrBlank()) {
+            val preparedCx = (prep.preparedBounds.left + prep.preparedBounds.right) / 2
+            val maxDrift = maxOf(48, bounds.width())
+            if (kotlin.math.abs(bounds.centerX() - preparedCx) > maxDrift) {
+                return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "semantic_target_mismatch"))
+            }
         }
         service.recorder.record(
             "semantic-click",

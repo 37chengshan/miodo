@@ -1149,6 +1149,18 @@ class M0cService : AccessibilityService() {
             }
         }
 
+        override val rangeControl: Boolean by lazy {
+            runCatching {
+                node.rangeInfo != null ||
+                    node.className?.toString()?.let {
+                        it.contains("SeekBar", ignoreCase = true) || it.contains("Slider", ignoreCase = true)
+                    } == true ||
+                    node.actionList.any {
+                        it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id
+                    }
+            }.getOrDefault(false)
+        }
+
         /**
          * The children in order, each with its **platform** index in its path.
          *
@@ -1363,6 +1375,32 @@ class M0cService : AccessibilityService() {
             }
             null
         }
+
+    /**
+     * Verifies the live accessibility identity of [node] against [target] at semantic-click commit time.
+     *
+     * When [node] carries a platform `viewIdResourceName`, that view id is authoritative. For anonymous `path:`
+     * nodes (e.g. programmatically built buttons without resource ids), re-walks the exact `path:<windowId>:<chain>`
+     * on [node]'s application window and returns [target.ref] ONLY if the walked node equals [node] (`mSourceNodeId`
+     * + `mWindowId` match); otherwise returns `path:<windowId>:` so `SemanticClickPolicy.matches` fails closed.
+     */
+    fun verifiedTargetRef(node: AccessibilityNodeInfo, target: dev.pocketagent.contracts.ActionTarget): String {
+        node.viewIdResourceName?.let { return it }
+        if (!dev.pocketagent.engine.TargetRefs.isPath(target.ref)) return "path:${node.windowId}:"
+        val parts = target.ref.split(":", limit = 3)
+        if (parts.size != 3 || parts[2].isEmpty() || parts[1] != node.windowId.toString()) {
+            return "path:${node.windowId}:"
+        }
+        val exact = onMain {
+            val win = windowsForDisplay(target.displayId).firstOrNull {
+                it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.id == node.windowId
+            } ?: return@onMain false
+            val root = runCatching { win.root }.getOrNull() ?: return@onMain false
+            if (runCatching { root.packageName?.toString() }.getOrNull() != target.pkg) return@onMain false
+            resolvePath(root, parts[2]) == node
+        }
+        return if (exact) target.ref else "path:${node.windowId}:"
+    }
 
     /**
      * Walk the window for a node whose own `viewIdResourceName` equals [ref] (CAP-2).

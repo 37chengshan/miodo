@@ -603,6 +603,9 @@ internal class MikaRun(
                 guard.updatePackage(pkg)
             },
             initialLaunchFailedPkg = options.pkg.takeIf { options.initialLaunchFailed && it.isNotBlank() },
+            readOnlyTask = ReadOnlyTaskPolicy.isReadOnlyInspection(options.goal),
+            readNextAlarm = options.readNextAlarm,
+            onUnsettledSendAttempt = { reason -> sendSettlement.noteUnsettledAttempt(reason) },
         )
         holder[0] = port
         return port
@@ -931,8 +934,10 @@ internal class MikaRun(
                 }
                 // Mika's last-step conclusion deliberately skips beforeAccept; it still cannot turn a missing
                 // persisted SMS draft into Done when its step budget is exhausted.
+                val effectiveExpectsSend = options.expectsSend ||
+                    dev.pocketagent.agent.SendIntentDetector.expectsMessageSend(options.goal, false)
                 val receipt = if (normalized is MikaTaskState.Succeeded) {
-                    sendSettlement.verdict(LoopResult.Done(normalized.answer), options.expectsSend)
+                    sendSettlement.verdict(LoopResult.Done(normalized.answer), effectiveExpectsSend)
                 } else null
                 if (normalized is MikaTaskState.Succeeded && smsDraft?.check() is com.wangzan101.mika.core.agent.BeforeAccept.Continue) {
                     MikaTaskState.Failed("sms_draft_not_saved", FailKind.Guard)
@@ -1016,7 +1021,7 @@ internal class MikaRun(
             }.orEmpty()
         } else ""
         val alarmHint = if (compact && ALARM_GOAL_CUES.any { it in options.goal.lowercase() }) {
-            "\n\nAlarm shortcut: Call phone_set_alarm once with the exact 24h hour/minute and label. If it returns ok=true and handledBy is set, report the result directly unless the user explicitly asked to verify the alarm list; do not manually tap through the Clock UI."
+            "\n\nAlarm shortcut: Call phone_set_alarm once with the exact 24h hour/minute, label, and optional date (YYYY-MM-DD when a day like tomorrow/明天 is specified; never pass repeating days for a one-time alarm). Report the result directly ONLY when ok=true AND check=\"verified\". If ok=true with check!=\"verified\", do NOT call phone_set_alarm again — call phone_show_alarms once to verify time, date, and label on the list. If phone_set_alarm returns alarm_label_requires_ui or alarm_date_requires_ui, open the Clock app UI (and if stock Clock lacks a calendar date picker for >24h one-time alarms, do not save a wrong-day or repeating alarm; explain the limitation clearly)."
         } else ""
         val summaryGuidance = StructuredSummaryPrompt.forRun(
             hasWebSearch = options.webSearch != null,
