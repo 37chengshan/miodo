@@ -164,6 +164,6 @@ class ObservationFactsAndSystemIntentRound5Test {
         )
         assertNotNull(cmd)
         assertEquals(listOf("label"), cmd!!.droppedText)
-        assertFalse("shell command must never splice user/model label text", cmd!!.command.contains("早会") || cmd.command.contains("rm"))
+        assertFalse(cmd!!.command.contains("早会") || cmd.command.contains("rm"), "shell command must never splice user/model label text")
     }
 }

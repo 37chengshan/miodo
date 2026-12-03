@@ -1134,7 +1134,7 @@ class SendLedger(
         if (record(key, result, approved)) result else DeliveryResult.Unknown
     }
 
-    private data class Record(
+    internal data class Record(
         val key: String,
         val state: State,
         val bodyKey: String,

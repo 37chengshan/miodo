@@ -214,10 +214,18 @@ class AlarmToolsRegressionTest {
                     stopReason = StopReason.ToolUse,
                     usage = null,
                 ),
-                // 3. Dropped label on virtual display (defense-in-depth inside SetAlarm & SetTimer)
+                // 3. Dropped label on virtual display (defense-in-depth inside SetAlarm & SetTimer).
+                // The loop runs one tool call per turn; two calls in one reply are a parallel batch and the
+                // second is skipped by design, so the alarm and timer probes are separate turns.
                 ModelReply(
                     parts = listOf(
                         Part.ToolCall("dropAlarm", "phone_set_alarm", """{"hour":8,"minute":30,"date":"2026-12-04","label":"早会"}"""),
+                    ),
+                    stopReason = StopReason.ToolUse,
+                    usage = null,
+                ),
+                ModelReply(
+                    parts = listOf(
                         Part.ToolCall("dropTimer", "phone_set_timer", """{"seconds":300,"label":"泡面"}"""),
                     ),
                     stopReason = StopReason.ToolUse,
