@@ -383,7 +383,7 @@ def run_single_task(wb: WinBridgeClient, task: Dict[str, Any], run_mode: str = "
     launch_sh = (
         f'DRAFT="$(echo {prompt_b64} | base64 -d)"; '
         f'am start -n {MIODO_PKG}/{MIODO_ACT} '
-        f'--ez skipWelcome true --ez autoSend true --ez autoApproveCrossApp true '
+        f'--ez skipWelcome true --ez autoSend true --ez autoApproveCrossApp true --ez autoApproveTap true '
         f'--es runMode {run_mode} --es draft "$DRAFT"'
     )
     wb.adb_shell(launch_sh, timeout=30)
