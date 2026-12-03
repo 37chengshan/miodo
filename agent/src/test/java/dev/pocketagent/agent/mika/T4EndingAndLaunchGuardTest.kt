@@ -16,6 +16,7 @@ import dev.pocketagent.agent.mikaEndingOf
 import dev.pocketagent.agent.runui.RunResult
 import dev.pocketagent.agent.runui.TaskRunLedger
 import dev.pocketagent.contracts.ActionRequest
+import dev.pocketagent.contracts.ActionParams
 import dev.pocketagent.contracts.ActionResult
 import dev.pocketagent.contracts.ActionStatus
 import dev.pocketagent.contracts.Approval
@@ -39,10 +40,13 @@ import dev.pocketagent.contracts.WindowType
 import dev.pocketagent.engine.ApprovalEngine
 import dev.pocketagent.engine.EngineConfig
 import dev.pocketagent.journal.InMemoryJournalStore
+import dev.pocketagent.sysintent.SystemIntent
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * End-to-end JVM regression tests for t4 findings:
@@ -92,7 +96,76 @@ class T4EndingAndLaunchGuardTest {
         assertTrue(run.actions.isEmpty())
     }
 
-    private fun buildEngine(targetPkg: String, obs: () -> Observation): ApprovalEngine = ApprovalEngine(
+    @Test
+    fun tomorrowAlarmBefore0830FinishesBeforeModelOrScreenAccess() = runBlocking {
+        val requests = mutableListOf<ActionRequest>()
+        val result = runDatedAlarm(20, requests) { error("no alarm should be read or written") }
+        assertTrue(result.status is TaskState.Failed)
+        assertEquals("alarm_date_requires_ui", result.hostDetail)
+        assertTrue(result.reason.orEmpty().contains("2026-12-04 08:30"))
+        assertTrue(result.reason.orEmpty().contains("I did not create the alarm"))
+        assertTrue(result.reason.orEmpty().contains("after 08:30 today"))
+        assertTrue(requests.isEmpty())
+        assertTrue(result.actions.isEmpty())
+    }
+
+    @Test
+    fun tomorrowAlarmAfter0830DispatchesOnlyTheDatedOneShotAndChecksTheTimestamp() = runBlocking {
+        val requests = mutableListOf<ActionRequest>()
+        val tomorrow = LocalDate.of(2026, 12, 4).atTime(8, 30).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        var reads = 0
+        val result = runDatedAlarm(31, requests) { if (++reads == 1) null else tomorrow }
+        assertEquals(
+            SystemIntent.SetAlarm(hour = 8, minute = 30, label = "开会", targetDate = "2026-12-04"),
+            (requests.single().params as ActionParams.System).intent,
+        )
+        assertTrue(result.status is TaskState.Succeeded)
+        assertTrue(result.answer.orEmpty().contains("2026-12-04 08:30"))
+        assertEquals(2, reads)
+    }
+
+    @Test
+    fun alarmReadbackOnTodayCannotConfirmTomorrowAndDoesNotTriggerARetry() = runBlocking {
+        val requests = mutableListOf<ActionRequest>()
+        val today = LocalDate.of(2026, 12, 3).atTime(8, 30).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        var reads = 0
+        val result = runDatedAlarm(31, requests) { if (++reads == 1) null else today }
+        assertEquals("alarm_readback_unconfirmed", result.hostDetail)
+        assertTrue(result.status is TaskState.Failed)
+        assertEquals(1, requests.size)
+    }
+
+    private suspend fun runDatedAlarm(
+        minute: Int, requests: MutableList<ActionRequest>, readNextAlarm: () -> Long?,
+    ): MikaRun.Finished {
+        val midnight = LocalDate.of(2026, 12, 3)
+        val now = midnight.atTime(8, minute).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val pkg = "com.android.deskclock"
+        val goal = "帮我定一个明天早上 8 点 30 分的闹钟，备注开会"
+        val obs = launcherScreen().copy(
+            displayId = 0, windows = listOf(Window(pkg, WindowType.APPLICATION, windowId = 20)), elements = emptyList(),
+        )
+        val model = object : ChatModel {
+            override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 8_192, reasoning = false)
+            override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply =
+                error("the dated alarm must finish before a model call")
+        }
+        return MikaRun(
+            MikaRun.Options(
+                runId = "t4-reg", goal = "Alarm task\nOwner: $goal", ownerInstruction = goal,
+                app = "", pkg = "", mode = "Foreground", displayId = 0, approvals = "", taskRowId = 1L,
+                model = model, capabilities = model.capabilities,
+                observe = { check(minute > 30); obs }, bindsTo = { true }, clock = { now },
+                engine = buildEngine(pkg, onPrepare = { requests += it }) { check(minute > 30); obs },
+                readNextAlarm = readNextAlarm,
+            ),
+            TaskRunLedger(clock = { now }),
+        ).runInline()
+    }
+
+    private fun buildEngine(
+        targetPkg: String, onPrepare: (ActionRequest) -> Unit = {}, obs: () -> Observation,
+    ): ApprovalEngine = ApprovalEngine(
         config = EngineConfig(
             taskId = "t4-reg",
             recipientRef = "$targetPkg:id/title",
@@ -110,9 +183,12 @@ class T4EndingAndLaunchGuardTest {
                 sensitive: Boolean,
                 policy: InputPolicy,
                 cancelled: () -> Boolean,
-            ): InputPreparationResult = InputPreparationResult.Ready(object : InputPreparation {
-                override val description: String = request.actionId
-            })
+            ): InputPreparationResult {
+                onPrepare(request)
+                return InputPreparationResult.Ready(object : InputPreparation {
+                    override val description: String = request.actionId
+                })
+            }
 
             override fun commit(
                 preparation: InputPreparation,

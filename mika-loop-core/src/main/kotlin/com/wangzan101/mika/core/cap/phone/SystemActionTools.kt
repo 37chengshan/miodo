@@ -8,6 +8,7 @@ import com.wangzan101.mika.core.tool.ArgError
 import com.wangzan101.mika.core.tool.Args
 import com.wangzan101.mika.core.tool.Entry
 import com.wangzan101.mika.core.tool.EvidenceLog
+import com.wangzan101.mika.core.tool.Outcome
 import com.wangzan101.mika.core.tool.Risk
 import com.wangzan101.mika.core.tool.ToolContext
 import com.wangzan101.mika.core.tool.ToolDef
@@ -101,20 +102,15 @@ internal object SetAlarm : PhoneTool {
             }
             val naturalDate = AlarmCheck.naturalOneShotDate(hour, minute, nowZoned)
             if (days.isEmpty() && targetDate != naturalDate) {
-                return ctx.action(
-                    ActionResult.Failed(
-                        "alarm_date_requires_ui",
-                        "Android's standard alarm shortcut only schedules the next occurrence within 24 hours ($naturalDate %02d:%02d), so it would set the wrong day instead of $targetDate. Do NOT call phone_set_alarm with repeating 'days' for a one-time alarm. Open the Clock app UI once to check if it offers a calendar date picker; if the stock Clock app only offers Today + repeating weekdays without a date picker, cancel without saving a wrong-day alarm and explain this limitation clearly to the user.".format(
-                            hour,
-                            minute,
-                        ),
-                    ),
-                )
+                return dateHandoff(ctx, targetDate)
             }
         }
         val rawRes = ctx.phone.screen.systemAction(
             SystemAction.SetAlarm(hour, minute, label, days, vibrate, date = targetDate?.toString()),
         )
+        if ((rawRes.result as? ActionResult.Failed)?.reason == "alarm_date_requires_ui") {
+            return dateHandoff(ctx, targetDate)
+        }
         val res = if (rawRes.result is ActionResult.Ok && rawRes.droppedFields.isNotEmpty()) {
             rawRes.copy(
                 result = ActionResult.Failed(
@@ -165,6 +161,14 @@ internal object SetAlarm : PhoneTool {
                 silent = true,
             )
         }
+    }
+
+    private fun dateHandoff(ctx: ToolContext, date: LocalDate?): ToolExecution {
+        val target = date?.let { " for $it" }.orEmpty()
+        val reason = "The alarm shortcut cannot set the requested date$target. Verify the date in Clock before saving."
+        val code = "alarm_date_requires_ui"
+        val result = ctx.action(ActionResult.Failed(code, reason))
+        return ToolExecution(result.content, outcome = Outcome.Failure(reason, subtype = code))
     }
 
     override fun logTarget(o: JsonObject, r: ToolExecution, ctx: ToolContext): String? = time(r)

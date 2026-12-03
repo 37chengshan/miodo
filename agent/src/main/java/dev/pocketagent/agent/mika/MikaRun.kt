@@ -22,6 +22,11 @@ import com.wangzan101.mika.core.model.Usage as MikaUsage
 import com.wangzan101.mika.core.record.RunEvent
 import com.wangzan101.mika.core.record.RunSink
 import com.wangzan101.mika.core.uistate.ScreenPort
+import com.wangzan101.mika.core.uistate.ActionResult
+import dev.pocketagent.agent.FixedTexts
+import dev.pocketagent.agent.IntentCopy
+import dev.pocketagent.agent.TextKey
+import dev.pocketagent.agent.Texts
 import dev.pocketagent.agent.runui.RunResult
 import dev.pocketagent.agent.runui.RunUiEvent
 import dev.pocketagent.agent.runui.StepUiState
@@ -42,6 +47,8 @@ import dev.pocketagent.agent.SendSettled
 import dev.pocketagent.agent.display.LoopResult
 import dev.pocketagent.m0c.display.TaskMove
 import dev.pocketagent.obstacle.HumanReason
+import dev.pocketagent.sysintent.Refusal
+import dev.pocketagent.sysintent.SystemIntents
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -55,6 +62,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.time.Instant
+import java.time.ZoneId
 
 /**
  * F5: one run, from the session's start to its end, driven by Mika's loop.
@@ -271,6 +280,7 @@ internal class MikaRun(
         val readAutoRotate: (() -> String?)? = null,
         /** Original owner input kept separate from the composed plan and conversation prompt. */
         val ownerInstruction: String? = null,
+        val datedAlarmTexts: Texts = FixedTexts,
         /**
          * D6/C3: the host's gated task-display browser open — `Ok` only after the named package really has the URL
          * in front. Null keeps `phone_open_link` unadvertised; this is not `SystemIntent.OpenLink`, which routes to
@@ -652,6 +662,7 @@ internal class MikaRun(
         options.plan.forEachIndexed { i, _ ->
             publish(RunUiEvent.Step(options.runId, nextSeq(), startedAt, i, dev.pocketagent.agent.runui.StepUiState.Pending))
         }
+        if (finishDatedAlarm(port, startedAt)) return
         if (!options.expectsSend && options.attachmentParts.isEmpty() &&
             ReadOnlyTaskPolicy.isAutoRotateOnly(options.ownerInstruction ?: options.goal)
         ) {
@@ -1009,6 +1020,70 @@ internal class MikaRun(
         }
     }
 
+    /** A dated alarm can only go through the checked native action or be handed back. No Clock editor is driven. */
+    private suspend fun finishDatedAlarm(port: ScreenPort, startedAt: Long): Boolean {
+        val goal = options.ownerInstruction ?: return false
+        if (options.expectsSend || options.attachmentParts.isNotEmpty()) return false
+        val now = Instant.ofEpochMilli(options.clock()).atZone(ZoneId.systemDefault())
+        val request = DatedAlarmRequest.parse(goal, now.toLocalDate())
+        if (request == null && !DatedAlarmRequest.looksDated(goal)) return false
+
+        fun handBack(code: String, key: TextKey, vararg args: Any) {
+            val reason = options.datedAlarmTexts.text(key, *args)
+            finish(MikaTaskState.Failed(reason, FailKind.GaveUp), null, reason, startedAt, port, hostDetail = code)
+        }
+        if (options.stopped()) {
+            finish(MikaTaskState.Cancelled, null, null, startedAt, port)
+            return true
+        }
+        if (request == null) {
+            handBack("alarm_details_required", TextKey.AlarmDetailsRequired)
+            return true
+        }
+        val refusal = SystemIntents.alarmDateRefusal(request.intent(), now)
+        if (refusal != null) {
+            when {
+                refusal != Refusal.AlarmDateRequiresUi -> handBack(refusal.wire, IntentCopy.key(refusal))
+                request.date == now.toLocalDate().plusDays(1) &&
+                    now.toLocalTime().isBefore(request.time) &&
+                    now.zone.rules.getValidOffsets(now.toLocalDate().atTime(request.time)).size == 1 &&
+                    now.zone.rules.getValidOffsets(request.date.atTime(request.time)).size == 1 ->
+                    handBack(refusal.wire, TextKey.AlarmTomorrowTryLater, request.displayTime, request.time.toString())
+                else -> handBack(refusal.wire, TextKey.AlarmDateManual, request.displayTime)
+            }
+            return true
+        }
+        val result = try {
+            port.systemAction(request.action())
+        } catch (halt: MikaHalt) {
+            finish(halt, startedAt, port)
+            return true
+        } catch (cancelled: CancellationException) {
+            finish(MikaTaskState.Cancelled, null, null, startedAt, port)
+            throw cancelled
+        } catch (_: Exception) {
+            handBack("alarm_readback_unconfirmed", TextKey.AlarmLocalUnconfirmed, request.displayTime)
+            return true
+        }
+        val requiredAt = request.date.atTime(request.time).atZone(now.zone).toInstant().toEpochMilli()
+        val code = (result.result as? ActionResult.Failed)?.reason
+        when {
+            code == Refusal.AlarmDateRequiresUi.wire ->
+                handBack(Refusal.AlarmDateRequiresUi.wire, TextKey.AlarmDateManual, request.displayTime)
+            result.result is ActionResult.Ok && result.alarmReadable && result.droppedFields.isEmpty() &&
+                result.nextAlarmAfter == requiredAt && result.nextAlarmAfter != result.nextAlarmBefore -> {
+                val key = if (request.label == null) TextKey.AlarmLocalVerified else TextKey.AlarmLocalVerifiedWithLabel
+                val answer = options.datedAlarmTexts.text(key, request.displayTime)
+                logTiming("mika-local-alarm run=${options.runId} result=verified")
+                finish(MikaTaskState.Succeeded(answer), answer, null, startedAt, port)
+            }
+            code == "alarm_label_requires_ui" ->
+                handBack("alarm_label_requires_ui", TextKey.AlarmDateManual, request.displayTime)
+            else -> handBack("alarm_readback_unconfirmed", TextKey.AlarmLocalUnconfirmed, request.displayTime)
+        }
+        return true
+    }
+
     /**
      * C4/C6: Mika's base prompt plus the phone's installed apps, as `label = package` lines.
      *
@@ -1046,7 +1121,7 @@ internal class MikaRun(
             }.orEmpty()
         } else ""
         val alarmHint = if (compact && ALARM_GOAL_CUES.any { it in options.goal.lowercase() }) {
-            "\n\nAlarm shortcut: Call phone_set_alarm once with the exact 24h hour/minute, label, and date (YYYY-MM-DD when specified). Never pass repeating days for a one-time alarm. If the timestamp is verified, report it directly and say the label was supplied to Clock if labelSubmitted=true. Only inspect the label when explicitly requested. If the timestamp remains unverified, check phone_show_alarms once; do not set the same alarm again. If the shortcut cannot represent the date or label, use the Clock UI with the requested date and label, or explain the limitation without saving a different alarm."
+            "\n\nAlarm shortcut: Call phone_set_alarm once with the exact 24h hour/minute, label, and date (YYYY-MM-DD when specified). Never pass repeating days for a one-time alarm. If the timestamp is verified, report it directly and say the label was supplied to Clock if labelSubmitted=true. Only inspect the label when explicitly requested. If the timestamp remains unverified, check phone_show_alarms once; do not set the same alarm again. If the shortcut cannot represent the requested date, stop and hand back to the owner. Do not open a Clock editor or change the date or repeat schedule."
         } else ""
         val summaryGuidance = StructuredSummaryPrompt.forRun(
             hasWebSearch = options.webSearch != null,

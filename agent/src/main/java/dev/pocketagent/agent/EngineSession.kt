@@ -4382,6 +4382,7 @@ class EngineSession(
                     readNextAlarm = mikaNextAlarm,
                     readAutoRotate = if (step == null) ::readPhoneAutoRotate else null,
                     ownerInstruction = ownerInstruction,
+                    datedAlarmTexts = texts,
                     vision = mikaVision,
                     visionEnabled = mikaVisionEnabled,
                     knowledge = mikaKnowledge,

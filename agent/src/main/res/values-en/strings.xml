@@ -138,6 +138,12 @@
     <string name="agent_intent_alarm_date_with_days">Choose either a one-time date or repeating weekdays for the alarm.</string>
     <string name="agent_intent_alarm_time_in_past">That alarm time has already passed.</string>
     <string name="agent_intent_alarm_date_requires_ui">The shortcut cannot set an alarm for that date. Check the Clock app for a date picker.</string>
+    <string name="agent_alarm_details_required">Please give the date and time for one alarm, for example: Set an alarm for tomorrow at 08:30.</string>
+    <string name="agent_alarm_date_manual">The shortcut could not set the alarm for %1$s. I did not create it. If Clock lets you choose a date, check the date before saving.</string>
+    <string name="agent_alarm_tomorrow_try_later">I did not create the alarm for %1$s. The shortcut would ring today. Try again after %2$s today, or select and verify the date in Clock before saving.</string>
+    <string name="agent_alarm_local_verified">Alarm confirmed for %1$s.</string>
+    <string name="agent_alarm_local_verified_with_label">Alarm confirmed for %1$s. I passed the label to Clock.</string>
+    <string name="agent_alarm_local_unconfirmed">I could not confirm the alarm for %1$s. Please check Clock before trying again.</string>
     <string name="agent_phone_auto_rotate_on">Screen auto-rotate is on.</string>
     <string name="agent_phone_auto_rotate_off">Screen auto-rotate is off.</string>
     <string name="agent_intent_launch_failed">The phone took the request but couldn\'t open it.</string>

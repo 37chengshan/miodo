@@ -48,7 +48,7 @@ internal object GateFailureMessages {
         "send_requires_single_action" to "Use a single tap on the Send button and wait for owner approval.",
         "alarm_label_requires_ui" to "Virtual-display system shortcuts drop text labels for safety. Do not retry the shortcut with a label: open the Clock app on this display with phone_launch_app and set the alarm and its label in the UI.",
         "timer_label_requires_ui" to "Virtual-display system shortcuts drop text labels for safety. Do not retry the shortcut with a label: open the Clock app on this display with phone_launch_app and set the timer and its label in the UI.",
-        "alarm_date_requires_ui" to "Android's alarm intent shortcut cannot pin an explicit calendar date that differs from the next occurrence of hour:minute. Open the Clock or Calendar app with phone_launch_app and configure the date in the UI.",
+        "alarm_date_requires_ui" to "The alarm shortcut cannot select the requested date. Hand this back to the owner to verify the date in Clock.",
         "alarm_time_in_past" to "The requested alarm date and time is already in the past. Check the current time and date before setting the alarm.",
 
         // ApprovalEngine / SensitivityRules / DispatchGate

@@ -2,6 +2,7 @@ package com.wangzan101.mika.core.cap.phone
 
 import com.wangzan101.mika.core.action.ApprovalSettings
 import com.wangzan101.mika.core.agent.AgentLoop
+import com.wangzan101.mika.core.agent.TaskState
 import com.wangzan101.mika.core.assembly.toolDispatcher
 import com.wangzan101.mika.core.model.Capabilities
 import com.wangzan101.mika.core.model.ChatModel
@@ -10,6 +11,8 @@ import com.wangzan101.mika.core.model.ModelReply
 import com.wangzan101.mika.core.model.Part
 import com.wangzan101.mika.core.model.StopReason
 import com.wangzan101.mika.core.model.ToolSpec
+import com.wangzan101.mika.core.record.RunEvent
+import com.wangzan101.mika.core.record.RunSink
 import com.wangzan101.mika.core.uistate.ActionResult
 import com.wangzan101.mika.core.uistate.ScreenPort
 import com.wangzan101.mika.core.uistate.ScreenSnapshot
@@ -99,13 +102,23 @@ class AlarmToolsRegressionTest {
 
     @Test
     fun earlyMorningTomorrowAlarmRefusesShortcutWithoutSettingTodayAlarm() = runBlocking {
-        // 2026-12-03 03:50 Asia/Shanghai: user asks for TOMORROW (2026-12-04) 08:30.
-        // Android's one-shot ACTION_SET_ALARM(8, 30) would fire TODAY (2026-12-03 08:30)!
-        val now0350 = ZonedDateTime.of(2026, 12, 3, 3, 50, 0, 0, shanghai)
-        SetAlarm.clock = { now0350.toInstant().toEpochMilli() }
-        SetAlarm.zoneProvider = { shanghai }
-
         val port = FakePort { SystemActionResult(ActionResult.Ok(changed = true)) }
+        assertTerminalDateHandoff(port, hour = 8, minute = 20)
+        assertTrue("must not dispatch a shortcut that would schedule today", port.dispatched.isEmpty())
+    }
+
+    @Test
+    fun dateRejectionAtThePlatformBoundaryAlsoEndsBeforeAnyUiFallback() = runBlocking {
+        val port = FakePort { SystemActionResult(ActionResult.Failed("alarm_date_requires_ui")) }
+        assertTerminalDateHandoff(port, hour = 8, minute = 31)
+        assertEquals(1, port.dispatched.size)
+    }
+
+    private suspend fun assertTerminalDateHandoff(port: FakePort, hour: Int, minute: Int) {
+        val now = ZonedDateTime.of(2026, 12, 3, hour, minute, 0, 0, shanghai)
+        SetAlarm.clock = { now.toInstant().toEpochMilli() }
+        SetAlarm.zoneProvider = { shanghai }
+        val events = mutableListOf<RunEvent>()
         val model = ScriptModel(
             listOf(
                 ModelReply(
@@ -119,17 +132,22 @@ class AlarmToolsRegressionTest {
                     stopReason = StopReason.ToolUse,
                     usage = null,
                 ),
-                ModelReply(parts = listOf(Part.Text("需要打开时钟界面确认日期")), stopReason = StopReason.EndTurn, usage = null),
             ),
         )
-        AgentLoop(model, toolDispatcher(port), "BASE", maxSteps = 4, approvals = ApprovalSettings { true })
+        val result = AgentLoop(
+            model, toolDispatcher(port), "BASE", maxSteps = 4, approvals = ApprovalSettings { true },
+            sink = object : RunSink {
+                override fun event(e: RunEvent) { events += e }
+            },
+        )
             .run("帮我设一个明天早上8点30分的闹钟，备注早会")
 
-        assertEquals("must NOT dispatch shortcut that would schedule today 08:30", 0, port.dispatched.size)
-        val res = toolResult(model, "c1")
+        assertTrue(result is TaskState.Failed)
+        assertEquals("no second model turn to open the UI", 1, model.requests.size)
+        val res = Json.parseToJsonElement(events.filterIsInstance<RunEvent.ToolResult>().single().resultJson).jsonObject
         assertEquals("false", res["ok"]?.jsonPrimitive?.content)
         assertEquals("alarm_date_requires_ui", res["error"]?.jsonPrimitive?.content)
-        assertTrue(res.toString().contains("Do NOT call phone_set_alarm with repeating 'days'"))
+        assertTrue((result as TaskState.Failed).reason.contains("2026-12-04"))
     }
 
     @Test

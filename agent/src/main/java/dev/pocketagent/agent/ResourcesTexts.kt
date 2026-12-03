@@ -116,6 +116,12 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.IntentAlarmDateWithDays -> R.string.agent_intent_alarm_date_with_days
         TextKey.IntentAlarmTimeInPast -> R.string.agent_intent_alarm_time_in_past
         TextKey.IntentAlarmDateRequiresUi -> R.string.agent_intent_alarm_date_requires_ui
+        TextKey.AlarmDetailsRequired -> R.string.agent_alarm_details_required
+        TextKey.AlarmDateManual -> R.string.agent_alarm_date_manual
+        TextKey.AlarmTomorrowTryLater -> R.string.agent_alarm_tomorrow_try_later
+        TextKey.AlarmLocalVerified -> R.string.agent_alarm_local_verified
+        TextKey.AlarmLocalVerifiedWithLabel -> R.string.agent_alarm_local_verified_with_label
+        TextKey.AlarmLocalUnconfirmed -> R.string.agent_alarm_local_unconfirmed
         TextKey.PhoneAutoRotateOn -> R.string.agent_phone_auto_rotate_on
         TextKey.PhoneAutoRotateOff -> R.string.agent_phone_auto_rotate_off
         TextKey.IntentLaunchFailed -> R.string.agent_intent_launch_failed

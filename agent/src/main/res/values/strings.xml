@@ -138,6 +138,12 @@
     <string name="agent_intent_alarm_date_with_days">请为闹钟选择一次性日期或每周重复的星期。</string>
     <string name="agent_intent_alarm_time_in_past">这个闹钟时间已经过去了。</string>
     <string name="agent_intent_alarm_date_requires_ui">快捷功能无法为这一天设置闹钟。可以查看时钟是否支持选择日期。</string>
+    <string name="agent_alarm_details_required">请说清楚一条闹钟的日期和时间，例如「帮我定一个明天 08:30 的闹钟」。</string>
+    <string name="agent_alarm_date_manual">快捷方式无法按要求设置 %1$s 的闹钟，我没有创建。如果时钟支持选择日期，请选定该日并核对后再保存。</string>
+    <string name="agent_alarm_tomorrow_try_later">我没有创建 %1$s 的闹钟，因为现在使用快捷方式会在今天响铃。请在今天 %2$s 过后再试，或在时钟里选定日期并核对后再保存。</string>
+    <string name="agent_alarm_local_verified">已核实 %1$s 的闹钟。</string>
+    <string name="agent_alarm_local_verified_with_label">已核实 %1$s 的闹钟，备注已交给时钟。</string>
+    <string name="agent_alarm_local_unconfirmed">我暂时无法确认 %1$s 的闹钟是否已设好。请先查看时钟，再决定是否重试。</string>
     <string name="agent_phone_auto_rotate_on">屏幕自动旋转已开启。</string>
     <string name="agent_phone_auto_rotate_off">屏幕自动旋转已关闭。</string>
     <string name="agent_intent_launch_failed">手机接受了这个操作，但没能打开它</string>
