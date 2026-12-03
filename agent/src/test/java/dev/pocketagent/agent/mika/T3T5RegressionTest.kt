@@ -99,7 +99,9 @@ class T3T5RegressionTest {
                 override fun observe(taskId: String, epoch: Long): Observation = obs
             },
             inputBackend = noopInputBackend(),
-            authenticator = Authenticator { AuthResult.SUCCESS },
+            authenticator = object : Authenticator {
+                override fun requestAuth(approval: Approval): AuthResult = AuthResult.SUCCESS
+            },
             clock = fixedClock(),
             store = InMemoryJournalStore(),
         )
@@ -186,7 +188,9 @@ class T3T5RegressionTest {
                         }
                 }
             },
-            authenticator = Authenticator { AuthResult.SUCCESS },
+            authenticator = object : Authenticator {
+                override fun requestAuth(approval: Approval): AuthResult = AuthResult.SUCCESS
+            },
             clock = fixedClock(),
             store = InMemoryJournalStore(),
         )
@@ -246,7 +250,9 @@ class T3T5RegressionTest {
                     }
                 }
             },
-            authenticator = Authenticator { AuthResult.SUCCESS },
+            authenticator = object : Authenticator {
+                override fun requestAuth(approval: Approval): AuthResult = AuthResult.SUCCESS
+            },
             clock = fixedClock(),
             store = InMemoryJournalStore(),
         )
@@ -501,10 +507,12 @@ class T3T5RegressionTest {
                     }
                 }
             },
-            authenticator = Authenticator { approval ->
-                assertEquals("爸", approval.effectDigest.recipient)
-                assertEquals(body, approval.effectDigest.body)
-                AuthResult.SUCCESS
+            authenticator = object : Authenticator {
+                override fun requestAuth(approval: Approval): AuthResult {
+                    assertEquals("爸", approval.effectDigest.recipient)
+                    assertEquals(body, approval.effectDigest.body)
+                    return AuthResult.SUCCESS
+                }
             },
             clock = fixedClock(),
             store = InMemoryJournalStore(),
