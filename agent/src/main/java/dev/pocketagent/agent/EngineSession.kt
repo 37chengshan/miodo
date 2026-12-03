@@ -6339,7 +6339,7 @@ class EngineSession(
             }
         }
 
-        mutable.update { LoopOutcome.finish(it, result, endedAt, cardReason) }
+        mutable.update { LoopOutcome.finish(it, result, endedAt, cardReason, keepVerifiedSteps = carded != null) }
         // Only the model's own words (an answer it reached). Everything else the run says about its ending is
         // either already on the card (`reason`, set above) or a notice.
         publishAssistant(modelWords?.let { ModelTexts.modelText(it) })

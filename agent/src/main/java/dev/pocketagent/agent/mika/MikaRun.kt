@@ -622,6 +622,7 @@ internal class MikaRun(
             readOnlyTask = ReadOnlyTaskPolicy.isReadOnlyInspection(options.ownerInstruction ?: options.goal),
             readNextAlarm = options.readNextAlarm,
             onUnsettledSendAttempt = { reason -> sendSettlement.noteUnsettledAttempt(reason) },
+            commerceReadOnly = CommerceReadOnlyGuard.requested(options.ownerInstruction ?: options.goal),
         )
         holder[0] = port
         return port
@@ -1333,7 +1334,6 @@ internal class MikaRun(
      */
     private data class PendingCallMeta(
         val tool: String,
-        val reason: String?,
         val actionText: String?,
         val humanSummary: String,
     )
@@ -1373,16 +1373,15 @@ internal class MikaRun(
                         )
                         e.tool?.let { name ->
                             val callKey = e.toolCallId ?: "$name#${e.step}"
-                            val reason = argsObj?.optString("reason")?.takeIf { it.isNotBlank() }
                             val actionText = buildString {
-                                listOf("text", "target", "element", "app", "packageName", "query", "url").forEach { key ->
+                                listOf("text", "target", "element", "app", "package", "packageName", "query", "url").forEach { key ->
                                     argsObj?.optString(key)?.takeIf { it.isNotBlank() }?.let { v ->
                                         if (isNotEmpty()) append(' ')
                                         append(v)
                                     }
                                 }
                             }.takeIf { it.isNotBlank() }
-                            pendingCalls[callKey] = PendingCallMeta(tool = name, reason = reason, actionText = actionText, humanSummary = humanSummary)
+                            pendingCalls[callKey] = PendingCallMeta(tool = name, actionText = actionText, humanSummary = humanSummary)
                         }
                         if (e.step > 0) publishThought(e.step)
                     }
@@ -1420,12 +1419,14 @@ internal class MikaRun(
                                 tool = e.tool,
                                 succeeded = toolOutcome == ToolOutcome.Committed,
                                 effectKind = effectKind,
-                                reason = meta?.reason,
                                 actionText = meta?.actionText,
                                 screenText = screenText,
+                                expectedPackage = options.pkg,
                             )
                             PlanCursor.advanceVerified(options.plan, planIndex, evidenceStep)?.let { next ->
-                                publish(RunUiEvent.Step(options.runId, nextSeq(), e.atMs, next, StepUiState.Current))
+                                if (next in options.plan.indices) {
+                                    publish(RunUiEvent.Step(options.runId, nextSeq(), e.atMs, next, StepUiState.Current))
+                                }
                                 (planIndex until next).forEach { publish(RunUiEvent.Step(options.runId, nextSeq(), e.atMs, it, StepUiState.Done)) }
                                 planIndex = next
                             }
@@ -1544,8 +1545,8 @@ internal class MikaRun(
             val verdict = evidence.state().verdict
             runCatching { capture(runRecord, verdict, safeFrameCount) }
         }
-        if (result == RunResult.Done) {
-            options.plan.indices.forEach { publish(RunUiEvent.Step(options.runId, nextSeq(), options.clock(), it, StepUiState.Done)) }
+        if (result == RunResult.Done && options.plan.size == 1) {
+            publish(RunUiEvent.Step(options.runId, nextSeq(), options.clock(), 0, StepUiState.Done))
         }
         publish(
             RunUiEvent.Ended(

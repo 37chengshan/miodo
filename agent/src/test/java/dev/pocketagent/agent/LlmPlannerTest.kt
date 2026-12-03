@@ -235,4 +235,14 @@ class LlmPlannerTest {
         assertThrows(PlannerUnavailable::class.java) { planner.plan("查拼多多订单", PlanContext(language = "zh")) }
         assertEquals("initial attempt + MAX_JSON_REPAIR_RETRIES", 1 + LlmPlanner.MAX_JSON_REPAIR_RETRIES, requests.size)
     }
+
+    @Test
+    fun incompletePlanObjectUsesTheSameBoundedRepair() {
+        secrets.put(SecretStore.LLM, "sk-test-key")
+        config.save("deepseek", "https://api.deepseek.com", "deepseek-chat")
+        val planner = planner(text = """{"title":"查拼多多订单","app":"拼多多","pkg":"com.xunmeng.pinduoduo"}""")
+
+        assertThrows(PlannerUnavailable::class.java) { planner.plan("查拼多多订单", PlanContext(language = "zh")) }
+        assertEquals(1 + LlmPlanner.MAX_JSON_REPAIR_RETRIES, requests.size)
+    }
 }

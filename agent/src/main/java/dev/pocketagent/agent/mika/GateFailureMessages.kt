@@ -19,6 +19,7 @@ internal object GateFailureMessages {
         "element_not_actionable" to "That element cannot be tapped directly and has no clickable container around it. Tap a nearby clickable row/button or scroll to bring the control into view.",
         "point_not_addressable" to "No actionable element sits under that point. Observe the screen and tap an element ref or a control's center.",
         "gesture_not_addressable" to "A gesture path needs at least 2 points (start and end). Use phone_swipe for a single drag, or phone_scroll, phone_tap, or phone_back instead.",
+        "read_only_commerce_refused" to "This is a read-only task. Read the visible details or use search, and leave the cart and orders as they are.",
         "multi_touch_unsupported" to "Multi-touch gestures are not supported on this path. Use a single-finger phone_swipe, phone_gesture, or phone_scroll instead.",
         "no_target_ref" to "No target element ref was given. Observe and pass the ref and snapshotId of the input field.",
         "no_scrollable_target" to "No scrollable container was found on this screen. Observe to check whether the page is already fully visible or try another control.",

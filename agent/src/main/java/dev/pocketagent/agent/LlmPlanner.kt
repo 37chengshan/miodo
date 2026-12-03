@@ -948,12 +948,17 @@ object PlannerJson {
     private val FENCE_REGEX = Regex("""```(?:[A-Za-z0-9_-]+)?\s*([\s\S]*?)```""")
     private val TRAILING_COMMA_REGEX = Regex(""",(\s*[}\]])""")
 
-    /** Whether [error] is a JSON syntax / truncation / empty-response failure worth a bounded repair retry. */
+    /** Model-output failures that one schema repair can correct. No rejected output is dispatched. */
     internal fun isRetryableParseFailure(error: PlannerUnavailable): Boolean {
         val msg = error.message.orEmpty()
         return msg.startsWith("planner sent invalid JSON") ||
             msg == "empty planner response" ||
-            msg == "planner did not finish normally"
+            msg == "planner did not finish normally" ||
+            msg in setOf(
+                "planner missing title", "planner missing app", "planner missing pkg",
+                "planner missing steps", "planner has no steps", "planner bad step",
+                "planner returned more than one answer shape",
+            )
     }
 
     /**

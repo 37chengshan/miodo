@@ -127,6 +127,7 @@ internal class GateScreenPort(
     private val readNextAlarm: (() -> Long?)? = null,
     /** T5: notifies `SendSettled` whenever a send-classified attempt fails/cancels/expires without settling. */
     private val onUnsettledSendAttempt: ((String?) -> Unit)? = null,
+    private val commerceReadOnly: Boolean = false,
 ) : ScreenPort {
 
     /** One action as the gate saw it, for the run record and for a test to assert on. */
@@ -1434,11 +1435,19 @@ internal class GateScreenPort(
             params = params,
             deadline = clock() + ACTION_DEADLINE_MS,
         )
+        val checkCommerce = commerceReadOnly && CommerceReadOnlyGuard.applies(request)
+        if (checkCommerce && CommerceReadOnlyGuard.blocks(request, read.elements)) {
+            return null to refuse(alias, kind, CommerceReadOnlyGuard.CODE, read.id)
+        }
+        val commerceObservation = if (checkCommerce) observeLight() else null
+        if (commerceObservation != null && CommerceReadOnlyGuard.blocks(request, exposed(commerceObservation))) {
+            return null to refuse(alias, kind, CommerceReadOnlyGuard.CODE, read.id)
+        }
         val probeForSend = if (
             onUnsettledSendAttempt != null &&
             (params is ActionParams.Tap || params is ActionParams.TapAt || params is ActionParams.EditorAction ||
                 params is ActionParams.LongPress || params is ActionParams.DoubleTap)
-        ) SmsEvidence.withEvidence(observeLight(), defaultSmsPkg = defaultSmsPackage()) else null
+        ) SmsEvidence.withEvidence(commerceObservation ?: observeLight(), defaultSmsPkg = defaultSmsPackage()) else null
         val classifiedAsSend = probeForSend != null &&
             dev.pocketagent.agent.crossapp.SendEvidence.isSendClass(request, probeForSend)
         // Recorded as *dispatched* before the call returns: an input the device has accepted is in flight from the

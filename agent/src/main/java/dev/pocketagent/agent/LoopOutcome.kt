@@ -34,7 +34,9 @@ object LoopOutcome {
     }
 
     /** Publish the card and its feedback together: observers must not see an ended card without its verdict. */
-    internal fun finish(ui: AgentUiState, result: LoopResult, now: Long, handbackReason: String?): AgentUiState {
+    internal fun finish(
+        ui: AgentUiState, result: LoopResult, now: Long, handbackReason: String?, keepVerifiedSteps: Boolean = false,
+    ): AgentUiState {
         val taskState = when (result) {
             is LoopResult.Done -> TaskState.Done
             is LoopResult.Ask -> TaskState.YourTurn
@@ -48,7 +50,7 @@ object LoopOutcome {
         val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task
         val ended = task?.let {
             val nextStep = when (taskState) {
-                TaskState.Done -> StepState.Done
+                TaskState.Done -> if (keepVerifiedSteps && it.planSteps.size > 1) StepState.Waiting else StepState.Done
                 TaskState.Failed -> StepState.Failed
                 else -> null
             }
