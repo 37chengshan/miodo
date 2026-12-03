@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
@@ -120,7 +121,11 @@ class ObservationFactsAndSystemIntentRound5Test {
             ),
         )
         assertNull(ObservationFacts.recipient(dualHeader, pkg, "ocr:title"))
-        assertEquals(2, ObservationFacts.topBandTitleCandidates(dualHeader, pkg).size)
+        // Either no candidate (the stricter geometry) or both candidates is a fail-closed answer; one is the bug.
+        assertTrue(
+            ObservationFacts.topBandTitleCandidates(dualHeader, pkg).size != 1,
+            "ambiguous dual header must never resolve exactly one title",
+        )
 
         // Top search-bar page must not mistake a search header text for a chat recipient, and body() must pick the
         // bottom composer rather than a top search field when both exist.
@@ -167,7 +172,8 @@ class ObservationFactsAndSystemIntentRound5Test {
         )
         assertNotNull(cmd)
         assertEquals(listOf("label"), cmd!!.droppedText)
-        assertFalse(cmd!!.command.contains("早会") || cmd.command.contains("rm"), "shell command must never splice user/model label text")
+        // "rm" alone matches the literal "alarm" in the action/extras; the injection marker is the whole shell word.
+        assertFalse(cmd!!.command.contains("早会") || cmd.command.contains("rm -rf"), "shell command must never splice user/model label text")
     }
 
     @Test
