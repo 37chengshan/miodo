@@ -213,4 +213,67 @@ class CoreSpeedOptimizationTest {
         assertTrue("alarm task must offer phone_set_alarm: $seenTools", "phone_set_alarm" in seenTools)
         assertTrue("alarm task must include shortcut hint", "Alarm shortcut" in seenSystem)
     }
+
+    @Test
+    fun preLaunchedTargetExposesPhoneToolsOnTheFirstTurn() = runBlocking {
+        // Speed-review P0-1: on a phone the host launches the target app before MikaRun and the prompt says
+        // "start by inspecting the current screen (phone_observe)". Compact mode used to fold the phone group, so
+        // that tool (and the phone safety guide) was missing on the very first turn.
+        val pkg = "com.tencent.mm"
+        val display = 2
+        val obs = Observation(
+            taskId = "prelaunch-phone",
+            epoch = 1L,
+            capturedAt = 1_000L,
+            generation = 1L,
+            displayId = display,
+            windows = listOf(Window(pkg, WindowType.APPLICATION, windowId = 7, displayId = display)),
+            elements = emptyList(),
+        )
+        val world = MikaCardLedgerTest().world().apply { current = obs }
+        var firstTools = emptySet<String>()
+        var firstSystem = ""
+        var first = true
+        val model = object : ChatModel {
+            override val name: String = "deepseek-v4.1-flash-eco"
+            override val capabilities: Capabilities = MIKA_CAPABILITIES
+            override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
+                if (first) {
+                    first = false
+                    firstTools = tools.map { it.name }.toSet()
+                    firstSystem = system
+                }
+                return ModelReply(listOf(Part.Text("done")), StopReason.EndTurn, null)
+            }
+        }
+        val run = MikaRun(
+            options = MikaRun.Options(
+                runId = "run-prelaunch-phone",
+                goal = "给爸发一条消息：明天晚上回家吃饭",
+                app = "微信",
+                pkg = pkg,
+                mode = "Auto",
+                displayId = display,
+                approvals = "",
+                taskRowId = 1L,
+                model = model,
+                capabilities = MIKA_CAPABILITIES,
+                flags = SpeedFlags(inlineScreen = true, adaptiveVision = true, tablesAtBirth = true, deepLinks = true, compactContext = true),
+                engine = world.engine,
+                observe = { world.current!! },
+                bindsTo = { true },
+                launchApp = { _, _ -> true },
+                installedApps = listOf(pkg to "微信"),
+                maxSteps = 3,
+            ),
+            ledger = TaskRunLedger(),
+        )
+        run.runInline()
+
+        for (tool in listOf("phone_observe", "phone_tap", "phone_type_text", "phone_scroll")) {
+            assertTrue("pre-launched target must expose $tool on turn one: $firstTools", tool in firstTools)
+        }
+        assertTrue("the phone safety guide must be in the first system prompt", "Read-only tasks" in firstSystem)
+        assertTrue("and the payment-only confirmation rule", "host's approval card is the only confirmation" in firstSystem)
+    }
 }

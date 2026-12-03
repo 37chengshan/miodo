@@ -144,8 +144,15 @@ internal class PhoneCapability(
                 "- To type: enter the full string in one `phone_type_text` call. On OCR-only screens pass the box point directly to `phone_type_text` (no pre-tap needed). Search box placeholder/hot-search text (`hint:true`) is NOT your query — always type your own term.\n" +
                 "- Never repeat an unchanged tap/back: inspect the screen and try a clearer target or page back control. For an unreadable/splash screen, back once before `hand_to_user`.\n" +
                 "- Know the package? Call `phone_launch_app` directly (skip `phone_list_apps`).\n" +
-                "- In Android Settings, tap the target category first (e.g. Display/显示 for font/auto-rotate, About phone/关于手机 for Android version/model) instead of scrolling the root list repeatedly.\n" +
-                "- Before sending messages/emails/posts or submitting orders/payments, call `request_confirmation` FIRST — never tap Send before approval.\n" +
+                "- In Android Settings, tap the target category first (e.g. Display/显示 for font/auto-rotate, About phone/关于手机 for Android version/model); if the category is unclear, use the Settings search box instead of scrolling the root list.\n" +
+                // P0 (speed review): the host's ApprovalEngine owns the single send confirmation. Asking twice (a
+                // Mika confirmation card, then the host's send card) is what the closeout review saw. Keep
+                // request_confirmation for money/orders only; messages rely on the host card.
+                "- Before payments or placing orders, call `request_confirmation` first. For a message/email/post: verify the recipient (same names, remarks and group names), the full text and attachments on screen, then tap Send — the host's approval card is the only confirmation.\n" +
+                // P1-2 (speed review): these hard rules were moved into on-demand guides, so a normal run never saw
+                // them. They are safety constraints, not optional reference, and stay in the always-visible guide.
+                "- Read-only tasks (look up, compare, inspect): never tap 立即购买 / 去结算 / 提交订单 / 立即预订 / 确认收货 / 再来一单, and do not change settings or the clipboard.\n" +
+                "- Text truncated with `…` must be opened and read in full before you compare or quote it. A 'please wait'/loading/security-check page is not a CAPTCHA: wait a few seconds; hand over only for a real login wall or graphical CAPTCHA.\n" +
                 "<!-- needs: phone_set_alarm --> - For alarms/timers/calendar, prefer `phone_set_alarm`/`phone_set_timer`/`phone_add_calendar_event` over manual UI tapping.\n" +
                 "- Close dismissible popups/ads (`×`/`跳过`); hand over blocking login walls or CAPTCHAs via `handle_obstacle`/`hand_to_user`. Read-only lookup tasks must not modify settings or copy to clipboard."
 

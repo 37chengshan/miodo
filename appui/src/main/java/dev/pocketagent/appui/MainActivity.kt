@@ -411,6 +411,11 @@ class MainActivity : ComponentActivity() {
         // stand in for the owner only when the runner explicitly asked; release builds never reach autoSend.
         val autoApproveCrossApp = autoSend && BuildConfig.DEBUG &&
             intent.getBooleanExtra("autoApproveCrossApp", false)
+        // The benchmark harness also stands in for the owner on the gate's own approval card (Hold to Allow).
+        // It must not drive the real UI: a uiautomator dump steals the accessibility service the run depends on.
+        // Debug-only and only when the runner explicitly asks, exactly like autoApproveCrossApp.
+        val autoApproveTap = autoSend && BuildConfig.DEBUG &&
+            intent.getBooleanExtra("autoApproveTap", false)
         if (autoSend) {
             val probe = java.io.File(filesDir, "probe.txt")
             lifecycleScope.launch {
@@ -433,6 +438,7 @@ class MainActivity : ComponentActivity() {
                 kotlinx.coroutines.delay(800) // clock: test harness send (and the card's first frame)
                 session.send(draft.ifBlank { "给测试收件人发消息" })
                 var bSent = false
+                var autoAllowedRequestId: String? = null
                 while (true) {
                     val st = session.state.value
                     val task = st.rows.lastOrNull { it is dev.pocketagent.agent.Row.Task } as? dev.pocketagent.agent.Row.Task
@@ -461,6 +467,18 @@ class MainActivity : ComponentActivity() {
                         task?.steps?.forEach { append(it.state).append(' ').append(it.text).append('\n') }
                     }
                     runCatching { probe.writeText(text) }
+                    if (autoApproveTap) {
+                        val gate = st.waiting as? dev.pocketagent.agent.Waiting.Approve
+                        if (gate != null && gate.requestId != autoAllowedRequestId) {
+                            autoAllowedRequestId = gate.requestId
+                            // Same entry the card's Hold-to-Allow button reaches once the hold fills.
+                            session.allow()
+                            android.util.Log.i(
+                                "M0C",
+                                "debug-approve gate requestId=${gate.requestId} send=${gate.send}",
+                            )
+                        }
+                    }
                     if (autoApproveCrossApp) {
                         val card = st.crossApp
                         if (card?.state == dev.pocketagent.agent.CrossAppPrompt.State.AwaitingOwner) {

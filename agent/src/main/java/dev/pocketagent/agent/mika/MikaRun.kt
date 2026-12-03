@@ -763,6 +763,11 @@ internal class MikaRun(
             deferredTools = effectiveDeferredTools,
             extraGuides = extraGuides,
         )
+        // P0 (speed review): the host has already brought the target app to the front, and the base prompt says
+        // "start by inspecting the current screen (phone_observe)". The compact dispatcher folds the phone group by
+        // default, which would hide phone_observe/tap/type/scroll on the very turn the prompt expects them. Expand it
+        // before the first model call so the tool list and the phone safety guide are both present from turn one.
+        if (compact && options.pkg.isNotBlank() && !options.initialLaunchFailed) tools.expand("phone")
         // C5: one learning sink per run over the session's route store, composed with the card/evidence bridge so
         // both see the same events. The matcher is only built for a replay-enabled run; record-only runs do not
         // offer a route back.

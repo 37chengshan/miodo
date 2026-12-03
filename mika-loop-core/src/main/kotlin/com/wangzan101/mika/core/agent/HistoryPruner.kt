@@ -10,6 +10,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import com.wangzan101.mika.core.tool.ToolIndex
 import com.wangzan101.mika.core.tool.Verb
 
@@ -81,10 +83,10 @@ object HistoryPruner {
         if (k == 0) return input
         val line = starts[k]
         val names = callVerbs(input, tools)
-        val screens = screenResults(input)
+        val screens = screenPayloads(input)
         // 线之前最近的全量界面
         val anchor = (0 until line).lastOrNull { i ->
-            input[i].parts.any { it is Part.ToolResult && (names[it.callId] in FULL_VERBS || screens[it.callId] == true) }
+            input[i].parts.any { it is Part.ToolResult && (names[it.callId] in FULL_VERBS || screens[it.callId]?.full == true) }
         }
         // 用户的话(连同照片)不裁
         return input.mapIndexed { i, m -> if (i >= line || i == anchor || m.author == Author.User) m else shrinkMessage(m, names, screens) }
@@ -125,7 +127,7 @@ object HistoryPruner {
         }
     }
 
-    private fun shrinkMessage(m: Message, names: Map<String, Verb?>, screens: Map<String, Boolean>): Message {
+    private fun shrinkMessage(m: Message, names: Map<String, Verb?>, screens: Map<String, ScreenPayload>): Message {
         val parts = m.parts.map { p ->
             when (p) {
                 is Part.Image -> Part.Text(p.screenshotId?.let(::olderImage) ?: OMITTED_IMAGE)
@@ -136,7 +138,7 @@ object HistoryPruner {
         return if (parts == m.parts) m else m.copy(parts = parts)
     }
 
-    private fun shrinkResult(p: Part.ToolResult, verb: Verb?, screens: Map<String, Boolean>): Part.ToolResult {
+    private fun shrinkResult(p: Part.ToolResult, verb: Verb?, screens: Map<String, ScreenPayload>): Part.ToolResult {
         val ways = p.reads.mapNotNull { BY_FORM[it.form] }.toSet()
         val content = when {
             Shrink.Never in ways || verb in REFERENCE_VERBS -> p.content
@@ -173,12 +175,21 @@ object HistoryPruner {
         return verbs
     }
 
-    /** 带 screen 对象的工具结果:callId → screen 是不是全量。 */
-    private fun screenResults(messages: List<Message>): Map<String, Boolean> {
-        val out = HashMap<String, Boolean>()
+    /** 带 screen 对象的工具结果：callId → 全量/差异、快照编号与差异基准。 */
+    private data class ScreenPayload(val full: Boolean, val snapshotId: String?, val base: String?)
+
+    private fun screenPayloads(messages: List<Message>): Map<String, ScreenPayload> {
+        val out = HashMap<String, ScreenPayload>()
         messages.forEach { m ->
             m.parts.filterIsInstance<Part.ToolResult>().filter { "\"$SCREEN\":{" in it.content }.forEach { r ->
-                (parse(r.content)?.get(SCREEN) as? JsonObject)?.let { out[r.callId] = it["full"] == JsonPrimitive(true) }
+                (parse(r.content)?.get(SCREEN) as? JsonObject)?.let { screen ->
+                    fun text(name: String) = (screen[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    out[r.callId] = ScreenPayload(
+                        full = screen["full"] == JsonPrimitive(true),
+                        snapshotId = text("snapshotId"),
+                        base = text("base"),
+                    )
+                }
             }
         }
         return out
@@ -196,7 +207,16 @@ object HistoryPruner {
 
     private fun shrinkScreen(content: String): String {
         val obj = parse(content) ?: return content
-        return JsonObject(obj + (SCREEN to JsonPrimitive(OMITTED))).toString()
+        val screen = obj[SCREEN] as? JsonObject
+        // The body is gone, but the ids still name the frame: a later read can refer to this snapshot, and the
+        // evidence ledger can replay it. Dropping them was part of the "diff with no base" gap.
+        val placeholder = buildJsonObject {
+            put("omitted", JsonPrimitive(OMITTED))
+            screen?.get("snapshotId")?.let { put("snapshotId", it) }
+            screen?.get("currentApp")?.let { put("currentApp", it) }
+            screen?.get("base")?.let { put("base", it) }
+        }
+        return JsonObject(obj + (SCREEN to placeholder)).toString()
     }
 
     private fun parse(content: String): JsonObject? = try {
@@ -211,30 +231,74 @@ object HistoryPruner {
      */
     fun pruneScreens(input: List<Message>, tools: ToolIndex, keepRecent: Int = 2): List<Message> {
         require(keepRecent >= 1) { "need keepRecent >= 1" }
-        val starts = input.indices.filter { i -> input[i].role == Role.Assistant && input[i].parts.any { it is Part.ToolCall } }
+        val names = callVerbs(input, tools)
+        val screens = screenPayloads(input)
+        val resultByCall = HashMap<String, Part.ToolResult>()
+        input.forEach { m -> m.parts.filterIsInstance<Part.ToolResult>().forEach { resultByCall[it.callId] = it } }
+        // P0 (speed review): only a round whose result carries a screen counts toward keepRecent. A
+        // request_confirmation / web_search / load_tool_guide round has no screen; counting it used to push the
+        // last visible frame out of the context exactly before the next tap or search needed it.
+        val starts = input.indices.filter { i ->
+            input[i].role == Role.Assistant && input[i].parts.any { part ->
+                part is Part.ToolCall && resultByCall[part.id]?.let { r -> isScreenResult(r, names, screens) } == true
+            }
+        }
         val k = (starts.size - keepRecent).coerceAtLeast(0)
         if (k == 0) return input
         val line = starts[k]
-        val names = callVerbs(input, tools)
-        val screens = screenResults(input)
+        // Keep what a retained incremental diff calls its base, and at least one full screen before the line
+        // when everything retained is a diff. Without the base a diff is a handful of changed nodes, not a page.
+        val keep = HashSet<Int>()
+        input.indices.filter { it >= line }.flatMap { i ->
+            input[i].parts.filterIsInstance<Part.ToolResult>().mapNotNull { screens[it.callId] }.filter { !it.full }
+        }.forEach { diff ->
+            val base = diff.base ?: return@forEach
+            val at = input.indexOfFirst { m ->
+                m.parts.any { p -> p is Part.ToolResult && screens[p.callId]?.snapshotId == base }
+            }
+            if (at >= 0) keep += at
+        }
+        val retainedHasFull = input.indices.any { i ->
+            i >= line && input[i].parts.any { p ->
+                p is Part.ToolResult && (screens[p.callId]?.full == true || names[p.callId] in FULL_VERBS)
+            }
+        }
+        if (!retainedHasFull) {
+            val anchor = input.indices.lastOrNull { i ->
+                i < line && input[i].parts.any { p ->
+                    p is Part.ToolResult && (screens[p.callId]?.full == true || names[p.callId] in FULL_VERBS)
+                }
+            }
+            if (anchor != null) keep += anchor
+        }
         return input.mapIndexed { i, m ->
-            if (i >= line || m.author == Author.User) m else shrinkOldScreenOnly(m, names, screens)
+            if (i >= line || i in keep || m.author == Author.User) m else shrinkOldScreenOnly(m, names, screens)
         }
     }
 
-    private fun shrinkOldScreenOnly(m: Message, names: Map<String, Verb?>, screens: Map<String, Boolean>): Message {
+    /** A result that shows a screen: an explicit `screen` payload, an interface verb, or the element-table markers. */
+    private fun isScreenResult(
+        p: Part.ToolResult,
+        names: Map<String, Verb?>,
+        screens: Map<String, ScreenPayload>,
+    ): Boolean {
+        val verb = names[p.callId]
+        val ways = p.reads.mapNotNull { BY_FORM[it.form] }.toSet()
+        return p.callId in screens ||
+            Shrink.Interface in ways ||
+            verb in INTERFACE_VERBS ||
+            "\"elementTables\"" in p.content ||
+            "\"elements\":" in p.content ||
+            "\"visibleText\":" in p.content
+    }
+
+    private fun shrinkOldScreenOnly(m: Message, names: Map<String, Verb?>, screens: Map<String, ScreenPayload>): Message {
         val parts = m.parts.map { p ->
             when (p) {
                 is Part.ToolResult -> {
                     val verb = names[p.callId]
                     val ways = p.reads.mapNotNull { BY_FORM[it.form] }.toSet()
-                    val isScreenPayload = p.callId in screens ||
-                        Shrink.Interface in ways ||
-                        verb in INTERFACE_VERBS ||
-                        "\"elementTables\"" in p.content ||
-                        "\"elements\":" in p.content ||
-                        "\"visibleText\":" in p.content
-                    if (!isScreenPayload || verb in REFERENCE_VERBS || Shrink.Never in ways) p
+                    if (!isScreenResult(p, names, screens) || verb in REFERENCE_VERBS || Shrink.Never in ways) p
                     else {
                         val shrunk = if (p.callId in screens) shrinkScreen(p.content) else shrinkInterface(p.content)
                         if (shrunk == p.content) p else withObsIds(p, shrunk)

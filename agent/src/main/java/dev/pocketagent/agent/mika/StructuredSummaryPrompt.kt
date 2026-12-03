@@ -51,7 +51,8 @@ internal object StructuredSummaryPrompt {
     const val COMPACT_CORE_GUIDANCE: String = """
 回复与执行规范：
 - 只用用户语言陈述结果与可见事实，严禁出现工具名、节点编号、思考过程或「步骤已结束/工具调用已完成」等内部话术。
-- 若目标 App 未安装或连续 2 次启动失败/闪退，直接调用 end_not_done 用用户语言说明原因，切勿盲目重试或当成已完成。"""
+- 若目标 App 未安装或连续 2 次启动失败/闪退，直接调用 end_not_done 用用户语言说明原因，切勿盲目重试或当成已完成。
+- 跨页面比价或多步采集时，离开当前页前，在步骤的简短进度说明里记下已核实的关键数字（型号 + 价格/跑分），避免上下文裁剪后忘记。"""
 
     const val COMPACT_WEB_SEARCH_GUIDANCE: String = """
 联网搜索高效规范：

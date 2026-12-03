@@ -98,6 +98,40 @@ class HistoryPrunerTest {
         }
     }
 
+    @Test fun nonScreenRoundsDoNotCountAgainstKeepRecentScreens() {
+        // Speed-review P0-2: request_confirmation / web_search have no screen. Counting them as rounds pushed the
+        // last visible frame out of the context precisely before the tap/search that needed its refs.
+        val h = listOf(task) + obs("c1") + listOf(
+            Message(Role.Assistant, listOf(Part.ToolCall("q", "request_confirmation", "{}")), Author.Mika),
+            Message(Role.Tool, listOf(Part.ToolResult("q", """{"ok":true}""", false)), Author.Mika),
+            Message(Role.Assistant, listOf(Part.ToolCall("w", "web_search", "{}")), Author.Mika),
+            Message(Role.Tool, listOf(Part.ToolResult("w", """{"ok":true,"results":[]}""", false)), Author.Mika),
+        )
+        val out = HistoryPruner.pruneScreens(h, TOOLS, keepRecent = 1)
+        val c1 = results(out).first { it.callId == "c1" }
+        assertTrue("the only screen round must stay readable: ${c1.content.take(80)}", "@e1" in c1.content)
+    }
+
+    @Test fun incrementalScreenKeepsTheFullScreenItDependsOn() {
+        // keepRecent = 1 keeps the post-action diff; its base full screen is older than the window but without it
+        // the model only sees a handful of changed nodes instead of the page.
+        val h = listOf(task) + obs("c1") + act("a1", "s-a1")
+        val out = HistoryPruner.pruneScreens(h, TOOLS, keepRecent = 1)
+        val base = results(out).first { it.callId == "c1" }
+        assertTrue("the diff's base full screen must not be omitted: ${base.content.take(80)}", "@e1" in base.content)
+        val diff = results(out).first { it.callId == "a1" }
+        assertTrue("the retained diff itself stays intact: ${diff.content.take(80)}", "\"full\":false" in diff.content)
+    }
+
+    @Test fun shortenedScreenStillNamesItsSnapshotAndBase() {
+        val h = listOf(task) + obs("c0") + act("a0", "s-old") + obs("c1") + act("a1", "s-new")
+        val out = HistoryPruner.pruneScreens(h, TOOLS, keepRecent = 1)
+        val old = results(out).first { it.callId == "a0" }
+        assertTrue("older diff body is omitted: ${old.content.take(80)}", HistoryPruner.OMITTED in old.content)
+        assertTrue("but its snapshot id survives: ${old.content.take(200)}", "\"snapshotId\":\"s-old\"" in old.content)
+        assertTrue("and its base id survives", "\"base\":\"x\"" in old.content)
+    }
+
     @Test fun diffChainKeepsItsBase() {
         val h = listOf(task) + obs("c1") + (1..6).flatMap { act("a$it", "d$it") }
         val r = results(HistoryPruner.prune(h, TOOLS, cut))
