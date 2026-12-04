@@ -134,8 +134,13 @@ class T4EndingAndLaunchGuardTest {
         val today = LocalDate.of(2026, 12, 3).atTime(8, 30).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         var reads = 0
         val result = runDatedAlarm(31, requests) { if (++reads == 1) null else today }
-        assertEquals("alarm_readback_unconfirmed", result.hostDetail)
-        assertTrue(result.status is TaskState.Failed)
+        assertEquals(ALARM_READBACK_UNCONFIRMED, result.hostDetail)
+        assertTrue((result.status as TaskState.Succeeded).doubtful)
+        assertTrue(result.answer.orEmpty().contains("sent the alarm request"))
+        assertTrue(result.answer.orEmpty().contains("check Clock before setting it again"))
+        val outcome = dev.pocketagent.agent.mikaEndingOf(result) as dev.pocketagent.agent.display.LoopResult.Done
+        assertTrue(outcome.verificationPending)
+        assertTrue(reads in 2..6)
         assertEquals(1, requests.size)
     }
 

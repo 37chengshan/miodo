@@ -65,6 +65,8 @@ import java.util.concurrent.atomic.AtomicLong
 import java.time.Instant
 import java.time.ZoneId
 
+internal const val ALARM_READBACK_UNCONFIRMED = "alarm_readback_unconfirmed"
+
 /**
  * F5: one run, from the session's start to its end, driven by Mika's loop.
  *
@@ -271,11 +273,7 @@ internal class MikaRun(
          * usable; null keeps every sandbox tool out of the model's list.
          */
         val sandbox: com.wangzan101.mika.core.cap.sandbox.SandboxPort? = null,
-        /**
-         * D6/C1: the host's alarm readback. The tool-facing port fills `nextAlarmBefore/After` only where the gated
-         * V-28 result left them null, so the tool's AlarmCheck can say "unconfirmed" honestly; the run's own
-         * Stop/observations keep the raw port.
-         */
+        /** The gate reads this before setting an alarm and polls it after the single submission. */
         val readNextAlarm: (() -> Long?)? = null,
         val readAutoRotate: (() -> String?)? = null,
         /** Original owner input kept separate from the composed plan and conversation prompt. */
@@ -678,10 +676,9 @@ internal class MikaRun(
                 return
             }
         }
-        // D6/C1: the model-facing port is the gated V-28 action plus the AlarmManager readback; the run's own port
-        // stays raw for Stop and the observation guards. C4: the sandbox port comes from the session's options.
+        // The gate owns the system action and its readback. C4: the sandbox port comes from the session's options.
         val toolScreen: com.wangzan101.mika.core.uistate.ScreenPort = TimedScreenPort(
-            options.readNextAlarm?.let { read -> AlarmReadbackPort(port, read) } ?: port,
+            port,
             log = { DisplayPlanningView.logger(it) },
         )
         // D6/C3: the browser App route rides the same one chain; the open callback is the host's task-display launch
@@ -1041,6 +1038,14 @@ internal class MikaRun(
             handBack("alarm_details_required", TextKey.AlarmDetailsRequired)
             return true
         }
+        fun pendingReadback(submitted: Boolean) {
+            val key = if (submitted) TextKey.AlarmLocalSubmittedUnconfirmed else TextKey.AlarmLocalUnconfirmed
+            val answer = options.datedAlarmTexts.text(key, request.displayTime)
+            finish(
+                MikaTaskState.Succeeded(answer, verified = false, unconfirmed = listOf(answer)),
+                answer, answer, startedAt, port, hostDetail = ALARM_READBACK_UNCONFIRMED,
+            )
+        }
         val refusal = SystemIntents.alarmDateRefusal(request.intent(), now)
         if (refusal != null) {
             when {
@@ -1063,7 +1068,7 @@ internal class MikaRun(
             finish(MikaTaskState.Cancelled, null, null, startedAt, port)
             throw cancelled
         } catch (_: Exception) {
-            handBack("alarm_readback_unconfirmed", TextKey.AlarmLocalUnconfirmed, request.displayTime)
+            pendingReadback(submitted = false)
             return true
         }
         val requiredAt = request.date.atTime(request.time).atZone(now.zone).toInstant().toEpochMilli()
@@ -1080,7 +1085,10 @@ internal class MikaRun(
             }
             code == "alarm_label_requires_ui" ->
                 handBack("alarm_label_requires_ui", TextKey.AlarmDateManual, request.displayTime)
-            else -> handBack("alarm_readback_unconfirmed", TextKey.AlarmLocalUnconfirmed, request.displayTime)
+            result.result is ActionResult.Ok -> pendingReadback(submitted = true)
+            code in setOf("unknown_outcome", "gate_error", Refusal.NotSupported.wire) -> pendingReadback(submitted = false)
+            else -> handBack(code ?: ALARM_READBACK_UNCONFIRMED,
+                IntentCopy.refusalOf(code)?.let(IntentCopy::key) ?: TextKey.AlarmLocalUnconfirmed, request.displayTime)
         }
         return true
     }
@@ -1545,7 +1553,7 @@ internal class MikaRun(
             val verdict = evidence.state().verdict
             runCatching { capture(runRecord, verdict, safeFrameCount) }
         }
-        if (result == RunResult.Done && options.plan.size == 1) {
+        if (result == RunResult.Done && hostDetail != ALARM_READBACK_UNCONFIRMED && options.plan.size == 1) {
             publish(RunUiEvent.Step(options.runId, nextSeq(), options.clock(), 0, StepUiState.Done))
         }
         publish(
@@ -1591,7 +1599,7 @@ internal class MikaRun(
     ) {
         val last = (port as? GateScreenPort)?.actions?.lastOrNull()
         val kind = when (ending) {
-            is MikaTaskState.Succeeded -> "done"
+            is MikaTaskState.Succeeded -> if (hostDetail == ALARM_READBACK_UNCONFIRMED) "unconfirmed" else "done"
             is MikaTaskState.Cancelled -> "stopped"
             is MikaTaskState.Failed -> "failed"
             else -> "other"
@@ -1871,29 +1879,3 @@ internal const val MIKA_BASE_PROMPT =
         "In your final reply to the owner, speak only about the requested result and visible facts in natural language; " +
         "never mention internal mechanics such as tool calls, tools, execution steps, step counts, internal tool names, " +
         "or that calling tools/steps has ended."
-
-/**
- * D6/C1: the tool-facing screen port. The gated action path is the delegate's own V-28 `systemAction` — exactly one
- * dispatch route, never a second one — and this wrapper only adds the AlarmManager readback into the fields the
- * gated result left null, so the alarm tools' `AlarmCheck` reads the phone rather than a claim. The run keeps the
- * raw port for Stop, the observation guards and everything else.
- */
-internal class AlarmReadbackPort(
-    private val delegate: com.wangzan101.mika.core.uistate.ScreenPort,
-    private val readNextAlarm: () -> Long?,
-) : com.wangzan101.mika.core.uistate.ScreenPort by delegate {
-    override val supportsSystemActions: Boolean get() = true
-
-    override suspend fun systemAction(
-        action: com.wangzan101.mika.core.uistate.SystemAction,
-    ): com.wangzan101.mika.core.uistate.SystemActionResult {
-        val before = runCatching { readNextAlarm() }.getOrNull()
-        val result = delegate.systemAction(action)
-        val after = runCatching { readNextAlarm() }.getOrNull()
-        return result.copy(
-            nextAlarmBefore = result.nextAlarmBefore ?: before,
-            nextAlarmAfter = result.nextAlarmAfter ?: after,
-            alarmReadable = result.alarmReadable || after != null || before != null,
-        )
-    }
-}

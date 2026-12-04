@@ -144,6 +144,7 @@
     <string name="agent_alarm_local_verified">Alarm confirmed for %1$s.</string>
     <string name="agent_alarm_local_verified_with_label">Alarm confirmed for %1$s. I passed the label to Clock.</string>
     <string name="agent_alarm_local_unconfirmed">I could not confirm the alarm for %1$s. Please check Clock before trying again.</string>
+    <string name="agent_alarm_local_submitted_unconfirmed">I sent the alarm request for %1$s to Clock. Please check Clock before setting it again.</string>
     <string name="agent_phone_auto_rotate_on">Screen auto-rotate is on.</string>
     <string name="agent_phone_auto_rotate_off">Screen auto-rotate is off.</string>
     <string name="agent_intent_launch_failed">The phone took the request but couldn\'t open it.</string>

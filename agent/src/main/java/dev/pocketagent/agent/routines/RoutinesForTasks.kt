@@ -116,7 +116,9 @@ class RoutinesForTasks(
      * Returns the saved route, or null when nothing was saved (recording off, nothing to replay, or a write failure).
      */
     fun runFinished(result: dev.pocketagent.agent.display.LoopResult, plan: AgentPlan): Routine? {
-        val saved = if (result is dev.pocketagent.agent.display.LoopResult.Done && settings().recordEnabled) {
+        val saved = if (result is dev.pocketagent.agent.display.LoopResult.Done &&
+            !result.verificationPending && settings().recordEnabled
+        ) {
             recorder.recordSuccess(
                 stepLines = log.snapshot(),
                 taskTitle = plan.title,

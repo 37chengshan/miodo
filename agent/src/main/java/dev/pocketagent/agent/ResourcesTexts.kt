@@ -122,6 +122,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.AlarmLocalVerified -> R.string.agent_alarm_local_verified
         TextKey.AlarmLocalVerifiedWithLabel -> R.string.agent_alarm_local_verified_with_label
         TextKey.AlarmLocalUnconfirmed -> R.string.agent_alarm_local_unconfirmed
+        TextKey.AlarmLocalSubmittedUnconfirmed -> R.string.agent_alarm_local_submitted_unconfirmed
         TextKey.PhoneAutoRotateOn -> R.string.agent_phone_auto_rotate_on
         TextKey.PhoneAutoRotateOff -> R.string.agent_phone_auto_rotate_off
         TextKey.IntentLaunchFailed -> R.string.agent_intent_launch_failed

@@ -329,6 +329,7 @@ enum class TextKey {
     AlarmLocalVerified,
     AlarmLocalVerifiedWithLabel,
     AlarmLocalUnconfirmed,
+    AlarmLocalSubmittedUnconfirmed,
     PhoneAutoRotateOn,
     PhoneAutoRotateOff,
     IntentLaunchFailed,

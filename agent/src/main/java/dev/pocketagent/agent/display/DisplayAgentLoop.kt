@@ -337,7 +337,13 @@ interface LoopObserver {
 
 sealed interface LoopResult {
     /** The owner's question is answered. [receipt]: [answer] is the app's own line (a verified send), not the model's. */
-    data class Done(val answer: String, val ownerFinished: Boolean = false, val receipt: Boolean = false) : LoopResult
+    data class Done(
+        val answer: String,
+        val ownerFinished: Boolean = false,
+        val receipt: Boolean = false,
+        /** A write may have occurred and needs inspection. The finished task cannot be resumed automatically. */
+        val verificationPending: Boolean = false,
+    ) : LoopResult
 
     /** The model needs something only the owner knows. */
     data class Ask(val question: String) : LoopResult

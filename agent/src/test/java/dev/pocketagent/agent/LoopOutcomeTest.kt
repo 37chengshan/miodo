@@ -63,6 +63,20 @@ class LoopOutcomeTest {
     }
 
     @Test
+    fun submittedAlarmKeepsItsVerificationMessageWithoutFailingTheTask() {
+        val task = Row.Task(7, "Set alarm", "Clock", "example.clock",
+            listOf(Step("Set alarm", StepState.Current)), emptyList(), TaskState.Running, 100)
+        val answer = "Alarm request sent. Check Clock before setting it again."
+        val submitted = LoopResult.Done(answer, verificationPending = true)
+        val ended = LoopOutcome.finish(AgentUiState(rows = listOf(task)), submitted, 200, null)
+        val row = ended.rows.single() as Row.Task
+        assertEquals(TaskState.Done, row.state)
+        assertEquals(answer, row.reason)
+        assertEquals(StepState.Waiting, row.steps.single().state)
+        assertEquals(null, LoopOutcome.modelWords(submitted))
+    }
+
+    @Test
     fun everyHandbackHasItsOwnKeyAndBilingualText() {
         val keys = LoopHandback.entries.map { LoopOutcome.reasonKey(it) }
         assertEquals("one key per reason, no sharing", LoopHandback.entries.size, keys.toSet().size)

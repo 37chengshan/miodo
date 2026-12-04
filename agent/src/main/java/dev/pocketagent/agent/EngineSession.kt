@@ -6286,7 +6286,7 @@ class EngineSession(
             LoopOutcome.modelGaveUpReason(back)
                 ?: (timedOutKey(back) ?: actionOutcomeKey(back.detail) ?: LoopOutcome.cardKey(back.reason))?.let { texts.text(it) }
                 ?: handbackReason(back.reason, p)
-        }
+        } ?: (result as? dev.pocketagent.agent.display.LoopResult.Done)?.takeIf { it.verificationPending }?.answer
         val carded = mikaTimelines.remove(runId)
         carded?.finish(
             if (result is dev.pocketagent.agent.display.LoopResult.Done) dev.pocketagent.agent.runui.RunResult.Done
@@ -6325,6 +6325,7 @@ class EngineSession(
         val line = when (result) {
             is dev.pocketagent.agent.display.LoopResult.Done ->
                 when {
+                    result.verificationPending -> result.answer
                     result.ownerFinished -> texts.text(TextKey.OwnerFinishedAnswer)
                     result.answer == dev.pocketagent.agent.display.CALENDAR_HANDED_OVER -> texts.text(TextKey.CalendarHandedOver)
                     else -> texts.text(TextKey.LoopDone, result.answer)

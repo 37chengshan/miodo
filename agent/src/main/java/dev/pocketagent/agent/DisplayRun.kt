@@ -553,7 +553,11 @@ internal fun mikaEndingOf(ending: dev.pocketagent.agent.mika.MikaRun.Finished): 
     val status = ending.status
     return when (status) {
         is com.wangzan101.mika.core.agent.TaskState.Succeeded ->
-            LoopResult.Done(ending.answer.orEmpty(), ownerFinished = ending.ownerFinished)
+            LoopResult.Done(
+                ending.answer.orEmpty(),
+                ownerFinished = ending.ownerFinished,
+                verificationPending = ending.hostDetail == dev.pocketagent.agent.mika.ALARM_READBACK_UNCONFIRMED,
+            )
         is com.wangzan101.mika.core.agent.TaskState.Failed -> LoopResult.HandedBack(
             when (status.kind) {
                 com.wangzan101.mika.core.agent.FailKind.Model -> when (status.code) {

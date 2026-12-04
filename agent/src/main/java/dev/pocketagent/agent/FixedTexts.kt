@@ -119,6 +119,7 @@ object FixedTexts : Texts {
         TextKey.AlarmLocalVerified -> "Alarm confirmed for ${args.getOrNull(0)}."
         TextKey.AlarmLocalVerifiedWithLabel -> "Alarm confirmed for ${args.getOrNull(0)}. I passed the label to Clock."
         TextKey.AlarmLocalUnconfirmed -> "I could not confirm the alarm for ${args.getOrNull(0)}. Please check Clock before trying again."
+        TextKey.AlarmLocalSubmittedUnconfirmed -> "I sent the alarm request for ${args.getOrNull(0)} to Clock. Please check Clock before setting it again."
         TextKey.PhoneAutoRotateOn -> "Screen auto-rotate is on."
         TextKey.PhoneAutoRotateOff -> "Screen auto-rotate is off."
         TextKey.IntentLaunchFailed -> "The phone took the request but couldn't open it."

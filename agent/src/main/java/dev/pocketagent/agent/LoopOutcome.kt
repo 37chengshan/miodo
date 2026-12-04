@@ -50,7 +50,8 @@ object LoopOutcome {
         val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task
         val ended = task?.let {
             val nextStep = when (taskState) {
-                TaskState.Done -> if (keepVerifiedSteps && it.planSteps.size > 1) StepState.Waiting else StepState.Done
+                TaskState.Done -> if ((result as? LoopResult.Done)?.verificationPending == true ||
+                    keepVerifiedSteps && it.planSteps.size > 1) StepState.Waiting else StepState.Done
                 TaskState.Failed -> StepState.Failed
                 else -> null
             }
@@ -59,7 +60,7 @@ object LoopOutcome {
                     if (step.state == StepState.Current) step.copy(state = nextStep) else step
                 },
                 reason = when (result) {
-                    is LoopResult.Done -> if (result.receipt) result.answer else it.reason
+                    is LoopResult.Done -> if (result.receipt || result.verificationPending) result.answer else it.reason
                     is LoopResult.Ask -> result.question
                     is LoopResult.HandedBack -> handbackReason
                 },
@@ -75,7 +76,10 @@ object LoopOutcome {
 
     /** What may be shown as the assistant: the model's answer, and nothing the app wrote itself. */
     fun modelWords(result: LoopResult): String? = (result as? LoopResult.Done)
-        ?.takeUnless { it.ownerFinished || it.receipt || it.answer == dev.pocketagent.agent.display.CALENDAR_HANDED_OVER }
+        ?.takeUnless {
+            it.ownerFinished || it.receipt || it.verificationPending ||
+                it.answer == dev.pocketagent.agent.display.CALENDAR_HANDED_OVER
+        }
         ?.answer?.takeIf { it.isNotBlank() }
 
     /** The line for one run's result. Always non-empty: a silent ending is the one thing the owner cannot read. */

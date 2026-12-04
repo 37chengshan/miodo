@@ -213,22 +213,31 @@ class Round5ReadOnlyAndAlarmRegressionTest {
             store = InMemoryJournalStore(),
         )
         var alarmReads = 0
-        val beforeAlarmMs = now + 7_200_000L
-        val afterAlarmMs = now + 3_600_000L
+        val waits = mutableListOf<Long>()
+        val afterAlarmMs = java.time.LocalDate.parse("2026-12-04").atTime(8, 30)
+            .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val beforeAlarmMs = afterAlarmMs - 7_200_000L
+        val earlierAlarmMs = afterAlarmMs - 3_600_000L
         val mainPort = GateScreenPort(
             engine = mainEngine, displayId = MAIN_DISPLAY_ID, packageName = deskClock, runId = "t4-main",
             clock = { now }, observe = { mainObs }, latestStamp = { mainObs.stamp() },
-            waiter = ScreenQuietWaiter(contentVersion = { null }, sleep = {}),
+            waiter = ScreenQuietWaiter(contentVersion = { null }, sleep = { waits += it }),
             readNextAlarm = {
                 alarmReads++
-                if (alarmReads < 4) beforeAlarmMs else afterAlarmMs
+                when {
+                    alarmReads == 1 -> beforeAlarmMs
+                    waits.sum() < 2_500L -> earlierAlarmMs
+                    else -> afterAlarmMs
+                }
             },
         )
-        val mainRes = mainPort.systemAction(SystemAction.SetAlarm(hour = 8, minute = 30, label = "早会"))
+        val mainRes = mainPort.systemAction(SystemAction.SetAlarm(hour = 8, minute = 30, label = "早会", date = "2026-12-04"))
         assertTrue(mainRes.result is MikaActionResult.Ok)
         assertTrue(mainRes.alarmReadable)
         assertEquals(beforeAlarmMs, mainRes.nextAlarmBefore)
         assertEquals(afterAlarmMs, mainRes.nextAlarmAfter)
+        assertEquals(listOf(250L, 500L, 1_000L, 1_150L), waits)
+        assertTrue(waits.sum() < 3_000L)
 
         val repoRoot = generateSequence(File(System.getProperty("user.dir") ?: ".").canonicalFile) { it.parentFile }
             .firstOrNull { File(it, "m0c-lib/src/main/AndroidManifest.xml").isFile }

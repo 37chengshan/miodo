@@ -29,6 +29,10 @@ import dev.pocketagent.agent.display.LoopResult
 import dev.pocketagent.engine.ApprovalEngine
 import dev.pocketagent.engine.FlowResult
 import dev.pocketagent.engine.ObservationFacts
+import dev.pocketagent.sysintent.SystemIntent
+import kotlinx.coroutines.withTimeoutOrNull
+import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * F5: the one action path between Mika's loop and this app's gate.
@@ -1294,9 +1298,15 @@ internal class GateScreenPort(
                 ActionResult.Failed("no_foreground_window"),
             )
         val read = current ?: issue(obs).also { current = it }
-        val isSetAlarm = intent is dev.pocketagent.sysintent.SystemIntent.SetAlarm
-        val alarmReader = readNextAlarm
-        val beforeAlarm = if (isSetAlarm && alarmReader != null) runCatching { alarmReader() }.getOrNull() else null
+        val alarm = intent as? SystemIntent.SetAlarm
+        val alarmReader = readNextAlarm.takeIf { alarm != null }
+        val expectedAt = if (alarm?.targetDate != null) {
+            runCatching {
+                LocalDate.parse(alarm.targetDate).atTime(alarm.hour, alarm.minute)
+                    .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            }.getOrNull()
+        } else null
+        val beforeAlarm = alarmReader?.let { runCatching { it() }.getOrNull() }
         val request = ActionRequest(
             actionId = nextActionId("sys"),
             toolCallId = key(),
@@ -1315,17 +1325,13 @@ internal class GateScreenPort(
             return com.wangzan101.mika.core.uistate.SystemActionResult(ActionResult.Failed("gate_error"))
         }
         val status = result.action.status
-        var afterAlarm = if (isSetAlarm && alarmReader != null) runCatching { alarmReader() }.getOrNull() else null
-        if (isSetAlarm && alarmReader != null && status == ActionStatus.COMPLETED) {
-            var polls = 0
-            while ((afterAlarm == null || afterAlarm == beforeAlarm) && polls < ALARM_READBACK_POLLS) {
-                waiter.pause(ALARM_READBACK_POLL_MS)
-                afterAlarm = runCatching { alarmReader() }.getOrNull()
-                polls++
-            }
+        val afterAlarm = if (alarmReader != null && status in setOf(ActionStatus.COMPLETED, ActionStatus.DISPATCHED)) {
+            awaitAlarmReadback(beforeAlarm, expectedAt, alarmReader)
+        } else {
+            null
         }
         val postFg = if (status == ActionStatus.COMPLETED) foreground(observeLight())?.pkg else null
-        val showingClockUi = isSetAlarm && postFg != null && postFg != window.pkg
+        val showingClockUi = alarm != null && postFg != null && postFg != window.pkg
         return com.wangzan101.mika.core.uistate.SystemActionResult(
             result = when (status) {
                 ActionStatus.COMPLETED, ActionStatus.DISPATCHED -> ActionResult.Ok(changed = true)
@@ -1338,9 +1344,23 @@ internal class GateScreenPort(
             handledBy = (postFg ?: window.pkg).takeIf { status == ActionStatus.COMPLETED },
             nextAlarmBefore = beforeAlarm,
             nextAlarmAfter = afterAlarm,
-            alarmReadable = isSetAlarm && alarmReader != null,
+            alarmReadable = alarmReader != null,
             showing = showingClockUi,
         )
+    }
+
+    /** Clock may save asynchronously after the intent returns. This path only reads AlarmManager. */
+    private suspend fun awaitAlarmReadback(before: Long?, expectedAt: Long?, read: () -> Long?): Long? {
+        var after: Long? = null
+        withTimeoutOrNull(ALARM_READBACK_TIMEOUT_MS) {
+            after = runCatching { read() }.getOrNull()
+            for (waitMs in ALARM_READBACK_BACKOFF_MS) {
+                if (after != null && after != before && (expectedAt == null || after == expectedAt)) break
+                waiter.pause(waitMs)
+                after = runCatching { read() }.getOrNull()
+            }
+        }
+        return after
     }
 
     // ---- the one place an input is asked for -------------------------------------------------
@@ -2051,9 +2071,9 @@ internal class GateScreenPort(
         const val MAX_CONSECUTIVE_LAUNCH_FAILURES = 3
         /** Consecutive off-target snapshots after a launch failure before halting (prevents launcher detour loops). */
         const val MAX_OFF_TARGET_READS_AFTER_LAUNCH_FAILURE = 4
-        /** Bounded readback polls after `ACTION_SET_ALARM` for `AlarmManager.nextAlarmClock` (~600 ms ceiling). */
-        const val ALARM_READBACK_POLLS = 6
-        const val ALARM_READBACK_POLL_MS = 100L
+        private const val ALARM_READBACK_TIMEOUT_MS = 3_000L
+        // Leave a little of the deadline for the last read and scheduling overhead.
+        private val ALARM_READBACK_BACKOFF_MS = listOf(250L, 500L, 1_000L, 1_150L)
     }
 }
 

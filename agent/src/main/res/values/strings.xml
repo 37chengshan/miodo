@@ -144,6 +144,7 @@
     <string name="agent_alarm_local_verified">已核实 %1$s 的闹钟。</string>
     <string name="agent_alarm_local_verified_with_label">已核实 %1$s 的闹钟，备注已交给时钟。</string>
     <string name="agent_alarm_local_unconfirmed">我暂时无法确认 %1$s 的闹钟是否已设好。请先查看时钟，再决定是否重试。</string>
+    <string name="agent_alarm_local_submitted_unconfirmed">已向时钟提交 %1$s 的闹钟请求，暂未确认是否已设好。请先查看时钟，避免重复设置。</string>
     <string name="agent_phone_auto_rotate_on">屏幕自动旋转已开启。</string>
     <string name="agent_phone_auto_rotate_off">屏幕自动旋转已关闭。</string>
     <string name="agent_intent_launch_failed">手机接受了这个操作，但没能打开它</string>
