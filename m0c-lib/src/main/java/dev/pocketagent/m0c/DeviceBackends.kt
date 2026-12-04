@@ -972,7 +972,7 @@ class DeviceInputBackend(private val initialService: M0cService) : InputBackend 
         guard: () -> Boolean,
     ): InputCommit {
         if (!guard()) {
-            return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "cancelled_at_commit"))
+            return refusedBeforeInput("cancelled_at_commit")
         }
         val androidPreparation = preparation as AndroidPreparation
         val actionId = when (androidPreparation) {
@@ -1151,7 +1151,7 @@ class DeviceInputBackend(private val initialService: M0cService) : InputBackend 
      */
     private fun commitKey(prep: KeyPreparation): InputCommit {
         if (prep.request.params is ActionParams.EditorAction && service.resolveNode(prep.request.target)?.isFocused != true) {
-            return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "ime_target_changed"))
+            return refusedBeforeInput("ime_target_changed")
         }
         val sent = if (prep.keyCode == android.view.KeyEvent.KEYCODE_BACK) {
             service.pressBack(prep.displayId)
@@ -1166,9 +1166,9 @@ class DeviceInputBackend(private val initialService: M0cService) : InputBackend 
 
     private fun commitSemantic(prep: SemanticPreparation): InputCommit {
         val accepted = prep.accepted
-            ?: return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "semantic_target_missing"))
+            ?: return refusedBeforeInput("semantic_target_missing")
         val node = service.resolveNode(prep.request.target)
-            ?: return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "semantic_target_missing"))
+            ?: return refusedBeforeInput("semantic_target_missing")
         val bounds = service.boundsOf(node)
         val actualRef = service.verifiedTargetRef(node, prep.request.target)
         val expected = SemanticIdentity(
@@ -1182,14 +1182,14 @@ class DeviceInputBackend(private val initialService: M0cService) : InputBackend 
             onScreen = service.isOnScreen(bounds, prep.request.target.displayId),
         )
         if (!SemanticClickPolicy.matches(expected, actual)) {
-            return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "semantic_target_mismatch"))
+            return refusedBeforeInput("semantic_target_mismatch")
         }
         // Unlabeled path: controls have no text identity to detect horizontal sibling swaps; enforce X stability.
         if (actualRef.startsWith("path:") && prep.label.isNullOrBlank()) {
             val preparedCx = (prep.preparedBounds.left + prep.preparedBounds.right) / 2
             val maxDrift = maxOf(48, bounds.width())
             if (kotlin.math.abs(bounds.centerX() - preparedCx) > maxDrift) {
-                return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "semantic_target_mismatch"))
+                return refusedBeforeInput("semantic_target_mismatch")
             }
         }
         service.recorder.record(
@@ -1224,7 +1224,7 @@ class DeviceInputBackend(private val initialService: M0cService) : InputBackend 
         // delivered by coordinate, so our own approval sheet, a system dialog or another app's
         // window can have arrived since the screen was observed, and the tap would land on it.
         val putBack = service.letGestureThrough(prep.request.target.displayId)
-        hitTestRefusal(prep)?.let { putBack(); return ImmediateCommit(it) }
+        hitTestRefusal(prep)?.let { putBack(); return ImmediateCommit(it, confirmedNoInput = true) }
         // Gap #9: for a non-sensitive element tap, try semantic ACTION_CLICK on the clickable ancestor-or-self first;
         // if the node is missing, not clickable, or ACTION_CLICK returns false, fall back to a coordinate touch.
         // Sensitive taps never reach here (they go through commitSemantic with a single ACTION_CLICK and no fallback).
@@ -1592,7 +1592,13 @@ class DeviceInputBackend(private val initialService: M0cService) : InputBackend 
             },
             result.wire,
         )
-    private class ImmediateCommit(private val result: ActionResult) : InputCommit {
+    private fun refusedBeforeInput(reason: String): InputCommit =
+        ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, reason), confirmedNoInput = true)
+
+    private class ImmediateCommit(
+        private val result: ActionResult,
+        override val confirmedNoInput: Boolean = false,
+    ) : InputCommit {
         override fun awaitResult(): ActionResult = result
     }
 

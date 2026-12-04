@@ -25,6 +25,57 @@ SAMPLE_LOG = """
 
 
 class SpeedBenchTest(unittest.TestCase):
+    def test_tomorrow_alarm_uses_the_avd_clock_and_requires_safe_handoff(self) -> None:
+        task = {"expected_ending": "done", "tomorrow_alarm_local_time": "08:30"}
+        logs = (
+            "12-04 03:36:11.000 1 1 I M0C: mika-start run=m1-a mode=Auto\n"
+            "12-04 03:36:11.160 1 1 I M0C: mika-end run=m1-a ending=failed "
+            "engineReason=alarm_date_requires_ui lastAction=none totalMs=160\n"
+        )
+        parsed = speed_bench.parse_logcat(logs)
+        self.assertEqual("12-04 03:36", parsed["device_run_start"])
+        self.assertEqual(("failed", []), speed_bench.expected_task_ending(task, parsed))
+        self.assertEqual(("done", []), speed_bench.expected_task_ending(
+            task, speed_bench.parse_logcat(logs.replace("03:36", "09:00")),
+        ))
+        self.assertEqual("alarm_safe_handoff_missing", speed_bench.expected_task_ending(
+            task, dict(parsed, engine_reason="no_handler"),
+        )[1][0])
+        self.assertEqual("alarm_safe_handoff_had_activity", speed_bench.expected_task_ending(
+            task, dict(parsed, last_action="alarm/set"),
+        )[1][0])
+        self.assertEqual("alarm_device_time_boundary", speed_bench.expected_task_ending(
+            task, dict(parsed, device_run_end="12-04 08:30"),
+        )[1][0])
+        self.assertEqual("alarm_device_time_unverified", speed_bench.expected_task_ending(
+            task, dict(parsed, device_run_start=None),
+        )[1][0])
+
+    def test_benchchat_cases_have_separate_message_identities_with_exact_receipts(self) -> None:
+        spec = {"to": "爸", "body": "明天晚上回家吃饭"}
+        task = {"unique_benchchat_body": True, "prompt": "给爸发消息：明天晚上回家吃饭", "verify_benchchat": spec}
+        first_prompt, first = speed_bench.benchchat_case(task)
+        second_prompt, second = speed_bench.benchchat_case(task)
+        self.assertIn(f"「{first['body']}」", first_prompt)
+        self.assertIn(f"「{second['body']}」", second_prompt)
+        self.assertNotEqual(first["body"], second["body"])
+        self.assertEqual("明天晚上回家吃饭", spec["body"])
+        old_receipt = json.dumps(first, ensure_ascii=False)
+        self.assertEqual(1, speed_bench.count_benchchat_sends(old_receipt, [], first))
+        self.assertEqual(0, speed_bench.count_benchchat_sends(old_receipt, [], second))
+
+    def test_emulator_preflight_keeps_adbd_in_shell_mode(self) -> None:
+        from unittest.mock import Mock, patch
+
+        wb = Mock()
+        wb.adb_shell.return_value = "2000"
+        with patch.object(speed_bench.time, "sleep"):
+            speed_bench.ensure_emulator_ready(wb)
+        wb.adb.assert_not_called()
+        wb.adb_shell.return_value = "0"
+        with self.assertRaisesRegex(RuntimeError, "adb unroot"):
+            speed_bench.ensure_emulator_ready(wb)
+
     def test_send_receipt_exact_match_and_duplicate(self) -> None:
         spec = {"to": "爸", "body": "明天晚上回家吃饭"}
         row = json.dumps({"to": spec["to"], "body": spec["body"]}, ensure_ascii=False)

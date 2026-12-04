@@ -564,6 +564,9 @@ internal class DispatchGate(
 
             try {
                 val result = commit.awaitResult()
+                if (sendIsAuthorised && result.status == ActionStatus.NOT_DISPATCHED && commit.confirmedNoInput) {
+                    config.sendGuard.onDispatchNotPerformed(approval)
+                }
                 val live = liveOwner()
                 val sameOwner = capturedOwner.taskId == live.taskId && capturedOwner.epoch == live.epoch
                 val sameSession = serviceSession() == (approval?.serviceSessionId ?: serviceSession())

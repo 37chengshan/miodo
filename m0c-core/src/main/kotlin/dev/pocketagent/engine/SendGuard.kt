@@ -105,6 +105,9 @@ interface SendGuard {
     fun onDispatchAuthorized(request: ActionRequest, approval: Approval?, fresh: Observation): SendProblem? =
         onDispatchAuthorized(request, approval)
 
+    /** Settle this ticket only when the backend proved it never submitted the approved input. */
+    fun onDispatchNotPerformed(approval: Approval?) = Unit
+
     /**
      * Called with the approval and the screen the approval was issued against, before the token is spent.
      *

@@ -391,6 +391,23 @@ class SendLedgerTest {
     }
 
     @Test
+    fun noInputSettlesOnlyTheExactReservedTicket() {
+        val ledger = ledger()
+        val draft = approved()
+        val ticket = approval().copy(isSend = true)
+        val fresh = approved(approvalId = "ap-next")
+        assertTrue(ledger.beginDispatch(draft, ApprovalOrigin.Owner) is SendLedger.DispatchBegin.Recorded)
+        assertFalse(ledger.recordNoInput(ticket.copy(approvalId = "ap-other")))
+        assertTrue(ledger.conflicts(fresh))
+        assertTrue(ledger.recordNoInput(ticket))
+        assertEquals(DeliveryResult.NotSent, ledger.outcome(draft.ledgerKey))
+        assertEquals(SendLedger.ResolutionSource.InputRefusal, ledger.resolutionSourceOf(draft.ledgerKey))
+        assertFalse(ledger.conflicts(fresh))
+        assertTrue(ledger.beginDispatch(draft) is SendLedger.DispatchBegin.Refused)
+        assertTrue(ledger.beginDispatch(fresh) is SendLedger.DispatchBegin.Recorded)
+    }
+
+    @Test
     fun theOrdinarySingleAppPathIsUnchanged() {
         // No route markers and no ledger records: the pre-M08c app (one chat window, title-only) still verifies
         // and still sends, so M08c's rules only add refusals where the evidence actually exists.

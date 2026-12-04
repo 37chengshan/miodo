@@ -88,6 +88,9 @@ sealed interface InputPreparationResult {
  *    acknowledgement is uncertain; [InputPolicy] exists only for mutations.
  */
 interface InputCommit {
+    /** True only when this commit refused before invoking an API that could perform the requested input. */
+    val confirmedNoInput: Boolean get() = false
+
     /** Waits for the physical acknowledgement outside the commit lock. */
     fun awaitResult(): ActionResult
 }

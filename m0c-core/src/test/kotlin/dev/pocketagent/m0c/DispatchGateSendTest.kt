@@ -2,6 +2,8 @@ package dev.pocketagent.m0c
 
 import dev.pocketagent.contracts.ActionParams
 import dev.pocketagent.contracts.ActionRequest
+import dev.pocketagent.contracts.ActionResult
+import dev.pocketagent.contracts.ActionStatus
 import dev.pocketagent.contracts.ActionTarget
 import dev.pocketagent.contracts.Approval
 import dev.pocketagent.contracts.AuthResult
@@ -9,6 +11,10 @@ import dev.pocketagent.contracts.Bounds
 import dev.pocketagent.contracts.EffectDigests
 import dev.pocketagent.contracts.Element
 import dev.pocketagent.contracts.ElementRole
+import dev.pocketagent.contracts.InputBackend
+import dev.pocketagent.contracts.InputCommit
+import dev.pocketagent.contracts.InputPolicy
+import dev.pocketagent.contracts.InputPreparation
 import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.Stage
 import dev.pocketagent.contracts.TargetDigest
@@ -94,7 +100,7 @@ class DispatchGateSendTest {
             if (ObservationFacts.body(fresh, pkg) == approvedBody) null else SendProblem.BodyChanged
     }
 
-    private fun gate(input: FakeInputBackend, guard: SendGuard, tokenStore: ApprovalTokenStore = tokens) = DispatchGate(
+    private fun gate(input: InputBackend, guard: SendGuard, tokenStore: ApprovalTokenStore = tokens) = DispatchGate(
         config = EngineConfig(taskId = TASK_ID, ownPackage = OWN_PKG, targetPackage = pkg, epoch = 1L, sendGuard = guard),
         clock = clock,
         journal = JournalWriter(store, clock),
@@ -197,6 +203,7 @@ class DispatchGateSendTest {
     /** The M08c hook: how many times the gate told it "this send is authorised and about to become physical". */
     private class RecordingGuard(private val approvedBody: String) : SendGuard {
         var authorised = 0
+        var notPerformed = 0
         var authorisedScreen: Observation? = null
         val authorisedBeforePrepare = mutableListOf<Int>()
 
@@ -210,6 +217,36 @@ class DispatchGateSendTest {
             authorised++
             authorisedScreen = fresh
             return null
+        }
+
+        override fun onDispatchNotPerformed(approval: Approval?) {
+            notPerformed++
+        }
+    }
+
+    @Test
+    fun onlyAProvenPreInputRefusalSettlesAReservation() {
+        val outcomes = listOf(
+            Triple(ActionStatus.NOT_DISPATCHED, true, 1),
+            Triple(ActionStatus.NOT_DISPATCHED, false, 0),
+            Triple(ActionStatus.UNKNOWN, false, 0),
+            Triple(ActionStatus.COMPLETED, false, 0),
+        )
+        for ((status, proof, expected) in outcomes) {
+            val guard = RecordingGuard("原文")
+            val input = object : InputBackend by FakeInputBackend() {
+                override fun commit(preparation: InputPreparation, policy: InputPolicy, guard: () -> Boolean): InputCommit {
+                    assertTrue(guard())
+                    return object : InputCommit {
+                        override val confirmedNoInput = proof
+                        override fun awaitResult() = ActionResult(status, "test")
+                    }
+                }
+            }
+            val outcome = gate(input, guard, ApprovalTokenStore()).send(observation("原文"))
+            assertEquals(status, outcome.result.status)
+            assertEquals(1, guard.authorised)
+            assertEquals(expected, guard.notPerformed)
         }
     }
 

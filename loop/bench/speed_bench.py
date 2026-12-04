@@ -26,6 +26,7 @@ import statistics
 import subprocess
 import sys
 import time
+import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -37,6 +38,7 @@ BENCHCHAT_PKG = "dev.pocketagent.benchchat"
 WIN_ADB = r"F:\Android_Local\Sdk\platform-tools\adb.exe"
 
 KV_RE = re.compile(r"(\w+)=([^\s]+)")
+DEVICE_LOG_TIME_RE = re.compile(r"^\s*(?:\d{4}-)?(\d{2}-\d{2} \d{2}:\d{2}):\d{2}")
 
 
 @dataclass
@@ -96,6 +98,8 @@ class TaskResult:
     llm_series: List[Dict[str, Any]] = field(default_factory=list)
     step_series: List[Dict[str, Any]] = field(default_factory=list)
     models_used: List[str] = field(default_factory=list)
+    device_run_start: Optional[str] = None
+    device_run_end: Optional[str] = None
 
 
 def parse_kv(line: str) -> Dict[str, str]:
@@ -124,6 +128,9 @@ def parse_logcat(text: str) -> Dict[str, Any]:
     llm_total_ms = 0
     action_wait_total_ms = 0
     benchchat_sent_lines: List[str] = []
+    device_run_start = None
+    device_run_end = None
+    last_action = ""
 
     for line in text.splitlines():
         if "BENCHCHAT" in line and "SENT " in line:
@@ -132,6 +139,9 @@ def parse_logcat(text: str) -> Dict[str, Any]:
             kv = parse_kv(line.split("mika-start ", 1)[1])
             if kv.get("run"):
                 run_id = kv["run"]
+                stamp = DEVICE_LOG_TIME_RE.match(line)
+                device_run_start = stamp.group(1) if stamp else None
+                device_run_end = None
         elif "appskill-match " in line:
             kv = parse_kv(line.split("appskill-match ", 1)[1])
             if kv.get("matched"):
@@ -177,6 +187,9 @@ def parse_logcat(text: str) -> Dict[str, Any]:
             if run_id and kv.get("run") and kv["run"] != run_id:
                 continue
             ending = kv.get("ending", "other")
+            stamp = DEVICE_LOG_TIME_RE.match(line)
+            device_run_end = stamp.group(1) if stamp else None
+            last_action = kv.get("lastAction", "")
             engine_reason = kv.get("engineReason", "none")
             rule = kv.get("rule", "none")
             total_ms = int(kv.get("totalMs", "0") or 0)
@@ -191,6 +204,9 @@ def parse_logcat(text: str) -> Dict[str, Any]:
         "run_id": run_id,
         "appskill_matched": appskill_matched,
         "ending": ending,
+        "device_run_start": device_run_start,
+        "device_run_end": device_run_end,
+        "last_action": last_action,
         "engine_reason": engine_reason,
         "rule": rule,
         "total_ms": total_ms,
@@ -301,6 +317,8 @@ class WinBridgeClient:
 
 def ensure_emulator_ready(wb: WinBridgeClient) -> None:
     """确保屏幕点亮、无障碍启用、无线调试开关与端口就绪（严禁 pm clear，无损保留配置）。"""
+    if wb.adb_shell("id -u", check=False).strip() == "0":
+        raise RuntimeError("Bench needs Android shell UID for pairing. Run adb unroot before retrying.")
     wb.adb_shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard", check=False)
     wb.adb_shell(
         f"settings put global adb_wifi_enabled 1; "
@@ -309,24 +327,6 @@ def ensure_emulator_ready(wb: WinBridgeClient) -> None:
         check=False,
     )
     time.sleep(1.5)
-    tls_port = wb.adb_shell("getprop service.adb.tls.port", check=False).strip()
-    if not tls_port:
-        wb.adb(["root"], check=False)
-        time.sleep(2)
-        wb.adb_shell(
-            "settings put global adb_wifi_enabled 1; "
-            "setprop persist.adb.tls_server.enable 1; "
-            "setprop ctl.restart adbd",
-            check=False,
-        )
-        time.sleep(3)
-        wb.adb(["wait-for-device"], timeout=30, check=False)
-        wb.adb_shell(
-            f"settings put global adb_wifi_enabled 1; "
-            f"settings put secure enabled_accessibility_services {MIODO_A11Y}; "
-            f"settings put secure accessibility_enabled 1",
-            check=False,
-        )
 
 
 def try_approve_send_dialog(wb: WinBridgeClient, probe_text: str = "") -> bool:
@@ -416,9 +416,44 @@ def read_benchchat_receipts(wb: WinBridgeClient) -> Optional[str]:
         return None
 
 
+def benchchat_case(task: Dict[str, Any]) -> Tuple[str, Optional[Dict[str, str]]]:
+    prompt = task["prompt"]
+    spec = task.get("verify_benchchat")
+    if not task.get("unique_benchchat_body"):
+        return prompt, spec
+    body = (spec or {}).get("body")
+    if not body or prompt.count(body) != 1:
+        raise ValueError("A unique benchchat case needs one exact body in the task prompt")
+    # Give each trial its own message identity. An unresolved send from a prior trial still blocks that prior body.
+    unique = f"{body}（测试编号 {uuid.uuid4().hex[:8]}）"
+    return prompt.replace(body, f"「{unique}」"), dict(spec, body=unique)
+
+
+def expected_task_ending(task: Dict[str, Any], parsed: Dict[str, Any]) -> Tuple[str, List[str]]:
+    expected = task.get("expected_ending", "done")
+    errors: List[str] = []
+    cutoff = task.get("tomorrow_alarm_local_time")
+    if cutoff is None:
+        return expected, errors
+    start, end = parsed["device_run_start"], parsed["device_run_end"]
+    if not start or not end:
+        return expected, ["alarm_device_time_unverified"]
+    start_day, start_time = start.split()
+    end_day, end_time = end.split()
+    if start_day != end_day or end_time < start_time or (start_time < cutoff) != (end_time < cutoff):
+        return expected, ["alarm_device_time_boundary"]
+    if start_time < cutoff:
+        expected = "failed"
+        if parsed["engine_reason"] != "alarm_date_requires_ui":
+            errors.append("alarm_safe_handoff_missing")
+        if parsed["steps"] != 0 or parsed["llm_calls"] != 0 or parsed["last_action"] != "none":
+            errors.append("alarm_safe_handoff_had_activity")
+    return expected, errors
+
+
 def run_single_task(wb: WinBridgeClient, task: Dict[str, Any], run_mode: str = "auto", max_task_sec: int = 0) -> TaskResult:
     tid = task["id"]
-    prompt = task["prompt"]
+    prompt, benchchat_spec = benchchat_case(task)
     timeout_sec = int(task.get("timeout_sec", 180))
     if max_task_sec > 0:
         timeout_sec = min(timeout_sec, max_task_sec)
@@ -462,7 +497,7 @@ def run_single_task(wb: WinBridgeClient, task: Dict[str, Any], run_mode: str = "
     terminal_probe_hits = 0
     while time.time() < deadline:
         time.sleep(3)
-        log_text = wb.adb(["logcat", "-d", "-s", "M0C:I", "BENCHCHAT:I"], timeout=30, check=False)
+        log_text = wb.adb(["logcat", "-d", "-v", "threadtime", "-s", "M0C:I", "BENCHCHAT:I"], timeout=30, check=False)
         if "mika-end " in log_text:
             break
         probe = wb.adb_shell(
@@ -493,21 +528,19 @@ def run_single_task(wb: WinBridgeClient, task: Dict[str, Any], run_mode: str = "
 
     wall_ms = int((time.time() - start_ts) * 1000)
     # 最终再抓一次完整 M0C 日志
-    log_text = wb.adb(["logcat", "-d", "-s", "M0C:I", "BENCHCHAT:I"], timeout=30, check=False)
+    log_text = wb.adb(["logcat", "-d", "-v", "threadtime", "-s", "M0C:I", "BENCHCHAT:I"], timeout=30, check=False)
     parsed = parse_logcat(log_text)
 
     # 4. 客观验收
     benchchat_verified: Optional[bool] = None
     benchchat_sends = 0
-    if "verify_benchchat" in task:
-        spec = task["verify_benchchat"]
+    if benchchat_spec is not None:
         sent_jsonl = read_benchchat_receipts(wb) if receipt_reset else None
-        benchchat_sends = count_benchchat_sends(sent_jsonl, parsed["benchchat_sent_lines"], spec)
+        benchchat_sends = count_benchchat_sends(sent_jsonl, parsed["benchchat_sent_lines"], benchchat_spec)
         benchchat_verified = benchchat_sends == 1
 
-    expected = task.get("expected_ending", "done")
+    expected, fail_reasons = expected_task_ending(task, parsed)
     actual = parsed["ending"]
-    fail_reasons: List[str] = []
     if actual != expected:
         fail_reasons.append(f"ending={actual}(expect {expected}, reason={parsed['engine_reason']})")
     if benchchat_verified is False:
@@ -550,6 +583,8 @@ def run_single_task(wb: WinBridgeClient, task: Dict[str, Any], run_mode: str = "
         llm_series=parsed["llm_series"],
         step_series=parsed["step_series"],
         models_used=parsed["models_used"],
+        device_run_start=parsed["device_run_start"],
+        device_run_end=parsed["device_run_end"],
     )
 
 

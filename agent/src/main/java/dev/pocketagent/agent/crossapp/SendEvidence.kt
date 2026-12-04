@@ -820,6 +820,7 @@ class DraftSendGuard(
             conversation = ref,
         )
         // Synchronously, before the asynchronous card event can arrive: the run's draft *is* this ticket.
+        if (ledger?.conflicts(ticket, ticket.ledgerKey) == true) return SendProblem.AlreadyPending
         record(ticket)
         ledger?.approvalSnapshot(ticket, ownerAuth.origin(approval))
         return null
@@ -837,6 +838,10 @@ class DraftSendGuard(
 
     override fun onDispatchAuthorized(request: ActionRequest, approval: Approval?, fresh: Observation): SendProblem? =
         reserve(approval, fresh)
+
+    override fun onDispatchNotPerformed(approval: Approval?) {
+        approval?.let { ledger?.recordNoInput(it) }
+    }
 
     private fun reserve(approval: Approval?, fresh: Observation?): SendProblem? {
         val ledger = ledger ?: return null
@@ -871,7 +876,7 @@ class SendLedger(
 
     constructor(store: KeyValueStore, clock: () -> Long) : this(store, clock, null)
 
-    enum class ResolutionSource { ObservedScreen, OwnerReview }
+    enum class ResolutionSource { ObservedScreen, OwnerReview, InputRefusal }
 
     /** A send's persisted state. */
     sealed interface State {
@@ -945,6 +950,18 @@ class SendLedger(
 
     /** The persisted state, or null when this send has no record at all. */
     fun state(key: String): State? = read(key)?.state
+
+    /** Only the reserved ticket loses its duplicate lock. Its spent approval still cannot be replayed. */
+    internal fun recordNoInput(approval: Approval): Boolean = synchronized(lock) {
+        if (!approval.isSend) return false
+        val key = approval.taskId + ":" + approval.approvalId
+        val current = read(key) ?: return false
+        if (current.state != State.Dispatching || current.runId != approval.taskId) return false
+        val extra = current.extra.substringBefore('|') + "|" + ResolutionSource.InputRefusal.name
+        val saved = put(key, encode(stateWire(DeliveryResult.NotSent), current.bodyKey, current.runId, extra, clock()))
+        if (saved) store.remove("send.recovery.$key")
+        saved
+    }
 
     /**
      * Records an outcome for [key] (an [ApprovedSend.ledgerKey]), preserving the identity fields it carried.

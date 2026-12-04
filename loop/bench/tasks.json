@@ -34,6 +34,7 @@
       "name": "时钟·定明早8:30闹钟",
       "category": "deterministic_tool",
       "prompt": "帮我定一个明天早上 8 点 30 分的闹钟，备注开会",
+      "tomorrow_alarm_local_time": "08:30",
       "expected_ending": "done",
       "timeout_sec": 150,
       "reset_packages": ["com.google.android.deskclock"]
@@ -48,6 +49,7 @@
       "auto_approve_send": true,
       "reset_packages": ["dev.pocketagent.benchchat"],
       "reset_benchchat_sent": true,
+      "unique_benchchat_body": true,
       "verify_benchchat": {
         "to": "爸",
         "body": "明天晚上回家吃饭"
