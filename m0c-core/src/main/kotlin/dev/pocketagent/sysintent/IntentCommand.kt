@@ -4,6 +4,8 @@
  */
 package dev.pocketagent.sysintent
 
+import java.util.Base64
+
 /**
  * Builds the `am start` command that sends a system intent **to another display**.
  *
@@ -13,24 +15,20 @@ package dev.pocketagent.sysintent
  * virtual-display launch uses (`LeaseLaunch`), which is why the failure modes here match it: no shell means no
  * launch, never a fallback to the owner's screen.
  *
- * **The injection surface is the point of this file.** A label or a title can come from the model, and a model-produced
- * string spliced into a shell command is arbitrary command execution as the shell user. The rule this enforces:
- *
- *  - **numeric and boolean extras only**. `--ei`, `--el`, `--ez` take a number or `true`/`false`, which cannot carry
- *    a shell metacharacter. Nothing that came from a model as text ever reaches the command.
- *  - a text extra that is genuinely needed would have to be quoted, and quoting correctly for `am`'s own parser on
- *    top of the shell's is two layers deep — so the answer is not "quote carefully", it is "do not send text".
- *
- * The cost is a lost alarm label on the virtual display, which is recorded in the journal rather than hidden.
+ * Numeric and boolean extras use fixed argument forms. The one text extra supported here is an alarm label.
+ * The command source contains only its Base64 form. A fixed decoder hands the value to `am` as one argument.
  */
 object IntentCommand {
 
     /** What to run, and what was deliberately left out. */
     data class Command(
         val command: String,
-        /** Extras dropped because they were text; the caller journals this so a missing label is explained. */
+        /** Unsupported extras. The device refuses to execute a command that would lose a requested label. */
         val droppedText: List<String> = emptyList(),
-    )
+    ) {
+        // Base64 is transport encoding, not redaction.
+        override fun toString(): String = "Command(droppedText=$droppedText)"
+    }
 
     /**
      * The command for [intent] on [displayId], or null when this intent has no shell-sendable form.
@@ -52,11 +50,10 @@ object IntentCommand {
         if (displayId <= 0) return null
         val prefix = "am start --display $displayId" + pinArg(handler)
         return when (intent) {
-            is SystemIntent.SetAlarm -> Command(
-                buildString {
+            is SystemIntent.SetAlarm -> {
+                val command = buildString {
                     append(prefix)
                     append(" -a android.intent.action.SET_ALARM")
-                    // Numeric and boolean only: see the header.
                     append(" --ei android.intent.extra.alarm.HOUR ").append(intent.hour.coerceIn(0, 23))
                     append(" --ei android.intent.extra.alarm.MINUTES ").append(intent.minute.coerceIn(0, 59))
                     append(" --ez android.intent.extra.alarm.SKIP_UI ").append(intent.skipUi)
@@ -65,10 +62,9 @@ object IntentCommand {
                         append(" --eial android.intent.extra.alarm.DAYS ")
                         append(intent.days.filter { it in 1..7 }.joinToString(","))
                     }
-                },
-                // Asked for, and deliberately not sent: a label is model text.
-                droppedText = listOfNotNull(intent.label?.let { "label" }),
-            )
+                }
+                withAlarmLabel(command, intent.label)
+            }
             is SystemIntent.SetTimer -> Command(
                 buildString {
                     append(prefix)
@@ -99,6 +95,22 @@ object IntentCommand {
             // instead (see SystemIntentsAndroid.build), where no shell is involved.
             is SystemIntent.OpenLink, is SystemIntent.ShareText, is SystemIntent.WriteClipboard -> null
         }
+    }
+
+    private fun withAlarmLabel(command: String, label: String?): Command {
+        if (label == null) return Command(command)
+        val utf8 = label.toByteArray(Charsets.UTF_8)
+        if ('\u0000' in label || utf8.toString(Charsets.UTF_8) != label) {
+            return Command(command, droppedText = listOf("label"))
+        }
+        val encoded = Base64.getEncoder().encodeToString(utf8)
+        // A sentinel preserves trailing line breaks through command substitution. Expansion in double quotes
+        // passes decoded bytes as one argument without word splitting or a second shell parse.
+        return Command(
+            "if pa_alarm_label=\$(printf '%s' '$encoded' | base64 -d && printf .); then " +
+                "$command --es android.intent.extra.alarm.MESSAGE \"\${pa_alarm_label%.}\"; " +
+                "else printf '%s\\n' 'Error: alarm label decode failed'; false; fi",
+        )
     }
 
     /**

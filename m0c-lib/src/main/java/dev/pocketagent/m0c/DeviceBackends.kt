@@ -1456,8 +1456,7 @@ class DeviceInputBackend(private val initialService: M0cService) : InputBackend 
      * this process is refused for the same reason. Fail-closed — no shell means no launch, never a fallback to the
      * owner's screen, because a fallback there would put a screen they did not ask for in front of them.
      *
-     * Only numeric and boolean extras travel: see [dev.pocketagent.sysintent.IntentCommand] for why a model-supplied
-     * label is dropped rather than quoted.
+     * The command builder encodes alarm labels as data and reports any requested extra it cannot send.
      */
     private fun commitIntentOnDisplay(
         prep: IntentPreparation,

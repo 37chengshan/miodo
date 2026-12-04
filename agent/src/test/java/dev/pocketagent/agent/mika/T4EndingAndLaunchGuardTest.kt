@@ -111,17 +111,21 @@ class T4EndingAndLaunchGuardTest {
 
     @Test
     fun tomorrowAlarmAfter0830DispatchesOnlyTheDatedOneShotAndChecksTheTimestamp() = runBlocking {
-        val requests = mutableListOf<ActionRequest>()
         val tomorrow = LocalDate.of(2026, 12, 4).atTime(8, 30).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        var reads = 0
-        val result = runDatedAlarm(31, requests) { if (++reads == 1) null else tomorrow }
-        assertEquals(
-            SystemIntent.SetAlarm(hour = 8, minute = 30, label = "开会", targetDate = "2026-12-04"),
-            (requests.single().params as ActionParams.System).intent,
-        )
-        assertTrue(result.status is TaskState.Succeeded)
-        assertTrue(result.answer.orEmpty().contains("2026-12-04 08:30"))
-        assertEquals(2, reads)
+        for (displayId in listOf(0, 7)) {
+            val requests = mutableListOf<ActionRequest>()
+            var reads = 0
+            val result = runDatedAlarm(31, requests, displayId = displayId) { if (++reads == 1) null else tomorrow }
+            val request = requests.single()
+            assertEquals(
+                SystemIntent.SetAlarm(hour = 8, minute = 30, label = "开会", targetDate = "2026-12-04"),
+                (request.params as ActionParams.System).intent,
+            )
+            assertEquals(displayId, request.target.displayId)
+            assertTrue(result.status is TaskState.Succeeded)
+            assertTrue(result.answer.orEmpty().contains("2026-12-04 08:30"))
+            assertEquals(2, reads)
+        }
     }
 
     @Test
@@ -136,14 +140,16 @@ class T4EndingAndLaunchGuardTest {
     }
 
     private suspend fun runDatedAlarm(
-        minute: Int, requests: MutableList<ActionRequest>, readNextAlarm: () -> Long?,
+        minute: Int, requests: MutableList<ActionRequest>, displayId: Int = 0, readNextAlarm: () -> Long?,
     ): MikaRun.Finished {
         val midnight = LocalDate.of(2026, 12, 3)
         val now = midnight.atTime(8, minute).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         val pkg = "com.android.deskclock"
         val goal = "帮我定一个明天早上 8 点 30 分的闹钟，备注开会"
         val obs = launcherScreen().copy(
-            displayId = 0, windows = listOf(Window(pkg, WindowType.APPLICATION, windowId = 20)), elements = emptyList(),
+            displayId = displayId,
+            windows = listOf(Window(pkg, WindowType.APPLICATION, windowId = 20, displayId = displayId)),
+            elements = emptyList(),
         )
         val model = object : ChatModel {
             override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 8_192, reasoning = false)
@@ -153,7 +159,8 @@ class T4EndingAndLaunchGuardTest {
         return MikaRun(
             MikaRun.Options(
                 runId = "t4-reg", goal = "Alarm task\nOwner: $goal", ownerInstruction = goal,
-                app = "", pkg = "", mode = "Foreground", displayId = 0, approvals = "", taskRowId = 1L,
+                app = "", pkg = "", mode = if (displayId == 0) "Foreground" else "Auto",
+                displayId = displayId, approvals = "", taskRowId = 1L,
                 model = model, capabilities = model.capabilities,
                 observe = { check(minute > 30); obs }, bindsTo = { true }, clock = { now },
                 engine = buildEngine(pkg, onPrepare = { requests += it }) { check(minute > 30); obs },

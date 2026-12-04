@@ -3,6 +3,7 @@ package dev.pocketagent.m0c
 import dev.pocketagent.sysintent.IntentCommand
 import dev.pocketagent.sysintent.SettingsPage
 import dev.pocketagent.sysintent.SystemIntent
+import java.util.Base64
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -11,7 +12,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
- * FIX3: an intent on a virtual display goes through the shell, and nothing a model wrote reaches the command.
+ * A virtual-display alarm carries its label as data within a fixed command template.
  *
  * A launch onto another display cannot come from this process — `setLaunchDisplayId` throws and `am start` from here
  * is refused — so the lease's shell is the only channel. That makes the command string a place where a model-supplied
@@ -20,46 +21,54 @@ import org.junit.jupiter.api.Test
 class IntentCommandTest {
 
     @Test
-    fun anAlarmCarriesItsNumbersAndNOBODYsText() {
+    fun anAlarmCarriesItsNumbersAndAnEncodedLabel() {
         val cmd = IntentCommand.forDisplay(
             SystemIntent.SetAlarm(hour = 7, minute = 30, label = "晨跑", vibrate = true),
             displayId = 33,
         )!!
         val line = cmd.command
-        assertTrue(line.startsWith("am start --display 33"), line)
+        assertTrue(line.contains("then am start --display 33"), line)
         assertTrue(line.contains("-a android.intent.action.SET_ALARM"), line)
         assertTrue(line.contains("--ei android.intent.extra.alarm.HOUR 7"), line)
         assertTrue(line.contains("--ei android.intent.extra.alarm.MINUTES 30"), line)
         assertTrue(line.contains("--ez android.intent.extra.alarm.SKIP_UI true"), line)
         assertTrue(line.contains("--ez android.intent.extra.alarm.VIBRATE true"), line)
-        // The label is model text, so it is not in the command — and the caller is told it was dropped.
-        assertFalse(line.contains("晨跑"), "a model-written label must never reach the shell: $line")
-        assertEquals(listOf("label"), cmd.droppedText)
+        assertFalse(line.contains("晨跑"), "the label is never shell source")
+        assertTrue(cmd.droppedText.isEmpty())
+        assertEquals("晨跑", decodeLabel(line))
     }
 
     @Test
-    fun aShellMetacharacterLabelCannotExecuteAnything() {
-        // The case that makes this a security question rather than a formatting one. If any of these reached the
-        // command line, the shell would run them as the shell user.
-        val hostile = listOf(
-            "x'; rm -rf /data/local/tmp/pa-helper.jar; '",
-            "x; reboot",
-            "x\$(id)",
-            "x`id`",
-            "x\nrm -rf /sdcard",
-            "x && am force-stop com.tencent.mm",
-        )
-        hostile.forEach { label ->
-            val cmd = IntentCommand.forDisplay(
-                SystemIntent.SetAlarm(hour = 7, minute = 30, label = label),
-                displayId = 33,
-            )!!
-            val line = cmd.command
-            listOf(";", "&&", "\$(", "`", "\n").forEach { meta ->
-                assertFalse(line.contains(meta), "a hostile label put $meta into the command: $line")
-            }
-            assertEquals(listOf("label"), cmd.droppedText, "the drop must be reported for: $label")
+    fun labelChangesOnlyTheEncodedDataAndRoundTripsExactly() {
+        fun command(label: String) = IntentCommand.forDisplay(SystemIntent.SetAlarm(7, 30, label), displayId = 33)!!
+        val fixedShape = command("plain").command.replace(encodeLabel("plain"), "<label>")
+        listOf("开会", "  名称：周五  ", "x'; & | \$(ignored) `ignored` \" \\", "--start", "一行\n二行\n\n", "").forEach { label ->
+            val cmd = command(label)
+            val encoded = encodeLabel(label)
+            val template = cmd.command.replace("printf '%s' '$encoded'", "printf '%s' '<label>'")
+            assertEquals(fixedShape, template)
+            assertEquals(label, decodeLabel(cmd.command))
+            assertTrue(cmd.droppedText.isEmpty())
+            assertFalse(cmd.command.contains("\n"))
+            if (encoded.isNotEmpty()) assertFalse(cmd.toString().contains(encoded))
         }
+        assertTrue(fixedShape.contains("MESSAGE \"\${pa_alarm_label%.}\""))
+        assertTrue(fixedShape.contains("| base64 -d && printf .); then "))
+        assertTrue(fixedShape.contains("else printf '%s\\n' 'Error: alarm label decode failed'; false; fi"))
+    }
+
+    @Test
+    fun aLabelThatCannotBeAnArgumentIsFlaggedBeforeDispatch() {
+        val cmd = IntentCommand.forDisplay(SystemIntent.SetAlarm(7, 30, "one\u0000two"), displayId = 33)!!
+        assertEquals(listOf("label"), cmd.droppedText)
+        assertFalse(cmd.command.contains("MESSAGE"))
+    }
+
+    private fun encodeLabel(label: String): String = Base64.getEncoder().encodeToString(label.toByteArray(Charsets.UTF_8))
+
+    private fun decodeLabel(command: String): String {
+        val encoded = command.substringAfter("printf '%s' '").substringBefore("' | base64 -d")
+        return Base64.getDecoder().decode(encoded).toString(Charsets.UTF_8)
     }
 
     @Test

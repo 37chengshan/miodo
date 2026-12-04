@@ -2,6 +2,7 @@ package dev.pocketagent.agent.mika
 
 import com.wangzan101.mika.core.uistate.ActionResult as MikaActionResult
 import com.wangzan101.mika.core.uistate.SystemAction
+import dev.pocketagent.contracts.ActionParams
 import dev.pocketagent.contracts.ActionRequest
 import dev.pocketagent.contracts.ActionResult
 import dev.pocketagent.contracts.ActionStatus
@@ -27,6 +28,7 @@ import dev.pocketagent.contracts.WindowType
 import dev.pocketagent.engine.ApprovalEngine
 import dev.pocketagent.engine.EngineConfig
 import dev.pocketagent.journal.InMemoryJournalStore
+import dev.pocketagent.sysintent.SystemIntent
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -144,7 +146,7 @@ class Round5ReadOnlyAndAlarmRegressionTest {
     }
 
     @Test
-    fun t4VirtualDisplayRefusesDroppedLabelShortcutPollsAlarmReadbackAndDeclaresManifestPermissions() = runBlocking {
+    fun t4BothDisplaysPreserveAlarmLabelAndUnrepresentableLabelNeverDispatches() = runBlocking {
         val vd = 7
         val deskClock = "com.google.android.deskclock"
         val vdObs = Observation(
@@ -176,13 +178,20 @@ class Round5ReadOnlyAndAlarmRegressionTest {
         val vdPort = GateScreenPort(engine = vdEngine, displayId = vd, packageName = deskClock, runId = "t4-vd", clock = { now }, observe = { vdObs }, latestStamp = { vdObs.stamp() })
 
         val labeledVd = vdPort.systemAction(SystemAction.SetAlarm(hour = 8, minute = 30, label = "早会"))
-        assertEquals("alarm_label_requires_ui", (labeledVd.result as MikaActionResult.Failed).reason)
-        assertEquals(listOf("label"), labeledVd.droppedFields)
-        assertEquals(0, submittedVd.size)
+        assertTrue(labeledVd.result is MikaActionResult.Ok)
+        assertTrue(labeledVd.droppedFields.isEmpty())
+        val submittedAlarm = (submittedVd.single().params as ActionParams.System).intent as SystemIntent.SetAlarm
+        assertEquals("早会", submittedAlarm.label)
+        assertEquals(vd, submittedVd.single().target.displayId)
+
+        val unsupportedLabel = vdPort.systemAction(SystemAction.SetAlarm(hour = 8, minute = 30, label = "早\u0000会"))
+        assertEquals("alarm_label_requires_ui", (unsupportedLabel.result as MikaActionResult.Failed).reason)
+        assertEquals(listOf("label"), unsupportedLabel.droppedFields)
+        assertEquals(1, submittedVd.size)
 
         val unlabeledVd = vdPort.systemAction(SystemAction.SetAlarm(hour = 8, minute = 30, label = null))
         assertTrue(unlabeledVd.result is MikaActionResult.Ok)
-        assertEquals(1, submittedVd.size)
+        assertEquals(2, submittedVd.size)
 
         val mainObs = vdObs.copy(
             displayId = MAIN_DISPLAY_ID,

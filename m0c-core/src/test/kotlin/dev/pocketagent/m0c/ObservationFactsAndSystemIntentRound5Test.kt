@@ -26,7 +26,7 @@ import org.junit.jupiter.api.Test
  * 2. Dual-header / chat-list screens in WeChat still fail closed (`recipient == null`), and top-bar search screens
  *    never mistake a search caption for a chat recipient.
  * 3. `SystemIntents.invalid` validates ISO `targetDate` (`YYYY-MM-DD`) and rejects `targetDate` + `days` conflicts,
- *    while `IntentCommand.forDisplay` keeps zero shell text interpolation (`droppedText = ["label"]`).
+ *    while `IntentCommand.forDisplay` carries alarm labels without putting raw label text into the shell source.
  */
 class ObservationFactsAndSystemIntentRound5Test {
 
@@ -171,7 +171,7 @@ class ObservationFactsAndSystemIntentRound5Test {
             ownPackage = "dev.pocketagent.appui.proto",
         )
         assertNotNull(cmd)
-        assertEquals(listOf("label"), cmd!!.droppedText)
+        assertEquals(emptyList<String>(), cmd!!.droppedText)
         // "rm" alone matches the literal "alarm" in the action/extras; the injection marker is the whole shell word.
         assertFalse(cmd!!.command.contains("早会") || cmd.command.contains("rm -rf"), "shell command must never splice user/model label text")
     }

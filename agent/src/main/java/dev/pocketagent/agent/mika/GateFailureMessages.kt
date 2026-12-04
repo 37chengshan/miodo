@@ -47,7 +47,7 @@ internal object GateFailureMessages {
         "read_only_slider_refused" to "This task is read-only: tapping or dragging a slider or stepper would change the current level instead of reading it. Read its current value or position from the screen and report it directly.",
         "read_only_mutation_refused" to "This task is read-only and cannot modify settings, edit fields, or create alarms/events. Read the visible state from the screen and answer directly.",
         "send_requires_single_action" to "Use a single tap on the Send button and wait for owner approval.",
-        "alarm_label_requires_ui" to "Virtual-display system shortcuts drop text labels for safety. Do not retry the shortcut with a label: open the Clock app on this display with phone_launch_app and set the alarm and its label in the UI.",
+        "alarm_label_requires_ui" to "The alarm shortcut cannot preserve this label. Nothing was set. Hand back to the owner if the date or label cannot be confirmed in Clock.",
         "timer_label_requires_ui" to "Virtual-display system shortcuts drop text labels for safety. Do not retry the shortcut with a label: open the Clock app on this display with phone_launch_app and set the timer and its label in the UI.",
         "alarm_date_requires_ui" to "The alarm shortcut cannot select the requested date. Hand this back to the owner to verify the date in Clock.",
         "alarm_time_in_past" to "The requested alarm date and time is already in the past. Check the current time and date before setting the alarm.",

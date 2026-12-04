@@ -1267,8 +1267,7 @@ internal class GateScreenPort(
                     "This shortcut would open on the owner's screen. Open the calendar app on the task display and use its UI instead."),
             )
         }
-        // T4: on a virtual display, shell `am start` never interpolates model text (`IntentCommand.droppedText`).
-        // Refuse the shortcut honestly instead of silently creating an unlabeled alarm/timer and reporting success.
+        // Refuse before dispatch if the display transport cannot send a requested label.
         if (displayId != dev.pocketagent.contracts.MAIN_DISPLAY_ID) {
             val dropped = runCatching {
                 dev.pocketagent.sysintent.IntentCommand.forDisplay(intent, displayId, ownPackage = "dev.pocketagent")
