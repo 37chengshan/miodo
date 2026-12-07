@@ -2,6 +2,7 @@ package dev.pocketagent.appui
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import dev.pocketagent.m0c.M0cService
@@ -29,13 +30,19 @@ class CapsuleTileService : TileService() {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 putExtra("from_qs_tile", true)
             }
-            val pi = PendingIntent.getActivity(
-                this,
-                REQUEST_CODE,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-            runCatching { startActivityAndCollapse(pi) }
+            // API 34 added the public PendingIntent overload; on 33 that overload is hidden, and only the Intent
+            // one is callable. Both collapse the panel and launch the same activity.
+            if (Build.VERSION.SDK_INT >= 34) {
+                val pi = PendingIntent.getActivity(
+                    this,
+                    REQUEST_CODE,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                runCatching { startActivityAndCollapse(pi) }
+            } else {
+                runCatching { startActivityAndCollapse(intent) }
+            }
         }
         if (isLocked) {
             unlockAndRun { launch() }
