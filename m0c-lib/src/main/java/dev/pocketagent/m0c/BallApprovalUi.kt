@@ -134,6 +134,10 @@ class BallApprovalUi(private val service: M0cService) : ApprovalUi {
 
     fun letThrough(on: Boolean): Boolean = host.letThrough(on)
 
+    /** API 33 screenshot route: hide the ball for one display capture; always paired with [restoreAfterScreenshot]. */
+    fun hideForScreenshot(): Boolean = host.hideForScreenshot()
+    fun restoreAfterScreenshot() = host.restoreAfterScreenshot()
+
     /**
      * Whether the approval question is on screen right now.
      *

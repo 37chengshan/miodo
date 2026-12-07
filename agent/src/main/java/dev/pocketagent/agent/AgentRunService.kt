@@ -7,6 +7,7 @@ import android.app.Service
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
@@ -38,7 +39,13 @@ class AgentRunService : Service() {
                     .setOngoing(true)
                     .build()
             }
-            startForeground(id, notification)
+            // The manifest declares specialUse, a type API 34 introduces. On 34+ name it at the call site; on 33 the
+            // two-argument form is the platform's own route (the type flag is not part of that framework).
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(id, notification)
+            }
             state = State.Foreground
             ensureRuntime?.invoke(applicationContext)
             return START_NOT_STICKY

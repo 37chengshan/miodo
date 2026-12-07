@@ -8,7 +8,7 @@ import java.util.jar.JarOutputStream
 android {
     namespace = "dev.pocketagent.m0c"
     compileSdk = 37
-    defaultConfig { minSdk = 34 }
+    defaultConfig { minSdk = 33 }
     buildFeatures { buildConfig = true; compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

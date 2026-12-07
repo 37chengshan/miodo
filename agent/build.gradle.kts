@@ -9,7 +9,7 @@ android {
     buildFeatures { buildConfig = true }
 
     defaultConfig {
-        minSdk = 34
+        minSdk = 33
         consumerProguardFiles("consumer-rules.pro")
     }
     compileOptions {

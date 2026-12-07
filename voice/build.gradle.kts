@@ -7,7 +7,7 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        minSdk = 34
+        minSdk = 33
         consumerProguardFiles("consumer-rules.pro")
         // A library cannot restrict the app's APK: the arm64-only filter lives in appui's
         // defaultConfig (see appui/build.gradle.kts).

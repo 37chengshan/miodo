@@ -10,6 +10,7 @@ import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
@@ -154,7 +155,9 @@ class HostService : AccessibilityService() {
             while (stack.isNotEmpty()) {
                 val n = stack.removeLast()
                 total++
-                if (n.isAccessibilityDataSensitive) sensitive++
+                // API 34 introduced the per-node data-sensitivity flag; before it every node reports false.
+                val sensitiveNode = Build.VERSION.SDK_INT >= 34 && n.isAccessibilityDataSensitive
+                if (sensitiveNode) sensitive++
                 val text = n.text?.toString()
                 val desc = n.contentDescription?.toString()
                 val interactive = n.isClickable || n.isLongClickable || n.isEditable || n.isScrollable || n.isCheckable
@@ -169,7 +172,7 @@ class HostService : AccessibilityService() {
                         .put("click", n.isClickable).put("edit", n.isEditable).put("scroll", n.isScrollable)
                         .put("checked", if (n.isCheckable) n.isChecked else JSONObject.NULL)
                         .put("focused", n.isFocused).put("visible", n.isVisibleToUser)
-                        .put("password", n.isPassword).put("sensitive", n.isAccessibilityDataSensitive))
+                        .put("password", n.isPassword).put("sensitive", sensitiveNode))
                     nodes.add(n)
                 }
                 for (k in n.childCount - 1 downTo 0) n.getChild(k)?.let { stack.add(it) }
@@ -206,7 +209,9 @@ class HostService : AccessibilityService() {
                 latch.countDown()
             }
         }
-        if (windowId >= 0) takeScreenshotOfWindow(windowId, mainExecutor, cb)
+        // `takeScreenshotOfWindow` is API 34; this spike must also run on the Android 13 test phone. A full-display
+        // picture is the safe answer there: the host's caller receives dimensions, not a window origin.
+        if (windowId >= 0 && Build.VERSION.SDK_INT >= 34) takeScreenshotOfWindow(windowId, mainExecutor, cb)
         else takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, cb)
         latch.await(5, TimeUnit.SECONDS)
         return res

@@ -295,6 +295,43 @@ class OverlayHost(
     }
 
     /**
+     * For one screenshot: make the capsule invisible on screen, then bring it back.
+     *
+     * API 33 has no window screenshot (`takeScreenshotOfWindow` arrived in 34), so a display capture on the owner's
+     * screen would include our ball and the platform offers no exclusion list. Hiding the view is the only route that
+     * leaves the page's own pixels. The caller hides on the main thread and waits for a frame before the shot; this
+     * pair only owns the visibility flip, and is idempotent so a failed capture cannot leave the ball hidden.
+     */
+    fun hideForScreenshot(): Boolean {
+        val v = view ?: return false
+        if (state.value is CapsuleState.Review) return false
+        synchronized(screenshotLock) {
+            if (hiddenForScreenshot) return true
+            visibilityBeforeScreenshot = v.visibility
+            v.visibility = View.INVISIBLE
+            hiddenForScreenshot = true
+        }
+        runCatching { windowManager.updateViewLayout(v, params) }
+        return true
+    }
+
+    /** Undo [hideForScreenshot]. Safe to call whether or not it hid anything. */
+    fun restoreAfterScreenshot() {
+        val v = view
+        synchronized(screenshotLock) {
+            if (!hiddenForScreenshot) return
+            hiddenForScreenshot = false
+            if (v != null) runCatching { v.visibility = visibilityBeforeScreenshot }
+            visibilityBeforeScreenshot = View.VISIBLE
+        }
+        if (v != null) runCatching { windowManager.updateViewLayout(v, params) }
+    }
+
+    private val screenshotLock = Any()
+    private var hiddenForScreenshot = false
+    private var visibilityBeforeScreenshot = View.VISIBLE
+
+    /**
      * Whether [window] is this capsule and is letting touches through right now.
      *
      * A window title is not an identity: any accessibility service can add an overlay titled like ours, and the

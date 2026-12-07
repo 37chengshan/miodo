@@ -5,6 +5,7 @@ import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -79,6 +80,15 @@ class M0cService : AccessibilityService() {
          * a platform that refuses everything is not turned into a retry loop.
          */
         private const val SCREENSHOT_RETRY_MS = 1_100L
+
+        /**
+         * How long an API 33 display screenshot waits after the capsule is hidden.
+         *
+         * A visibility change reaches the window in the next traversal; two vsyncs at 60 Hz are ~34 ms, and this
+         * leaves room for a janky frame. Hiding and shooting in the same breath is how a picture of the ball came
+         * back on the old path.
+         */
+        private const val BALL_HIDE_SETTLE_MS = 120L
         const val TARGET_PKG = "dev.pocketagent.m0target"
         const val INBOX_ACTIVITY = ".inbox.InboxActivity"
         /** In the merged Miodo APK the inbox lives in our own package but a separate process/task. */
@@ -2184,7 +2194,31 @@ class M0cService : AccessibilityService() {
             recordCaptureRefusal("no_bounds", displayId, chosen.windowId)
             return null
         }
-        val shot = windowShot(chosen.windowId, displayId, timeoutMs, requireFresh)
+        // E1 on API 34+: `takeScreenshotOfWindow` photographs the target window, so our overlay is a different
+        // window and nothing has to be hidden. API 33 has no window screenshot; the display capture below includes
+        // our capsule, so it steps aside for the shot (and only for it). The two platforms otherwise share the
+        // same verification, bounds and origin rules.
+        val legacyDisplayShot = Build.VERSION.SDK_INT < 34
+        val hideBall = legacyDisplayShot && displayId == MAIN_DISPLAY_ID && ball
+        val hidden = if (hideBall) {
+            runCatching { onMain { capsuleUi.hideForScreenshot() } }
+                .getOrElse {
+                    recordCaptureRefusal("ball_hide_failed", displayId, chosen.windowId)
+                    return null
+                }
+        } else {
+            false
+        }
+        if (hideBall && !hidden && onMain { capsuleUi.reviewCardVisible() }) {
+            recordCaptureRefusal("card_visible", displayId, chosen.windowId)
+            return null
+        }
+        if (hidden) kotlinx.coroutines.delay(BALL_HIDE_SETTLE_MS)
+        val shot = try {
+            windowShot(chosen.windowId, displayId, bounds, timeoutMs, requireFresh)
+        } finally {
+            if (hidden) runCatching { onMain { capsuleUi.restoreAfterScreenshot() } }
+        }
         if (shot == null) {
             if (taskFrameRefusal(displayId) == "none") recordCaptureRefusal("screenshot_unavailable", displayId, chosen.windowId)
             return null
@@ -2271,26 +2305,43 @@ class M0cService : AccessibilityService() {
     /**
      * The window's own picture.
      *
-     * `takeScreenshotOfWindow` is API 34 and this app's `minSdk` is 34, so there is no older path to fall back to.
-     * FLAG_SECURE comes back as the platform's own error code and is reported as `screenshot_secure` — the caller's
-     * `FrameSample` judgement then refuses it exactly like a blank capture always has.
+     * API 34 photographs the window itself (`takeScreenshotOfWindow`), the only route that leaves our overlay and
+     * the approval card out without hiding anything. Below 34 the same bytes are cut from a display screenshot by
+     * [cropToWindow], and the caller has hidden the capsule for that shot. FLAG_SECURE on 34+ comes back as the
+     * platform's own error code and is reported as `screenshot_secure`; on 33 a protected window is baked into the
+     * display image as blank content, so the caller's blank-frame judgement refuses it as before.
+     *
+     * [bounds] describes the legacy (<34) crop; it is unused on 34+.
      */
-    private suspend fun windowShot(windowId: Int, displayId: Int, timeoutMs: Long, requireFresh: Boolean): ByteArray? {
-        // The platform rate-limits screenshots (ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT on API 34): two steps in
-        // quick succession get the second refused. One bounded retry after the platform's own interval, and only for
-        // that code — a secure window must not be retried, and a real failure must not be masked by a second attempt.
-        val first = windowShotOnce(windowId, displayId, timeoutMs, requireFresh)
+    private suspend fun windowShot(
+        windowId: Int,
+        displayId: Int,
+        bounds: dev.pocketagent.m0c.display.CaptureWindow.Bounds,
+        timeoutMs: Long,
+        requireFresh: Boolean,
+    ): ByteArray? {
+        // The platform rate-limits screenshots (ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT): two steps in quick
+        // succession get the second refused. One bounded retry after the platform's own interval, and only for that
+        // code — a secure window must not be retried, and a real failure must not be masked by a second attempt.
+        val first = windowShotOnce(windowId, displayId, bounds, timeoutMs, requireFresh)
         if (first != null) return first
         if (taskFrameRefusal(displayId) != "screenshot_interval") return null
         kotlinx.coroutines.delay(SCREENSHOT_RETRY_MS)
         recordCaptureRefusal("none", displayId, windowId)
-        val second = windowShotOnce(windowId, displayId, timeoutMs, requireFresh)
+        val second = windowShotOnce(windowId, displayId, bounds, timeoutMs, requireFresh)
         if (second == null && taskFrameRefusal(displayId) == "none") recordCaptureRefusal("screenshot_interval", displayId, windowId)
         return second
     }
 
-    /** One attempt; [lastTaskFrameRefusal] carries the platform's own reason when it fails. */
-    private suspend fun windowShotOnce(windowId: Int, displayId: Int, timeoutMs: Long, requireFresh: Boolean): ByteArray? {
+    /** One attempt; the platform's own reason is recorded in [captureRefusals] when it fails. */
+    private suspend fun windowShotOnce(
+        windowId: Int,
+        displayId: Int,
+        bounds: dev.pocketagent.m0c.display.CaptureWindow.Bounds,
+        timeoutMs: Long,
+        requireFresh: Boolean,
+    ): ByteArray? {
+        val legacyDisplayShot = Build.VERSION.SDK_INT < 34
         val latch = java.util.concurrent.CountDownLatch(1)
         val result = java.util.concurrent.atomic.AtomicReference<ByteArray?>()
         val timestamp = java.util.concurrent.atomic.AtomicLong()
@@ -2306,9 +2357,11 @@ class M0cService : AccessibilityService() {
                             ?: return@runCatching null
                         val software = hardware.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
                         hardware.recycle()
+                        val picture = if (legacyDisplayShot) cropToWindow(software, bounds) else software
+                        if (picture !== software) software.recycle()
                         val out = java.io.ByteArrayOutputStream()
-                        software.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
-                        software.recycle()
+                        picture.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                        picture.recycle()
                         out.toByteArray()
                     }
                 }.getOrNull()
@@ -2319,7 +2372,9 @@ class M0cService : AccessibilityService() {
             override fun onFailure(errorCode: Int) {
                 reason.set(
                     when (errorCode) {
-                        ERROR_TAKE_SCREENSHOT_SECURE_WINDOW -> "screenshot_secure"
+                        // ERROR_TAKE_SCREENSHOT_SECURE_WINDOW is API 34; its value is 6 and that is the code a
+                        // protected window reports. The display route on 33 never produces it.
+                        6 -> "screenshot_secure"
                         ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT -> "screenshot_interval"
                         else -> "screenshot_error_$errorCode"
                     },
@@ -2328,8 +2383,13 @@ class M0cService : AccessibilityService() {
             }
         }
         val requestedAt = android.os.SystemClock.uptimeMillis()
-        runCatching { takeScreenshotOfWindow(windowId, mainExecutor, callback) }
-            .onFailure { reason.set("screenshot_unavailable") }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 34) {
+                takeScreenshotOfWindow(windowId, mainExecutor, callback)
+            } else {
+                takeScreenshot(displayId, mainExecutor, callback)
+            }
+        }.onFailure { reason.set("screenshot_unavailable") }
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
         }
@@ -2344,6 +2404,27 @@ class M0cService : AccessibilityService() {
             if (png == null) recordCaptureRefusal(reason.get(), displayId, windowId)
         }
         return png
+    }
+
+    /**
+     * Cuts [bounds] out of a display screenshot while keeping the picture's coordinate frame.
+     *
+     * The result is window-sized even when the window hangs off the display: returning a smaller bitmap for that
+     * case would change `windowWidth / pictureWidth`, the scale a caller uses to turn a picture point into a screen
+     * point. A fully on-screen window takes the cheap direct copy instead.
+     */
+    private fun cropToWindow(
+        source: android.graphics.Bitmap,
+        bounds: dev.pocketagent.m0c.display.CaptureWindow.Bounds,
+    ): android.graphics.Bitmap {
+        val fits = bounds.left >= 0 && bounds.top >= 0 &&
+            bounds.right <= source.width && bounds.bottom <= source.height
+        if (fits) {
+            return android.graphics.Bitmap.createBitmap(source, bounds.left, bounds.top, bounds.width, bounds.height)
+        }
+        val out = android.graphics.Bitmap.createBitmap(bounds.width, bounds.height, android.graphics.Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(out).drawBitmap(source, -bounds.left.toFloat(), -bounds.top.toFloat(), null)
+        return out
     }
 
     /** The newest screenshot attempt; a late callback from an older one is ignored when it publishes its verdict. */

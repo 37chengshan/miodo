@@ -3,9 +3,9 @@ package dev.pocketagent.m0c.display
 /**
  * Where one screenshot's pixels sit on the screen.
  *
- * VD-1124 E1. The old capture took the whole display, so an OCR line's pixel centre *was* a screen coordinate and
- * nothing had to be translated. The new capture asks for **one window** (`takeScreenshotOfWindow`), which is the only
- * way to leave our own overlay and the approval card out of the picture without hiding the ball and making it blink.
+ * VD-1124 E1. A picture of one window, not the screen. On API 34+ the platform crops it
+ * (`takeScreenshotOfWindow`), which leaves our own overlay and the approval card out without hiding anything. On API
+ * 33 the service takes the display and crops it to these bounds, and the caller hides the capsule for that shot.
  * A window is not always the whole screen — a dialog sits in the middle — so a recognised point must be moved by the
  * window's origin before it can be tapped.
  */
