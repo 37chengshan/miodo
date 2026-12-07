@@ -438,7 +438,7 @@ class MainActivity : ComponentActivity() {
                 kotlinx.coroutines.delay(800) // clock: test harness send (and the card's first frame)
                 session.send(draft.ifBlank { "给测试收件人发消息" })
                 var bSent = false
-                var autoAllowedRequestId: String? = null
+                var autoAllowedRequestId: Long? = null
                 while (true) {
                     val st = session.state.value
                     val task = st.rows.lastOrNull { it is dev.pocketagent.agent.Row.Task } as? dev.pocketagent.agent.Row.Task
