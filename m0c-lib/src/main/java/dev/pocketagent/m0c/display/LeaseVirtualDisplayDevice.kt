@@ -1060,8 +1060,11 @@ class LeaseVirtualDisplayDevice(
     }
 
     private fun helperCommand(leaseId: String, spec: DisplaySpec): String =
+        // MIUI prints a ThemeCompatibility stack trace on stderr while the helper starts; adb's plain shell
+        // stream merges stderr into stdout, so that trace was read as the helper's reply and a working display
+        // was reported HELPER_UNSUPPORTED. stdout carries the line protocol; stderr must not join it.
         "CLASSPATH=$helperJarPath app_process / com.pocketagent.helper.Main " +
-            "${spec.width} ${spec.height} ${spec.densityDpi} pa-$leaseId"
+            "${spec.width} ${spec.height} ${spec.densityDpi} pa-$leaseId 2>/dev/null"
 
     private fun failureOf(reply: HelperProtocol.Reply?): DisplayFailure = when (reply) {
         null -> DisplayFailure.DISCONNECTED
