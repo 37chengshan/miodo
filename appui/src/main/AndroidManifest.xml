@@ -11,6 +11,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- VD mode: the live window and the approval capsule over other apps while the agent works on its own
+         screen (owner-granted). Dropped in 8a74e696 and missing from vivo-int-b; without it the capsule cannot
+         be shown and every sensitive action waits until approval_expired. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <!--
         Package visibility for the agent loop: it must be able to name any app the owner has (already limited to
