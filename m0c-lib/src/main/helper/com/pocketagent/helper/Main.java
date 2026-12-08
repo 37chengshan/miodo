@@ -563,6 +563,10 @@ public final class Main {
                 new byte[com.pocketagent.helper.FrameCopy.packedSize(width, height)];
         final java.util.concurrent.atomic.AtomicInteger lastRowStride =
                 new java.util.concurrent.atomic.AtomicInteger(-1);
+        final java.util.concurrent.atomic.AtomicBoolean reattachInProgress =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        final java.util.concurrent.atomic.AtomicInteger reattachBlackSkipped =
+                new java.util.concurrent.atomic.AtomicInteger(0);
         android.os.HandlerThread stillThread = new android.os.HandlerThread("pa-stills");
         stillThread.setDaemon(true);
         stillThread.start();
@@ -608,14 +612,26 @@ public final class Main {
             }
             if (image == null) return;
             try {
+                Image.Plane plane = image.getPlanes()[0];
+                int w = image.getWidth();
+                int h = image.getHeight();
+                int rowStride = plane.getRowStride();
+                int pixelStride = plane.getPixelStride();
+                if (reattachInProgress.get()
+                        && com.pocketagent.helper.FrameCopy.isAllBlack(
+                                plane.getBuffer(), w, h, rowStride, pixelStride)) {
+                    // MIUI / MediaTek SurfaceFlinger emits 1-2 blank all-black buffers right after
+                    // VirtualDisplay.setSurface(null) -> setSurface(surface) before compositing the real
+                    // window ~200-400 ms later. Drop them so we never overwrite a good frame or wake
+                    // `frameb64 fresh` with a black transition frame.
+                    if (reattachBlackSkipped.incrementAndGet() == 1) {
+                        emit("NOTE frame-reattach-black-skipped");
+                    }
+                    return;
+                }
                 Bitmap bitmap = Bitmap.createBitmap(
-                        image.getWidth(), image.getHeight(), Bitmap.Config.ARGB_8888);
+                        w, h, Bitmap.Config.ARGB_8888);
                 try {
-                    Image.Plane plane = image.getPlanes()[0];
-                    int w = image.getWidth();
-                    int h = image.getHeight();
-                    int rowStride = plane.getRowStride();
-                    int pixelStride = plane.getPixelStride();
                     if (com.pocketagent.helper.FrameCopy.isTight(w, rowStride, pixelStride)) {
                         bitmap.copyPixelsFromBuffer(plane.getBuffer());
                     } else {
@@ -721,31 +737,38 @@ public final class Main {
                         int previousSeq = latestSeq.get();
                         // A static surface can keep its last buffer indefinitely. Reattach the same sink once
                         // so the compositor supplies a new buffer without moving the task or changing its display.
+                        // Hold `reattachInProgress` through the wait so MIUI/MediaTek's transient black reattach
+                        // buffers are dropped until the real composited frame arrives.
+                        reattachInProgress.set(true);
                         try {
-                            synchronized (surfaceLock) {
-                                if (stopping.get()) return;
-                                live.setSurface(null);
-                                // Back-to-back updates can coalesce without the compositor seeing the detach.
-                                android.os.SystemClock.sleep(120L);
-                                if (stopping.get()) return;
-                                live.setSurface(reader.getSurface());
+                            try {
+                                synchronized (surfaceLock) {
+                                    if (stopping.get()) return;
+                                    live.setSurface(null);
+                                    // Back-to-back updates can coalesce without the compositor seeing the detach.
+                                    android.os.SystemClock.sleep(120L);
+                                    if (stopping.get()) return;
+                                    live.setSurface(reader.getSurface());
+                                }
+                            } catch (RuntimeException refused) {
+                                emit("NOFRAME");
+                                return;
                             }
-                        } catch (RuntimeException refused) {
-                            emit("NOFRAME");
-                            return;
-                        }
-                        long deadline = android.os.SystemClock.uptimeMillis() + 800L;
-                        synchronized (latest) {
-                            while (!stopping.get() && (latestSeq.get() <= previousSeq || latestAtMs.get() < minCapturedAt)) {
-                                long remaining = deadline - android.os.SystemClock.uptimeMillis();
-                                if (remaining <= 0) break;
-                                try {
-                                    latest.wait(remaining);
-                                } catch (InterruptedException interrupted) {
-                                    Thread.currentThread().interrupt();
-                                    break;
+                            long deadline = android.os.SystemClock.uptimeMillis() + 1500L;
+                            synchronized (latest) {
+                                while (!stopping.get() && (latestSeq.get() <= previousSeq || latestAtMs.get() < minCapturedAt)) {
+                                    long remaining = deadline - android.os.SystemClock.uptimeMillis();
+                                    if (remaining <= 0) break;
+                                    try {
+                                        latest.wait(remaining);
+                                    } catch (InterruptedException interrupted) {
+                                        Thread.currentThread().interrupt();
+                                        break;
+                                    }
                                 }
                             }
+                        } finally {
+                            reattachInProgress.set(false);
                         }
                         if (stopping.get()) return;
                         boolean freshArrived = latestSeq.get() > previousSeq && latestAtMs.get() >= minCapturedAt;

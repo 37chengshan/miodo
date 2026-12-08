@@ -109,4 +109,28 @@ public class FrameCopyTest {
     public void thePackedSizesAreTheBitmapOnes() {
         assertEquals(1260 * 2800 * 4, FrameCopy.packedSize(1260, 2800));
     }
+
+    /** MIUI/MediaTek emits all-black buffers right after VirtualDisplay surface reattach. */
+    @Test
+    public void anAllBlackPaddedPlaneIsDetectedWithoutMovingPosition() {
+        int w = 32;
+        int h = 32;
+        int rowStride = w * 4 + 16;
+        byte[] zeros = new byte[rowStride * h];
+        // Set opaque alpha on every pixel: RGBA (0,0,0,255) is still black.
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                zeros[y * rowStride + x * 4 + 3] = (byte) 0xFF;
+            }
+        }
+        ByteBuffer buf = ByteBuffer.wrap(zeros);
+        buf.position(0);
+        assertTrue(FrameCopy.isAllBlack(buf, w, h, rowStride, 4));
+        assertEquals(0, buf.position());
+
+        // One non-black pixel on a sampled point marks the frame visible.
+        zeros[(h - 1) * rowStride + (w - 1) * 4] = 40;
+        assertFalse(FrameCopy.isAllBlack(buf, w, h, rowStride, 4));
+        assertEquals(0, buf.position());
+    }
 }

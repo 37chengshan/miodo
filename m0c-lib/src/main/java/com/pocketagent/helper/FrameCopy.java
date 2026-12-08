@@ -18,7 +18,53 @@ public final class FrameCopy {
     /** Bytes per pixel in the bitmap the helper draws into (ARGB_8888, RGBA in memory). */
     public static final int PIXEL_BYTES = 4;
 
+    /**
+     * Highest RGB channel value treated as a blank black reattach buffer (matches `ScreenObservationMedia`'s
+     * near-black threshold while staying strict enough to accept dark-mode UI).
+     */
+    public static final int BLACK_CHANNEL_MAX = 4;
+
+    private static final int SAMPLE_GRID = 16;
+
     private FrameCopy() {
+    }
+
+    /**
+     * Fast sampled check for an all-black (transient compositor reattach) RGBA/RGB plane.
+     *
+     * Does not mutate [source]'s position. Samples up to 16×16 evenly spaced pixels across the frame; returns
+     * {@code false} as soon as any pixel has an R, G or B channel above [BLACK_CHANNEL_MAX].
+     */
+    public static boolean isAllBlack(
+            ByteBuffer source,
+            int width,
+            int height,
+            int rowStride,
+            int pixelStride) {
+        if (source == null || width <= 0 || height <= 0 || pixelStride < 3 || rowStride < width * pixelStride) {
+            return true;
+        }
+        ByteBuffer plane = source.duplicate();
+        int base = plane.position();
+        int limit = plane.limit();
+        int cols = Math.min(width, SAMPLE_GRID);
+        int rows = Math.min(height, SAMPLE_GRID);
+        for (int gy = 0; gy < rows; gy++) {
+            int y = rows == 1 ? 0 : (int) ((long) gy * (height - 1) / (rows - 1));
+            int rowStart = base + y * rowStride;
+            for (int gx = 0; gx < cols; gx++) {
+                int x = cols == 1 ? 0 : (int) ((long) gx * (width - 1) / (cols - 1));
+                int p = rowStart + x * pixelStride;
+                if (p + 3 > limit) continue;
+                int r = plane.get(p) & 0xFF;
+                int g = plane.get(p + 1) & 0xFF;
+                int b = plane.get(p + 2) & 0xFF;
+                if (r > BLACK_CHANNEL_MAX || g > BLACK_CHANNEL_MAX || b > BLACK_CHANNEL_MAX) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     /**
