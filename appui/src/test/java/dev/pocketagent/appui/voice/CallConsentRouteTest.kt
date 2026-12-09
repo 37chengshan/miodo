@@ -143,14 +143,18 @@ class CallConsentRouteTest {
         override fun read(pcm: ShortArray): Int = 0
     }
 
-    private fun conversation(tts: InstantTts, onUserSaid: suspend (String) -> String? = { null }) =
+    private fun conversation(
+        tts: InstantTts,
+        onUserSaid: suspend (String) -> String? = { null },
+        confirmTimeoutMs: Long = 2_000L,
+    ) =
         dev.pocketagent.voice.VoiceConversation(
             config = dev.pocketagent.voice.DuplexConfig.DEFAULT,
             source = SilentSource(),
             asr = NoAsr,
             tts = tts,
             onUserSaid = onUserSaid,
-            confirmTimeoutMs = 2_000,
+            confirmTimeoutMs = confirmTimeoutMs,
         )
 
     /**
@@ -163,8 +167,9 @@ class CallConsentRouteTest {
         session: RecordingSession,
         tts: InstantTts = InstantTts(),
         onUserSaid: suspend (String) -> String? = { text -> session.send(text); null },
+        confirmTimeoutMs: Long = 2_000L,
     ): Triple<RealCallController, dev.pocketagent.voice.VoiceConversation, InstantTts> {
-        val conv = conversation(tts, onUserSaid)
+        val conv = conversation(tts, onUserSaid, confirmTimeoutMs)
         val c = RealCallController(scope, session, conv, SilentDriver(), asr = NoAsr)
         return Triple(c, conv, tts)
     }
@@ -249,7 +254,9 @@ class CallConsentRouteTest {
         val session = RecordingSession()
         val card = Waiting.Approve(app = "M0 Inbox", to = "妈妈", body = "我今晚七点到家")
         session.waiting(card)
-        val (c, _, _) = controller(session)
+        // The window stays open long enough that a loaded CI runner still observes `windowOpen`; this test answers
+        // with `allow()` and then ends, so it never relies on the automatic close (the replacement test below does).
+        val (c, _, _) = controller(session, confirmTimeoutMs = 60_000L)
         c.start()
         try {
             // The window, not merely a card: `windowOpen` is the fact that the prompt was read and a tap can answer.

@@ -92,8 +92,9 @@ class LlmPlannerTest {
         val user = request.messages.last() as Message.User
         assertEquals("给妈妈发晚安", (user.parts.single() as Part.Text).text)
         assertEquals("one context message before the request", 3, request.messages.size)
-        // 120 s total while it streams (15 s first byte + 15 s idle are the client's).
-        assertEquals(120_000, request.timeoutMs)
+        // 120 s total while it streams (15 s first byte + 15 s idle are the client's). The request carries the
+        // remaining budget, so a few milliseconds of planning have already been subtracted by this point.
+        assertTrue("streaming budget near 120 s: ${request.timeoutMs}", request.timeoutMs in 119_000L..120_000L)
     }
 
     /**
