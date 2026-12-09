@@ -1,5 +1,5 @@
 plugins {
-    kotlin("jvm") version "2.3.0"
+    kotlin("jvm") version "2.4.21"
 }
 
 group = "dev.pocketagent"
@@ -22,6 +22,8 @@ sourceSets {
 }
 
 dependencies {
+    // Deliberately kept on the versions the M0-D oracle certified: the sdk conformance suite asserts
+    // this adapter's error mapping, and openai-java 4.115 no longer matches it (20/61 red).
     implementation("com.openai:openai-java:4.105.0")
 
     testImplementation(kotlin("test"))

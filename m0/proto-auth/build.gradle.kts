@@ -1,7 +1,7 @@
 // M0-C approval round-trip prototype. Standalone build (own settings.gradle.kts).
-// Versions mirror the root build: AGP 9.2.1 (built-in Kotlin), compileSdk 37, minSdk 34.
+// Versions mirror the root build: AGP 9.5.3 (built-in Kotlin), compileSdk 37, minSdk 34.
 plugins {
-    id("com.android.application") version "9.2.1"
+    id("com.android.application") version "9.5.3"
 }
 
 android {

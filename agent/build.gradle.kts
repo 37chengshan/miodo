@@ -28,17 +28,17 @@ dependencies {
     // `api`: the adapter's public surface names Mika's Message/Part/ModelReply, so a host building a fake
     // model for a replay test needs those types too, exactly as it needs the scheduling contract above.
     api(project(":mika-loop-core"))
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
-    implementation("com.squareup.okhttp3:okhttp:4.12.1")
-    compileOnly("org.json:json:20250517")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    compileOnly("org.json:json:20260814")
     testImplementation("junit:junit:4.13.2")
-    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.1")
-    testImplementation("org.json:json:20250517")
+    testImplementation("com.squareup.okhttp3:mockwebserver:5.5.1")
+    testImplementation("org.json:json:20260814")
     // LANE OBS tests read Mika's tool results as kotlinx JSON (mika-loop-core keeps the library implementation-only).
-    testImplementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     // R4 host test: a real EngineSession/startEngine under a Robolectric Android runtime, with a real M0cService
     // instance and fake origins. Same versions the appui gate tests already resolve.
-    testImplementation("org.robolectric:robolectric:4.18")
+    testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("androidx.test:core-ktx:1.7.0")
 }
 

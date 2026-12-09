@@ -23,7 +23,7 @@ android {
 
 dependencies {
     implementation(project(":m0c-lib"))
-    implementation(platform("androidx.compose:compose-bom:2026.08.00"))
+    implementation(platform("androidx.compose:compose-bom:2026.09.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     debugImplementation("androidx.activity:activity-compose:1.13.0")
