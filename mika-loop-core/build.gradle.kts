@@ -40,14 +40,14 @@ tasks.test {
 }
 
 dependencies {
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
-    implementation("com.squareup.okhttp3:okhttp:4.12.1")
-    implementation("org.apache.commons:commons-compress:1.27.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    implementation("org.apache.commons:commons-compress:1.28.0")
 
     testImplementation("junit:junit:4.13.2")
-    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.1")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:5.5.1")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     // TLS 1.3 and key extraction in the ADB pairing tests: same TLS stack as the Android platform, test classpath only.
-    testImplementation("org.conscrypt:conscrypt-openjdk-uber:2.8.0")
+    testImplementation("org.conscrypt:conscrypt-openjdk-uber:2.10.0")
 }

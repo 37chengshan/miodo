@@ -119,7 +119,10 @@ class WireClientTest {
 
     @Test
     fun aDroppedConnectionIsTruncated() {
-        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        // The client retries a truncated connection once (stall recovery), so both attempts must be dropped:
+        // on OkHttp 5 the compatibility MockWebServer consumes the queued response even when it closes the
+        // socket at request start, and the retry would otherwise block on an empty queue until the deadline.
+        repeat(2) { server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)) }
         assertThrows(LlmError.Truncated::class.java) { await() }
     }
 

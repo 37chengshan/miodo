@@ -223,7 +223,7 @@ class SystemIntentTest {
     fun anIntentActionHasNoElementTarget() {
         // The whole reason it is its own params kind: modelling it as a tap would have the gate judge a target that
         // does not exist.
-        val params = ActionParams.System(SystemIntent.SetAlarm(7, 30))
+        val params: ActionParams = ActionParams.System(SystemIntent.SetAlarm(7, 30))
         assertTrue(params is ActionParams.System)
         assertFalse(params is ActionParams.Tap)
     }
